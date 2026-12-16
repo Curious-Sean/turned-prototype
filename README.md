@@ -1,10 +1,11 @@
 <p align="center"><img src="docs/logo.png" alt="Logo von Turned" width="120"></p>
 
 # Turned
+## Friction is the feature
 
-Turned ist eine Lernplattform im Browser. Lernende laden ihre Unterlagen hoch und lernen sie im Gespräch mit Turny, dem KI-Tutor. Turny erklärt wenig und fragt viel: Die Person erarbeitet den Stoff selbst, Turny prüft ihre Antworten gegen die Unterlagen.
+Turned ist eine personalisierte Lernplattform im Browser. Lernende laden ihre Unterlagen hoch und lernen im Gespräch mit Turny, dem KI-Tutor. Turny erklärt wenig und fragt viel, damit die lernende Person den Lernstoff selbst erarbeitet: Friction is the feature.
 
-**Stand:** Prototyp in Entwicklung. Oberfläche, Datenmodell und Abläufe ändern sich noch ohne Ankündigung.
+**Stand:** Prototyp in Entwicklung. Oberfläche, Datenmodell und Abläufe ändern sich noch ohne Ankündigung. Mockup im Browser unter turned.ch verfügbar.
 
 ![Startseite mit den Bereichen Weitermachen, Wiederholen und Themen](docs/startseite.png)
 
@@ -18,11 +19,9 @@ Beide Bilder stammen aus dem Mockup mit erfundenen Beispieldaten, das die App un
 
 ## Ziel
 
-Viele Studierende lesen ihre Unterlagen mehrmals durch und merken erst in der Prüfung, was fehlt. Turned soll das Lesen durch Abrufen ersetzen: Wer eine Frage ohne Hilfe beantwortet, sieht sofort, was sitzt und was nicht. Der Prototyp soll drei Fragen beantworten:
-
-1. Können Studierende ihr aktives Lernen damit ohne Anleitung steuern?
-2. Was kostet eine Session, und lernen sie nach eigenem Eindruck besser?
-3. Verbessern sich ihre Prüfungsergebnisse?
+Viele Studierende lesen ihre Unterlagen mehrmals durch und merken erst in der Prüfung was fehlt. Turned soll das Lesen durch Abrufen ersetzen: Wer eine Frage ohne Hilfe beantwortet, sieht sofort, was sitzt und was nicht.
+Turned orientiert sich an wissenschaftlichen Erkenntnissen zu langfristigem Lernen.
+Mit diesem Prototypen soll getestet werden, inwiefern dieses Werkzeug langfristiges Lernen fördern kann.
 
 ## Was dieses Repository enthält
 
@@ -39,6 +38,8 @@ Die ganze Web-App: Server, Oberfläche und Datenbankschema. Wer sie startet, hat
 7. **Wiederholen.** Turned legt jede Karte wieder vor, kurz bevor sie vergessen wäre. Den Zeitpunkt berechnet der Algorithmus FSRS.
 
 Jede Aussage von Turny zum Stoff trägt eine Fundstelle. Ein Klick öffnet die Seite des Dokuments daneben.
+
+Ebenso sind ein Kalender, ein Editor für eigene Notizen und Skizzen sowie die Möglichkeit sich mit anderen Lernenden zu verbinden enthalten.
 
 Genauer beschrieben ist der Ablauf hier:
 
