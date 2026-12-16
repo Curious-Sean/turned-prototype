@@ -1,0 +1,4 @@
+data: {"candidates": [{"content": {"parts": [{"text": "Die Vorlast dehnt die Kammer,"}], "role": "model"}, "index": 0}], "usageMetadata": {"promptTokenCount": 1400, "candidatesTokenCount": 0, "totalTokenCount": 1400, "promptTokensDetails": [{"modality": "TEXT", "tokenCount": 200}, {"modality": "AUDIO", "tokenCount": 1200}]}, "modelVersion": "gemini-flash-latest", "responseId": "resp-umschrift"}
+
+data: {"candidates": [{"content": {"parts": [{"text": " dann steigt das Schlagvolumen."}], "role": "model"}, "index": 0, "finishReason": "STOP"}], "usageMetadata": {"promptTokenCount": 1400, "candidatesTokenCount": 12, "totalTokenCount": 1412, "promptTokensDetails": [{"modality": "TEXT", "tokenCount": 200}, {"modality": "AUDIO", "tokenCount": 1200}]}, "modelVersion": "gemini-flash-latest", "responseId": "resp-umschrift"}
+

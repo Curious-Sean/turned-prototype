@@ -1,0 +1,599 @@
+import { useCallback, useEffect, useState } from "react";
+import { LERNZEITZIEL_GRENZEN, type Freund, type Lernzeitziel, type OffeneEinladung, type Profil, type ThemaKurz } from "../shared/schemas";
+import type { Schluessel } from "../shared/woerterbuch";
+import { blockieren, einladungAnlegen, einladungenLaden, einladungWiderrufen, freundeLaden, lernzeitzielAendern } from "./api";
+import { useSprache, useT } from "./sprache";
+import { useEinstellungen } from "./Einstellungen";
+import { Turny } from "./Turny";
+import { Vorbilder } from "./Vorbilder";
+import { Icon } from "./Icon";
+
+// Ticket 38: Streak, Heatmap, Lernzeitziel und XP wie die Ansicht "Streak" im Mockup. Die Zahlen rechnet der Server
+// (GET /api/profil), hier steht nur die Anzeige.
+// Ticket 39: unter "Freunde · diese Woche" stehen die Freunde mit Streak und XP (04-oberflaeche.md, "Freunde"). Ticket 182:
+// dazu die XP von heute und ob ihr Lernzeitziel erreicht ist, ohne das Ziel selbst. "+" erzeugt einen Einladungslink statt "Jemandem folgen" (00-ueberblick.md, "Freunde"). Ein Klick auf einen
+// Freund öffnet seinen XP-Verlauf mit "Blockieren".
+
+type T = ReturnType<typeof useT>;
+
+/** Zahl mit Tausendertrennung der Sprache, wie "1’480". */
+function zahl(sprache: string, n: number): string {
+  return new Intl.NumberFormat(sprache === "de" ? "de-CH" : "en").format(n);
+}
+
+/** Minuten als Stunden mit einer Stelle, wie im Mockup: auf Deutsch mit Komma. */
+function stunden(sprache: string, minuten: number): string {
+  const wert = String(Math.round(minuten / 6) / 10);
+  return sprache === "de" ? wert.replace(".", ",") : wert;
+}
+
+/** "Do 10.12." aus einem Tag im Format JJJJ-MM-TT. */
+function tagKurz(t: T, tag: string): string {
+  const d = new Date(`${tag}T12:00:00Z`);
+  const wochentag = t(`profil.wochentag.${String(d.getUTCDay())}` as Schluessel);
+  return `${wochentag} ${String(d.getUTCDate())}.${String(d.getUTCMonth() + 1)}.`;
+}
+
+/** Ein Tag vor `tag`, im Format JJJJ-MM-TT. */
+function tagDavor(tag: string, tage: number): string {
+  const d = new Date(`${tag}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - tage);
+  return d.toISOString().slice(0, 10);
+}
+
+function zielText(t: T, sprache: string, ziel: Lernzeitziel): string {
+  return ziel.art === "woche"
+    ? t("profil.ziel_woche_text", { stunden: stunden(sprache, ziel.minuten) })
+    : t("profil.ziel_tag_text", { minuten: String(ziel.minuten) });
+}
+
+function zielProzent(profil: Profil): number {
+  return Math.min(100, Math.round((profil.zielStand / profil.ziel.minuten) * 100));
+}
+
+/** Der heutige Tag: der letzte der Heatmap, der nicht in der Zukunft liegt. */
+function heute(profil: Profil): string {
+  return profil.heatmap.findLast((h) => h.minuten !== null)?.tag ?? profil.heatmap[0]?.tag ?? "";
+}
+
+/** Oben auf der Übersicht: Flamme, Streak und alle XP. Öffnet die Ansicht "Streak". */
+export function StreakKnopf(props: { profil: Profil | null; oeffnen: () => void }) {
+  const t = useT();
+  const { sprache } = useSprache();
+  return (
+    <button type="button" className="streak-knopf" onClick={props.oeffnen} title={t("profil.oeffnen")} aria-label={t("profil.oeffnen")}>
+      <Icon name="local_fire_department-fill" groesse={36} className="flamme" />
+      <span className="zahl">{props.profil ? String(props.profil.streak) : "–"}</span>
+      <span className="zahl xp">{props.profil ? zahl(sprache, props.profil.xpGesamt) : "–"}</span>
+      <span className="xp-einheit">{t("profil.xp_einheit")}</span>
+    </button>
+  );
+}
+
+/** Die Ansicht "Streak": Streak mit Turny, Heatmap, Ziel, eigene Zeile unter Freunde, Vorbilder und XP-Verlauf. */
+export function Profilseite(props: {
+  profil: Profil | null;
+  themen: ThemaKurz[];
+  geaendert: () => void;
+  zurueck: () => void;
+  melden: (text: string, stoerung?: boolean) => void;
+}) {
+  const t = useT();
+  /** Wessen XP-Verlauf offen ist: der eigene oder der eines Freundes. */
+  const [verlauf, setVerlauf] = useState<"du" | Freund | null>(null);
+  const [freunde, setFreunde] = useState<Freund[]>([]);
+  const freundeNeuLaden = useCallback(async () => {
+    const ergebnis = await freundeLaden();
+    if (ergebnis.ok) setFreunde(ergebnis.wert);
+  }, []);
+  useEffect(() => {
+    void freundeNeuLaden();
+  }, [freundeNeuLaden]);
+  const [zielOffen, setZielOffen] = useState(false);
+  // Ticket 227: Ist das Stricken aus, fehlt auch die Zahl der fertigen Stücke. Gezählt bleibt sie.
+  const { stricken } = useEinstellungen();
+  const { profil } = props;
+  if (!profil) return <main className="streak-seite" />;
+  const n = String(profil.streak);
+  return (
+    <main className="streak-seite">
+      <div className="streak-kopf">
+        <button type="button" className="symbol zurueck-kasten" onClick={props.zurueck} title={t("profil.zurueck")} aria-label={t("profil.zurueck")}>
+          <Icon name="arrow_back" groesse={20} />
+        </button>
+        <Icon name="local_fire_department-fill" groesse={36} className="flamme" />
+        <span className="streak-tage">{t("profil.tage", { n })}</span>
+        <span className="luecke" />
+        <Turny hoehe={44} />
+        <span className="streak-blase">{t("profil.turny", { n })}</span>
+        {stricken && <span className="klein leise">{t("profil.strickstuecke", { n: String(profil.strickstuecke) })}</span>}
+      </div>
+      {verlauf === "du" ? (
+        <XpVerlauf profil={profil} schliessen={() => { setVerlauf(null); }} />
+      ) : verlauf ? (
+        <FreundVerlauf
+          profil={profil}
+          freund={verlauf}
+          schliessen={() => { setVerlauf(null); }}
+          blockiert={(name) => {
+            setVerlauf(null);
+            props.melden(t("freunde.blockiert", { name }));
+            void freundeNeuLaden();
+          }}
+          melden={props.melden}
+        />
+      ) : (
+        <>
+          <section className="streak-karte streak-oben">
+            <Heatmap profil={profil} />
+            <Ziel profil={profil} setzen={() => { setZielOffen(true); }} />
+          </section>
+          <Freunde profil={profil} freunde={freunde} oeffnen={setVerlauf} melden={props.melden} />
+          <Vorbilder themen={props.themen} melden={props.melden} />
+        </>
+      )}
+      {zielOffen && (
+        <ZielFenster
+          ziel={profil.ziel}
+          schliessen={() => { setZielOffen(false); }}
+          gespeichert={(text) => {
+            setZielOffen(false);
+            props.melden(text);
+            props.geaendert();
+          }}
+          melden={props.melden}
+        />
+      )}
+    </main>
+  );
+}
+
+/** Farbe eines Tages nach aktiven Minuten, Stufen wie im Mockup. */
+function farbe(minuten: number | null): string {
+  if (minuten === null) return "transparent";
+  if (minuten === 0) return "#E4DFD3";
+  if (minuten < 20) return "#BFE0CF";
+  if (minuten < 40) return "#6CC9A3";
+  return "#00A676";
+}
+
+function Heatmap(props: { profil: Profil }) {
+  const t = useT();
+  const [gezeigt, setGezeigt] = useState<number | null>(null);
+  const tage = props.profil.heatmap;
+  const bisHeute = tage.filter((h) => h.minuten !== null);
+  const summe = bisHeute.reduce((a, h) => a + (h.minuten ?? 0), 0);
+  const heuteTag = heute(props.profil);
+  const text = (i: number) => {
+    const h = tage[i];
+    if (!h || h.minuten === null) return "";
+    return h.minuten > 0
+      ? t("profil.tag_gelernt", { tag: tagKurz(t, h.tag), minuten: String(h.minuten) })
+      : t("profil.tag_nicht", { tag: tagKurz(t, h.tag) });
+  };
+  return (
+    <div className="heatmap-block">
+      <div className="heatmap" onMouseLeave={() => { setGezeigt(null); }}>
+        <div className="heatmap-tage" aria-hidden="true">
+          <span>{t("profil.wochentag.1")}</span>
+          <span />
+          <span>{t("profil.wochentag.3")}</span>
+          <span />
+          <span>{t("profil.wochentag.5")}</span>
+          <span />
+          <span>{t("profil.wochentag.0")}</span>
+        </div>
+        <ul className="heatmap-raster" aria-label={t("profil.heatmap")}>
+          {tage.map((h, i) => (
+            <li
+              key={h.tag}
+              aria-label={text(i) || undefined}
+              className={h.tag === heuteTag ? "heute" : undefined}
+              style={{ background: farbe(h.minuten) }}
+              onMouseEnter={() => { setGezeigt(i); }}
+              onClick={() => { setGezeigt(i); }}
+            />
+          ))}
+        </ul>
+      </div>
+      <span className="klein leise">
+        {gezeigt !== null && text(gezeigt) ? text(gezeigt) : t("profil.durchschnitt", { minuten: String(Math.round(summe / Math.max(bisHeute.length, 1))) })}
+      </span>
+    </div>
+  );
+}
+
+function Ziel(props: { profil: Profil; setzen: () => void }) {
+  const t = useT();
+  const { sprache } = useSprache();
+  const { ziel, zielStand } = props.profil;
+  const prozent = zielProzent(props.profil);
+  return (
+    <section className="ziel-karte" aria-labelledby="ziel-titel">
+      <div className="ziel-kopf">
+        <span id="ziel-titel" className="abschnitt-titel">
+          {t("profil.ziel")}
+        </span>
+        <button type="button" className="symbol gruen-symbol" onClick={props.setzen} title={t("profil.ziel_setzen")} aria-label={t("profil.ziel_setzen")}>
+          <Icon name="edit" groesse={19} />
+        </button>
+      </div>
+      <span className="ziel-text">{zielText(t, sprache, ziel)}</span>
+      <div className="ziel-balken" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={prozent}>
+        <div style={{ width: `${String(prozent)}%` }} />
+      </div>
+      <span className="klein leise">
+        {ziel.art === "woche"
+          ? t("profil.ziel_stand_woche", { stand: stunden(sprache, zielStand), ziel: stunden(sprache, ziel.minuten) })
+          : t("profil.ziel_stand_tag", { stand: String(zielStand), ziel: String(ziel.minuten) })}
+      </span>
+    </section>
+  );
+}
+
+/** XP der letzten 7 Tage, heute zuletzt. */
+function xpWoche(profil: Profil): number {
+  return profil.xpTage.slice(7).reduce((a, b) => a + b, 0);
+}
+
+function Freunde(props: { profil: Profil; freunde: Freund[]; oeffnen: (wer: "du" | Freund) => void; melden: (text: string, stoerung?: boolean) => void }) {
+  const t = useT();
+  const { sprache } = useSprache();
+  const p = props.profil;
+  const erreicht = zielProzent(p) >= 100;
+  const letzter = heute(p);
+  const eigeneXp = xpWoche(p);
+  // Gemeinsamer Massstab der Balken wie im Mockup: der höchste Tag aller Zeilen.
+  const max = Math.max(1, ...p.xpTage.slice(7), ...props.freunde.flatMap((f) => f.xpTage.slice(7)));
+  // Rang nach Wochen-XP wie im Mockup.
+  const zeilen: ("du" | Freund)[] = ["du" as const, ...props.freunde].sort(
+    (x, y) => (y === "du" ? eigeneXp : y.xpWoche) - (x === "du" ? eigeneXp : x.xpWoche),
+  );
+  const balken = (tage: number[]) =>
+    tage.slice(7).map((xp, i) => {
+      const tag = tagKurz(t, tagDavor(letzter, 6 - i));
+      return <span key={i} title={`${tag} · ${String(xp)} XP`} style={{ height: `${String(Math.max(2, (xp / max) * 100))}%` }} />;
+    });
+  return (
+    <section className="streak-karte" aria-labelledby="freunde-titel">
+      <Einladen melden={props.melden} />
+      {zeilen.map((z, i) =>
+        z === "du" ? (
+          <button key="du" type="button" className="freund-zeile du" onClick={() => { props.oeffnen("du"); }} title={t("profil.xp_oeffnen")}>
+            <span className="rang">{String(i + 1)}</span>
+            <span className="freund-name">
+              <span>{t("profil.du")}</span>
+              <span className={erreicht ? "klein erreicht" : "klein leise"}>
+                <Icon name={erreicht ? "check_circle" : "radio_button_unchecked"} groesse={14} />
+                {t("profil.ziel_zeile", { ziel: zielText(t, sprache, p.ziel) })} ·{" "}
+                {erreicht ? t("profil.ziel_erreicht") : t("profil.ziel_nicht_erreicht")}
+              </span>
+            </span>
+            <span className="freund-streak" title={t("profil.streak")}>
+              <Icon name="local_fire_department-fill" groesse={16} className="flamme" />
+              {String(p.streak)}
+            </span>
+            <span className="freund-xp">{t("profil.xp", { xp: zahl(sprache, eigeneXp) })}</span>
+            <span className="mini-balken" aria-hidden="true">
+              {balken(p.xpTage)}
+            </span>
+          </button>
+        ) : (
+          <button key={z.benutzername} type="button" className="freund-zeile" onClick={() => { props.oeffnen(z); }} title={t("profil.xp_oeffnen")}>
+            <span className="rang">{String(i + 1)}</span>
+            <span className="freund-name">
+              <span>{z.benutzername}</span>
+              <span className={z.zielErreicht ? "klein erreicht" : "klein leise"}>
+                <Icon name={z.zielErreicht ? "check_circle" : "radio_button_unchecked"} groesse={14} />
+                {z.zielErreicht ? t("freunde.ziel_erreicht") : t("freunde.ziel_nicht_erreicht")}
+              </span>
+            </span>
+            <span className="freund-streak" title={t("profil.streak")}>
+              <Icon name="local_fire_department-fill" groesse={16} className="flamme" />
+              {String(z.streak)}
+            </span>
+            <span className="freund-xp">{t("profil.xp", { xp: zahl(sprache, z.xpWoche) })}</span>
+            <span className="mini-balken" aria-hidden="true">
+              {balken(z.xpTage)}
+            </span>
+          </button>
+        ),
+      )}
+    </section>
+  );
+}
+
+/** Titel mit "+": erzeugt einen Einladungslink, zeigt ihn zum Kopieren und die offenen Einladungen zum Widerrufen. */
+function Einladen(props: { melden: (text: string, stoerung?: boolean) => void }) {
+  const t = useT();
+  const { sprache } = useSprache();
+  const [link, setLink] = useState<string | null>(null);
+  const [offen, setOffen] = useState<OffeneEinladung[]>([]);
+
+  async function offeneLaden() {
+    const ergebnis = await einladungenLaden();
+    if (ergebnis.ok) setOffen(ergebnis.wert);
+  }
+  useEffect(() => {
+    void offeneLaden();
+  }, []);
+
+  async function einladen() {
+    const ergebnis = await einladungAnlegen();
+    if (!ergebnis.ok) {
+      props.melden(t("fehler.allgemein"), true);
+      return;
+    }
+    setLink(`${window.location.origin}/einladung/${ergebnis.wert.token}`);
+    await offeneLaden();
+  }
+
+  async function widerrufen(id: string) {
+    const ergebnis = await einladungWiderrufen(id);
+    if (!ergebnis.ok) {
+      props.melden(t("fehler.allgemein"), true);
+      return;
+    }
+    setLink(null);
+    props.melden(t("freunde.widerrufen_erledigt"));
+    await offeneLaden();
+  }
+
+  const datum = (iso: string) =>
+    new Intl.DateTimeFormat(sprache === "de" ? "de-CH" : "en", { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" }).format(
+      new Date(iso),
+    );
+
+  return (
+    <>
+      <div className="vorbilder-kopf">
+        <h2 id="freunde-titel">{t("profil.freunde")}</h2>
+        <button type="button" className="symbol gruen-symbol" onClick={() => void einladen()} title={t("freunde.einladen")} aria-label={t("freunde.einladen")}>
+          <Icon name="person_add" groesse={22} />
+        </button>
+      </div>
+      {link && (
+        <div className="einladung-link">
+          <input readOnly value={link} aria-label={t("freunde.link")} onFocus={(e) => { e.target.select(); }} />
+          <button
+            type="button"
+            onClick={() => {
+              void navigator.clipboard.writeText(link).then(() => { props.melden(t("freunde.kopiert")); });
+            }}
+          >
+            {t("freunde.kopieren")}
+          </button>
+          <span className="klein leise">{t("freunde.link_hinweis")}</span>
+        </div>
+      )}
+      {offen.map((e) => (
+        <div key={e.id} className="einladung-offen klein leise">
+          <span>{t("freunde.offen", { datum: datum(e.gueltigBis) })}</span>
+          <button type="button" onClick={() => void widerrufen(e.id)}>
+            {t("freunde.widerrufen")}
+          </button>
+        </div>
+      ))}
+    </>
+  );
+}
+
+/** XP-Verlauf eines Freundes, 14 Tage wie der eigene. Darunter "Blockieren" mit Rückfrage. */
+function FreundVerlauf(props: {
+  profil: Profil;
+  freund: Freund;
+  schliessen: () => void;
+  blockiert: (name: string) => void;
+  melden: (text: string, stoerung?: boolean) => void;
+}) {
+  const t = useT();
+  const { sprache } = useSprache();
+  const [fragen, setFragen] = useState(false);
+  const f = props.freund;
+  const letzter = heute(props.profil);
+  const tage = f.xpTage;
+  const max = Math.max(1, ...tage);
+  const name = f.benutzername;
+
+  async function jaBlockieren() {
+    const ergebnis = await blockieren(name);
+    if (!ergebnis.ok) {
+      props.melden(t("fehler.allgemein"), true);
+      return;
+    }
+    props.blockiert(name);
+  }
+
+  return (
+    <section className="streak-karte">
+      <div className="xp-kopf">
+        <button type="button" className="symbol" onClick={props.schliessen} title={t("profil.xp_zurueck")} aria-label={t("profil.xp_zurueck")}>
+          <Icon name="arrow_back" groesse={20} />
+        </button>
+        <h2>{t("freunde.xp_verlauf", { name })}</h2>
+        <span className="klein leise">{t("profil.xp_woche", { xp: zahl(sprache, f.xpWoche) })}</span>
+      </div>
+      <ul className="xp-balken" aria-label={t("freunde.xp_verlauf", { name })}>
+          {tage.map((xp, i) => {
+            const tag = tagDavor(letzter, 13 - i);
+            const wochentag = t(`profil.wochentag.${String(new Date(`${tag}T12:00:00Z`).getUTCDay())}` as Schluessel);
+            return (
+              <li key={tag} title={`${tagKurz(t, tag)} · ${String(xp)} XP`} className={i === 13 ? "heute" : undefined}>
+                <span className="xp-wert">{xp ? String(xp) : ""}</span>
+                <span className="xp-saeule">
+                  <span style={{ height: `${String((xp / max) * 100)}%` }} />
+                </span>
+                <span className="xp-tag">{wochentag}</span>
+              </li>
+            );
+          })}
+        </ul>
+      {fragen ? (
+        <div className="blockieren-frage">
+          <span>{t("freunde.blockieren_frage", { name })}</span>
+          <div className="knoepfe">
+            <button type="button" onClick={() => { setFragen(false); }}>
+              {t("freunde.abbrechen")}
+            </button>
+            <button type="button" className="gefahr" onClick={() => void jaBlockieren()}>
+              {t("freunde.blockieren_ja")}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button type="button" className="blockieren" onClick={() => { setFragen(true); }}>
+          {t("freunde.blockieren")}
+        </button>
+      )}
+    </section>
+  );
+}
+
+function XpVerlauf(props: { profil: Profil; schliessen: () => void }) {
+  const t = useT();
+  const { sprache } = useSprache();
+  const p = props.profil;
+  const letzter = heute(p);
+  const max = Math.max(1, ...p.xpTage);
+  return (
+    <section className="streak-karte">
+      <div className="xp-kopf">
+        <button type="button" className="symbol" onClick={props.schliessen} title={t("profil.xp_zurueck")} aria-label={t("profil.xp_zurueck")}>
+          <Icon name="arrow_back" groesse={20} />
+        </button>
+        <h2>{t("profil.xp_verlauf")}</h2>
+        <span className="klein leise">{t("profil.xp_woche", { xp: zahl(sprache, xpWoche(p)) })}</span>
+      </div>
+      <ul className="xp-balken" aria-label={t("profil.xp_verlauf")}>
+        {p.xpTage.map((xp, i) => {
+          const tag = tagDavor(letzter, 13 - i);
+          const wochentag = t(`profil.wochentag.${String(new Date(`${tag}T12:00:00Z`).getUTCDay())}` as Schluessel);
+          return (
+            <li key={tag} title={`${tagKurz(t, tag)} · ${String(xp)} XP`} className={i === 13 ? "heute" : undefined}>
+              <span className="xp-wert">{xp > 0 ? String(xp) : ""}</span>
+              <span className="xp-saeule">
+                <span style={{ height: `${String((xp / max) * 100)}%` }} />
+              </span>
+              <span className="xp-tag">{wochentag}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+const STUFEN = [
+  { schluessel: "profil.ziel_leicht", icon: "potted_plant", tag: 10, woche: 60 },
+  { schluessel: "profil.ziel_normal", icon: "track_changes", tag: 20, woche: 120 },
+  { schluessel: "profil.ziel_intensiv", icon: "rocket_launch", tag: 45, woche: 300 },
+] as const;
+
+/** "Ziel setzen" wie im Mockup: Tag oder Woche, Minus und Plus, drei Stufen, Speichern. */
+function ZielFenster(props: {
+  ziel: Lernzeitziel;
+  schliessen: () => void;
+  gespeichert: (text: string) => void;
+  melden: (text: string, stoerung?: boolean) => void;
+}) {
+  const t = useT();
+  const { sprache } = useSprache();
+  const [entwurf, setEntwurf] = useState<Lernzeitziel>(props.ziel);
+  const woche = entwurf.art === "woche";
+  const schritt = woche ? 30 : 5;
+  const grenze = LERNZEITZIEL_GRENZEN[entwurf.art];
+
+  async function speichern() {
+    const ergebnis = await lernzeitzielAendern(entwurf);
+    if (!ergebnis.ok) {
+      props.melden(t("fehler.allgemein"), true);
+      return;
+    }
+    props.gespeichert(t("profil.ziel_gespeichert", { ziel: zielText(t, sprache, entwurf) }));
+  }
+
+  return (
+    <div className="dialog-hintergrund" onClick={props.schliessen}>
+      <div
+        className="dialog ziel-fenster"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("profil.ziel_setzen")}
+        onClick={(e) => { e.stopPropagation(); }}
+      >
+        <div className="dialog-kopf">
+          <h3>{t("profil.ziel_frage")}</h3>
+          <button type="button" className="symbol" onClick={props.schliessen} title={t("profil.ziel_schliessen")} aria-label={t("profil.ziel_schliessen")}>
+            <Icon name="close" groesse={20} />
+          </button>
+        </div>
+        <div className="ziel-art">
+          <button
+            type="button"
+            aria-pressed={!woche}
+            onClick={() => {
+              if (woche) setEntwurf({ art: "tag", minuten: Math.max(5, Math.round(entwurf.minuten / 5 / 5) * 5) });
+            }}
+          >
+            {t("profil.ziel_tag")}
+          </button>
+          <button
+            type="button"
+            aria-pressed={woche}
+            onClick={() => {
+              if (!woche) setEntwurf({ art: "woche", minuten: Math.max(30, Math.round((entwurf.minuten * 5) / 30) * 30) });
+            }}
+          >
+            {t("profil.ziel_woche")}
+          </button>
+        </div>
+        <div className="ziel-zaehler">
+          <div>
+            <button
+              type="button"
+              className="symbol"
+              title={t("profil.ziel_weniger")}
+              aria-label={t("profil.ziel_weniger")}
+              onClick={() => { setEntwurf({ ...entwurf, minuten: Math.max(grenze.min, entwurf.minuten - schritt) }); }}
+            >
+              <Icon name="remove" groesse={20} />
+            </button>
+            <span data-testid="ziel-wert">{woche ? stunden(sprache, entwurf.minuten) : String(entwurf.minuten)}</span>
+            <button
+              type="button"
+              className="symbol"
+              title={t("profil.ziel_mehr")}
+              aria-label={t("profil.ziel_mehr")}
+              onClick={() => { setEntwurf({ ...entwurf, minuten: Math.min(grenze.max, entwurf.minuten + schritt) }); }}
+            >
+              <Icon name="add" groesse={20} />
+            </button>
+          </div>
+          <span className="klein leise">{woche ? t("profil.ziel_einheit_woche") : t("profil.ziel_einheit_tag")}</span>
+        </div>
+        <div className="ziel-stufen">
+          {STUFEN.map((s) => {
+            const minuten = woche ? s.woche : s.tag;
+            return (
+              <button
+                key={s.schluessel}
+                type="button"
+                aria-pressed={entwurf.minuten === minuten}
+                onClick={() => { setEntwurf({ ...entwurf, minuten }); }}
+              >
+                <Icon name={s.icon} groesse={18} />
+                {t(s.schluessel)}
+                <span className="klein leise">
+                  {woche ? `${stunden(sprache, minuten)} h` : t("pomodoro.minuten_kurz", { minuten: String(minuten) })}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <button type="button" className="haupt" onClick={() => void speichern()}>
+          {t("profil.ziel_speichern")}
+        </button>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,8 @@
+data: {"id": "cmpl-weiter", "object": "chat.completion.chunk", "created": 1765300300, "model": "mistral-medium-latest", "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": null}]}
+
+data: {"id": "cmpl-weiter", "object": "chat.completion.chunk", "created": 1765300300, "model": "mistral-medium-latest", "choices": [{"index": 0, "delta": {"content": "Gut, dann fangen wir mit der Vorlast an."}, "finish_reason": null}]}
+
+data: {"id": "cmpl-weiter", "object": "chat.completion.chunk", "created": 1765300300, "model": "mistral-medium-latest", "choices": [{"index": 0, "delta": {"content": ""}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 1561, "total_tokens": 1578, "completion_tokens": 17, "prompt_tokens_details": {"cached_tokens": 1536}}}
+
+data: [DONE]
+

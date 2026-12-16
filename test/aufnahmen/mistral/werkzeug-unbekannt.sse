@@ -1,0 +1,10 @@
+data: {"id": "cmpl-w1", "object": "chat.completion.chunk", "created": 1765300300, "model": "mistral-medium-latest", "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": null}]}
+
+data: {"id": "cmpl-w1", "object": "chat.completion.chunk", "created": 1765300300, "model": "mistral-medium-latest", "choices": [{"index": 0, "delta": {"content": "Ich räume kurz auf."}, "finish_reason": null}]}
+
+data: {"id": "cmpl-w1", "object": "chat.completion.chunk", "created": 1765300300, "model": "mistral-medium-latest", "choices": [{"index": 0, "delta": {"tool_calls": [{"id": "Loeschen1", "function": {"name": "datei_loeschen", "arguments": "{\"pfad\": \"/\"}"}, "index": 0}]}, "finish_reason": null}]}
+
+data: {"id": "cmpl-w1", "object": "chat.completion.chunk", "created": 1765300300, "model": "mistral-medium-latest", "choices": [{"index": 0, "delta": {"content": ""}, "finish_reason": "tool_calls"}], "usage": {"prompt_tokens": 30, "total_tokens": 70, "completion_tokens": 40}}
+
+data: [DONE]
+

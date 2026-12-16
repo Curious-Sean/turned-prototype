@@ -1,0 +1,254 @@
+import { and, eq, inArray, isNull, ne, sql, type SQL } from "drizzle-orm";
+import type { AppDb } from "../db/client";
+import { dokument, session, sessionDokument, thema } from "../db/schema";
+import { startlage } from "../../shared/einlesestand";
+import { sessionOffen, type DokumentZustand, type Einlesestatus } from "../../shared/schemas";
+
+// Wem ein Dokument gehört, siehe 02-datenmodell.md, "Ordnung" (Ticket 68). Nur dieses Modul liest und setzt die Spalten
+// thema_id und session_id von dokument. Routen, Sessions und Viewer fragen hier.
+
+/**
+ * Der Besitzer eines Dokuments: ein Thema oder eine Session ohne Thema. `nichtZugeordnet`: hochgeladen bei Thema "Keine" und
+ * keiner gestarteten Session gegeben, im Glossar "Nicht zugeordnet" (Ticket 81). Mit dem Start einer Session gehört es ihr.
+ */
+export type Besitzer = { art: "thema"; themaId: string } | { art: "session"; sessionId: string } | { art: "nichtZugeordnet" };
+
+/**
+ * Die Spalten von dokument, die Besitzer und Ort tragen. Zum Einfügen eines neuen Dokuments und beim Wechsel des
+ * Besitzers: Ein Dokument mit Thema oder Session liegt in keinem Ordner (Ticket 98), es liegt dann im Thema.
+ */
+export function besitzerSpalten(b: Besitzer): { themaId: string | null; sessionId: string | null; ordnerId: null } {
+  return {
+    themaId: b.art === "thema" ? b.themaId : null,
+    sessionId: b.art === "session" ? b.sessionId : null,
+    ordnerId: null,
+  };
+}
+
+/** Bedingung auf dokument: ohne Thema und Session, also in einem Ordner oder unter "Nicht zugeordnet" (Ticket 98). */
+export function lose(): SQL {
+  return and(isNull(dokument.themaId), isNull(dokument.sessionId)) ?? sql`false`;
+}
+
+/**
+ * Legt ein Dokument ohne Thema und Session in einen Ordner, mit `ordnerId` null unter "Nicht zugeordnet" (Ticket 98).
+ * Der Besitzer ändert sich nicht, Turny liest es weiter nicht. False, wenn es kein solches Dokument der Person gibt.
+ * Einen fremden Ordner weist der Fremdschlüssel ab, der Aufrufer fängt den Fehler.
+ */
+export async function inOrdnerLegen(tx: AppDb, dokumentId: string, ordnerId: string | null): Promise<boolean> {
+  const gelegt = await tx
+    .update(dokument)
+    .set({ ordnerId })
+    .where(and(lose(), eq(dokument.id, dokumentId)))
+    .returning({ id: dokument.id });
+  return gelegt.length > 0;
+}
+
+/**
+ * Ticket 190: Die Person löscht ein Thema ohne seine Dokumente. Sie kommen unter "Nicht zugeordnet", mit ihren
+ * Markierungen und Notizen; Turny liest sie erst wieder, wenn die Person sie einem Thema oder einer Session gibt.
+ */
+export async function ohneThema(tx: AppDb, themaId: string): Promise<void> {
+  await tx
+    .update(dokument)
+    .set(besitzerSpalten({ art: "nichtZugeordnet" }))
+    .where(and(eq(dokument.themaId, themaId), isNull(dokument.geloeschtAm)));
+}
+
+/**
+ * Ticket 198: Die Person löscht eine Session ohne ihre Dokumente. Sie kommen unter "Nicht zugeordnet" wie beim Thema.
+ */
+export async function ohneSession(tx: AppDb, sessionId: string): Promise<void> {
+  await tx
+    .update(dokument)
+    .set(besitzerSpalten({ art: "nichtZugeordnet" }))
+    .where(and(eq(dokument.sessionId, sessionId), isNull(dokument.geloeschtAm)));
+}
+
+/** Bedingung auf dokument: alle Dokumente dieses Besitzers. Row-Level Security beschränkt sie auf die eigene Person. */
+export function vonBesitzer(b: Besitzer): SQL {
+  switch (b.art) {
+    case "thema":
+      return eq(dokument.themaId, b.themaId);
+    case "session":
+      return eq(dokument.sessionId, b.sessionId);
+    case "nichtZugeordnet":
+      return and(lose(), isNull(dokument.ordnerId)) ?? sql`false`;
+  }
+}
+
+/** False, wenn es das Thema für diese Person nicht gibt. "Nicht zugeordnet" hat jede Person. */
+export async function besitzerVorhanden(tx: AppDb, b: Besitzer): Promise<boolean> {
+  if (b.art === "session") throw new Error("Uploads gehen nie direkt in eine Session");
+  if (b.art === "nichtZugeordnet") return true;
+  const [t] = await tx.select({ id: thema.id }).from(thema).where(eq(thema.id, b.themaId));
+  return t !== undefined;
+}
+
+/**
+ * Die Dokumente unter `ids`, die eine neue Session mit diesem Thema nutzen darf: die des Themas, ohne Thema die unter
+ * "Nicht zugeordnet" und, seit Ticket 191, die direkt in einem Ordner. Fehlt eines, gehört es jemand anderem.
+ */
+export function waehlbareDokumente(tx: AppDb, themaId: string | null, ids: string[]) {
+  if (ids.length === 0) return Promise.resolve([]);
+  return tx
+    .select({ id: dokument.id, dateiname: dokument.dateiname, status: dokument.status, seitenzahl: dokument.seitenzahl })
+    .from(dokument)
+    .where(and(themaId === null ? lose() : vonBesitzer({ art: "thema", themaId }), inArray(dokument.id, ids)));
+}
+
+/**
+ * Gibt einer neuen Session ihr Material. Ohne Thema gehören die Dokumente unter "Nicht zugeordnet" und in Ordnern danach
+ * ihr und liegen in keinem Ordner mehr, wie nach "Hinzufügen zu" (Ticket 191). `ids` hat `waehlbareDokumente` geprüft.
+ */
+export async function materialGeben(
+  tx: AppDb,
+  personId: string,
+  sessionId: string,
+  themaId: string | null,
+  ids: string[],
+): Promise<void> {
+  if (ids.length === 0) return;
+  await tx.insert(sessionDokument).values(ids.map((dokumentId) => ({ personId, sessionId, dokumentId })));
+  if (themaId === null) {
+    await tx
+      .update(dokument)
+      .set(besitzerSpalten({ art: "session", sessionId }))
+      .where(and(lose(), inArray(dokument.id, ids)));
+  }
+}
+
+/**
+ * Gibt die Dokumente einer Session ohne Thema dem Thema, wenn die Person die Session ihm zuordnet. Sie wechseln nur den
+ * Besitzer. Liegt dieselbe Datei schon im Thema, bleiben beide Dokumente, jedes mit seinen Markierungen und Notizen
+ * (02-datenmodell.md, "Ordnung", Ticket 74). Ein Thema hat keine Seitengrenze.
+ */
+export async function insThemaUebergeben(tx: AppDb, sessionId: string, themaId: string): Promise<void> {
+  await tx.update(dokument).set({ themaId, sessionId: null }).where(vonBesitzer({ art: "session", sessionId }));
+}
+
+/**
+ * Löscht ein Dokument unter "Nicht zugeordnet", das noch eingelesen wird, sofort endgültig samt Seiten (Tickets 81 und
+ * 189): ein laufender Upload, den die Person in "Neue Session" abbricht. Alles andere geht über den Papierkorb. False, wenn
+ * es kein solches Dokument der Person gibt. Die Datei in der Ablage löscht der Aufrufer.
+ */
+export async function laufendenUploadLoeschen(tx: AppDb, dokumentId: string): Promise<boolean> {
+  const geloescht = await tx
+    .delete(dokument)
+    .where(and(vonBesitzer({ art: "nichtZugeordnet" }), eq(dokument.id, dokumentId), eq(dokument.status, "wird_eingelesen")))
+    .returning({ id: dokument.id });
+  return geloescht.length > 0;
+}
+
+/** Wohin ein Dokument unter "Nicht zugeordnet" oder in einem Ordner gehen kann (Tickets 81 und 98). */
+export type Einordnung = { art: "thema"; themaId: string } | { art: "session"; sessionId: string };
+
+/** Warum ein Dokument nicht ans Ziel geht. Die Codes sind die von `Fehler`. */
+export type EinordnungAbgelehnt =
+  | "nicht_gefunden"
+  | "bereits_erledigt"
+  | "material_wird_eingelesen"
+  | "ungueltige_eingabe"
+  | "zu_viele_seiten";
+
+/** HTTP-Status, wenn ein Dokument nicht ans Ziel geht. Wie beim Start einer Session. */
+export const EINORDNEN_STATUS: Record<EinordnungAbgelehnt, 400 | 404 | 409 | 422> = {
+  nicht_gefunden: 404,
+  bereits_erledigt: 409,
+  material_wird_eingelesen: 409,
+  ungueltige_eingabe: 400,
+  zu_viele_seiten: 422,
+};
+
+/**
+ * Gibt ein Dokument unter "Nicht zugeordnet" (Ticket 81) oder in einem Ordner (Ticket 98) einem Thema oder einer offenen
+ * Session, ohne es neu hochzuladen. Erst dann liest Turny es. Markierungen und Notizen bleiben bei ihm. In einer Session
+ * mit Thema gehört es danach dem Thema, sonst der Session; im Ordner liegt es nicht mehr. Für eine Session gilt wie beim
+ * Start: eingelesen und zusammen mit ihrem Material höchstens 200 Seiten (seitengrenze.ts). `nicht_gefunden`, wenn ein
+ * solches Dokument oder das Ziel der Person fehlen.
+ */
+export async function loseEinordnen(
+  tx: AppDb,
+  personId: string,
+  dokumentId: string,
+  ziel: Einordnung,
+): Promise<"ok" | EinordnungAbgelehnt> {
+  const [d] = await tx
+    .select({ id: dokument.id, status: dokument.status, seitenzahl: dokument.seitenzahl })
+    .from(dokument)
+    .where(and(lose(), eq(dokument.id, dokumentId)))
+    .for("update");
+  if (!d) return "nicht_gefunden";
+
+  if (ziel.art === "thema") {
+    if (!(await besitzerVorhanden(tx, ziel))) return "nicht_gefunden";
+    await tx.update(dokument).set(besitzerSpalten(ziel)).where(eq(dokument.id, dokumentId));
+    return "ok";
+  }
+
+  const stand = await inSessionAufnehmen(tx, personId, ziel.sessionId, d);
+  if (stand.art === "abgelehnt") return stand.grund;
+  const besitzer: Besitzer =
+    stand.themaId === null ? { art: "session", sessionId: ziel.sessionId } : { art: "thema", themaId: stand.themaId };
+  await tx.update(dokument).set(besitzerSpalten(besitzer)).where(eq(dokument.id, dokumentId));
+  return "ok";
+}
+
+/**
+ * Nimmt ein Dokument in das Material einer offenen Session auf, wenn beim Start dasselbe ginge: eingelesen und zusammen
+ * höchstens 200 Seiten. Ein entferntes kommt so zurück. Der Besitzer ändert sich nicht.
+ */
+async function inSessionAufnehmen(
+  tx: AppDb,
+  personId: string,
+  sessionId: string,
+  d: { id: string; status: Einlesestatus; seitenzahl: number },
+): Promise<{ art: "ok"; themaId: string | null } | { art: "abgelehnt"; grund: EinordnungAbgelehnt }> {
+  const abgelehnt = (grund: EinordnungAbgelehnt) => ({ art: "abgelehnt" as const, grund });
+  const [s] = await tx.select({ themaId: session.themaId, status: session.status }).from(session).where(eq(session.id, sessionId)).for("update");
+  if (!s) return abgelehnt("nicht_gefunden");
+  if (!sessionOffen(s.status)) return abgelehnt("bereits_erledigt");
+  const material = await tx
+    .select({ status: dokument.status, seitenzahl: dokument.seitenzahl })
+    .from(sessionDokument)
+    .innerJoin(dokument, eq(dokument.id, sessionDokument.dokumentId))
+    .where(and(eq(sessionDokument.sessionId, sessionId), ne(sessionDokument.zustand, "entfernt"), ne(dokument.id, d.id)));
+  const lage = startlage([...material, d]);
+  if (lage.wartet.length > 0) return abgelehnt("material_wird_eingelesen");
+  if (lage.gescheitert.length > 0) return abgelehnt("ungueltige_eingabe");
+  if (lage.zuVieleSeiten) return abgelehnt("zu_viele_seiten");
+  await tx
+    .insert(sessionDokument)
+    .values({ personId, sessionId, dokumentId: d.id, hinzugefuegt: true })
+    .onConflictDoUpdate({ target: [sessionDokument.sessionId, sessionDokument.dokumentId], set: { zustand: "an" } });
+  return { art: "ok", themaId: s.themaId };
+}
+
+/**
+ * Schaltet ein Dokument der Session an oder aus, entfernt es oder holt es dazu ("Dokument hinzufügen", Ticket 174). Dazu
+ * kommt jedes eingelesene Dokument der Person. Eines unter "Nicht zugeordnet" oder in einem Ordner gehört danach der
+ * Session oder ihrem Thema.
+ */
+export async function sessionDokumentSetzen(
+  tx: AppDb,
+  personId: string,
+  sessionId: string,
+  dokumentId: string,
+  zustand: DokumentZustand,
+): Promise<"ok" | EinordnungAbgelehnt> {
+  const dieses = and(eq(sessionDokument.sessionId, sessionId), eq(sessionDokument.dokumentId, dokumentId));
+  const [da] = await tx.select({ zustand: sessionDokument.zustand }).from(sessionDokument).where(dieses);
+  if (zustand !== "an" || da?.zustand === "aus") {
+    if (!da) return "nicht_gefunden";
+    await tx.update(sessionDokument).set({ zustand }).where(dieses);
+    return "ok";
+  }
+  const [d] = await tx
+    .select({ id: dokument.id, status: dokument.status, seitenzahl: dokument.seitenzahl, themaId: dokument.themaId, sessionId: dokument.sessionId })
+    .from(dokument)
+    .where(eq(dokument.id, dokumentId));
+  if (!d) return "nicht_gefunden";
+  if (d.themaId === null && d.sessionId === null) return loseEinordnen(tx, personId, dokumentId, { art: "session", sessionId });
+  const stand = await inSessionAufnehmen(tx, personId, sessionId, d);
+  return stand.art === "ok" ? "ok" : stand.grund;
+}

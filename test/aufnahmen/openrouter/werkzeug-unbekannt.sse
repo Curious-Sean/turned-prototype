@@ -1,0 +1,16 @@
+: OPENROUTER PROCESSING
+
+data: {"id": "gen-W1", "provider": "Anthropic", "model": "anthropic/claude-haiku-5.5", "object": "chat.completion.chunk", "created": 1765300100, "choices": [{"index": 0, "delta": {"role": "assistant", "content": "Ich räume kurz auf."}, "finish_reason": null, "native_finish_reason": null, "logprobs": null}]}
+
+data: {"id": "gen-W1", "provider": "Anthropic", "model": "anthropic/claude-haiku-5.5", "object": "chat.completion.chunk", "created": 1765300100, "choices": [{"index": 0, "delta": {"role": "assistant", "content": null, "tool_calls": [{"index": 0, "id": "toolu_01Loeschen", "type": "function", "function": {"name": "datei_loeschen", "arguments": ""}}]}, "finish_reason": null, "native_finish_reason": null, "logprobs": null}]}
+
+data: {"id": "gen-W1", "provider": "Anthropic", "model": "anthropic/claude-haiku-5.5", "object": "chat.completion.chunk", "created": 1765300100, "choices": [{"index": 0, "delta": {"role": "assistant", "content": null, "tool_calls": [{"index": 0, "type": "function", "function": {"arguments": "{\"pfad\": "}}]}, "finish_reason": null, "native_finish_reason": null, "logprobs": null}]}
+
+data: {"id": "gen-W1", "provider": "Anthropic", "model": "anthropic/claude-haiku-5.5", "object": "chat.completion.chunk", "created": 1765300100, "choices": [{"index": 0, "delta": {"role": "assistant", "content": null, "tool_calls": [{"index": 0, "type": "function", "function": {"arguments": "\"/\"}"}}]}, "finish_reason": null, "native_finish_reason": null, "logprobs": null}]}
+
+data: {"id": "gen-W1", "provider": "Anthropic", "model": "anthropic/claude-haiku-5.5", "object": "chat.completion.chunk", "created": 1765300100, "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": "tool_calls", "native_finish_reason": "tool_use", "logprobs": null}]}
+
+data: {"id": "gen-W1", "provider": "Anthropic", "model": "anthropic/claude-haiku-5.5", "object": "chat.completion.chunk", "created": 1765300100, "choices": [], "usage": {"prompt_tokens": 30, "completion_tokens": 40, "total_tokens": 70, "cost": 0.0002, "is_byok": false, "prompt_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0}, "cost_details": {"upstream_inference_cost": null}, "completion_tokens_details": {"reasoning_tokens": 0}}}
+
+data: [DONE]
+

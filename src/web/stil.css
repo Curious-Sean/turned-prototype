@@ -1,0 +1,1808 @@
+/* Farben und Formen aus dem Mockup (Turned Mockup/index.html).
+   Schriften des Mockups lädt turned nicht von Google, damit Google keine Aufrufe sieht.
+   Plus Jakarta Sans greift nur, wenn sie lokal installiert ist. Serifenschrift gibt es nicht, auf Wunsch des Nutzers. */
+:root {
+  --tinte: #1f1d18;
+  --tinte-leise: #6b665a;
+  --rand: #d2ccbd;
+  --flaeche: #f7f5ef;
+  --kopf: #0f2e27;
+  --gruen: #006c4b;
+  --gruen-hell: #00a676;
+  --warnung: #92400e;
+  --warnung-flaeche: #f8ecd6;
+}
+body {
+  margin: 0;
+  background-color: #e9e5db;
+  background-image: radial-gradient(#d2ccbd 1px, transparent 1px);
+  background-size: 14px 14px;
+  font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+  color: var(--tinte);
+  -webkit-font-smoothing: antialiased;
+}
+input, button, select { font-family: inherit; }
+a { color: var(--gruen); }
+
+.kopf {
+  position: sticky; top: 0; z-index: 40; height: 48px; background: var(--kopf);
+  display: flex; align-items: stretch; gap: 2px; padding: 0 6px; font-size: 13px; white-space: nowrap; overflow: hidden;
+}
+.kopf > * { align-self: center; }
+.kopf .marke {
+  background: transparent; border: 0; cursor: pointer; padding: 0 12px 0 2px;
+  color: var(--flaeche); font-weight: 700; font-size: 17px;
+}
+.kopf .luecke { flex: 1; }
+.kopf .name { color: #c9ddd5; margin-right: 6px; }
+.kopf button.rand {
+  background: transparent; border: 1px solid #2c4d44; color: #c9ddd5; border-radius: 4px;
+  padding: 5px 10px; cursor: pointer; font-size: 13px;
+}
+.kopf .reiter {
+  align-self: stretch; flex: 0 1 auto; min-width: 0; display: flex; align-items: stretch;
+  margin: 7px 2px 0 0; border-radius: 5px 5px 0 0; overflow: hidden; background: #1d4239;
+}
+.kopf .reiter.aktiv { background: var(--flaeche); }
+.kopf .reiter-name {
+  min-width: 48px; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: transparent; border: 0; cursor: pointer; padding: 0 10px 0 12px; font-size: 12.5px; color: #dcebe5;
+}
+.kopf .reiter.aktiv .reiter-name { color: var(--tinte); }
+.kopf .reiter-zu { background: transparent; border: 0; color: #8fb5a8; cursor: pointer; padding: 0 7px; font-size: 15px; }
+
+/* Ticket 232: Icons wie die Material Symbols im Mockup, als SVG (Icon.tsx). Ohne eigene Grösse etwa 1,3-mal die Schrift
+   daneben, wie im Mockup 17 px Icon neben 13 px Text. */
+svg.icon { width: 1em; height: 1em; font-size: 1.3em; fill: currentColor; flex: none; vertical-align: -0.22em; }
+/* Ohne Gewicht, damit jede Regel einer Klasse vorgeht. */
+:where(button:has(> svg.icon), a:has(> svg.icon)) { display: inline-flex; align-items: center; gap: 5px; }
+
+button.symbol {
+  background: transparent; border: 0; cursor: pointer; padding: 3px 6px; font-size: 18px; line-height: 1; color: #4a463d;
+}
+button.symbol.hell { color: #c9ddd5; font-size: 20px; padding: 0 8px; }
+.leise-symbol { color: #a9a293; }
+.gruen-symbol, button.symbol.gruen-symbol { color: var(--gruen); }
+button.symbol.zurueck-kasten {
+  width: 34px; height: 34px; padding: 0; border: 1px solid #d2ccbd; border-radius: 4px; background: #fff;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+button.leise-symbol:hover { color: var(--tinte); }
+.info { color: #a9a293; cursor: help; font-size: 13px; font-weight: 400; }
+.klein { font-size: 12px; }
+
+.meldung {
+  position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 90;
+  background: var(--kopf); color: var(--flaeche); border-radius: 6px; padding: 10px 16px; font-size: 13px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, .2);
+}
+
+.mitte { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; }
+.karte {
+  width: 100%; max-width: 400px; background: var(--flaeche); border: 1px solid #dcd6c8; border-radius: 8px;
+  padding: 24px 26px; display: flex; flex-direction: column; gap: 14px; box-sizing: border-box;
+}
+.karte.breit { max-width: 520px; }
+.karte h1 { font-weight: 400; font-size: 30px; margin: 0; }
+.leise { color: var(--tinte-leise); font-size: 14px; line-height: 1.5; margin: 0; }
+.turny { display: flex; justify-content: center; }
+
+label.feld { display: flex; flex-direction: column; gap: 5px; font-size: 13px; color: #4a463d; }
+label.feld input, select {
+  border: 1px solid var(--rand); border-radius: 4px; padding: 9px 10px; font-size: 14px; background: #fff; color: var(--tinte);
+}
+label.zustimmung { display: flex; gap: 10px; align-items: flex-start; font-size: 13.5px; line-height: 1.45; cursor: pointer; }
+label.zustimmung input { margin-top: 3px; accent-color: var(--gruen); }
+
+button.haupt {
+  background: var(--gruen); color: #fff; border: 0; border-radius: 4px; padding: 10px 16px; font-size: 14px;
+  font-weight: 600; cursor: pointer; box-shadow: 0 2px 0 var(--kopf);
+}
+button.haupt:disabled { background: #a9a293; box-shadow: none; cursor: not-allowed; }
+.fehler { background: var(--warnung-flaeche); color: var(--warnung); border-radius: 4px; padding: 8px 10px; font-size: 13px; margin: 0; }
+.hinweis { background: var(--flaeche); color: var(--tinte); border: 1px solid var(--rand); border-radius: 4px; padding: 8px 10px; font-size: 13px; margin: 0; }
+.sprachwahl { display: flex; justify-content: flex-end; }
+.sprachwahl select { padding: 4px 6px; font-size: 12.5px; }
+
+main.start { max-width: 1240px; margin: 0 auto; padding: 28px; }
+main.start h1 { font-weight: 400; font-size: 40px; margin: 4px 0 8px; }
+
+.gespraech {
+  margin-top: 24px; max-width: 760px; background: var(--flaeche); border: 1px solid #dcd6c8; border-radius: 8px;
+  display: flex; flex-direction: column; gap: 10px; padding: 16px;
+}
+.gespraech .verlauf { display: flex; flex-direction: column; gap: 12px; max-height: 60vh; overflow-y: auto; }
+.gespraech .nachricht { display: flex; flex-direction: column; gap: 3px; }
+.gespraech .nachricht .wer { font-size: 12px; font-weight: 700; color: var(--tinte-leise); }
+.gespraech .nachricht.turny .wer { color: var(--gruen); }
+.gespraech .nachricht p { margin: 0; font-size: 15px; line-height: 1.55; white-space: pre-wrap; }
+.gespraech .eingabe { display: flex; gap: 8px; align-items: flex-end; }
+.gespraech textarea {
+  flex: 1; resize: vertical; border: 1px solid var(--rand); border-radius: 4px; padding: 9px 10px;
+  font-family: inherit; font-size: 14px; background: #fff; color: var(--tinte);
+}
+
+/* Felder, die Dialog und Themenseite teilen */
+.feldname { font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 5px; }
+.feld { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: #4a463d; }
+.feld input, .feld textarea, .feld select {
+  border: 1px solid var(--rand); border-radius: 4px; padding: 9px 10px; font-size: 14px;
+  background: #fff; color: var(--tinte); font-family: inherit;
+}
+.feld textarea { resize: vertical; min-height: 54px; }
+/* Ticket 68: "Thema" einer Session ohne Thema, eine Zeile wie im Mockup in "Neue Session". "Keine" grau und kursiv. */
+.session-thema { flex-direction: row; align-items: center; gap: 10px; max-width: 420px; margin: 0 0 12px; }
+.session-thema select { flex: 1; min-width: 0; color: #9a8f7c; font-style: italic; }
+.session-thema option { color: #1f1d18; font-style: normal; }
+.rahmenfelder { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.rahmenfelder .feldname { font-size: 13px; }
+.wahl { display: flex; flex-wrap: wrap; gap: 6px; }
+.wahl button {
+  border: 1px solid var(--rand); background: #fff; border-radius: 4px; padding: 8px 12px; cursor: pointer;
+  font-size: 13px; color: var(--tinte);
+}
+.wahl button.an { border-color: var(--gruen-hell); background: #e3f1e8; color: #065f46; font-weight: 600; }
+button.neben {
+  background: #e4dfd3; border: 1px solid #d2ccbd; border-radius: 4px; padding: 9px 14px; cursor: pointer;
+  font-size: 13px; box-shadow: 0 2px 0 #cfc8b8; color: var(--tinte);
+}
+button.dunkel { background: var(--kopf); color: #fff; border: 0; border-radius: 4px; width: 36px; cursor: pointer; }
+
+/* Neues Thema */
+.dialog-hintergrund {
+  position: fixed; inset: 0; z-index: 80; background: rgba(15, 46, 39, .35);
+  display: flex; align-items: flex-start; justify-content: center; padding: 60px 16px; overflow-y: auto;
+}
+.dialog {
+  width: 100%; max-width: 640px; background: var(--flaeche); border-radius: 8px; box-shadow: 0 20px 50px rgba(0, 0, 0, .25);
+  padding: 22px 24px; display: flex; flex-direction: column; gap: 16px; box-sizing: border-box;
+}
+.dialog-kopf { display: flex; align-items: center; }
+.dialog-kopf h3 { font-weight: 400; font-size: 24px; margin: 0; flex: 1; }
+.schritte { display: grid; gap: 6px; }
+.schritte > div { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: #8a8475; }
+.schritte .balken { height: 4px; border-radius: 2px; background: #dcd6c8; }
+.schritte .erreicht .balken { background: var(--gruen-hell); }
+.schritte .aktuell { color: var(--tinte); font-weight: 600; }
+.dialog-fuss { display: flex; align-items: center; gap: 8px; }
+.dialog-fuss > span { flex: 1; color: #8a8475; }
+
+/* Seitenleiste */
+.leiste-hintergrund { position: fixed; inset: 0; z-index: 75; background: rgba(15, 46, 39, .25); }
+.leiste {
+  position: fixed; top: 0; left: 0; bottom: 0; z-index: 76; width: 350px; max-width: 90vw; background: var(--flaeche);
+  box-shadow: 8px 0 30px rgba(0, 0, 0, .18); display: flex; flex-direction: column;
+}
+.leiste-kopf { display: flex; align-items: center; gap: 10px; padding: 14px 16px; background: var(--kopf); }
+.leiste-kopf .marke { color: var(--flaeche); font-weight: 700; font-size: 17px; flex: 1; }
+.leiste-kopf button.symbol { color: #c9ddd5; }
+/* Suche oben in der Leiste und ihre Treffer, wie im Mockup (Ticket 14). */
+.leiste-suche { padding: 12px 14px 8px; display: flex; align-items: center; gap: 6px; }
+.leiste-suche-gross {
+  background: transparent; border: 0; cursor: pointer; padding: 4px; color: #6b665a; font-size: 18px; line-height: 1;
+}
+/* Ticket 200: die Suche im Vollbild, breit wie die Seite "Suche" im Mockup. */
+.leiste.vollbild { width: 100%; max-width: none; box-shadow: none; }
+.leiste.vollbild .leiste-fuss { display: none; }
+.leiste.vollbild .leiste-suche,
+.leiste.vollbild .leiste-inhalt { width: 100%; max-width: 920px; margin: 0 auto; box-sizing: border-box; }
+.leiste.vollbild .leiste-suche input { font-size: 16px; padding: 12px 0; }
+/* Ticket 207: der Filter "Nicht zugeordnet" unter dem Suchfeld, als Chip wie die Filter auf "Wiederholen". */
+.leiste-filter { padding: 0 14px 8px; display: flex; gap: 6px; }
+.leiste-filter .chip { font-size: 12px; padding: 3px 10px; }
+.leiste-suche-lupe { font-size: 18px; color: #8a8475; }
+.leiste-suche label {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; background: #fff; border: 1px solid #d2ccbd; border-radius: 5px;
+  padding: 0 6px 0 10px; cursor: text;
+}
+.leiste-suche input {
+  flex: 1; min-width: 0; border: 0; outline: none; background: transparent; padding: 9px 0; font-size: 13.5px;
+  color: var(--tinte); font-family: inherit;
+}
+.leiste-suche input::-webkit-search-cancel-button { display: none; }
+.leiste-suche-leeren {
+  background: transparent; border: 0; cursor: pointer; padding: 3px; display: flex; color: #8a8475; font-size: 17px; line-height: 1;
+}
+ul.leiste-treffer { list-style: none; margin: 0; padding: 0; }
+ul.leiste-treffer li { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid #e4dfd3; }
+ul.leiste-treffer button.treffer-oeffnen {
+  flex: 1; min-width: 0; text-align: left; border: 0; background: transparent; padding: 8px 6px;
+  cursor: pointer; display: flex; flex-direction: column; gap: 2px; font-family: inherit;
+}
+ul.leiste-treffer button.treffer-oeffnen:hover { background: #ece8de; }
+/* Ticket 200: Treffer zur Session hinzufügen, im Vollbild aus "Dokument hinzufügen". */
+ul.leiste-treffer button.treffer-hinzu {
+  flex: none; background: #0f2e27; color: #fff; border: 0; border-radius: 3px; padding: 5px 10px; cursor: pointer;
+  font-size: 12px; font-family: inherit; white-space: nowrap;
+}
+.treffer-drin { flex: none; font-size: 12px; color: #006c4b; padding: 0 6px; white-space: nowrap; }
+.leiste-zur-session {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap; width: 100%; max-width: 920px; margin: 12px auto 0;
+  box-sizing: border-box; background: #e3f1e8; border: 1px solid #bfe0cf; border-radius: 6px; padding: 10px 14px;
+  font-size: 13.5px; color: #065f46;
+}
+.treffer-art { font-size: 11px; color: #006c4b; font-weight: 600; }
+.treffer-titel { font-size: 13px; line-height: 1.35; color: var(--tinte); }
+.treffer-unter { font-size: 11.5px; color: #8a8475; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.leiste-nichts { font-size: 13px; color: #6b665a; padding: 10px; margin: 0; }
+.leiste-inhalt { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 4px 10px 20px; display: flex; flex-direction: column; gap: 2px; }
+.leiste-titel { display: flex; align-items: center; padding: 6px 8px 4px; font-size: 11px; font-weight: 600; color: #8a8475; }
+.leiste-titel span { flex: 1; }
+.leiste .zeile { display: flex; align-items: center; }
+.leiste .zeile > button:first-child {
+  flex: 1; min-width: 0; text-align: left; border: 0; background: transparent; border-radius: 4px; padding: 6px;
+  cursor: pointer; font-size: 13.5px; color: var(--tinte); display: flex; align-items: center; gap: 8px;
+}
+.leiste .zeile > button:first-child:hover { background: #ece8de; }
+.leiste .thema-name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.leiste .ordner-name .text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.leiste .anzahl { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 11px; color: #8a8475; }
+.leiste .ordner-inhalt { padding-left: 10px; margin-left: 12px; border-left: 1px solid #e4dfd3; display: flex; flex-direction: column; }
+.leiste .ordner-inhalt > span { padding: 4px 8px; }
+.leiste .ordner-form { display: flex; gap: 6px; padding: 2px 6px 8px; }
+.leiste .ordner-form input {
+  flex: 1; min-width: 0; border: 1px solid var(--rand); background: #fff; border-radius: 4px; padding: 6px 8px; font-size: 13px;
+}
+.leiste .auswahl {
+  margin: 2px 0 6px 22px; background: #fff; border: 1px solid var(--rand); border-radius: 4px; padding: 4px;
+  display: flex; flex-direction: column;
+}
+.leiste .auswahl > span { padding: 2px 6px; }
+.leiste .auswahl button {
+  text-align: left; border: 0; background: transparent; border-radius: 4px; padding: 5px 6px; cursor: pointer;
+  font-size: 12.5px; color: var(--tinte);
+}
+.leiste .auswahl button:hover { background: #ece8de; }
+.leiste .leer { padding: 6px 8px; margin: 0; }
+
+/* Themenseite */
+main.seite { max-width: 1240px; margin: 0 auto; padding: 18px 28px 60px; display: flex; flex-direction: column; gap: 16px; }
+.seiten-kopf { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+.seiten-titel { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.seiten-titel h1 { font-weight: 400; font-size: 40px; margin: 0; }
+button.zurueck {
+  align-self: flex-start; background: transparent; border: 0; padding: 0; cursor: pointer; font-size: 13px; color: var(--tinte-leise);
+}
+section.flaeche {
+  background: var(--flaeche); border: 1px solid #dcd6c8; border-radius: 8px; padding: 16px 18px;
+  display: flex; flex-direction: column; gap: 12px;
+}
+.flaeche-titel { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.flaeche-titel h2 { font-weight: 400; font-size: 21px; margin: 0; }
+
+/* "Dein Hintergrund": graue Fläche mit Text und "Ändern", wie im Mockup. */
+.hintergrund { display: flex; align-items: center; gap: 10px; background: #ece8de; border-radius: 4px; padding: 9px 12px; flex-wrap: wrap; }
+.hintergrund.eingabe { background: transparent; padding: 0; }
+.hintergrund .hintergrund-text { flex: 1; min-width: 200px; font-size: 13.5px; color: #4a463d; }
+.hintergrund.zeile .feldname { font-size: 13px; }
+.hintergrund .kennung { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 10px; white-space: nowrap; }
+.hintergrund input {
+  flex: 1; min-width: 200px; border: 1px solid var(--rand); background: #fff; border-radius: 4px; padding: 9px 12px; font-size: 13.5px;
+}
+button.link { background: transparent; border: 0; padding: 0; cursor: pointer; font-size: 12.5px; color: var(--gruen); }
+/* Ein Feld, dessen Speichern gescheitert ist. */
+.ungespeichert { border-color: var(--warnung) !important; }
+.warnung { color: var(--warnung); }
+
+/* Menü hinter dem + im Kopf: "Neue Session" und "Neues Thema", wie im Mockup. */
+.menue-hintergrund { position: fixed; inset: 0; z-index: 68; }
+.menue {
+  position: fixed; z-index: 69; width: 240px; background: var(--flaeche); border: 1px solid #dcd6c8; border-radius: 6px;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, .18); padding: 6px; display: flex; flex-direction: column; gap: 2px;
+}
+.menue button {
+  text-align: left; border: 0; background: transparent; border-radius: 4px; padding: 9px 10px; cursor: pointer;
+  display: flex; gap: 10px; align-items: center; font-size: 13px; color: var(--tinte);
+}
+.menue button:hover:not(:disabled) { background: #ece8de; }
+.menue button:disabled { color: #a9a293; cursor: not-allowed; }
+.menue .menue-symbol { color: var(--gruen); width: 19px; text-align: center; }
+.menue button:disabled .menue-symbol { color: #a9a293; }
+.leiste .neu-auswahl { margin: 0 4px 6px; }
+
+/* Reiter der Seitenleiste: "Sessions" und "Inhalte", wie im Mockup. */
+.leiste-reiterzeile { display: flex; align-items: center; gap: 6px; padding: 2px 2px 8px; }
+.leiste-reiter { flex: 1; display: flex; gap: 4px; padding: 4px; border: 1px solid #dcd6c8; border-radius: 9px; background: #f2efe7; }
+.leiste-reiter button {
+  flex: 1; border: 0; border-radius: 6px; padding: 7px 4px; cursor: pointer; background: transparent; color: #8a8475;
+  font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 12px; letter-spacing: .08em;
+}
+.leiste-reiter button[aria-selected="true"] { background: #dcd7cc; color: var(--tinte); }
+.leiste .inhalte-gruppe { display: flex; flex-direction: column; }
+.leiste .inhalte-eintrag { padding: 6px 8px; font-size: 13.5px; color: #8a8475; }
+
+/* Termine und Kalender, Farben und Formen wie im Mockup. */
+.kopf button.symbol.hell.an { background: #2c5148; border-radius: 5px; align-self: stretch; margin: 8px 0; }
+.luecke { flex: 1; }
+section.termine { gap: 8px; }
+.termin { display: flex; flex-direction: column; }
+.termin-kopf {
+  display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; border: 0; background: transparent;
+  cursor: pointer; font-size: 13px; color: var(--tinte); padding: 6px 0;
+}
+.termin.als-zeile { border-top: 1px solid #e4dfd3; }
+.termin-marke {
+  font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 10px; border-radius: 3px; padding: 2px 6px; flex: none;
+}
+.termin.pruefung .termin-marke { background: #f6e1d6; color: #8a3412; }
+.termin.abgabe .termin-marke { background: #cdebdd; color: var(--kopf); }
+.termin.lerntermin .termin-marke { background: #ece8de; color: #4a463d; }
+.termin.uebrige .termin-marke { background: #f2efe7; color: #6b665a; }
+.termin.als-zeile .termin-name { flex: 1; min-width: 0; }
+.termin-abstand { color: var(--tinte-leise); font-size: 12px; white-space: nowrap; }
+.termin-unter { font-size: 11px; color: var(--tinte-leise); }
+.termin.im-kalender { border: 1px solid #ebc3ae; background: #fbede6; border-radius: 4px; }
+.termin.im-kalender.lerntermin { border-color: #cfe6da; background: #fff; }
+.termin.im-kalender.uebrige { border-color: #dcd6c8; background: #fff; }
+.termin.im-kalender.pruefung .termin-name, .termin.im-kalender.abgabe .termin-name { font-weight: 700; }
+.termin.im-kalender .termin-kopf { padding: 6px 8px; }
+.termin-symbol { color: #b4471c; }
+.termin.lerntermin .termin-symbol { color: #006c4b; }
+.termin.uebrige .termin-symbol { color: #8a8475; }
+.termin-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.termin.im-kalender .termin-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.termin-aktionen { display: flex; justify-content: flex-end; gap: 6px; padding: 0 8px 7px; }
+button.erledigt {
+  background: var(--gruen-hell); color: #fff; border: 0; border-radius: 3px; padding: 5px 10px; cursor: pointer;
+  font-size: 12px; font-weight: 600;
+}
+.termin-form { display: flex; flex-direction: column; gap: 6px; background: #ece8de; border-radius: 5px; padding: 8px; margin: 0; }
+.termin-form input, .termin-form select {
+  border: 1px solid var(--rand); background: #fff; border-radius: 4px; padding: 7px 9px; font-size: 13px; color: var(--tinte);
+}
+.termin-arten { display: flex; gap: 4px; }
+.termin-arten button {
+  flex: 1; border: 1px solid var(--rand); border-radius: 4px; padding: 5px 4px; cursor: pointer; font-size: 12px;
+  background: #fff; color: var(--tinte);
+}
+.termin-arten button.an { background: var(--kopf); color: #fff; }
+.termin-datum { display: flex; gap: 6px; }
+.termin-datum input { flex: 1; min-width: 0; }
+.termin-zeit { display: flex; justify-content: flex-end; }
+.termin-zeit input { width: 84px; padding: 4px 6px; font-size: 12.5px; }
+.termin-datum button.speichern {
+  background: var(--gruen-hell); color: #fff; border: 0; border-radius: 4px; width: 38px; cursor: pointer; font-size: 16px;
+}
+
+.kalender {
+  position: fixed; top: 54px; right: 10px; z-index: 73; width: 320px; max-width: calc(100vw - 20px);
+  max-height: calc(100dvh - 70px); overflow-y: auto; box-sizing: border-box; background: var(--flaeche);
+  border: 1px solid #dcd6c8; border-radius: 6px; box-shadow: 0 14px 34px rgba(0, 0, 0, .18); display: flex; flex-direction: column;
+}
+.kalender-kopf { display: flex; align-items: center; gap: 6px; padding: 12px 12px 2px 14px; }
+.kalender-titel { font-size: 18px; flex: 1; }
+.kalender-kopf a.symbol { text-decoration: none; color: #4a463d; font-size: 18px; padding: 3px 6px; }
+.kalender-inhalt { display: flex; flex-direction: column; gap: 8px; padding: 2px 6px 10px; }
+.kalender-monat { font-size: 12px; font-weight: 600; color: #4a463d; }
+.kalender-raster { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; text-align: center; }
+.kalender-wochentag { font-size: 10px; color: #8a8475; }
+.kalender-tag {
+  height: 34px; border: 0; border-radius: 4px; cursor: pointer; padding: 3px 0 0; display: flex; flex-direction: column;
+  align-items: center; gap: 2px; background: transparent; color: var(--tinte);
+}
+.kalender-tag .kalender-zahl { font-size: 12px; font-weight: 500; line-height: 1.2; }
+.kalender-tag.vorbei { color: #b0aa9c; }
+.kalender-tag.heute { background: var(--gruen-hell); color: #fff; }
+.kalender-tag.heute .kalender-zahl { font-weight: 700; }
+.kalender-tag.gewaehlt { background: var(--kopf); color: #fff; }
+.kalender-marken { display: flex; gap: 2px; height: 6px; }
+.kalender-marke { width: 6px; height: 6px; box-shadow: 0 0 0 1px #fff; }
+.kalender-marke.frist { background: #b4471c; }
+.kalender-marke.lernen { background: var(--gruen-hell); border-radius: 3px; }
+.kalender-marke.uebrige { background: #8a8475; border-radius: 3px; }
+/* Ticket 108: Todo als Ring in der Farbe des offenen Zustands von TaskNotes, leer in der Mitte. */
+.kalender-marke.todo { box-sizing: border-box; border: 1.5px solid #808080; border-radius: 50%; background: #fff; }
+.kalender-todo { display: flex; align-items: center; gap: 8px; padding: 4px 2px; font-size: 12.5px; }
+.kalender-todo .termin-text { display: flex; flex-direction: column; }
+.kalender-todo .termin-unter { font-size: 11px; color: #8a8475; }
+.kalender-todo.erledigt .termin-name { color: #8a8475; text-decoration: line-through; }
+.kalender-auswahl {
+  display: flex; align-items: center; gap: 6px; margin-top: 2px; font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 10.5px; letter-spacing: .08em; color: var(--tinte-leise);
+}
+.kalender-auswahl span { flex: 1; }
+main.start section.termine { max-width: 760px; margin-top: 16px; }
+.termin-wahl { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.termin-wahl input { border: 1px solid var(--rand); background: #fff; border-radius: 4px; padding: 8px 10px; font-size: 13.5px; }
+.termin-wahl button.neben { padding: 7px 12px; }
+.termin-wahl button.neben.an { background: var(--kopf); color: #fff; }
+/* Im scrollbaren Kalender schrumpft nichts, sonst schieben sich Einträge über den Kopf. */
+.kalender > *, .kalender-inhalt > *, .termin > * { flex-shrink: 0; }
+
+/* Dokumente und "Dokument hinzufügen", wie im Mockup. */
+.dialog.schmal { max-width: 480px; gap: 14px; }
+.dialog-fuss.rechts { justify-content: flex-end; }
+.erklaerung { font-size: 12.5px; color: #4a463d; line-height: 1.45; }
+label.dateiwahl {
+  border: 1.5px dashed #c9c3b4; border-radius: 5px; padding: 18px; text-align: center; cursor: pointer;
+  font-size: 13px; color: #4a463d; background: #fbfaf6;
+}
+label.dateiwahl input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+label.dateiwahl:focus-within { outline: 2px solid var(--gruen-hell); }
+/* Ticket 66: "von Seite" und "bis Seite" nebeneinander unter der Dateiwahl. */
+.seitenbereich { display: flex; gap: 12px; }
+.seitenbereich .feld { flex: 1; }
+.datei-gewaehlt { font-size: 13px; display: flex; flex-direction: column; gap: 2px; }
+label.zustimmung.flaechig { background: #ece8de; border-radius: 4px; padding: 10px; font-size: 12.5px; }
+.wachsen { flex: 1; }
+button.klein-knopf { padding: 6px 10px; font-size: 12.5px; }
+ul.dokumente { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+ul.dokumente li { display: flex; flex-direction: column; gap: 5px; padding: 8px 0; border-top: 1px solid #e4dfd3; }
+.dokument-zeile { display: flex; align-items: center; gap: 7px; }
+.dokument-art { color: #6b665a; }
+.dokument-name { font-size: 13px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.dokument-name { background: transparent; border: 0; padding: 0; text-align: left; cursor: pointer; font-family: inherit; color: inherit; }
+button.dokument-name:hover { text-decoration: underline; }
+.dokument-anteil { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 11px; }
+.abdeckung { height: 5px; background: #e4dfd3; }
+.abdeckung > div { height: 100%; background: var(--gruen-hell); }
+.dokument-meta { font-size: 11px; color: #8a8475; }
+
+/* Lernziele: Schritt "Lernziele" in "Neues Thema" und Abschnitt der Themenseite, wie im Mockup. */
+ul.lernziele { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow-y: auto; }
+ul.lernziele label { display: flex; gap: 8px; align-items: flex-start; font-size: 13.5px; line-height: 1.4; cursor: pointer; }
+ul.lernziele input { margin-top: 3px; accent-color: var(--gruen); }
+ul.lernziele .aus { color: #8a8475; }
+.lernziel-marke { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 10px; color: #6b665a; border: 1px solid #d2ccbd; border-radius: 3px; padding: 1px 4px; margin-left: 6px; white-space: nowrap; }
+.lernziel-marke.eigenes { color: var(--gruen); border-color: var(--gruen-hell); }
+.kein-ziel { font-size: 13px; color: #8a8475; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+ol.lernziel-liste { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+ol.lernziel-liste li { display: flex; flex-direction: column; gap: 3px; padding: 8px 0; border-top: 1px solid #e4dfd3; font-size: 13.5px; }
+.lernziel-kopf { display: flex; gap: 8px; align-items: baseline; }
+.lernziel-nr { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 11px; color: #6b665a; }
+.kurzbeschreibung { margin: 4px 0 0; font-size: 14px; color: #4a463d; }
+
+/* Dokument lesen, wie "Lesen" im Mockup: Kopfzeile mit Seite und Blättern, darunter die Seiten auf grauem Grund. */
+.viewer { display: flex; flex-direction: column; gap: 10px; }
+.viewer-kopf { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #4a463d; }
+button.blaettern { background: #fff; border: 1px solid var(--rand); border-radius: 3px; cursor: pointer; padding: 1px 8px; font-size: 16px; line-height: 1.2; }
+button.blaettern:disabled { opacity: .4; cursor: default; }
+.viewer-rumpf { display: flex; gap: 12px; align-items: flex-start; }
+.viewer-seiten { height: 75vh; background: #ece8de; border: 1px solid #e4dfd3; flex: 1; min-width: 0; }
+/* Fundstellen gelb wie im Mockup (#FDF0B8): alle Treffer hell und halb durchsichtig, der aktuelle kräftig.
+   multiply färbt nur den Grund, der Text darunter bleibt lesbar. */
+.fundstelle { background-color: rgba(253, 240, 184, .5); mix-blend-mode: multiply; }
+.fundstelle.aktuell { background-color: rgb(253, 240, 184); }
+mark { background-color: rgb(253, 240, 184); color: inherit; }
+.suchleiste { display: flex; flex-direction: column; gap: 6px; }
+/* Reiter der Suchleiste wie die Reiter der Ansicht "Lesen" im Mockup. */
+.suche-reiter { display: flex; gap: 4px; }
+.suche-reiter button { border: 0; border-radius: 4px; padding: 7px 14px; cursor: pointer; font: inherit; font-size: 13.5px; background: transparent; color: var(--tinte); }
+.suche-reiter button[aria-selected="true"] { background: #0f2e27; color: #fff; }
+/* Hinweis nach dem Klick auf eine Attrappe, wie im Mockup. */
+.attrappe-hinweis { display: flex; gap: 8px; align-items: flex-start; background: #cdebdd; border-radius: 4px; padding: 10px 12px; font-size: 12.5px; }
+.suchzeile { display: flex; align-items: center; gap: 8px; }
+.suchleiste input { flex: 1; border: 1px solid var(--rand); border-radius: 5px; padding: 8px 10px; font: inherit; font-size: 14px; background: #fff; max-width: 420px; }
+ul.treffer { list-style: none; margin: 0; padding: 0; max-height: 200px; overflow-y: auto; background: var(--flaeche); border: 1px solid #dcd6c8; border-radius: 6px; }
+ul.treffer button {
+  display: flex; gap: 10px; width: 100%; text-align: left; background: transparent; border: 0; border-top: 1px solid #e4dfd3;
+  padding: 7px 10px; cursor: pointer; font-family: inherit; font-size: 13px; color: var(--tinte);
+}
+ul.treffer li:first-child button { border-top: 0; }
+ul.treffer button:hover, ul.treffer button[aria-current="true"] { background: #ece8de; }
+.treffer-seite { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 11px; color: var(--tinte-leise); flex: none; padding-top: 2px; }
+/* Transkript wie die Quellenansicht im Mockup: ein weisses Blatt pro Abschnitt mit Zeitmarke. */
+.transkript { display: flex; flex-direction: column; gap: 12px; background: #ece8de; padding: 10px 16px 20px; border-radius: 4px; }
+.transkript article { background: #fff; border: 1px solid #e2ddd0; border-radius: 3px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; }
+.transkript .zeitmarke { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 10.5px; color: var(--tinte-leise); }
+.transkript p { margin: 0; font-size: 14px; line-height: 1.55; white-space: pre-wrap; }
+/* Eine Seite wie A4 mit 80 Zeichen pro Zeile (Ticket 59): fest breit in jedem Fenster, im schmalen Fenster seitlich scrollbar.
+   Die Zeilen bricht blattzeilen in Dokumentansicht.tsx um wie die Seitenzählung (Ticket 62). Ist eine Zeile aus breiten
+   Buchstaben breiter als 80ch, bricht der Browser sie zusätzlich um, statt sie über den Rand ragen zu lassen (Ticket 63). */
+.transkript:has(.textseite) { overflow-x: auto; align-items: flex-start; }
+.transkript .textseite p { width: 80ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Markierungen der Person im PDF. Das Mockup zeigt keine, darum Farbtöne aus seiner Palette, ohne das Gelb der
+   Fundstellen. multiply färbt nur den Grund, der Text bleibt lesbar. */
+.markierung { mix-blend-mode: multiply; }
+.markierung.gruen, .gruen.farbwahl, .gruen.farbpunkt { background-color: #bfe0cf; }
+.markierung.orange, .orange.farbwahl, .orange.farbpunkt { background-color: #ebcf9e; }
+.markierung.rot, .rot.farbwahl, .rot.farbpunkt { background-color: #f4a6a0; }
+.markierung.blau, .blau.farbwahl, .blau.farbpunkt { background-color: #cfddf0; }
+/* Kleines Menü nach dem Markieren, wie die kleinen Formulare des Mockups. */
+.markierungsmenue {
+  position: fixed; z-index: 60; display: flex; flex-direction: column; gap: 8px; background: #fff;
+  border: 1px solid #e2ddd0; border-radius: 5px; padding: 8px 10px; box-shadow: 0 10px 26px rgba(0, 0, 0, .15);
+  max-width: 300px;
+}
+.markierungsmenue-zeile { display: flex; align-items: center; gap: 6px; }
+.markierungsmenue-zeile.rechts { justify-content: flex-end; }
+.markierungsmenue > button.symbol { position: absolute; top: 2px; right: 2px; font-size: 15px; }
+.markierungsmenue:has(> button.symbol) { padding-right: 28px; }
+button.farbwahl { width: 22px; height: 22px; border-radius: 11px; border: 1px solid #d2ccbd; cursor: pointer; padding: 0; }
+button.farbwahl[aria-pressed="true"] { outline: 2px solid var(--kopf); outline-offset: 1px; }
+.markierungsmenue textarea {
+  width: 260px; min-height: 60px; border: 1px solid var(--rand); border-radius: 4px; padding: 7px 9px;
+  font: inherit; font-size: 13px; resize: vertical; box-sizing: border-box;
+}
+/* Liste der Markierungen neben dem PDF, Zeilen wie die Listen des Mockups. */
+aside.markierungen { width: 220px; flex: none; display: flex; flex-direction: column; gap: 6px; max-height: 75vh; overflow-y: auto; }
+.markierungen-titel { font-size: 14px; font-weight: 700; padding-bottom: 4px; border-bottom: 1px solid #dcd6c8; }
+aside.markierungen ul { list-style: none; margin: 0; padding: 0; }
+aside.markierungen li { border-bottom: 1px solid #e4dfd3; padding: 6px 0; display: flex; flex-direction: column; gap: 3px; }
+.markierung-zeile { display: flex; align-items: flex-start; gap: 2px; }
+.markierung-zeile > button.wachsen {
+  display: flex; gap: 6px; align-items: baseline; min-width: 0; text-align: left; background: transparent; border: 0;
+  padding: 0; cursor: pointer; font-family: inherit; font-size: 13px; color: var(--tinte);
+}
+.markierung-zeile > button.symbol { font-size: 14px; padding: 0 3px; }
+.markierung-bearbeiten { display: flex; flex-direction: column; gap: 6px; }
+.markierung-bearbeiten textarea {
+  min-height: 60px; border: 1px solid var(--rand); border-radius: 4px; padding: 6px 8px;
+  font: inherit; font-size: 13px; resize: vertical;
+}
+.farbpunkt { width: 8px; height: 8px; border-radius: 4px; flex: none; }
+.markierung-text { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.markierung-notiz { margin: 0 0 0 14px; font-size: 12.5px; color: #4a463d; white-space: pre-wrap; }
+@media (max-width: 760px) {
+  .viewer-rumpf { flex-direction: column; align-items: stretch; }
+  aside.markierungen { width: auto; max-height: none; }
+}
+
+/* Neue Session, Ablenkungs-Hinweis und Plan, Ticket 12. Farben der Stände und des Plans wie im Mockup. */
+/* "Hochladen" im Material von "Neue Session", gestrichelt wie im Mockup. */
+.wahl button.hochladen-knopf { align-self: center; border-style: dashed; border-color: #a9a293; padding: 4px 9px; font-size: 12.5px; }
+/* Ticket 191: die Ordner unter dem Material von "Neue Session", wie der Baum im Reiter "Ordner". */
+.ordner-wahl { display: flex; flex-direction: column; margin-top: 6px; }
+.ordner-wahl-name {
+  display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; border: 0; background: transparent;
+  border-radius: 4px; padding: 5px 6px; cursor: pointer; font-size: 13.5px; color: var(--tinte);
+}
+.ordner-wahl-name:hover { background: #ece8de; }
+.ordner-wahl-name .text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ordner-wahl-name .anzahl { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 11px; color: #8a8475; }
+.ordner-wahl-inhalt {
+  padding: 2px 0 4px 10px; margin-left: 12px; border-left: 1px solid #e4dfd3; display: flex; flex-direction: column; gap: 4px;
+}
+.wahl button .wahl-hilfe { display: block; font-size: 11px; font-weight: 400; color: #8a8475; }
+.ziel-wahl { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; max-height: 240px; overflow-y: auto; }
+.ziel-wahl label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.ziel-wahl .ziel-text { flex: 1; }
+.stand { font-size: 11px; border-radius: 10px; padding: 1px 7px; white-space: nowrap; }
+.stand-unaided { background: #e3f1e8; color: #065f46; }
+/* Ticket 84: fehlt im Mockup. Eigenes Blaugrün, weil Grün "sitzt" heisst und dieser Stand noch nicht sitzt. */
+.stand-unaided_now { background: #dff0ee; color: #0f5e63; }
+.stand-hinted { background: #f8ecd6; color: #92400e; }
+.stand-told { background: #e8e6e0; color: #334155; }
+.stand-wrong { background: #f7e0dc; color: #991b1b; }
+.stand-open { background: #efece4; color: #6b665a; }
+.stand-selbst { background: #d5eee2; color: #065f46; }
+.aufklapp { border: 1px solid #e4dfd3; border-radius: 6px; padding: 8px 10px; display: flex; flex-direction: column; gap: 10px; }
+.aufklapp summary { cursor: pointer; font-size: 14px; font-weight: 600; }
+.aufklapp[open] { gap: 10px; }
+.aufklapp[open] > :not(summary) { margin-top: 10px; }
+.regler { display: flex; flex-direction: column; gap: 8px; }
+.regler-zeile { display: grid; grid-template-columns: 1fr 140px 60px; align-items: center; gap: 10px; font-size: 13px; }
+.regler-zeile .regler-name { display: block; font-weight: 600; }
+.abschnitt-titel { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #8a8475; }
+.haken { display: flex; align-items: flex-start; gap: 8px; font-size: 14px; cursor: pointer; }
+.haken-hilfe { display: block; }
+.plan { display: flex; flex-direction: column; gap: 10px; }
+.plan-diagramm { overflow-x: auto; }
+.plan-diagramm svg { max-width: 100%; height: auto; }
+.plan-quelltext { white-space: pre-wrap; font-size: 12px; background: #fbfaf6; padding: 8px; border-radius: 4px; }
+.plan-legende { display: flex; flex-wrap: wrap; gap: 16px; }
+.legende-kasten { display: inline-block; width: 14px; height: 10px; vertical-align: middle; border-radius: 2px; }
+.legende-kasten.grundlage { background: #e4dfd3; border: 1px dotted #b9b3a4; }
+.legende-kasten.ausgelassen { background: #efece4; border: 1px dashed #c9c3b4; }
+
+/* Gespräch im Schritt, Ticket 13: links das Gespräch, rechts die Reiter "Deine Antwort" und "Quelle" wie im Mockup. */
+.schritt {
+  display: grid; gap: 18px; margin-top: 18px; align-items: start;
+  /* Ticket 216: Breite des rechten Bereichs vom Griff, mindestens 240 px, dem Gespräch bleiben 340 px. */
+  grid-template-columns: minmax(0, 1fr) max(240px, min(var(--seitenbreite, 400px), calc(100% - 358px)));
+}
+/* Ticket 78: Leiste mit einem Strich pro Nachricht der Person links vom Gespräch, Vorbild DeepTutor. */
+.schritt-gespraech { display: flex; gap: 6px; min-width: 0; }
+.schritt-gespraech > .schritt-verlauf { flex: 1; min-width: 0; }
+.randleiste { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; flex: none; }
+.randstrich { width: 16px; height: 3px; padding: 0; border: 0; border-radius: 2px; background: #cfc8b8; cursor: pointer; }
+.randstrich { position: relative; }
+.randstrich:hover, .randstrich:focus-visible { background: var(--gruen); }
+.randstrich-anfang { display: none; position: absolute; left: 22px; top: 50%; transform: translateY(-50%); z-index: 5; width: max-content; max-width: 280px; background: #fff; border: 1px solid #e2ddd0; border-radius: 4px; padding: 4px 8px; font-size: 12.5px; color: var(--tinte); text-align: left; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08); pointer-events: none; }
+.randstrich:hover .randstrich-anfang, .randstrich:focus-visible .randstrich-anfang { display: block; }
+.schritt-verlauf { display: flex; flex-direction: column; gap: 16px; max-height: 70vh; overflow-y: auto; padding: 4px 6px 20px; }
+.schritt-turny { margin: 0; max-width: 760px; font-size: 17px; line-height: 1.6; white-space: pre-wrap; }
+/* Hinweiskarte wie im Mockup: hell bernsteinfarben, Titel in Mono, Text etwas kleiner als Turnys Text. */
+.hinweiskarte { max-width: 760px; background: #fbf3e4; border-radius: 6px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
+.hinweiskarte-titel { font-family: "JetBrains Mono", monospace; font-size: 10.5px; color: #92400e; letter-spacing: 0.05em; text-transform: uppercase; }
+.hinweiskarte-text { margin: 0; font-size: 16.5px; line-height: 1.55; white-space: pre-wrap; }
+/* Ticket 22: Widerspruch im Material wie im Mockup. */
+.widerspruch { max-width: 640px; background: #fbf3e4; border: 1px solid #ebcf9e; border-radius: 6px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.widerspruch-titel { display: flex; gap: 6px; align-items: center; font-family: "JetBrains Mono", monospace; font-size: 10.5px; letter-spacing: 0.06em; color: #92400e; text-transform: uppercase; }
+.widerspruch-stellen { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.widerspruch-stelle { background: #fff; border-radius: 4px; padding: 7px 9px; display: flex; flex-direction: column; gap: 3px; }
+.widerspruch-ort { font-size: 11px; font-weight: 600; color: #6b665a; }
+.widerspruch-wortlaut { font-size: 13px; line-height: 1.4; }
+.widerspruch-vorschlag { font-size: 13px; color: #4a463d; }
+.widerspruch-evidenz { align-self: flex-start; display: flex; gap: 6px; align-items: center; background: #0f2e27; color: #fff; border: none; border-radius: 4px; padding: 7px 12px; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+button.beleg {
+  display: inline-flex; align-items: center; vertical-align: 2px; margin: 0 6px 0 0; background: #e3f1e8; border: 1px solid #bfe0cf;
+  border-radius: 3px; padding: 0 6px; cursor: pointer; font-family: "Plus Jakarta Sans", system-ui, sans-serif; font-size: 11.5px;
+  line-height: 19px; color: #065f46;
+}
+button.beleg:hover { background: #cdebdd; }
+/*
+ * Ticket 126: der aufgeklappte Beleg im Fliesstext, dieselben Farben, Rahmen und Schrift wie der Knopf. Er bricht um
+ * wie Text, jede Zeile mit eigenem Rahmen. Seite und Ausschnitt sind Knöpfe ohne eigenen Rahmen.
+ */
+span.beleg.offen {
+  display: inline; margin: 0 6px 0 0; background: #e3f1e8; border: 1px solid #bfe0cf; border-radius: 3px; padding: 1px 6px;
+  font-family: "Plus Jakarta Sans", system-ui, sans-serif; font-size: 11.5px; line-height: 19px; color: #065f46;
+  box-decoration-break: clone; -webkit-box-decoration-break: clone;
+}
+span.beleg.offen button {
+  background: none; border: 0; padding: 0; margin: 0; cursor: pointer; font: inherit; color: inherit; text-align: left;
+}
+span.beleg.offen button:hover { text-decoration: underline; }
+/* Urteil der Quellenprüfung hinter einem Beleg, Ticket 21, wie die Marke "Modellwissen, ohne Beleg" im Mockup. */
+.quellenmarke {
+  display: inline-flex; align-items: center; vertical-align: 2px; margin: 0 6px 0 0; background: #f8ecd6; border: 0; border-radius: 3px;
+  padding: 2px 6px; font-family: "JetBrains Mono", monospace; font-size: 10px; line-height: 15px; color: #92400e;
+}
+button.quellenmarke { cursor: pointer; }
+button.quellenmarke:hover { background: #f1dfbd; }
+.schritt-du { align-self: flex-end; max-width: 560px; background: #e3eee8; border-radius: 6px; padding: 10px 14px; display: flex; flex-direction: column; gap: 6px; }
+.schritt-du-kopf { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.schritt-du .wer { font-family: "JetBrains Mono", monospace; font-size: 10.5px; color: var(--gruen); }
+.schritt-du .sicher { font-family: "JetBrains Mono", monospace; font-size: 10.5px; color: #fff; border-radius: 3px; padding: 1px 6px; background: var(--gruen); }
+.schritt-du p { margin: 0; font-size: 14px; line-height: 1.5; white-space: pre-wrap; }
+/* Ergebniskarte nach der Antwort auf eine Lernzielfrage, Ticket 16, wie im Mockup. */
+.ergebnis { max-width: 760px; background: #fff; border: 1px solid #e2ddd0; border-radius: 6px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.ergebnis-kopf { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ergebnis-kopf .stand { font-family: "JetBrains Mono", monospace; font-size: 10px; padding: 2px 7px; border-radius: 9px; }
+.ergebnis-wort { font-size: 13.5px; font-weight: 600; }
+.ergebnis-xp { font-family: "JetBrains Mono", monospace; font-size: 11px; color: #006c4b; }
+.ergebnis-titel { font-family: "JetBrains Mono", monospace; font-size: 10px; color: #8a8475; letter-spacing: 0.05em; text-transform: uppercase; }
+.ergebnis-punkt { display: flex; align-items: flex-start; gap: 7px; font-size: 13px; }
+.ergebnis-urteil { font-family: "JetBrains Mono", monospace; font-size: 10px; color: #8a8475; }
+.urteil-vorhanden { color: #059669; }
+.urteil-fehlt { color: #d97706; }
+.urteil-falsch { color: #dc2626; }
+.ergebnis-knoepfe { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ergebnis-melden { background: transparent; border: 0; cursor: pointer; font-size: 11.5px; color: #8a8475; padding: 3px 0; }
+/* Grobfrage nach einer Abweichung, Ticket 19, wie im Mockup. Danach eine Zeile wie die Systemzeilen im Mockup. */
+.grobfrage { max-width: 760px; background: #fff; border: 1px solid #e2ddd0; border-radius: 6px; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+.grobfrage-titel { font-family: "JetBrains Mono", monospace; font-size: 10.5px; color: #006c4b; letter-spacing: 0.05em; text-transform: uppercase; }
+.grobfrage-frage { font-size: 14px; }
+.grobfrage-wahl { text-align: left; border: 1px solid #d2ccbd; background: #fff; border-radius: 4px; padding: 8px 10px; cursor: pointer; font-size: 13px; }
+.grobfrage-wahl.an { border-color: #00a676; background: #e3f1e8; }
+.grobfrage-weiter { align-self: flex-end; background: #0f2e27; color: #fff; border: 0; border-radius: 4px; padding: 7px 14px; cursor: pointer; font-size: 12.5px; font-weight: 600; }
+.grobfrage-wahl:disabled, .feinfrage-zurueck:disabled { opacity: 0.55; cursor: default; }
+.feinfrage-eigene { display: flex; gap: 8px; }
+.feinfrage-eigene input { flex: 1; min-width: 0; border: 1px solid #d2ccbd; border-radius: 4px; padding: 8px 10px; font-size: 13px; }
+.feinfrage-zurueck { align-self: flex-start; background: none; border: 0; padding: 0; color: #006c4b; cursor: pointer; font-size: 12.5px; }
+.abweichung-knoepfe { max-width: 760px; display: flex; flex-wrap: wrap; gap: 8px; }
+.schritt-zeile { margin: 0; font-family: "JetBrains Mono", monospace; font-size: 11px; color: #8a8475; text-align: center; padding: 2px 20px; }
+.schritt-seite { background: var(--flaeche); border: 1px solid #dcd6c8; border-radius: 8px; display: flex; flex-direction: column; min-width: 0; position: relative; }
+/* Ticket 216: der Griff im Abstand links vom rechten Bereich, wie im Mockup. */
+.breitengriff { position: absolute; top: 0; bottom: 0; left: -16px; width: 14px; cursor: col-resize; display: flex; align-items: center; justify-content: center; z-index: 2; touch-action: none; }
+.breitengriff span { width: 4px; height: 44px; border-radius: 2px; background: #c9c3b4; }
+.breitengriff:hover span, .breitengriff:focus-visible span { background: var(--gruen); }
+.schritt-reiter { display: flex; gap: 2px; padding: 6px 6px 0; border-bottom: 1px solid #e4dfd3; }
+.schritt-reiter button { background: transparent; border: 0; border-bottom: 2px solid transparent; padding: 8px 12px; cursor: pointer; font-size: 13px; color: var(--tinte-leise); }
+.schritt-reiter button.an { color: var(--tinte); border-bottom-color: var(--gruen-hell); font-weight: 600; }
+.zug { display: flex; flex-direction: column; gap: 10px; padding: 14px; }
+.zug-format { font-size: 12px; color: var(--tinte-leise); }
+.zug-frage { margin: 0; font-size: 18px; line-height: 1.5; }
+.zug-neu { align-self: flex-start; }
+.zug-anlauf { margin: 0; font-size: 12.5px; color: #92400e; }
+.zug-knoepfe { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.zug-hinweise { display: flex; flex-wrap: wrap; gap: 6px; }
+.zug-form { display: flex; flex-direction: column; gap: 8px; }
+.zug-sicher { display: flex; align-items: center; gap: 6px; }
+.zug-weiss { flex: none; background: transparent; border: 1px solid var(--rand); border-radius: 12px; cursor: pointer; font-size: 12px; color: #4a463d; padding: 3px 10px; }
+.zug-regler { display: flex; align-items: center; gap: 14px; }
+.zug-regler input { flex: 1; min-width: 0; accent-color: var(--gruen-hell); }
+/* Runder Knopf im Antwortbereich, wie "Überspringen" im Mockup (Ticket 23). */
+.zug-rund {
+  width: 32px; height: 32px; border-radius: 16px; border: 0; background: transparent; cursor: pointer; padding: 0;
+  display: flex; align-items: center; justify-content: center; color: #4a463d; font-size: 16px; flex: none;
+}
+.zug-rund:hover { background: #ece8de; }
+/* Ticket 232: "Turny fragen" und "Antworten" in einer dunklen Pille wie im Mockup. */
+.senden-gruppe { flex: none; display: flex; align-items: center; background: var(--kopf); border-radius: 17px; padding: 0 0 0 2px; }
+.senden-gruppe button { border: 0; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center; padding: 0; }
+.senden-gruppe .turny-fragen-knopf { width: 30px; height: 34px; color: #9fd9c2; border-right: 1px solid rgba(255, 255, 255, .18); }
+.senden-gruppe .senden-knopf { width: 34px; height: 34px; border-radius: 17px; color: #fff; }
+.senden-gruppe .senden-knopf:disabled { color: #8fa79f; cursor: not-allowed; }
+/* Optionen einer Multiple-Choice-Frage, Ticket 23, wie im Mockup: Buchstabe im Kästchen, gewählte grün hinterlegt. */
+.zug-optionen { display: flex; flex-direction: column; }
+.zug-option {
+  display: flex; gap: 10px; align-items: flex-start; text-align: left; border: 0; border-bottom: 1px dotted #c9c3b4;
+  padding: 9px 6px; cursor: pointer; font-size: 15px; background: transparent; color: var(--tinte);
+}
+.zug-option.an { background: #cdebdd; }
+.zug-option-buchstabe {
+  font-family: "JetBrains Mono", monospace; font-size: 11px; border: 1px solid #1f1d18; border-radius: 2px; padding: 0 5px;
+  background: #fff; color: #1f1d18;
+}
+.zug-option.an .zug-option-buchstabe { background: #0f2e27; color: #fff; }
+/* Gründe beim Überspringen, Ticket 23, wie im Mockup. */
+.ueberspringen { background: #fbf3e4; border: 1px solid #ebcf9e; border-radius: 5px; padding: 12px; display: flex; flex-direction: column; gap: 9px; }
+.ueberspringen-titel { font-size: 13.5px; font-weight: 600; }
+.ueberspringen-gruende { display: flex; flex-wrap: wrap; gap: 6px; }
+.ueberspringen-grund { border: 1px solid #d2ccbd; background: #fff; color: #1f1d18; border-radius: 4px; padding: 6px 10px; cursor: pointer; font-size: 12.5px; }
+.ueberspringen-grund.an { border-color: #0f2e27; background: #0f2e27; color: #fff; }
+.ueberspringen input { border: 1px solid #d2ccbd; background: #fff; border-radius: 3px; padding: 7px 9px; font-size: 12.5px; font-family: inherit; }
+.ueberspringen-knoepfe { display: flex; gap: 8px; justify-content: flex-end; }
+.ueberspringen-zurueck { background: transparent; border: 0; cursor: pointer; font-size: 12.5px; }
+.ueberspringen-los { background: #92400e; color: #fff; border: 0; border-radius: 3px; padding: 7px 13px; cursor: pointer; font-size: 12.5px; font-weight: 600; }
+.zug-form textarea {
+  resize: vertical; border: 1px solid var(--rand); border-radius: 4px; padding: 8px 10px; font-family: inherit; font-size: 14px;
+  background: #fff; color: var(--tinte);
+}
+.quelle { padding: 10px; min-width: 0; }
+.quelle .viewer-seiten { height: 60vh; flex: none; }
+.quelle .viewer-rumpf { flex-direction: column; align-items: stretch; }
+/* Anleitung unter "Mitteilungen am Computer aus", eingerückt bis unter den Text neben dem Haken (Ticket 61). */
+.haken-zusatz { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding-left: 21px; margin-top: -4px; }
+
+/* "Nicht zugeordnet" im Reiter "Ordner" (Tickets 81 und 98): Zeilen wie die Themen der Seitenleiste, Rückfrage zum Löschen wie
+   "Konto löschen" im Mockup, mit rotem Knopf. */
+.leiste .nicht-zugeordnet ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.leiste .nicht-zugeordnet .dokument-name, .leiste .leiste-dokument .dokument-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.leiste .nicht-zugeordnet .zeile > span.dokument-name, .leiste .leiste-dokument .zeile > span.dokument-name { flex: 1; min-width: 0; padding: 6px; font-size: 13.5px; color: #8a8475; }
+.leiste .nicht-zugeordnet .stand-zeile, .leiste .leiste-dokument .stand-zeile { padding: 0 6px 4px; }
+.rueckfrage { display: flex; flex-direction: column; gap: 6px; padding: 4px 6px 8px; }
+.rueckfrage-knoepfe { display: flex; gap: 6px; justify-content: flex-end; }
+button.loeschen {
+  background: #b91c1c; color: #fff; border: 0; border-radius: 3px; padding: 5px 10px; cursor: pointer; font-size: 12.5px;
+}
+
+/* Plakette: Frageeigenschaft über der Frage und "ab der nächsten Frage" in "Session anpassen", wie im Mockup (Ticket 18). */
+.plakette {
+  font-family: ui-monospace, monospace; font-size: 10px; background: #CDEBDD; color: var(--tinte, #0f2e27);
+  border-radius: 4px; padding: 2px 6px; margin-left: 8px; white-space: nowrap;
+}
+
+/* Eigene Notizen in der Seitenleiste (Ticket 96): "Notizen" unter Inhalte klappt wie ein Ordner auf. Zeilen wie die
+   Themen, ohne Titel leise. */
+.leiste .inhalte-notizen .zeile > button.inhalte-eintrag { padding: 6px 8px; color: var(--tinte); }
+.leiste .inhalte-notizen .inhalte-eintrag .text { flex: 1; min-width: 0; }
+.leiste ul.ordner-inhalt { list-style: none; margin: 0 0 4px 12px; }
+.leiste .notiz-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.leiste .notiz-name.ohne-titel { color: #8a8475; font-style: italic; }
+/* Reiter "Ordner" (Ticket 98): die Mitschrift steht eingerückt unter ihrer Session, leiser als sie. */
+.leiste .leiste-mitschrift { padding-left: 16px; }
+/* "Als MD und PNG herunterladen" am Ordner: ein Link, der aussieht wie die Symbolknöpfe daneben. */
+.leiste .zeile > a.symbol { padding: 3px 6px; font-size: 18px; line-height: 1; text-decoration: none; }
+.leiste .zeile > a.symbol:hover { color: var(--tinte); }
+.leiste .leiste-mitschrift > button:first-child { font-size: 12.5px; color: #4a463d; }
+.leiste .leiste-titel button.symbol { color: #4a463d; font-size: 16px; padding: 0 3px; }
+
+/* Ansicht einer eigenen Notiz wie "Notiz" im Mockup: Art und Ort klein in Grün, Titel gross mit Linie darunter, Text auf
+   Papier. Farben, Schrift und Ecken der Menüs setzt das Theme in NotizEditor.tsx (Ticket 97), hier nur, was es nicht
+   kennt. */
+main.notiz { max-width: 1040px; margin: 0 auto; padding: 26px 28px 60px; display: flex; flex-direction: column; gap: 14px; }
+.notiz-kopf { display: flex; align-items: center; gap: 14px; }
+.notiz-kopf .notiz-art { flex: 1; }
+/* Ticket 104: Link zur Antwort von Turny, aus der die Notiz entstand. */
+.notiz-herkunft { align-self: flex-start; background: transparent; border: 0; padding: 0; cursor: pointer; font-size: 12px; color: var(--gruen); text-decoration: underline; }
+/* Wie "Löschen" im Mockup: Symbol und Text ohne Rahmen. */
+.notiz-export {
+  background: transparent; border: 0; cursor: pointer; display: flex; align-items: center; gap: 4px;
+  font-size: 12.5px; color: var(--tinte-leise); padding: 0; text-decoration: none;
+}
+.notiz-export:hover { color: var(--tinte); }
+.notiz-export span { font-size: 15px; }
+.notiz-art { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 10.5px; letter-spacing: .08em; color: var(--gruen); }
+input.notiz-titel {
+  font-size: 34px; border: 0; border-bottom: 1px solid var(--rand); border-radius: 0; background: transparent;
+  padding: 4px 0; outline: none; color: var(--tinte);
+}
+.notiz-text {
+  border: 1px solid #dcd6c8; border-radius: 6px; background: var(--flaeche); padding: 18px 0; min-height: 380px;
+  box-shadow: 0 2px 0 #d6d0c2;
+}
+.notiz-text .bn-editor { font-size: 17px; line-height: 1.6; min-height: 344px; }
+/* Überschriften kleiner als bei BlockNote, damit Ebene 1 nicht grösser als der Titel der Notiz ist. */
+.notiz-text [data-content-type="heading"] { font-weight: 700; }
+.notiz-text [data-content-type="heading"]:not([data-level]),
+.notiz-text [data-content-type="heading"][data-level="1"] { --level: 1.7em; }
+.notiz-text [data-content-type="heading"][data-level="2"] { --level: 1.4em; }
+.notiz-text [data-content-type="heading"][data-level="3"] { --level: 1.2em; }
+.notiz-text [data-content-type="heading"][data-level="4"] { --level: 1.05em; }
+.notiz-text [data-content-type="heading"][data-level="5"] { --level: 1em; color: #4a463d; }
+.notiz-text [data-content-type="heading"][data-level="6"] { --level: .85em; color: var(--tinte-leise); letter-spacing: .04em; text-transform: uppercase; }
+/* Ticket 106: Eingebettetes als Kasten mit grünem Rand links wie eine Einbettung in Obsidian, nur lesend; Klick öffnet den Ursprung. */
+.notiz-text .einbettung { display: block; width: 100%; box-sizing: border-box; margin: 4px 0; padding: 8px 12px; border: 1px solid #e2ddd0; border-left: 3px solid var(--gruen-hell); border-radius: 4px; background: #fbfaf6; cursor: pointer; text-align: left; font: inherit; color: inherit; }
+.notiz-text .einbettung.hinweis { cursor: default; font-size: 14px; color: var(--tinte-leise); }
+.notiz-text .einbettung-titel { display: block; background: transparent; border: 0; padding: 0; margin: 0 0 4px; font-size: 12px; font-weight: 700; letter-spacing: .04em; color: var(--gruen); cursor: pointer; text-align: left; }
+.notiz-text .einbettung .bn-editor { min-height: 0; padding-inline: 0; font-size: 15px; background: none; }
+.notiz-text .einbettung .bn-container { background: none; }
+/* Die oberste Ebene der eingebetteten Notiz ist keine Einrückung: ohne die Linie, die BlockNote eingerückten Blöcken zieht. */
+.notiz-text .einbettung.einbettung .bn-editor > .bn-block-group > .bn-block-outer:not([data-prev-depth-changed])::before { border-left: 0; }
+.notiz-text .einbettung-seite canvas { display: block; max-width: 100%; border: 1px solid #e2ddd0; background: #fff; }
+.notiz-text .einbettung-seite .einbettung-titel { margin: 6px 0 0; }
+/* Ticket 100: Links auf Notizen grün wie die übrigen Verweise, "Verlinkt von" als leise Liste unter dem Text. */
+.notiz-text .notiz-link { color: var(--gruen); text-decoration: underline; cursor: pointer; }
+.notiz-verlinkt h2 { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--tinte-leise); margin: 0 0 6px; }
+.notiz-verlinkt p { margin: 0; font-size: 13px; }
+.notiz-verlinkt ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.notiz-verlinkt button { background: transparent; border: 0; padding: 0; cursor: pointer; font-size: 14px; color: var(--gruen); text-decoration: underline; text-align: left; }
+/* Ticket 101: "Verlinkt von" beim Lernziel, in der Mitschrift und bei der Seite im Viewer, kleiner als unter der Notiz. */
+.lernziel-inhalt .notiz-verlinkt, .mitschrift .notiz-verlinkt, .markierungen .notiz-verlinkt { margin-top: 8px; padding-top: 6px; border-top: 1px solid #e4dfd3; }
+.lernziel-inhalt .notiz-verlinkt h2, .markierungen .notiz-verlinkt h2 { font-size: 10px; margin-bottom: 3px; }
+.lernziel-inhalt .notiz-verlinkt button, .markierungen .notiz-verlinkt button { font-size: 12.5px; }
+/* Ticket 101: das Lernziel, auf das ein Link zeigte. */
+ol.lernziel-liste li.lernziel-reihe.gezeigt { background: #e3f1e8; border-radius: 6px; }
+/* Tabellen wie im Mockup: Kopfzeile dunkel, Linien hell, Zellen weiss. */
+.notiz-text table { background: #fff; }
+.notiz-text .bn-block-content[data-content-type="table"] th { background: var(--kopf); color: var(--flaeche); }
+.notiz-text table td, .notiz-text table th { border-color: #e4dfd3; }
+.notiz-text [data-content-type="checkListItem"] input { accent-color: var(--gruen); }
+/* Hervorheben mit runden Ecken wie ein Leuchtstift. */
+.notiz-text [data-style-type="backgroundColor"] { border-radius: 3px; padding: 0 1px; }
+/* Formatleiste und Seitenmenü: Knöpfe in der Schrift von turned, Farbpunkte wie die Farbwahl der Markierungen. */
+.bn-container .notiz-format span { font-size: 14px; font-weight: 700; }
+.bn-container .notiz-format.italic span { font-style: italic; font-weight: 500; font-family: Georgia, serif; }
+.bn-container .notiz-format.strike span { text-decoration: line-through; font-weight: 500; }
+.bn-container .notiz-format.underline span { text-decoration: underline; font-weight: 500; }
+.bn-container .notiz-textfarbe span { font-size: 14px; font-weight: 800; }
+.bn-container .hervorheben-punkt { display: block; width: 16px; height: 16px; border-radius: 8px; border: 1.5px solid; box-sizing: border-box; }
+.bn-container .notiz-hervorheben[aria-pressed="true"] .hervorheben-punkt { outline: 2px solid var(--kopf); outline-offset: 1px; }
+
+/* Ticket 120: "Turny fragen" mit Menü "Turny soll …" und dem Feld der Nebenfrage, wie im Mockup. */
+.menue.turny-menue { position: static; width: auto; box-shadow: none; }
+.turny-menue-titel { font-size: 11.5px; color: var(--tinte-leise); padding: 4px 10px 2px; }
+.nebenfrage { display: flex; flex-direction: column; gap: 8px; border: 1px solid #e2ddd0; border-radius: 5px; padding: 12px; background: #fff; }
+.nebenfrage-kopf { display: flex; align-items: center; gap: 8px; }
+.nebenfrage-titel { font-size: 13.5px; font-weight: 600; }
+.nebenfrage-zeile { max-width: 85%; padding: 7px 10px; border-radius: 6px; font-size: 13px; line-height: 1.45; white-space: pre-wrap; }
+.nebenfrage-du { align-self: flex-end; background: #fff; border: 1px solid #e2ddd0; }
+.nebenfrage-turny { align-self: flex-start; background: #ddeee5; }
+.nebenfrage-form { display: flex; gap: 6px; }
+.nebenfrage-form input { flex: 1; min-width: 0; border: 1px solid #d2ccbd; border-radius: 3px; padding: 7px 9px; font-size: 12.5px; }
+.visualisieren { display: flex; flex-direction: column; gap: 9px; border: 1px solid #e2ddd0; border-radius: 5px; padding: 12px; background: #fff; }
+.visualisieren-arten { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px; }
+.visualisieren-art { display: flex; align-items: flex-start; gap: 8px; text-align: left; background: #fff; border: 1px solid #e2ddd0; border-radius: 6px; padding: 7px 9px; cursor: pointer; }
+.visualisieren-art > span:last-child { display: flex; flex-direction: column; }
+.visualisieren-art[aria-pressed="true"] { background: #e3f1e8; border-color: #00a676; }
+.visualisieren-name { font-size: 13px; font-weight: 600; }
+.diagramm { max-width: 100%; overflow-x: auto; background: #fff; border: 1px solid #e2ddd0; border-radius: 6px; padding: 10px; }
+.diagramm-quelltext { white-space: pre-wrap; font-size: 12px; background: #fbfaf6; border: 1px solid #e2ddd0; border-radius: 6px; padding: 10px; }
+
+/* Skizze, Ticket 24: der Editor im Dialog und das Bild in der eigenen Nachricht */
+.dialog.skizze-dialog { max-width: 1100px; }
+.skizze-flaeche { height: min(62vh, 640px); border: 1px solid #dcd6c8; border-radius: 6px; overflow: hidden; }
+.skizze-bild { padding: 0; border: 1px solid #dcd6c8; border-radius: 4px; background: #fff; cursor: pointer; align-self: flex-start; }
+.skizze-bild:disabled { cursor: default; }
+.skizze-bild img { display: block; max-width: 420px; width: 100%; }
+.skizze-knoepfe { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+
+/* Skizze in der eigenen Notiz, Ticket 102: Vorschaubild wie die Skizze im Gespräch des Mockups, Auswahl nach "/". */
+.notiz-text .skizze-bild { border-color: #cfe0d8; background: #fbfaf6; cursor: zoom-in; margin: 4px 0; }
+.skizzenwahl-neu { align-self: flex-start; }
+/* Ticket 135: "Frühere Skizzen" links im Fuss der Zeichenfläche, wie der Knopf "Speichern" im Mockup. */
+.dialog-fuss .skizze-fruehere { margin-right: auto; }
+.skizzenwahl { display: flex; flex-direction: column; gap: 8px; }
+.skizzenwahl ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+.skizzenwahl-karte { width: 100%; display: flex; flex-direction: column; gap: 6px; text-align: left; background: #fff; border: 1px solid #e2ddd0; border-radius: 6px; padding: 8px; cursor: pointer; }
+.skizzenwahl-karte:hover { background: #f0ede5; }
+.skizzenwahl-name { font-size: 13px; font-weight: 600; }
+.skizzenwahl-karte img { width: 100%; max-height: 110px; object-fit: contain; background: #fbfaf6; border-radius: 4px; }
+.leiste .inhalte-skizze { padding: 4px 8px; font-size: 13px; }
+
+/* Pomodoro und Lernzeit-Batterie in der oberen Leiste, Ticket 37, wie im Mockup. */
+.pomodoro {
+  display: flex; align-items: center; gap: 6px; background: rgba(255, 255, 255, 0.08); border-radius: 14px;
+  padding: 3px 8px 3px 4px; margin-right: 6px;
+}
+.pomodoro-kopf { background: transparent; border: 0; padding: 2px 4px; cursor: pointer; display: flex; }
+.pomodoro-zeit {
+  width: 46px; background: transparent; border: 0; color: var(--flaeche); font-variant-numeric: tabular-nums;
+  font-size: 13px; font-weight: 600; text-align: center; padding: 0;
+}
+input.pomodoro-zeit:focus { outline: 1px solid var(--gruen-hell); border-radius: 3px; }
+.pomodoro-pause { color: #7fd8b5; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
+.pomodoro-knopf { background: transparent; border: 0; color: #c9ddd5; cursor: pointer; font-size: 11px; padding: 2px 4px; }
+/* Ticket 228: Das Fenster wie #lbPanel im Mockup, Masse und Farben von dort. */
+.pomodoro-fenster {
+  position: fixed; top: 56px; right: 8px; z-index: 60; width: 320px; max-width: calc(100vw - 16px); box-sizing: border-box;
+  background: #f7f5ef; border: 1px solid #dcd6c8; border-radius: 8px; box-shadow: 0 14px 34px rgba(0, 0, 0, 0.18);
+  padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 14px; font-variant-numeric: tabular-nums;
+  transition: box-shadow 0.3s;
+}
+.pomodoro-turny { display: flex; align-items: flex-start; gap: 10px; }
+.pomodoro-turny > button.symbol { color: #6b665a; font-size: 20px; line-height: 1; padding: 0 2px; }
+.pomodoro-turny-figur { display: block; flex: none; overflow: visible; }
+.pomodoro-blase {
+  flex: 1; align-self: flex-start; position: relative; margin-top: 2px; background: #fff; border: 1px solid #dcd6c8;
+  border-radius: 10px; padding: 7px 10px; font-size: 13px; line-height: 1.4; color: #1f1d18; text-wrap: pretty;
+}
+/* Der Zipfel der Sprechblase zeigt auf Turny, wie im Mockup. */
+.pomodoro-blase::before {
+  content: ""; position: absolute; left: -6px; top: 9px; width: 9px; height: 9px; background: #fff;
+  border-left: 1px solid #dcd6c8; border-bottom: 1px solid #dcd6c8; transform: rotate(45deg);
+}
+/* Ticket 140: Fragt Turny nach der Energie, leuchten Fenster und Batterie grün, wie im Mockup. */
+.pomodoro-fenster.fragt { box-shadow: 0 0 0 3px #bfe8d6, 0 14px 34px rgba(0, 0, 0, 0.18); }
+.pomodoro-energie { display: flex; flex-direction: column; gap: 8px; margin: -6px -8px; padding: 6px 8px; border-radius: 6px; transition: background 0.3s; }
+.pomodoro-fenster.fragt .pomodoro-energie { background: #e3f1e8; }
+/* Ticket 228: Beim Stricken wippen die Nadeln gegeneinander, jede um Turnys Hand. */
+.pomodoro-turny-figur.strickt .pomodoro-nadel { animation: pomodoro-nadel 0.9s ease-in-out infinite; }
+.pomodoro-turny-figur.strickt .pomodoro-nadel.links { transform-origin: 34px 126px; }
+.pomodoro-turny-figur.strickt .pomodoro-nadel.rechts { transform-origin: 86px 126px; animation-direction: reverse; }
+@keyframes pomodoro-nadel { 0%, 100% { transform: rotate(-5deg); } 50% { transform: rotate(5deg); } }
+@media (prefers-reduced-motion: reduce) { .pomodoro-turny-figur.strickt .pomodoro-nadel { animation: none; } }
+.pomodoro-flug {
+  position: fixed; z-index: 100; margin: 0; pointer-events: none; transform-origin: 0 0; will-change: transform;
+}
+.pomodoro-zeile { display: flex; align-items: center; gap: 8px; }
+.pomodoro-zeile .wachsen { flex: 1; }
+.pomodoro-marke {
+  display: flex; align-items: center; gap: 4px; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 10.5px;
+  letter-spacing: 0.08em; text-transform: uppercase; color: #6b665a;
+}
+.pomodoro-info { color: #a9a293; cursor: help; }
+.pomodoro-wort { font-size: 12px; color: #4a463d; }
+.pomodoro-akku { display: flex; align-items: center; gap: 4px; }
+.pomodoro-batterie { flex: 1; display: flex; gap: 3px; border: 1.5px solid #4a463d; border-radius: 5px; padding: 3px; }
+.pomodoro-zelle {
+  flex: 1; height: 18px; border: 0; border-radius: 2px; background: #ece8de; padding: 0; cursor: pointer;
+  overflow: hidden; display: flex;
+}
+.pomodoro-zelle > span { display: block; height: 100%; }
+.pomodoro-pol { width: 4px; height: 10px; background: #4a463d; border-radius: 0 2px 2px 0; }
+.pomodoro-lernzeit { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid #e4dfd3; padding-top: 12px; }
+.pomodoro-schritt {
+  width: 26px; height: 26px; border: 1px solid #d2ccbd; background: #fff; border-radius: 4px; cursor: pointer; padding: 0;
+  font-size: 16px; line-height: 1; color: #1f1d18;
+}
+.pomodoro-gesamt { min-width: 58px; text-align: center; font-size: 15px; font-weight: 600; }
+.pomodoro-balken { display: flex; gap: 3px; height: 10px; }
+.pomodoro-balken > span { border-radius: 2px; overflow: hidden; display: flex; background: #dcd6c8; }
+.pomodoro-balken > span.pause { background: #ece8de; }
+.pomodoro-balken > span > span { background: #00a676; }
+.pomodoro-balken > span.pause > span { background: #8fb5a8; }
+.pomodoro-zeitmarken { position: relative; height: 18px; margin-top: -4px; font-size: 11px; color: #4a463d; font-weight: 600; }
+.pomodoro-zeitmarke {
+  position: absolute; top: 0; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center;
+  white-space: nowrap;
+}
+.pomodoro-zeitmarke.ende { right: 0; transform: none; align-items: flex-end; }
+.pomodoro-zeitmarke .strich { width: 1.5px; height: 5px; background: #4a463d; }
+.pomodoro-zeitmarke .zeit { display: flex; align-items: center; gap: 2px; }
+.pomodoro-einstellen { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: #4a463d; }
+.pomodoro-stellrad { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+.pomodoro-stellrad > .name { display: flex; align-items: center; gap: 4px; margin-right: 2px; }
+.pomodoro-stellrad button {
+  border: 0; background: #ece8de; border-radius: 3px; width: 20px; height: 20px; cursor: pointer; padding: 0; font-size: 13px;
+  color: #1f1d18;
+}
+.pomodoro-stellrad strong { min-width: 34px; text-align: center; font-weight: 600; }
+.pomodoro-farbe { width: 8px; height: 8px; border-radius: 2px; }
+.pomodoro-farbe.lernen { background: #00a676; }
+.pomodoro-farbe.pause { background: #8fb5a8; }
+.pomodoro-knoepfe { display: flex; gap: 8px; }
+.pomodoro-knoepfe button {
+  border-radius: 4px; padding: 8px 12px; cursor: pointer; font-size: 13px; display: flex; align-items: center; gap: 5px;
+  font-family: inherit;
+}
+.pomodoro-zuruecksetzen { background: transparent; border: 1px solid #d2ccbd; color: #1f1d18; }
+.pomodoro-zuruecksetzen > span { font-size: 16px; line-height: 1; }
+.pomodoro-start { flex: 1; justify-content: center; background: #00a676; color: #fff; border: 0; font-weight: 600; }
+.pomodoro-start > span { font-size: 11px; }
+
+/* Countdown pro Frage, Ticket 37: Sanduhr über der Frage, rot bei 0, und der Vermerk an der Antwort. */
+.sanduhr {
+  align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600;
+  font-variant-numeric: tabular-nums; color: var(--gruen); background: #ddeee5; border-radius: 10px; padding: 2px 8px;
+}
+.sanduhr.ab { color: #b91c1c; background: #fde2e2; }
+.zeit-abgelaufen { font-size: 11px; font-weight: 600; color: #b91c1c; background: #fde2e2; border-radius: 8px; padding: 1px 6px; }
+
+/* Karteikarten der Themenseite, wie der Reiter "Karten" im Mockup (Ticket 25). */
+.karten-leer { background: #e3f1e8; border-radius: 4px; padding: 14px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.karten-leer > span { flex: 1; min-width: 220px; font-size: 13.5px; line-height: 1.45; }
+button.haupt.dunkel-haupt { background: var(--kopf); box-shadow: none; font-size: 13px; padding: 9px 16px; }
+.karten-liste { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.karte { background: #ece8de; border-radius: 4px; padding: 10px 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.karte-rueckfrage { flex-basis: 100%; padding: 0; }
+.karte.bearbeiten { flex-direction: column; align-items: stretch; }
+.karte-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13.5px; line-height: 1.4; }
+.karte-text .klein { font-size: 11px; color: #8a8475; }
+button.karte-knopf {
+  min-width: 26px; height: 26px; border: 1px solid #d2ccbd; border-radius: 3px; cursor: pointer; padding: 0 5px;
+  background: #fff; color: #b0aa9c; font-weight: 700; font-size: 12px; display: flex; align-items: center; justify-content: center;
+}
+button.karte-knopf.an { background: #f8ecd6; color: #92400e; border-color: #e7c98f; }
+button.karte-knopf.booster { color: #a9a293; }
+button.karte-knopf.booster.an { color: #b4471c; background: transparent; border-color: var(--rand); }
+.karten-ziele { display: flex; flex-direction: column; background: #fff; border: 1px solid #e2ddd0; border-radius: 4px; max-height: 220px; overflow-y: auto; }
+.karten-ziel { display: flex; align-items: flex-start; gap: 8px; border-bottom: 1px solid #efece4; padding: 8px 10px; cursor: pointer; font-size: 13px; }
+.karten-ziel input { accent-color: var(--gruen); margin-top: 2px; }
+.karten-grundlage { display: flex; flex-direction: column; gap: 6px; }
+a.link { font-size: 12.5px; color: var(--gruen); }
+
+/* Zwischenfrage, Ticket 26: Karte über dem Gespräch wie im Mockup. Sie bleibt beim Scrollen oben stehen. */
+.zwischenfrage { position: sticky; top: 0; z-index: 5; flex: none; background: #fff; border: 1px solid #cbd5cf; border-radius: 6px; box-shadow: 0 10px 25px -5px rgba(0, 77, 64, 0.25); display: flex; flex-direction: column; transition: opacity 1s linear; max-height: 60%; overflow-y: auto; }
+.zwischenfrage-inhalt { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.zwischenfrage-kopf { display: flex; align-items: center; gap: 8px; }
+.zwischenfrage-titel { font-family: "JetBrains Mono", monospace; font-size: 10.5px; color: #006c4b; letter-spacing: 0.06em; text-transform: uppercase; }
+.zwischenfrage-behalten { border: 1px solid #d2ccbd; background: transparent; border-radius: 3px; padding: 2px 8px; cursor: pointer; font-size: 11.5px; color: #1f1d18; }
+.zwischenfrage-behalten.an { border-color: #00a676; background: #e3f1e8; }
+.zwischenfrage-zu { background: transparent; border: 0; cursor: pointer; font-size: 18px; line-height: 1; padding: 0; color: #1f1d18; }
+.zwischenfrage-frage { font-size: 14px; }
+.zwischenfrage-klein { font-size: 11.5px; color: #6b665a; }
+.zwischenfrage-status { font-size: 11.5px; color: #6b665a; }
+.zwischenfrage-energie { display: flex; gap: 18px; flex-wrap: wrap; align-items: flex-end; }
+.zwischenfrage-gruppe { display: flex; gap: 6px; align-items: flex-end; }
+.zwischenfrage-gruppe .zwischenfrage-klein { margin-right: 4px; align-self: center; }
+.energie-stufe { width: 26px; height: 30px; border: 1px solid #d2ccbd; border-radius: 3px; background: #fff; cursor: pointer; display: flex; align-items: flex-end; justify-content: center; padding: 3px; }
+.energie-stufe span { width: 12px; background: #d2ccbd; border-radius: 1px; }
+.energie-stufe.an { background: #e3f1e8; }
+.energie-stufe.an span { background: #00a676; }
+.zeit-wahl { border: 1px solid #d2ccbd; border-radius: 3px; padding: 5px 10px; cursor: pointer; font-size: 12px; background: #fff; color: #1f1d18; }
+.zeit-wahl.an { background: #0f2e27; color: #fff; }
+/* Ticket 154: das Lesezeichen an der Abfragefrage, leer oder gefüllt. */
+.lesezeichen { display: inline-flex; align-items: center; gap: 6px; margin-left: 6px; vertical-align: middle; }
+.lesezeichen-knopf { background: transparent; border: 0; padding: 0 2px; cursor: pointer; color: #888; line-height: 1; }
+.lesezeichen-knopf.an { color: var(--gruen); }
+.zwischenfrage-antwort, .zwischenfrage-bewertung { display: flex; flex-direction: column; gap: 6px; }
+.zwischenfrage-zeile { display: flex; gap: 8px; }
+.zwischenfrage-zeile input { flex: 1; border: 1px solid #d2ccbd; border-radius: 4px; padding: 7px 10px; font-size: 13px; }
+.zwischenfrage-zeile button, .zwischenfrage-bewertung > button { background: #00a676; color: #fff; border: 0; border-radius: 4px; padding: 7px 12px; cursor: pointer; font-size: 12.5px; font-weight: 600; }
+.zwischenfrage-zeile button:disabled, .zwischenfrage-bewertung > button:disabled { opacity: 0.5; cursor: default; }
+.zwischenfrage-bewertung > button { align-self: flex-end; }
+.zwischenfrage-punkt { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; }
+.zwischenfrage-rueckseite { font-size: 13px; white-space: pre-wrap; }
+.zwischenfrage-ergebnis { flex-wrap: wrap; }
+.zwischenfrage-ergebnis { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.zwischenfrage-ergebnis .stand { font-family: "JetBrains Mono", monospace; font-size: 10px; padding: 2px 7px; border-radius: 9px; }
+.zwischenfrage-balken { height: 3px; background: #e4dfd3; }
+.zwischenfrage-balken div { height: 100%; background: #00a676; transition: width 1s linear; }
+
+/* Mitschrift, Ticket 28: Reiter neben dem Gespräch wie im Mockup. Was nach dem Sperren dazukam, steht grün. */
+.mitschrift-reiter { padding: 12px 14px; min-width: 0; }
+.mitschrift { display: flex; flex-direction: column; gap: 10px; }
+.mitschrift-knoepfe { display: flex; align-items: center; gap: 6px; }
+.mitschrift-knoepfe button.an { background: #e6f4ee; border-color: #bfe0cf; }
+.mitschrift-gesperrt { margin: 0; padding: 6px 10px; background: #f7f5ef; border: 1px solid #e4dfd3; border-radius: 4px; color: var(--tinte-leise); }
+.mitschrift-verloren p { margin: 0; }
+.mitschrift-verloren blockquote { margin: 6px 0; padding: 4px 8px; background: #fff; border-left: 3px solid #e4dfd3; color: var(--tinte); white-space: pre-wrap; user-select: text; }
+.mitschrift-verloren-knoepfe { display: flex; gap: 8px; }
+.mitschrift-schreibt { margin: 0; color: #065f46; }
+.mitschrift-gruppiert { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 10px; background: #e3f1e8; border-radius: 4px; color: #065f46; }
+.mitschrift-gruppiert .text-knopf { background: transparent; border: 0; padding: 0; cursor: pointer; font-size: 12.5px; font-weight: 600; color: #006c4b; }
+.mitschrift-bearbeiten { display: flex; flex-direction: column; gap: 6px; }
+.mitschrift-bearbeiten textarea { width: 100%; font-family: "JetBrains Mono", monospace; font-size: 12.5px; }
+.mitschrift-abschnitt { display: flex; flex-direction: column; gap: 6px; }
+.mitschrift-abschnitt-name { font-family: "JetBrains Mono", monospace; font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--gruen); }
+.mitschrift-block { position: relative; font-size: 13.5px; line-height: 1.5; padding: 2px 0; }
+.mitschrift-block.angehaengt { background: #e6f4ee; border-left: 3px solid var(--gruen-hell); padding: 4px 8px; }
+.mitschrift-block h4 { margin: 4px 0; font-size: 14px; }
+.mitschrift-block p, .mitschrift-block ul, .mitschrift-block ol { margin: 2px 0; }
+.mitschrift-block ul, .mitschrift-block ol { padding-left: 20px; }
+.mitschrift-block table { border-collapse: collapse; font-size: 12.5px; }
+.mitschrift-block th, .mitschrift-block td { border: 1px solid #e4dfd3; padding: 3px 6px; text-align: left; }
+/* Ticket 204: Die Mitschrift ist eine Notiz. "Rückgängig" steht rechts auf der Höhe des ersten Blocks seines Eintrags. */
+.mitschrift-text { position: relative; }
+.mitschrift-text .mitschrift-zurueck { position: absolute; right: 6px; z-index: 2; }
+.mitschrift-text .mitschrift-abschnitt-name { display: block; padding-top: 10px; }
+.schritt-turny-knoepfe { display: flex; gap: 6px; margin: -4px 0 8px; }
+.schritt-turny-knoepfe .text-knopf { background: transparent; border: 0; padding: 3px 6px; cursor: pointer; font-size: 11.5px; color: var(--gruen); }
+.schritt-turny-knoepfe .text-knopf:disabled { color: var(--tinte-leise); cursor: default; }
+/* Ticket 104: "Speichern" grau wie "In Sammlung" im Mockup, gespeichert grün. */
+.schritt-turny-knoepfe { align-items: center; flex-wrap: wrap; }
+.schritt-turny-knoepfe button.text-knopf.leise-knopf { color: var(--tinte-leise); }
+.schritt-turny-knoepfe span.text-knopf { cursor: default; }
+/* Ticket 157: Warnung vor dem Entfernen von geändertem Gespeichertem, unter den Knöpfen der Nachricht. */
+.speichern-rueckfrage { flex-basis: 100%; max-width: 520px; padding: 8px 10px; background: #fbf3e4; border-radius: 6px; }
+.speichern-rueckfrage .rueckfrage-knoepfe { justify-content: flex-start; }
+/* Ticket 27: Unterbrechen und Abschliessen, Farben wie im Mockup. */
+.abschliessen-ort { position: relative; }
+button.abschliessen-knopf { background: var(--gruen-hell); color: #fff; border: 0; border-radius: 4px; padding: 6px 12px; cursor: pointer; font-size: 13px; font-weight: 600; }
+/* Ticket 232: Knöpfe nur mit Icon wie im Kopf der Session im Mockup, 36 auf 32 px. */
+button.icon-knopf {
+  background: var(--flaeche); border: 1px solid var(--rand); border-radius: 4px; width: 36px; height: 32px; padding: 0;
+  cursor: pointer; display: inline-flex; align-items: center; justify-content: center; color: var(--tinte); flex: none;
+}
+button.icon-knopf:hover { background: #ece8de; }
+button.icon-knopf.abschliessen-knopf { background: var(--gruen-hell); border: 0; color: #fff; }
+.abschliessen-frage { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; width: 280px; background: #fff; border: 1px solid var(--rand); border-radius: 6px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12); padding: 10px; display: flex; flex-direction: column; gap: 10px; }
+.hinweis.pausiert { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: var(--warnung-flaeche); border-color: #e8d2a8; color: #5c3a0b; margin: 8px 0; }
+.hinweis.planmodus { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0; }
+.abschluss-marke { font-family: "JetBrains Mono", monospace; font-size: 10.5px; color: var(--gruen); letter-spacing: 0.05em; text-transform: uppercase; }
+.zug-form.abschluss button.neben.an { background: #cdebdd; border-color: var(--gruen); }
+.abschluss-fertig { display: flex; flex-direction: column; gap: 8px; }
+.abschluss-titel { font-size: 24px; }
+.weitermachen { margin: 16px 0; }
+.weitermachen h2 { font-weight: 400; font-size: 21px; margin: 0 0 8px; }
+.weitermachen ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.weitermachen li { display: flex; align-items: center; gap: 10px; background: #fff; border: 1px solid var(--rand); border-radius: 4px; padding: 8px 10px; }
+.weitermachen .etikett { font-size: 11px; color: var(--gruen); border: 1px solid var(--gruen); border-radius: 10px; padding: 1px 8px; }
+
+
+/* Wiederholen, Ticket 32: Auswahl, Abschnitt auf Heute, Durchgang. */
+.kopf button.rand.an { background: rgba(255, 255, 255, 0.18); }
+main.start section.wieder-heute { max-width: 760px; margin-top: 24px; display: flex; flex-direction: column; gap: 10px; }
+.wieder-wahl { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; }
+.wieder-uhren, .wieder-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { background: #fff; border: 1px solid var(--rand); border-radius: 14px; cursor: pointer; font-size: 13px; padding: 4px 12px; display: inline-flex; align-items: center; gap: 6px; }
+.chip.an { background: var(--kopf); border-color: var(--kopf); color: #fff; }
+.chip-zahl { font-size: 11px; opacity: 0.75; }
+.wieder-start { display: flex; align-items: center; gap: 12px; margin: 12px 0; }
+.wieder-tabelle { width: 100%; border-collapse: collapse; font-size: 14px; }
+.wieder-tabelle th { text-align: left; font-weight: 500; font-size: 11px; text-transform: uppercase; color: var(--tinte-leise); padding: 6px 8px; border-bottom: 1px solid var(--rand); }
+.wieder-tabelle td { padding: 8px; border-bottom: 1px solid #ece8de; vertical-align: top; }
+.wieder-nr { color: #b0aa9c; }
+.wieder-nr.laeuft { color: #00875f; font-weight: 700; }
+.wieder-karte { flex-direction: column; align-items: stretch; gap: 12px; max-width: 760px; }
+.wieder-meta { display: flex; align-items: center; gap: 6px; }
+.wieder-skizze { display: flex; align-items: center; gap: 6px; }
+.wieder-skizze img, .wieder-skizze-bild { width: 180px; border-radius: 4px; border: 1px solid #cfe0d8; background: #fbfaf6; }
+.wieder-ergebnis { display: flex; flex-direction: column; gap: 10px; }
+.wieder-text { margin: 2px 0 0; white-space: pre-wrap; }
+.wieder-warnung { margin: 0; font-size: 13px; color: #92400e; }
+.zug-regler input.ungewaehlt { opacity: 0.45; }
+
+/* Ticket 36: Seiten unter Inhalte, wie die Seiten "Karten", "Skizzen" und "Mitschriften" im Mockup. */
+main.inhalte-seite { display: flex; flex-direction: column; gap: 16px; }
+.inhalte-kopf { display: flex; align-items: flex-end; gap: 14px; flex-wrap: wrap; }
+.inhalte-titel { flex: 1; min-width: 220px; display: flex; flex-direction: column; gap: 2px; }
+.inhalte-titel h1 { margin: 0; }
+.inhalte-titel .leise { font-size: 13px; }
+.inhalte-suche { display: flex; align-items: center; gap: 8px; background: #fff; border: 1px solid #d2ccbd; border-radius: 5px; padding: 0 10px; width: 260px; max-width: 100%; box-sizing: border-box; color: #8a8475; }
+.inhalte-suche input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; padding: 8px 0; font-size: 13px; }
+.inhalte-liste { list-style: none; margin: 0; padding: 10px 20px 14px; background: #f7f5ef; border: 1px solid #dcd6c8; border-radius: 6px; box-shadow: 0 2px 0 #d6d0c2; }
+.inhalte-liste li + li { border-top: 1px solid #e4dfd3; }
+.inhalte-liste button { display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left; background: transparent; border: 0; padding: 10px 0; cursor: pointer; font: inherit; color: inherit; }
+.inhalte-liste-titel { font-size: 13.5px; line-height: 1.4; }
+.inhalte-liste-ort { font-size: 11px; color: #8a8475; }
+/* Ticket 108: Todos, Ring und Punkt nach TaskNotes vor dem Titel. */
+.todo-kopf { display: flex; align-items: center; gap: 8px; }
+.todo-ring { flex: none; display: inline-flex; background: transparent; border: 0; padding: 4px; cursor: pointer; }
+.todo-liste { list-style: none; margin: 0; padding: 4px 20px 6px; background: #f7f5ef; border: 1px solid #dcd6c8; border-radius: 6px; box-shadow: 0 2px 0 #d6d0c2; }
+.todo-liste li + li { border-top: 1px solid #e4dfd3; }
+.todo-punkt { flex: none; display: inline-flex; }
+.todo-titel { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; text-align: left; background: transparent; border: 0; padding: 10px 0; cursor: pointer; font: inherit; color: inherit; }
+.todo-zeile.erledigt .inhalte-liste-titel { color: #8a8475; text-decoration: line-through; }
+.todo-form { margin: 0 0 12px; }
+.todo-zeile .todo-form { margin: 0 0 10px; }
+.todo-form .termin-arten button { display: inline-flex; align-items: center; gap: 4px; }
+.todo-knoepfe { display: flex; align-items: center; gap: 8px; }
+.todo-knoepfe .inhalte-knopf { width: auto; }
+.inhalte-liste-text { font-size: 12.5px; color: #4a463d; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.skizzen-raster { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; align-items: start; }
+.skizzen-karte { background: #f7f5ef; border: 1px solid #dcd6c8; border-radius: 6px; box-shadow: 0 2px 0 #d6d0c2; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.skizzen-karte-titel { font-size: 16px; }
+.skizzen-karte .skizze-bild { align-self: stretch; background: #fbfaf6; border-color: #e2ddd0; }
+.skizzen-karte .skizze-bild img { max-width: 100%; aspect-ratio: 2 / 1; object-fit: contain; }
+.skizzen-karte-knoepfe { display: flex; gap: 8px; justify-content: flex-end; }
+.skizzen-karte-knoepfe button { background: #e4dfd3; border: 1px solid #d2ccbd; border-radius: 4px; padding: 5px 11px; cursor: pointer; font-size: 12px; }
+.skizze-hinweis { font-size: 11px; color: #8a8475; }
+/* Ticket 152: Besonderheiten der Seiten je Art, Werte aus dem Mockup. */
+.inhalte-knopf { background: #e4dfd3; border: 1px solid #d2ccbd; border-radius: 4px; padding: 8px 14px; cursor: pointer; font-size: 13px; box-shadow: 0 2px 0 #cfc8b8; }
+.karten-seite { background: #f7f5ef; border: 1px solid #dcd6c8; border-radius: 6px; box-shadow: 0 2px 0 #d6d0c2; padding: 10px 20px 14px; }
+.karten-tabelle { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.karten-tabelle th { font-family: "JetBrains Mono", monospace; font-size: 10px; font-weight: 400; color: #8a8475; letter-spacing: 0.04em; text-transform: uppercase; text-align: left; padding: 6px 12px 6px 0; border-bottom: 1px solid #dcd6c8; }
+.karten-tabelle th:nth-child(2) { width: 96px; }
+.karten-tabelle th:nth-child(3) { width: 132px; }
+.karten-tabelle th:nth-child(4) { width: 70px; }
+.karten-tabelle td { padding: 10px 12px 10px 0; border-bottom: 1px solid #e4dfd3; vertical-align: middle; }
+.karten-tabelle td:last-child { padding-right: 0; }
+.karten-tabelle .stand { font-family: "JetBrains Mono", monospace; font-size: 10px; padding: 2px 7px; border-radius: 9px; }
+.karten-frage { display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left; background: transparent; border: 0; padding: 0; cursor: pointer; font: inherit; color: inherit; }
+.karten-frage-text { font-size: 13.5px; line-height: 1.4; }
+.karten-frage-ort { font-size: 11px; color: #8a8475; }
+.karten-frage-ort strong { color: #92400e; }
+.karten-faellig { font-size: 12px; color: #6b665a; }
+.karten-faellig.jetzt { color: #b45309; }
+.karten-abfragen { width: 100%; background: #e4dfd3; border: 1px solid #d2ccbd; border-radius: 4px; padding: 3px 0; cursor: pointer; font-size: 13px; box-shadow: 0 2px 0 #cfc8b8; }
+.inhalte-reiter-zeile { flex-basis: 100%; display: flex; align-items: center; gap: 8px; }
+.inhalte-reiter { display: flex; gap: 6px; flex-wrap: wrap; }
+.inhalte-reiter button { background: transparent; border: 1px solid #d2ccbd; border-radius: 14px; padding: 4px 11px; cursor: pointer; font-size: 12px; color: #4a463d; }
+.inhalte-reiter button.an { background: #1a1a1a; border-color: #1a1a1a; color: #f2efe7; }
+.info.hilfe { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; border: 1px solid #8a8475; border-radius: 50%; font-size: 10px; color: #8a8475; cursor: help; }
+.lernziel-gruppe { background: #f7f5ef; border: 1px solid #dcd6c8; border-radius: 6px; box-shadow: 0 2px 0 #d6d0c2; padding: 12px 20px 14px; }
+.lernziel-gruppe h2 { margin: 0 0 6px; font-weight: 400; font-size: 20px; }
+.lernziel-zeile { display: grid; grid-template-columns: 34px 1fr 96px minmax(140px, 220px); gap: 12px; align-items: center; width: 100%; text-align: left; background: transparent; border: 0; border-top: 1px solid #e4dfd3; padding: 9px 0; cursor: pointer; font: inherit; color: inherit; }
+.lernziel-zeile:first-of-type { border-top: 0; }
+.lernziel-nr { font-family: "JetBrains Mono", monospace; font-size: 11px; color: #8a8475; }
+.lernziel-text { display: flex; flex-direction: column; gap: 2px; font-size: 13.5px; line-height: 1.4; }
+.lernziel-stufe { font-size: 11px; color: #8a8475; }
+.lernziel-zeile .stand { font-family: "JetBrains Mono", monospace; font-size: 10px; padding: 2px 7px; border-radius: 9px; justify-self: start; }
+.lernziel-mitschrift { display: flex; gap: 6px; font-size: 12px; color: #8a8475; min-width: 0; }
+.lernziel-mitschrift.drin { color: #065f46; }
+.lernziel-mitschrift-namen { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mitschrift-karte-kopf { display: flex; align-items: flex-start; gap: 8px; }
+.mitschrift-karte-kopf .skizzen-karte-titel { flex: 1; min-width: 0; font-size: 18px; line-height: 1.3; }
+.mitschrift-status { font-family: "JetBrains Mono", monospace; font-size: 10px; padding: 2px 7px; border-radius: 9px; white-space: nowrap; background: #f8ecd6; color: #92400e; }
+.mitschrift-status.laeuft { background: #e3f1e8; color: #065f46; }
+.mitschrift-status.abgeschlossen { background: #e8e6e0; color: #334155; }
+.mitschrift-karte-meta { font-size: 11.5px; color: #8a8475; }
+.mitschrift-karte-konzepte { list-style: none; margin: 0; padding: 8px 0 0; border-top: 1px solid #e4dfd3; display: flex; flex-direction: column; gap: 3px; }
+.mitschrift-karte-konzepte li { font-size: 12.5px; color: #4a463d; line-height: 1.4; display: flex; gap: 6px; }
+.mitschrift-karte-konzepte li::before { content: "•"; color: #00a676; flex: none; }
+.inhalte-knopf.dunkel { background: #1a1a1a; border-color: #1a1a1a; color: #f2efe7; box-shadow: 0 2px 0 #000; }
+.diagramme-raster { grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); }
+.diagramm-marke { font-family: "JetBrains Mono", monospace; font-size: 10px; padding: 2px 7px; border-radius: 9px; white-space: nowrap; background: #efece4; color: #6b665a; }
+.diagramm-marke.in_mitschrift { background: #e3f1e8; color: #065f46; }
+.diagramm-marke.gespeichert { background: #cdebdd; color: #0f2e27; }
+.diagramm-karte-bild { background: #fbfaf6; border: 1px solid #e2ddd0; border-radius: 4px; padding: 10px; overflow: auto; max-height: 260px; }
+.diagramm-karte-bild svg { max-width: 100%; height: auto; }
+.diagrammansicht-code-kopf { display: flex; justify-content: space-between; align-items: baseline; font-size: 12px; color: #6b665a; margin-top: 12px; }
+.diagrammansicht-code { width: 100%; box-sizing: border-box; font-family: "JetBrains Mono", monospace; font-size: 12.5px; padding: 10px; border: 1px solid #d2ccbd; border-radius: 4px; background: #fff; resize: vertical; }
+.diagrammansicht-vorschau { margin-top: 14px; }
+.diagrammansicht-vorschau h2 { font-size: 12px; font-weight: 400; color: #6b665a; margin: 0 0 6px; }
+.skizze-gespeichert { font-size: 12px; color: var(--gruen); }
+/* Ticket 157: "Unter Skizzen gespeichert" ist ein Knopf, der das Speichern zurücknimmt. Aussehen wie zuvor der Text. */
+button.skizze-gespeichert { background: transparent; border: 0; padding: 0; cursor: pointer; }
+/* Ticket 107: "Als PDF" druckt nur die eigene Notiz. Alles, was die Notiz weder enthält noch in ihr liegt, fällt weg:
+   Kopfleiste, Seitenleiste, Menüs, Meldungen. In der Notiz fallen Art, Knöpfe und der Rahmen des Editors weg. */
+@media print {
+  body:has(main.notiz) { background: none; }
+  body:has(main.notiz) *:not(:has(main.notiz)):not(main.notiz):not(main.notiz *) { display: none !important; }
+  main.notiz { max-width: none; padding: 0; }
+  main.notiz .notiz-kopf, main.notiz .notiz-herkunft, main.notiz .notiz-verlinkt { display: none; }
+  main.notiz input.notiz-titel { border-bottom: 0; padding: 0; }
+  main.notiz .notiz-text { border: 0; box-shadow: none; background: none; padding: 0; min-height: 0; }
+  main.notiz .notiz-text .bn-editor { min-height: 0; }
+  main.notiz .bn-container, main.notiz .bn-editor { background: none; }
+  /* Ticket 204: "Als PDF" bei der Mitschrift druckt nur ihren Text. */
+  body:has(.mitschrift.druck) { background: none; }
+  body:has(.mitschrift.druck) *:not(:has(.mitschrift.druck)):not(.mitschrift.druck):not(.mitschrift.druck *) { display: none !important; }
+  .mitschrift.druck .mitschrift-knoepfe, .mitschrift.druck .mitschrift-gesperrt, .mitschrift.druck .mitschrift-schreibt,
+  .mitschrift.druck .mitschrift-gruppiert, .mitschrift.druck .mitschrift-zurueck, .mitschrift.druck .notiz-verlinkt, .mitschrift.druck > p { display: none !important; }
+  .mitschrift.druck .notiz-text { border: 0; box-shadow: none; background: none; padding: 0; min-height: 0; }
+}
+
+/* Ticket 38: Streak, Heatmap, Ziel, Freunde und XP-Verlauf wie die Ansicht "Streak" im Mockup. */
+.streak-knopf {
+  background: transparent; border: 0; padding: 4px 12px 4px 8px; margin: -4px 0 4px; border-radius: 8px; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 4px; color: var(--tinte);
+}
+.streak-knopf:hover { background: #e3ded2; }
+.flamme { color: #e8590c; }
+.streak-knopf .zahl { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 26px; font-weight: 600; }
+.streak-knopf .zahl.xp { margin-left: 14px; }
+.streak-knopf .xp-einheit { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 13px; color: #6b665a; align-self: flex-end; padding-bottom: 6px; }
+main.streak-seite { max-width: 1000px; margin: 0 auto; padding: 18px 28px 60px; display: flex; flex-direction: column; gap: 16px; }
+.streak-kopf { display: flex; align-items: center; gap: 8px; }
+.streak-tage { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 30px; font-weight: 600; }
+.streak-blase { background: #fff; border: 1px solid #dcd6c8; border-radius: 12px; padding: 8px 12px; font-size: 13.5px; max-width: 260px; }
+.streak-karte {
+  background: var(--flaeche); border: 1px solid #dcd6c8; border-radius: 6px; box-shadow: 0 2px 0 #d6d0c2;
+  padding: 18px 22px; display: flex; flex-direction: column; gap: 10px;
+}
+.streak-karte h2 { font-weight: 400; font-size: 21px; margin: 0; flex: 1; }
+.streak-oben { flex-direction: row; flex-wrap: wrap; gap: 28px; align-items: flex-start; }
+.heatmap-block { display: flex; flex-direction: column; gap: 8px; }
+.heatmap { display: flex; gap: 6px; }
+.heatmap-tage { display: grid; grid-template-rows: repeat(7, 14px); gap: 3px; font-size: 10px; color: #8a8475; }
+.heatmap-raster {
+  list-style: none; margin: 0; padding: 0; display: grid; grid-template-rows: repeat(7, 14px); grid-auto-flow: column;
+  grid-auto-columns: 14px; gap: 3px;
+}
+.heatmap-raster li { border-radius: 3px; box-sizing: border-box; cursor: default; }
+.heatmap-raster li.heute { border: 2px solid #0f2e27; }
+.ziel-karte { flex: 1; min-width: 220px; display: flex; flex-direction: column; gap: 8px; }
+.ziel-kopf { display: flex; align-items: center; }
+.ziel-kopf .abschnitt-titel { flex: 1; }
+.ziel-text { font-size: 22px; }
+.ziel-balken { height: 8px; border-radius: 4px; background: #e4dfd3; overflow: hidden; }
+.ziel-balken > div { height: 100%; background: #00a676; }
+.freund-zeile {
+  display: flex; align-items: center; gap: 12px; padding: 8px 10px; border: 0; border-radius: 6px; background: transparent;
+  cursor: pointer; text-align: left; color: var(--tinte); font-size: 14px;
+}
+.freund-zeile.du { background: #e3f1e8; font-weight: 700; }
+.freund-zeile .rang { font-family: "JetBrains Mono", ui-monospace, monospace; color: #8a8475; width: 16px; }
+.freund-zeile .freund-name { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.freund-zeile .freund-name .klein { font-weight: 400; }
+.freund-zeile .erreicht { color: #00704f; }
+.freund-zeile .freund-streak, .freund-zeile .freund-xp { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 13px; }
+.mini-balken { display: flex; align-items: flex-end; gap: 2px; height: 22px; width: 60px; }
+.mini-balken span { flex: 1; background: #00a676; border-radius: 1px; min-height: 2px; }
+.xp-kopf { display: flex; align-items: center; gap: 8px; }
+.xp-balken { list-style: none; margin: 0; padding: 0; display: flex; gap: 6px; height: 160px; align-items: stretch; }
+.xp-balken li { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 11px; }
+.xp-balken .xp-wert { height: 14px; font-family: "JetBrains Mono", ui-monospace, monospace; color: #00875f; }
+.xp-balken .xp-saeule { flex: 1; width: 100%; display: flex; align-items: flex-end; }
+.xp-balken .xp-saeule span { width: 100%; background: #00a676; border-radius: 3px 3px 0 0; min-height: 2px; }
+.xp-balken li.heute .xp-saeule span { background: #0f2e27; }
+.xp-balken li.heute .xp-tag { font-weight: 700; color: #0f2e27; }
+.xp-balken .xp-tag { color: #6b665a; }
+.dialog.ziel-fenster { max-width: 400px; align-self: center; gap: 16px; }
+.ziel-fenster .dialog-kopf h3 { text-align: center; }
+.ziel-art { align-self: center; display: flex; gap: 2px; background: #e4dfd3; border-radius: 8px; padding: 3px; }
+.ziel-art button {
+  border: 1.5px solid transparent; background: transparent; color: #6b665a; border-radius: 6px; padding: 6px 18px;
+  cursor: pointer; font-size: 13.5px; font-weight: 600;
+}
+.ziel-art button[aria-pressed="true"] { border-color: #00a676; background: #fff; color: #0f2e27; }
+.ziel-zaehler { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.ziel-zaehler > div {
+  display: flex; align-items: center; gap: 10px; background: #fff; border: 1px solid #dcd6c8; border-radius: 10px;
+  padding: 10px 14px; width: 260px; max-width: 100%; box-sizing: border-box;
+}
+.ziel-zaehler > div > span { flex: 1; text-align: center; font-size: 48px; line-height: 1; color: #0f2e27; }
+.ziel-zaehler button.symbol { font-size: 26px; width: 44px; height: 44px; }
+.ziel-stufen { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.ziel-stufen button {
+  border: 1.5px solid #dcd6c8; background: #fff; color: #4a463d; border-radius: 8px; padding: 12px 6px; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 13.5px; font-weight: 600;
+}
+.ziel-stufen button[aria-pressed="true"] { border-color: #00a676; background: #e3f1e8; color: #00704f; }
+.ziel-stufen button > span:first-child { font-size: 22px; }
+.ziel-stufen .klein { font-weight: 400; }
+
+/* Ticket 38: Vorbilder wie im Mockup, Abschnitt "Vorbilder" der Ansicht "Streak". */
+.vorbilder-kopf { display: flex; align-items: center; gap: 8px; }
+.vorbild-formular { display: flex; flex-direction: column; gap: 8px; background: #ece8de; border-radius: 5px; padding: 12px; }
+.vorbild-art { display: flex; align-self: flex-start; border: 1px solid #d2ccbd; border-radius: 4px; overflow: hidden; font-size: 12.5px; }
+.vorbild-art button { border: 0; padding: 6px 12px; cursor: pointer; background: #fff; color: var(--tinte); }
+.vorbild-art button[aria-pressed="true"] { background: #0f2e27; color: #fff; }
+.vorbild-felder { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
+.vorbild-formular input, .vorbild-formular select {
+  border: 1px solid #d2ccbd; background: #fff; border-radius: 4px; padding: 8px 10px; font-size: 13.5px; min-width: 0;
+}
+.vorbild-anlegen { align-self: flex-end; }
+.vorbild-liste { list-style: none; margin: 0; padding: 0; }
+.vorbild-liste li { display: flex; gap: 10px; align-items: flex-start; padding: 10px 6px; border-top: 1px solid #e4dfd3; }
+.vorbild-initiale {
+  flex: none; width: 30px; height: 30px; border-radius: 15px; background: #cdebdd; color: #0f2e27; display: flex;
+  align-items: center; justify-content: center; font-size: 13px; font-weight: 700;
+}
+.vorbild-inhalt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.vorbild-name { font-size: 14px; font-weight: 600; }
+
+/* Ticket 38: Kacheln Kosten und Energie im Konto der Einstellungen. Fenster und Fuss der Leiste stehen bei Ticket 40. */
+.verbrauch-kacheln { display: flex; gap: 8px; }
+.verbrauch-kacheln div {
+  flex: 1; background: #ece8de; border-radius: 4px; padding: 7px 8px; font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 12px;
+}
+.verbrauch-kacheln div:first-child::before { content: "$ "; color: #6b665a; }
+.verbrauch-kacheln div:last-child::before { content: "⚡ "; color: #6b665a; }
+
+/* Ticket 33: Umschalter Karten und Sessions, Liste der Sessions zum Nacherzählen, wie im Mockup unter "Auswahl". */
+.wieder-kopf { display: flex; align-items: flex-end; gap: 14px; flex-wrap: wrap; }
+.wieder-kopf h1 { flex: 1; }
+.wieder-art { display: flex; border: 1px solid var(--rand); border-radius: 4px; overflow: hidden; font-size: 12.5px; }
+.wieder-art button { border: 0; padding: 6px 11px; cursor: pointer; background: #fff; color: inherit; }
+.wieder-art button.an { background: var(--kopf); color: #fff; }
+.wieder-sessions { display: flex; flex-direction: column; }
+.wieder-session { display: flex; align-items: center; gap: 10px; text-align: left; border: 0; border-top: 1px solid #e4dfd3; background: transparent; padding: 9px 6px; cursor: pointer; color: inherit; font: inherit; }
+.wieder-session.an { background: #e3f1e8; }
+.wieder-session .wachsen { display: flex; flex-direction: column; min-width: 0; }
+.wieder-session-punkt { font-size: 18px; color: #a9a293; }
+.wieder-session.an .wieder-session-punkt { color: #00a676; }
+.wieder-session-name { font-size: 13.5px; font-weight: 600; }
+.wieder-set-anzahl { width: 70px; text-align: right; color: #4a463d; }
+
+/* Ticket 33: "Meine Fehler" wie im Mockup. */
+.fehler-reiter { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0 14px; }
+.fehler-liste { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 10px; max-width: 760px; }
+.fehler-karte { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+.fehler-kopf { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.fehler-art { font-size: 11px; font-weight: 600; border-radius: 10px; padding: 1px 8px; }
+.fehler-art-fehlvorstellung { background: #f7e0dc; color: #991b1b; }
+.fehler-art-luecke { background: #f8ecd6; color: #92400e; }
+.fehler-art-behoben { background: #e3f1e8; color: #065f46; }
+.fehler-frage { font-family: Georgia, serif; font-size: 15.5px; margin: 0; }
+.fehler-marke { font-family: "JetBrains Mono", monospace; font-size: 10.5px; letter-spacing: 0.04em; text-transform: uppercase; color: #6b665a; }
+.fehler-antwort p { margin: 4px 0 0; }
+.fehler-sicher { margin-left: 8px; font-family: "JetBrains Mono", monospace; font-size: 10.5px; border-radius: 3px; padding: 1px 6px; background: #efece4; }
+.fehler-ursache { background: #f7e0dc; color: #991b1b; border-radius: 6px; padding: 8px 10px; margin: 0 0 8px; }
+/* Ticket 164: Die geöffnete Fundstelle steht rechts neben der Liste, wie der Bereich "Quelle" neben dem Gespräch. */
+.fehler-mit-quelle { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 520px); gap: 18px; align-items: start; padding-right: 18px; }
+.fehler-quelle { position: sticky; top: 12px; margin-top: 18px; }
+.fehler-quelle-kopf { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px 0; }
+.fehler-loesung ol { margin: 4px 0 0; padding-left: 20px; }
+
+/* Themenseite, Ticket 35: Lernziele mit Stand, "Wichtig" und "Kann ich", Plan, Minuten, Sicherheit vs. Ergebnis. */
+.bis-alles-sitzt { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 12px; color: #6b665a; margin-top: 2px; }
+.lernziel-tabelle { overflow-x: auto; min-width: 0; }
+.lernziel-reihe, ol.lernziel-liste li.lernziel-reihe { display: grid; grid-template-columns: 34px minmax(0, 1fr) 96px 64px 44px 52px; gap: 10px; align-items: center; min-width: 620px; }
+.lernziel-spalten { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 9.5px; letter-spacing: .06em; color: #8a8475; text-transform: uppercase; padding-top: 4px; }
+.lernziel-spalten .hilfe { cursor: help; text-decoration: underline dotted; text-underline-offset: 3px; }
+.lernziel-erkennbar { font-size: 11px; color: #8a8475; }
+.lernziel-reihe .lernziel-nr { font-size: 12px; font-weight: 600; color: var(--tinte); }
+.lernziel-inhalt { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.lernziel-inhalt button.lernziel-bearbeiten { margin-left: 6px; border: none; background: none; padding: 0 2px; cursor: pointer; color: #b0aa9c; font-size: 12px; }
+.lernziel-inhalt button.lernziel-bearbeiten:hover { color: var(--tinte); }
+.lernziel-reihe .stand { font-family: "JetBrains Mono", monospace; font-size: 10px; padding: 2px 7px; border-radius: 9px; justify-self: start; }
+button.prioritaet { justify-self: start; border: 1px solid #d2ccbd; border-radius: 9px; padding: 2px 8px; cursor: pointer; font-family: "JetBrains Mono", monospace; font-size: 10.5px; white-space: nowrap; }
+.prioritaet-niedrig { background: #ece8de; color: #6b665a; }
+.prioritaet-normal { background: #fff; color: #1f1d18; }
+.prioritaet-hoch { background: #fbe3cf; color: #b4471c; }
+input.kann-ich { width: 18px; height: 18px; accent-color: #00a676; cursor: pointer; margin: 0; }
+button.plan-knopf { border: 1px solid #d2ccbd; border-radius: 4px; padding: 5px 9px; cursor: pointer; font-size: 12.5px; background: #e4dfd3; color: #1f1d18; }
+button.plan-knopf.an { background: #0f2e27; color: #fff; }
+.lernziel-plan { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid #e4dfd3; padding-top: 10px; font-size: 12px; color: #4a463d; }
+.lernziel-plan-rollen { overflow-x: auto; padding: 4px 0 4px 26px; }
+.lernziel-plan-flaeche { position: relative; }
+.lernziel-plan-flaeche svg { position: absolute; left: 0; top: 0; overflow: visible; }
+.lernziel-kasten { position: absolute; box-sizing: border-box; border: 1.5px solid; border-radius: 5px; padding: 6px 9px; display: flex; flex-direction: column; justify-content: center; gap: 1px; }
+.lernziel-kasten.offen { background: #fbfaf6; border-color: #c9c3b4; color: #1f1d18; }
+.lernziel-kasten.erledigt { background: #e3f1e8; border-color: #00a676; color: #065f46; }
+.lernziel-kasten-name { display: flex; align-items: center; gap: 3px; min-width: 0; font-size: 12px; font-weight: 600; line-height: 1.2; }
+.lernziel-kasten-name > span:last-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Ticket 168: Plan bearbeiten wie im Mockup. Kasten ziehen setzt einen Pfeil, die Zahl ist eine unsichtbare Auswahl. */
+.lernziel-plan-kopf { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.lernziel-plan-kopf > span { flex: 1; min-width: 200px; text-wrap: pretty; }
+.lernziel-plan-kopf button { white-space: nowrap; flex: none; background: transparent; border: 1px solid #d2ccbd; border-radius: 4px; padding: 4px 9px; cursor: pointer; font-size: 12px; }
+.lernziel-plan-flaeche svg { pointer-events: none; }
+.lernziel-pfeil { cursor: pointer; pointer-events: stroke; outline: none; }
+.lernziel-pfeil:focus-visible path:last-of-type { stroke-width: 3; }
+.lernziel-kasten.ziehbar { touch-action: none; cursor: grab; user-select: none; }
+.lernziel-kasten.zieht { border-color: #0f2e27; box-shadow: 0 0 0 3px #bfe8d6; }
+.lernziel-kasten.ziel { box-shadow: 0 0 0 3px #00a676; }
+.lernziel-kasten-griff { position: absolute; right: -5px; top: 50%; margin-top: -5px; width: 9px; height: 9px; border-radius: 5px; background: #fff; border: 1.5px solid #8a8475; pointer-events: none; box-sizing: border-box; }
+.lernziel-schritt { position: relative; flex: none; display: inline-flex; border-bottom: 1px dotted currentColor; cursor: pointer; }
+.lernziel-schritt select { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; font-size: 16px; }
+.lernziel-ablage { display: flex; flex-direction: column; gap: 6px; }
+.lernziel-ablage-titel { font-family: "JetBrains Mono", monospace; font-size: 9.5px; letter-spacing: .08em; color: #8a8475; text-transform: uppercase; }
+.lernziel-ablage-liste { display: flex; flex-wrap: wrap; gap: 8px; }
+.lernziel-ablage-liste .lernziel-kasten { position: relative; border-style: dashed; background: #fbfaf6; border-color: #c9c3b4; color: #4a463d; }
+.lernziel-kasten-unter { font-family: "JetBrains Mono", monospace; font-size: 10px; opacity: .8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sicherheit-saeulen { display: flex; align-items: flex-end; gap: 12px; height: 124px; padding-top: 4px; }
+.sicherheit-saeule { flex: 1; height: 100%; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.sicherheit-saeule.blass { opacity: .4; }
+.sicherheit-bahn { width: 100%; flex: 1; position: relative; background: #ece8de; margin-top: 16px; }
+.sicherheit-richtig { position: absolute; left: 0; right: 0; bottom: 0; background: #00a676; }
+.sicherheit-luecke { position: absolute; left: 0; right: 0; }
+.sicherheit-luecke.passt { background: #d2ccbd; }
+.sicherheit-luecke.ueberschaetzt, .muster.ueberschaetzt { background: repeating-linear-gradient(135deg, #d9480f 0 3px, #f6d2bf 3px 6px); }
+.sicherheit-luecke.unterschaetzt, .muster.unterschaetzt { background: repeating-linear-gradient(135deg, #2f6db5 0 3px, #cfddf0 3px 6px); }
+.sicherheit-ideal { position: absolute; left: 0; right: 0; border-top: 2px dashed #0f2e27; }
+.sicherheit-zahl { position: absolute; left: -4px; right: -4px; text-align: center; font-family: "JetBrains Mono", monospace; font-size: 11px; font-weight: 600; color: #8a8475; }
+.sicherheit-zahl.ueberschaetzt { color: #d9480f; }
+.sicherheit-zahl.unterschaetzt { color: #2f6db5; }
+.sicherheit-stufe { font-family: "JetBrains Mono", monospace; font-size: 10px; color: #6b665a; }
+.sicherheit-legende { display: flex; align-items: center; gap: 6px 14px; flex-wrap: wrap; font-size: 11.5px; color: #4a463d; }
+.sicherheit-legende > span { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
+.muster { width: 12px; height: 10px; display: inline-block; }
+
+/* Ticket 40: Fenster "Einstellungen" wie im Mockup, unten links über der Seitenleiste, geöffnet über ihren Fuss. */
+/* Ticket 164: abgeschlossene Sessions auf der Themenseite. */
+/* Ticket 167: Sessions auf der Themenseite wie im Mockup, Farben der Leiste wie TL.STAND dort. */
+.themen-sessions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.themen-session { background: #ece8de; border-radius: 4px; padding: 11px 12px; display: flex; flex-direction: column; gap: 7px; }
+.themen-session-kopf { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.themen-session-name { font-size: 14px; font-weight: 600; flex: 1; min-width: 160px; }
+.themen-session-knoepfe { display: flex; gap: 6px; align-items: center; margin-left: auto; flex: none; }
+.themen-session-fuss { display: flex; align-items: center; gap: 10px; }
+.themen-session-leiste { flex: 1; display: flex; gap: 2px; height: 6px; }
+.themen-session-meta { font-size: 11.5px; color: #6b665a; white-space: nowrap; }
+.leiste-unaided { background: #059669; }
+.leiste-selbst { background: #34a27e; }
+/* Fehlt im Mockup, Blaugrün wie .stand-unaided_now. */
+.leiste-unaided_now { background: #0f8a91; }
+.leiste-hinted { background: #d97706; }
+.leiste-told { background: #64748b; }
+.leiste-wrong { background: #dc2626; }
+.leiste-open { background: #c9c3b4; }
+
+/* Ticket 164: "Meine Fehler" in der Seitenleiste, über den Einstellungen. */
+.leiste-fehler { border-top: 1px solid #dcd6c8; padding: 4px 10px 6px; }
+.leiste-fehler ul { list-style: none; margin: 0; padding: 0; }
+.leiste-fehler-kopf { width: 100%; background: transparent; border: 0; cursor: pointer; gap: 6px; text-align: left; }
+.leiste-fehler-kopf .anzahl { flex: none; }
+.leiste-fehler-eintrag { display: flex; align-items: flex-start; gap: 8px; width: 100%; background: transparent; border: 0; border-radius: 4px; padding: 5px 8px; cursor: pointer; text-align: left; }
+.leiste-fehler-eintrag:hover { background: #e6e2d7; }
+.leiste-fehler-eintrag .wachsen { display: flex; flex-direction: column; min-width: 0; }
+.leiste-fehler-frage { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.leiste-fehler-punkt { flex: none; width: 7px; height: 7px; border-radius: 50%; margin-top: 6px; }
+.fehler-punkt-fehlvorstellung { background: #dc2626; }
+.fehler-punkt-luecke { background: #d97706; }
+.leiste-fehler-alle { background: transparent; border: 0; cursor: pointer; color: #006c4b; font-size: 12px; padding: 4px 8px; text-align: left; }
+.leiste-fuss { border-top: 1px solid #dcd6c8; padding: 6px 10px 10px; background: #f2efe7; display: flex; flex-direction: column; }
+.leiste-fuss button {
+  width: 100%; text-align: left; border: 0; background: transparent; border-radius: 4px; padding: 6px 8px; cursor: pointer;
+  display: flex; align-items: center; gap: 10px; font-size: 13.5px; color: var(--tinte);
+}
+.leiste-fuss button:hover { background: #e6e2d7; }
+.leiste-fuss .fuss-symbol { color: var(--tinte-leise); }
+.einstellungen-hintergrund { position: fixed; inset: 0; z-index: 79; }
+.einstellungen {
+  position: fixed; bottom: 10px; left: 10px; z-index: 80; width: 300px; max-width: calc(100vw - 20px); max-height: calc(100dvh - 90px);
+  overscroll-behavior: contain; overflow-y: auto; overflow-x: hidden; box-sizing: border-box; background: var(--flaeche);
+  border: 1px solid #dcd6c8; border-radius: 6px; box-shadow: 0 14px 34px rgba(0, 0, 0, .18); padding: 14px 16px;
+  display: flex; flex-direction: column; gap: 12px; font-size: 13px;
+}
+.einstellungen-kopf { display: flex; align-items: center; gap: 8px; }
+.einstellungen-titel { font-family: "Source Serif 4", serif; font-size: 18px; flex: 1; }
+.einstellungen-bereich {
+  flex: none; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 10.5px; letter-spacing: .08em; color: var(--tinte-leise);
+  margin-top: 6px; text-transform: uppercase;
+}
+.einstellungen-konto { display: flex; flex-direction: column; gap: 2px; }
+.einstellungen-aufklappen {
+  text-align: left; border: 0; background: transparent; border-radius: 4px; padding: 7px 4px; cursor: pointer;
+  display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--tinte);
+}
+.einstellungen-aufklappen:hover { background: #ece8de; }
+.einstellungen-konto-inhalt { display: flex; flex-direction: column; gap: 8px; padding: 4px 4px 8px 32px; }
+.einstellungen-konto-inhalt label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--tinte-leise); }
+.einstellungen-konto-inhalt input, .einstellungen-konto-inhalt textarea {
+  border: 1px solid var(--rand); background: #fff; border-radius: 3px; padding: 6px 8px; font-size: 13px; color: var(--tinte); font-family: inherit;
+}
+.einstellungen-konto-inhalt input[readonly] { background: #f2efe7; }
+.einstellungen-konto-inhalt textarea { min-height: 44px; resize: vertical; }
+.einstellungen-blockiert { display: flex; flex-direction: column; gap: 4px; }
+.einstellungen-blockiert ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.einstellungen-blockiert li { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.einstellungen-blockiert button { background: transparent; border: 0; color: var(--kopf); cursor: pointer; padding: 0; font-size: 12.5px; }
+.einstellungen-herunterladen {
+  align-self: flex-start; color: var(--kopf); padding: 0; font-size: 12.5px; display: flex; align-items: center; gap: 5px; text-decoration: none;
+}
+.einstellungen-loeschen { align-self: flex-start; background: transparent; border: 0; color: #b91c1c; cursor: pointer; padding: 0; font-size: 12.5px; }
+.einstellungen-loeschen-frage { display: flex; flex-direction: column; gap: 8px; font-size: 12.5px; }
+.einstellungen-loeschen-knoepfe { display: flex; gap: 6px; justify-content: flex-end; }
+.einstellungen-abbrechen { background: transparent; border: 0; cursor: pointer; font-size: 12.5px; }
+.einstellungen-loeschen-ja { background: #b91c1c; color: #fff; border: 0; border-radius: 3px; padding: 5px 10px; cursor: pointer; font-size: 12.5px; }
+.einstellungen-zeile { display: flex; align-items: center; gap: 8px; }
+.einstellungen-sprache { display: flex; border: 1px solid var(--rand); border-radius: 4px; overflow: hidden; font-size: 12px; }
+.einstellungen-sprache button { border: 0; padding: 4px 10px; cursor: pointer; background: #fff; color: var(--tinte); }
+.einstellungen-sprache button.an { background: var(--kopf); color: #fff; }
+.einstellungen-karte {
+  flex: none; display: flex; flex-direction: column; gap: 10px; background: #fff; border: 1px solid #e2ddd0; border-radius: 6px; padding: 10px 12px;
+}
+.einstellungen-info { color: #a9a293; cursor: help; }
+.einstellungen-zeile input[type="checkbox"] { accent-color: var(--kopf); margin: 0; }
+.einstellungen-art-text { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--tinte-leise); }
+.einstellungen-art-text textarea {
+  border: 1px solid var(--rand); background: #fff; border-radius: 3px; padding: 6px 8px; font-size: 13px; color: var(--tinte);
+  font-family: inherit; min-height: 44px; resize: vertical;
+}
+.einstellungen-unter { padding-left: 14px; border-left: 2px solid #e4dfd3; margin-left: 2px; }
+.einstellungen-unter > .wachsen { color: var(--tinte-leise); }
+.einstellungen-zeile input[type="number"] {
+  width: 52px; border: 1px solid var(--rand); background: #fff; border-radius: 3px; padding: 4px 6px;
+  font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 12px; text-align: right;
+}
+.einstellungen-einheit { color: var(--tinte-leise); width: 24px; }
+
+/* Ticket 41: der Bereich "Hilfe" in den Einstellungen, wie im Mockup. */
+.hilfe { display: flex; flex-direction: column; gap: 2px; }
+.hilfe-eintrag {
+  text-align: left; border: 0; background: transparent; border-radius: 4px; padding: 7px 4px; cursor: pointer;
+  display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--tinte); font-family: inherit; text-decoration: none;
+}
+.hilfe-eintrag:hover { background: #ece8de; }
+.hilfe-eintrag > .leise-symbol:first-child { color: #6b665a; }
+.hilfe-faq { display: flex; flex-direction: column; padding: 0 4px 6px 32px; }
+.hilfe-frage { border-bottom: 1px solid #efece4; }
+.hilfe-frage > button {
+  width: 100%; text-align: left; border: 0; background: transparent; padding: 8px 0; cursor: pointer; display: flex;
+  align-items: flex-start; gap: 6px; font-size: 13px; font-weight: 600; color: var(--tinte); font-family: inherit; line-height: 1.35;
+}
+.hilfe-frage > p { margin: 0 0 9px; font-size: 12.5px; line-height: 1.5; color: #4a463d; text-wrap: pretty; }
+.hilfe-link { background: transparent; border: 0; padding: 0; cursor: pointer; font: inherit; color: #00704f; text-decoration: underline; }
+
+/* Ticket 174: Reiter "Dokumente" mit Schaltern und Füllstand wie im Mockup. */
+.schalter {
+  width: 34px; height: 18px; border-radius: 9px; border: 0; background: var(--rand); position: relative; cursor: pointer; padding: 0; flex: none;
+}
+.schalter > span {
+  position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: left 0.15s;
+}
+.schalter.an { background: var(--gruen); }
+.schalter.an > span { left: 18px; }
+/* Ticket 180: der unscheinbare Schalter "Diese Session" über dem aufgeklappten Plan. */
+.plan-schalter { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0 6px; font-size: 12px; color: var(--leise, #6b665b); }
+.kontext-warnung { flex-basis: 100%; margin-top: 6px; padding: 8px 10px; background: #fbf3e2; border-radius: 4px; font-size: 12.5px; }
+.kontext-warnung p { margin: 4px 0 0; line-height: 1.45; }
+.kontext-knoepfe { display: flex; justify-content: flex-end; gap: 6px; margin-top: 6px; }
+.dokumente-liste { max-height: 52%; overflow-y: auto; padding: 10px 14px; border-bottom: 1px solid #e4dfd3; display: flex; flex-direction: column; gap: 4px; }
+.dokumente-kopf { font-size: 14px; font-weight: 700; margin-bottom: 4px; }
+.dokumente-gruppe { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--tinte-leise); margin-top: 6px; }
+.dokumente-zeile { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 4px; font-size: 13px; }
+.dokumente-zeile.gewaehlt { background: #e3f1e8; }
+.dokumente-zeile.aus .dokumente-name { opacity: 0.5; }
+.dokumente-name { flex: 1; min-width: 0; text-align: left; border: 0; background: transparent; padding: 0; font: inherit; color: var(--tinte); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+span.dokumente-name { cursor: default; }
+.dokumente-knoepfe { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+/* Ticket 103, 217: eine eigene Notiz im Viewer, oben "An Turny schicken", darunter der Editor. */
+.notizen-reiter { display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1; }
+.notiz.eingebettet { display: flex; flex-direction: column; padding: 12px 14px 24px; gap: 10px; overflow-y: auto; flex: 1; min-height: 0; }
+.notiz.eingebettet input.notiz-titel { font-size: 20px; }
+.notiz.eingebettet .notiz-text .bn-editor { font-size: 15px; min-height: 200px; }
+.notizen-schicken { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 14px 0; }
+.notizen-schicken .bei-turny { color: var(--gruen); font-weight: 600; }
+.dokumente-auswahl { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; padding: 8px; border: 1px solid #e4dfd3; border-radius: 6px; background: #fff; }
+.dokumente-auswahl p { margin: 0; }
+.dokumente-auswahl input { border: 1px solid var(--rand); border-radius: 3px; padding: 4px 6px; font: inherit; }
+.auswahl-eintrag { display: flex; gap: 8px; align-items: baseline; text-align: left; border: 0; background: transparent; padding: 4px 6px; border-radius: 4px; font: inherit; font-size: 13px; cursor: pointer; }
+.auswahl-eintrag.gewaehlt { background: #e3f1e8; }
+/* Ticket 217: der Reiter "Viewer". Oben die Übersicht mit drei Abschnitten, ein offener Eintrag füllt das ganze Feld. */
+.viewer-reiter { display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1; }
+.viewer-uebersicht { display: flex; flex-direction: column; overflow-y: auto; min-height: 0; }
+.viewer-uebersicht .dokumente-liste { max-height: none; overflow: visible; }
+.viewer-uebersicht .dokumente-liste:last-child { border-bottom: 0; }
+h3.dokumente-kopf { margin: 0 0 4px; }
+.viewer-kopf { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid #e4dfd3; }
+.viewer-zurueck { background: transparent; border: 1px solid var(--rand); border-radius: 4px; cursor: pointer; padding: 2px 8px; font-size: 14px; }
+.viewer-titel { margin: 0; font-size: 14px; font-weight: 700; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.viewer-zuletzt { display: flex; flex-wrap: wrap; gap: 4px; }
+.viewer-wechsel { background: #fff; border: 1px solid #e4dfd3; border-radius: 12px; cursor: pointer; padding: 2px 10px; font-size: 12px; color: var(--tinte-leise); max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.viewer-wechsel:hover { color: var(--tinte); border-color: var(--rand); }
+.viewer-eintrag { min-height: 0; }
+.fuellstand { display: inline-flex; align-self: center; padding: 0 8px; cursor: help; }
+.fuellstand-grund { fill: none; stroke: #e4dfd3; stroke-width: 3; }
+.fuellstand-rand { fill: none; stroke: var(--gruen); stroke-width: 3; }
+
+/* Ticket 41: Textseiten wie "Transparenz und Datenschutz" und "Impressum", gesetzt wie die Datenschutzerklärung im Mockup. */
+main.textseite { max-width: 760px; margin: 0 auto; padding: 30px 28px 70px; display: flex; flex-direction: column; gap: 12px; }
+main.textseite h1 { font-family: "Source Serif 4", serif; font-weight: 400; font-size: 40px; margin: 0 0 6px; }
+main.textseite h2 { font-family: "Source Serif 4", serif; font-weight: 400; font-size: 23px; margin: 14px 0 0; }
+main.textseite h3 { font-size: 15px; font-weight: 600; margin: 10px 0 0; }
+main.textseite section { display: flex; flex-direction: column; gap: 10px; }
+main.textseite p, main.textseite li { margin: 0; font-size: 14.5px; line-height: 1.65; color: var(--tinte); text-wrap: pretty; }
+main.textseite ul { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 4px; }
+main.textseite a { color: #00704f; text-decoration: underline; }
+main.textseite p.klein { font-size: 12.5px; color: var(--tinte-leise); }
+.textseite-tabelle { border-collapse: collapse; font-size: 13.5px; line-height: 1.5; }
+.textseite-tabelle th, .textseite-tabelle td { text-align: left; vertical-align: top; padding: 6px 10px 6px 0; border-bottom: 1px solid #e4dfd3; }
+.textseite-tabelle th { font-weight: 600; color: var(--tinte-leise); font-size: 12.5px; }
+
+/* Ticket 39: Einladungslink, offene Einladungen und "Blockieren" unter Freunde. Mockup-Farben der Streak-Seite. */
+.freund-zeile:hover { background: #ece8de; }
+.freund-zeile.du:hover { background: #d8ebdf; }
+.einladung-link { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.einladung-link input { flex: 1; min-width: 0; border: 1px solid #d2ccbd; background: #fff; border-radius: 4px; padding: 8px 10px; font-size: 13px; }
+.einladung-link button, .einladung-offen button, .blockieren-frage button {
+  background: #e4dfd3; border: 1px solid #d2ccbd; border-radius: 4px; padding: 6px 12px; cursor: pointer; font-size: 13px;
+}
+.einladung-link .klein { flex-basis: 100%; }
+.einladung-offen { display: flex; align-items: center; gap: 8px; }
+.einladung-offen span { flex: 1; }
+.blockieren { align-self: flex-start; background: transparent; border: 0; color: #b91c1c; cursor: pointer; padding: 0; font-size: 12.5px; }
+.blockieren-frage { display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+.blockieren-frage .knoepfe { display: flex; gap: 6px; justify-content: flex-end; }
+.blockieren-frage button.gefahr { background: #b91c1c; border-color: #b91c1c; color: #fff; }
+.einladung-seite { max-width: 520px; margin: 60px auto; padding: 24px; display: flex; flex-direction: column; gap: 14px; }
+.einladung-seite .knoepfe { display: flex; gap: 8px; }
+
+/* Ticket 39: "Gemeinsam lernen" mit der Karte "Challenge" wie im Mockup. */
+.gemeinsam-knopf { background: transparent; border: 0; padding: 4px 10px; margin: -4px 0; border-radius: 8px; cursor: pointer; line-height: 1; color: #00704f; }
+.gemeinsam-knopf:hover { background: #e3ded2; }
+.gemeinsam-seite { max-width: 900px; margin: 0 auto; padding: 24px 20px 70px; display: flex; flex-direction: column; gap: 18px; box-sizing: border-box; }
+.gemeinsam-seite h1 { font-family: "Source Serif 4", serif; font-weight: 400; font-size: clamp(24px, 6.5vw, 32px); margin: 0; }
+.gruppen-symbol { color: #00704f; }
+.challenge-karte { gap: 10px; }
+.challenge-tafel { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }
+.challenge-tafel li { display: flex; align-items: center; gap: 8px; }
+.challenge-tafel .challenge-name { width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.challenge-tafel li.du .challenge-name { font-weight: 600; }
+.challenge-balken { flex: 1; height: 6px; background: #e4dfd3; }
+.challenge-balken span { display: block; height: 100%; background: #00a676; }
+.challenge-tafel li.du .challenge-balken span { background: #0f2e27; }
+.challenge-stand { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 11px; min-width: 80px; text-align: right; }
+.challenge-karte .knoepfe, .challenge-einladen, .challenge-felder { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.challenge-karte button:not(.blockieren), .challenge-neu button {
+  align-self: flex-start; background: #e4dfd3; border: 1px solid #d2ccbd; border-radius: 4px; padding: 7px 14px; cursor: pointer;
+  font-size: 13px; box-shadow: 0 2px 0 #cfc8b8;
+}
+.challenge-felder label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
+.challenge-felder input, .challenge-einladen select { border: 1px solid #d2ccbd; background: #fff; border-radius: 4px; padding: 6px 8px; font-size: 13.5px; }
+/* Ticket 169: Liste der Lernziel-Challenge und Wahl der Lernziele aus eigenen Themen. */
+.challenge-liste summary { cursor: pointer; font-size: 12.5px; }
+.challenge-liste ol { margin: 6px 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
+.challenge-liste li > * + * { margin-left: 6px; }
+.challenge-liste input, .challenge-auswahl select { border: 1px solid #d2ccbd; background: #fff; border-radius: 4px; padding: 4px 6px; font-size: 12.5px; }
+.challenge-karte .challenge-liste button.klein-knopf { padding: 2px 8px; font-size: 11.5px; box-shadow: none; }
+.challenge-liste, .challenge-auswahl { display: flex; flex-direction: column; gap: 6px; }
+.challenge-auswahl label { display: flex; gap: 6px; align-items: center; font-size: 12.5px; }
+.challenge-auswahl .challenge-haken { align-items: flex-start; }
+.start-kopfzeile { display: flex; align-items: flex-start; gap: 10px; }
+
+/* Ticket 41: Foto im Impressum und Turnys Begrüssung beim ersten Login, wie im Mockup. */
+.impressum-foto { width: 96px; height: 96px; border-radius: 50%; object-fit: cover; object-position: 50% 25%; margin-top: 14px; }
+.begruessung-hintergrund {
+  position: fixed; inset: 0; z-index: 96; background: rgba(15, 46, 39, 0.45); display: flex; align-items: center; justify-content: center; padding: 20px;
+}
+.begruessung {
+  width: 420px; max-width: 100%; box-sizing: border-box; background: #f7f5ef; border-radius: 8px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.3);
+  padding: 26px; display: flex; flex-direction: column; gap: 12px;
+}
+.begruessung-kopf { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.begruessung-schliessen {
+  background: transparent; border: 0; cursor: pointer; display: flex; padding: 4px; min-width: 32px; min-height: 32px; align-items: center;
+  justify-content: center; font-size: 18px; color: var(--tinte);
+}
+.begruessung-turny { display: flex; align-items: flex-start; gap: 10px; }
+.begruessung-blase {
+  flex: 1; position: relative; margin: 2px 0 0 2px; background: #fff; border: 1px solid #dcd6c8; border-radius: 10px; padding: 8px 11px;
+  font-size: 14px; line-height: 1.4; color: var(--tinte);
+}
+.begruessung-blase::before {
+  content: ""; position: absolute; left: -7px; top: 6px; width: 12px; height: 12px; background: #fff; border-left: 1px solid #dcd6c8;
+  border-bottom: 1px solid #dcd6c8; transform: rotate(45deg);
+}
+.begruessung > p { margin: 0; font-size: 14px; line-height: 1.55; color: #2e2b25; text-wrap: pretty; }
+.begruessung-fuss { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 4px; }
+.begruessung-fuss > span { flex: 1 1 160px; font-size: 12px; color: #6b665a; }
+.begruessung-fuss > a {
+  flex: none; white-space: nowrap; background: #00a676; color: #fff; border-radius: 4px; padding: 10px 20px; font-size: 13.5px; font-weight: 600;
+  text-decoration: none;
+}
+
+/* Ticket 51: Bereich "Modell" in den Einstellungen. */
+.modellzugang-modus { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.modellzugang-modus label { display: flex; align-items: center; gap: 8px; }
+.modellzugang-form { display: flex; flex-direction: column; gap: 8px; }
+.modellzugang-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--tinte-leise); }
+.modellzugang-form select, .modellzugang-form input { font: inherit; font-size: 12.5px; }
+.rahmen-halten { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; color: #4a463d; }
+/* Ticket 79: Mikrofon im Eingabefeld. Während der Aufnahme ist der Knopf rot und daneben blinkt ein Punkt mit der Zeit. */
+.mikrofon.an { background: #f6d9d4; color: #b3261e; }
+.mikrofon-anzeige { display: inline-flex; align-items: center; gap: 6px; color: #b3261e; }
+.mikrofon-punkt { width: 8px; height: 8px; border-radius: 4px; background: #b3261e; animation: mikrofon-blinken 1s ease-in-out infinite; }
+@keyframes mikrofon-blinken { 50% { opacity: 0.2; } }
+/* Die Meldung steht auf eigener Zeile unter den Knöpfen. */
+.mikrofon-meldung { color: #b3261e; flex-basis: 100%; order: 1; }
+/* Ticket 77: Turnys Arbeitsschritte hinter "Turny schreibt …" und an der Antwort, eingeklappt und leise wie Systemzeilen. */
+.arbeitsschritte { margin: 2px 0 6px; }
+.arbeitsschritte-zeile { background: transparent; border: 0; padding: 0; cursor: pointer; color: var(--tinte-leise); font-size: 12px; font-family: inherit; }
+.arbeitsschritte-liste { margin: 4px 0 0; padding-left: 20px; color: var(--tinte-leise); font-size: 12px; line-height: 1.5; }
+.arbeitsschritte-reasoning { white-space: pre-wrap; }
+
+/* Ticket 72: Feedback-Fenster wie im Screenshot des Tickets, Kategorien als Knöpfe zum Anklicken. */
+.meldefenster { max-width: 440px; align-self: center; }
+.meldefenster-frage { display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; }
+.meldefenster-kategorien { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 8px; }
+.meldefenster textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 8px 10px; border: 1px solid var(--rand); border-radius: 6px; resize: vertical; }
+.fahne { color: #a9a293; }
+.fahne:hover { color: var(--tinte); }
+.mitte:has(.meldungen) { flex-direction: column; gap: 16px; }
+.meldungen h2 { font-weight: 400; font-size: 22px; margin: 0; }
+.meldungen-eintrag { border-top: 1px solid #dcd6c8; padding-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.meldungen-eintrag p { margin: 0; white-space: pre-wrap; }
+.meldungen-kontext { margin: 0; font-size: 12px; display: grid; gap: 4px; }
+.meldungen-kontext div { display: grid; grid-template-columns: 110px 1fr; gap: 8px; }
+.meldungen-kontext dt { color: #8a8475; }
+.meldungen-kontext dd { margin: 0; white-space: pre-wrap; }
+/* Ticket 72: Knopf "Melden" in Fehlermeldungen und in der Einblendung einer Störung. */
+.fehler .fehler-melden, .mikrofon-meldung .fehler-melden { font-size: inherit; }
+.meldung .fehler-melden { color: var(--flaeche); text-decoration: underline; font-size: inherit; }
+
+/* Ticket 185: der Pfeil ans Ende des Gesprächs. Er klebt unten im scrollenden Bereich und nimmt selbst keine Höhe ein. */
+.ans-ende { position: sticky; bottom: 6px; height: 0; align-self: center; display: flex; align-items: flex-end; z-index: 4; }
+.ans-ende button {
+  width: 30px; height: 30px; padding: 0; border-radius: 50%; border: 1px solid #cbd5cf; background: #fff; color: #4a463d;
+  font-size: 15px; line-height: 1; cursor: pointer; opacity: 0.85; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+}
+.ans-ende button:hover { opacity: 1; }
+
+/* Ticket 187: Ziehen und Ablegen im Reiter "Ordner". Das Ziel unter der Maus ist grün umrandet. */
+.leiste [draggable="true"] { cursor: grab; }
+.leiste .ablageziel { outline: 2px dashed var(--gruen); outline-offset: -2px; border-radius: 5px; background: #e3f1e8; }
+.leiste .ordner-baum { display: flex; flex-direction: column; gap: 2px; flex: 1; }
+/* Ticket 187: Abschnitt "Verlauf" unter Ordnern und Themen. */
+.leiste-verlauf ul { list-style: none; margin: 0; padding: 0; }
+.leiste .zeile > button.verlauf-eintrag { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; }
+.leiste .verlauf-eintrag .text { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Ticket 186: die zwei Wege in die Mitschrift, unter der Antwort und im Menü nach dem Markieren. */
+.schritt-turny-knoepfe .text-knopf.mitschrift-weg { border: 1px solid #cbd5cf; border-radius: 4px; padding: 2px 7px; }
+.mitschrift-auswahl { padding-right: 28px; }
+.mitschrift-auswahl .gruen { color: var(--gruen); }
+
+/* Ticket 99: "Löschen" wie in der Ansicht "Notiz" im Mockup, mit Rückfrage darunter, und der Papierkorb. */
+.loeschen-feld { position: relative; display: inline-flex; }
+button.loeschen-knopf {
+  background: transparent; border: 0; cursor: pointer; display: flex; align-items: center; gap: 4px; font-size: 12.5px;
+  color: #b91c1c; padding: 0;
+}
+.loeschen-rueckfrage {
+  position: absolute; right: 0; top: 100%; z-index: 20; width: 300px; margin-top: 6px; padding: 10px; background: #fff;
+  border: 1px solid #e2ddd0; border-radius: 6px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
+}
+/* Ticket 190: die Wahl, was mit einem Thema in den Papierkorb geht. */
+.loeschen-wahl { border: 0; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.loeschen-wahl legend { padding: 0; margin-bottom: 2px; }
+.loeschen-wahl label { display: flex; align-items: center; gap: 6px; }
+.papierkorb-liste li { display: flex; align-items: center; gap: 12px; padding: 10px 0; }
+.papierkorb-liste .papierkorb-eintrag { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.papierkorb-liste .papierkorb-bild { width: 40px; height: 40px; object-fit: cover; border-radius: 4px; flex: none; }
+.papierkorb-liste button.klein-knopf {
+  display: inline-block; width: auto; padding: 6px 10px; background: #e4dfd3; border: 1px solid #d2ccbd; border-radius: 4px;
+  box-shadow: 0 2px 0 #cfc8b8; font-size: 12.5px;
+}
+.notiz-link.im-papierkorb { color: #8a8475; text-decoration: line-through; }
+.notiz-link.im-papierkorb button { text-decoration: none; font-size: 11.5px; margin-left: 4px; cursor: pointer; }
+.leiste-papierkorb { border-top: 1px solid #dcd6c8; padding: 4px 10px; }
+.leiste-papierkorb button.leiste-titel { width: 100%; background: transparent; border: 0; cursor: pointer; text-align: left; }

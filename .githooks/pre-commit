@@ -1,0 +1,14 @@
+#!/bin/sh
+# Läuft vor jedem Commit. Bricht eine Prüfung ab, entsteht kein Commit.
+# Eingeschaltet durch `npm install` (Skript "prepare" setzt core.hooksPath auf .githooks).
+set -e
+if ! command -v npm >/dev/null 2>&1 && [ -x "$HOME/.local/node/bin/npm" ]; then
+  PATH="$HOME/.local/node/bin:$PATH"
+fi
+echo "Vor dem Commit: Typprüfung, ESLint, Vitest, RLS-Prüfung"
+# tickets.py prüft und vermerkt einen grünen Stand, damit `tickets.py abschliessen` ihn nicht erneut prüft.
+tickets="$(dirname "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")")/work/tickets.py"
+if [ -f "$tickets" ] && command -v python3 >/dev/null 2>&1; then
+  exec python3 "$tickets" pruefen
+fi
+npm run --silent pruefen

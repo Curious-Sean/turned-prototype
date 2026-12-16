@@ -1,0 +1,233 @@
+import type { Page } from "@playwright/test";
+import { profilSchema, sessionSchema, type Gespraech, type PlanSchritt, type Profil } from "../src/shared/schemas";
+import { de, expect, leisteOeffnen, test, themaVorbereiten } from "./fixtures";
+
+// Ticket 38: Profil und Motivation wie im Mockup. Auf der Übersicht Streak und XP, ein Klick öffnet die Seite
+// "Streak" mit Heatmap, Ziel, eigener Zeile unter "Freunde · diese Woche" und XP-Verlauf der letzten 14 Tage.
+// Hintergrund und Verbrauch stehen unter Einstellungen, Konto. Die Zahlen rechnet der Server (test/profil.test.ts),
+// hier kommt das Profil abgefangen, damit die Anzeige feste Werte hat.
+
+/** 84 Tage ab einem Montag, die letzten drei nach heute leer. Heute 30 Minuten, gestern 0, davor je 10. */
+function heatmap(): Profil["heatmap"] {
+  const start = new Date("2026-09-21T12:00:00Z");
+  return Array.from({ length: 84 }, (_, i) => {
+    const d = new Date(start);
+    d.setUTCDate(d.getUTCDate() + i);
+    const minuten = i > 80 ? null : i === 80 ? 30 : i === 79 ? 0 : 10;
+    return { tag: d.toISOString().slice(0, 10), minuten };
+  });
+}
+
+const PROFIL: Profil = {
+  streak: 6,
+  heatmap: heatmap(),
+  xpGesamt: 1480,
+  strickstuecke: 0,
+  xpTage: [40, 85, 0, 120, 64, 90, 30, 0, 110, 75, 140, 60, 95, 164],
+  ziel: { art: "tag", minuten: 20 },
+  zielStand: 12,
+  verbrauch: { dollarMonat: 3.9, kwhMonat: 0.84, limitWoche: 5, restWoche: 3.25 },
+};
+
+async function profilAbfangen(page: Page, profil: Profil = PROFIL) {
+  await page.route("**/api/profil", async (route) => {
+    if (route.request().method() === "GET") await route.fulfill({ json: profil });
+    else await route.fallback();
+  });
+  await page.reload();
+  await expect(page.getByRole("heading", { name: /^Hallo/ })).toBeVisible();
+}
+
+test("die Übersicht zeigt Streak und XP, ein Klick öffnet die Seite Streak mit Heatmap und Ziel", async ({ person: { page } }) => {
+  await profilAbfangen(page);
+  const knopf = page.getByRole("button", { name: de["profil.oeffnen"] });
+  await expect(knopf).toContainText("6");
+  // Tausendertrennung nach de-CH, das Zeichen kommt vom Browser.
+  await expect(knopf).toContainText(/1.480/);
+  await expect(knopf).toContainText("XP");
+
+  await knopf.click();
+
+  await expect(page.getByText("6 Tage", { exact: true })).toBeVisible();
+  await expect(page.getByText("6 Tage am Stück, weiter so!")).toBeVisible();
+  // Durchschnitt über die 81 Tage bis heute: (79 × 10 + 0 + 30) / 81 ≈ 10.
+  await expect(page.getByText("Ø 10 Min aktiv pro Tag")).toBeVisible();
+  const tage = page.getByRole("list", { name: de["profil.heatmap"] }).getByRole("listitem");
+  await expect(tage).toHaveCount(84);
+  await tage.nth(80).hover();
+  await expect(page.getByText("Do 10.12. · 30 Min gelernt")).toBeVisible();
+  await tage.nth(79).hover();
+  await expect(page.getByText("Mi 9.12. · nicht gelernt")).toBeVisible();
+
+  const ziel = page.getByRole("region", { name: de["profil.ziel"] });
+  await expect(ziel).toContainText("20 Min pro Tag");
+  await expect(ziel).toContainText("12 / 20 Min heute");
+  await expect(ziel.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "60");
+
+  await page.getByRole("button", { name: de["profil.zurueck"] }).click();
+  await expect(page.getByRole("heading", { name: /^Hallo/ })).toBeVisible();
+});
+
+test("die eigene Zeile unter Freunde öffnet den XP-Verlauf der letzten 14 Tage", async ({ person: { page } }) => {
+  await profilAbfangen(page);
+  await page.getByRole("button", { name: de["profil.oeffnen"] }).click();
+
+  const freunde = page.getByRole("region", { name: de["profil.freunde"] });
+  const zeile = freunde.getByRole("button", { name: /Du/ });
+  // Die letzten 7 Tage: 0 + 110 + 75 + 140 + 60 + 95 + 164 = 644 XP.
+  await expect(zeile).toContainText("644 XP");
+  await expect(zeile).toContainText("Ziel 20 Min pro Tag · noch nicht");
+  await zeile.click();
+
+  await expect(page.getByRole("heading", { name: de["profil.xp_verlauf"] })).toBeVisible();
+  await expect(page.getByText("644 XP diese Woche")).toBeVisible();
+  const balken = page.getByRole("list", { name: de["profil.xp_verlauf"] }).getByRole("listitem");
+  await expect(balken).toHaveCount(14);
+  await expect(balken.nth(13)).toHaveAttribute("title", /164 XP$/);
+
+  await page.getByRole("button", { name: de["profil.xp_zurueck"], exact: true }).click();
+  await expect(page.getByRole("region", { name: de["profil.ziel"] })).toBeVisible();
+});
+
+test("das Ziel lässt sich auf Stunden pro Woche setzen und bleibt gespeichert", async ({ person: { page } }) => {
+  await page.getByRole("button", { name: de["profil.oeffnen"] }).click();
+  const ziel = page.getByRole("region", { name: de["profil.ziel"] });
+  await expect(ziel).toContainText("20 Min pro Tag");
+
+  await ziel.getByRole("button", { name: de["profil.ziel_setzen"] }).click();
+  const fenster = page.getByRole("dialog", { name: de["profil.ziel_setzen"] });
+  await expect(fenster.getByRole("heading", { name: de["profil.ziel_frage"] })).toBeVisible();
+  await fenster.getByRole("button", { name: de["profil.ziel_woche"] }).click();
+  // Wie im Mockup: 20 Minuten pro Tag werden 5 × 20 = 100 Minuten, gerundet auf eine halbe Stunde 1,5 Stunden pro
+  // Woche. "Mehr" gibt eine halbe Stunde dazu.
+  const wert = fenster.getByTestId("ziel-wert");
+  await expect(wert).toHaveText("1,5");
+  await fenster.getByRole("button", { name: de["profil.ziel_mehr"] }).click();
+  await expect(wert).toHaveText("2");
+  await fenster.getByRole("button", { name: /Intensiv/ }).click();
+  await expect(wert).toHaveText("5");
+  await fenster.getByRole("button", { name: de["profil.ziel_speichern"] }).click();
+
+  await expect(fenster).toBeHidden();
+  await expect(page.getByRole("status")).toHaveText("Ziel gespeichert: 5 h pro Woche");
+  await expect(ziel).toContainText("5 h pro Woche");
+  await expect(ziel).toContainText("/ 5 h diese Woche");
+
+  await page.reload();
+  await page.getByRole("button", { name: de["profil.oeffnen"] }).click();
+  await expect(page.getByRole("region", { name: de["profil.ziel"] })).toContainText("5 h pro Woche");
+});
+
+test("Einstellungen, Konto zeigt Hintergrund, Kosten und Energie dieses Monats und den Rest der Woche", async ({ person: { page } }) => {
+  await profilAbfangen(page);
+  const leiste = await leisteOeffnen(page);
+  await leiste.getByRole("button", { name: de["einstellungen.titel"] }).click();
+  const einstellungen = page.getByRole("dialog", { name: de["einstellungen.titel"] });
+  await einstellungen.getByRole("button", { name: de["einstellungen.konto"] }).click();
+
+  await expect(einstellungen.getByTitle(de["einstellungen.kosten_monat"])).toHaveText("3.90 USD");
+  // Die Zahl beruht auf 0,4 kWh pro Million Tokens ohne Quelle (06-offene-punkte.md, "Kilowattstunden im Profil").
+  await expect(einstellungen.getByTitle("Energie, geschätzt. Die Zahl ist unbelegt", { exact: false })).toHaveText("≈ 0.8 kWh");
+  await expect(einstellungen.getByText("Noch 3.25 von 5.00 USD diese Woche")).toBeVisible();
+
+  const hintergrund = einstellungen.getByRole("textbox", { name: de["einstellungen.hintergrund"] });
+  await hintergrund.fill("Medizin, 5. Semester");
+  await hintergrund.blur();
+  await expect.poll(async () => ((await (await page.request.get("/api/ich")).json()) as { hintergrund: string }).hintergrund).toBe(
+    "Medizin, 5. Semester",
+  );
+});
+
+test("Vorbilder: anlegen wie im Mockup, erfundene als erfunden gekennzeichnet, Entfernen", async ({ person: { page } }) => {
+  await themaVorbereiten(page, "Kardiologie");
+  await page.getByRole("button", { name: de["profil.oeffnen"] }).click();
+  const vorbilder = page.getByRole("region", { name: de["vorbilder.titel"] });
+  await expect(vorbilder).toContainText("Menschen, die dich inspirieren.");
+  await expect(vorbilder).toContainText(de["vorbilder.leer"]);
+  // "Echt" ist nur eine Markierung (00-ueberblick.md): kein Benutzername, kein Hinweis auf Einladung oder Nachrichten.
+  await expect(vorbilder).not.toContainText(/Nachricht|Einladung/);
+
+  await vorbilder.getByRole("button", { name: de["vorbilder.hinzufuegen"] }).click();
+  await expect(vorbilder.getByRole("button", { name: de["vorbilder.echt"] })).toHaveAttribute("aria-pressed", "true");
+  await expect(vorbilder.getByRole("textbox")).toHaveCount(2);
+  await expect(vorbilder).not.toContainText(/Nachricht|Einladung|Benutzername/);
+  await vorbilder.getByRole("button", { name: de["vorbilder.anlegen"], exact: true }).click();
+  await expect(page.getByRole("status")).toHaveText(de["vorbilder.name_fehlt"]);
+
+  await vorbilder.getByRole("button", { name: de["vorbilder.erfunden"] }).click();
+  await vorbilder.getByRole("textbox", { name: de["vorbilder.name"] }).fill("Dr. Funkel");
+  await vorbilder.getByRole("combobox", { name: de["vorbilder.thema"] }).selectOption({ label: "Kardiologie" });
+  await vorbilder.getByRole("textbox", { name: de["vorbilder.warum"] }).fill("Erklärt EKGs ruhig");
+  await vorbilder.getByRole("button", { name: de["vorbilder.anlegen"], exact: true }).click();
+
+  await vorbilder.getByRole("button", { name: de["vorbilder.hinzufuegen"] }).click();
+  await expect(vorbilder.getByRole("combobox", { name: de["vorbilder.thema"] })).toHaveValue("");
+  await vorbilder.getByRole("textbox", { name: de["vorbilder.name"] }).fill("Marie Curie");
+  await vorbilder.getByRole("button", { name: de["vorbilder.anlegen"], exact: true }).click();
+
+  const eintraege = vorbilder.getByRole("listitem");
+  await expect(eintraege).toHaveCount(2);
+  await expect(eintraege.nth(0)).toContainText("Marie Curie");
+  await expect(eintraege.nth(0)).toContainText("Alle Themen");
+  await expect(eintraege.nth(0)).not.toContainText("erfunden");
+  await expect(eintraege.nth(1)).toContainText("Dr. Funkel");
+  await expect(eintraege.nth(1)).toContainText("Kardiologie · erfunden");
+  await expect(eintraege.nth(1)).toContainText("Erklärt EKGs ruhig");
+
+  await page.reload();
+  await page.getByRole("button", { name: de["profil.oeffnen"] }).click();
+  await expect(eintraege).toHaveCount(2);
+  await eintraege.nth(0).getByRole("button", { name: de["vorbilder.entfernen"] }).click();
+  await expect(eintraege).toHaveCount(1);
+  await expect(eintraege.nth(0)).toContainText("Dr. Funkel");
+});
+
+/** Startet über "Neue Session" eine Session ohne Thema, Plan und Gespräch abgefangen wie in pomodoro.spec.ts. */
+async function sessionStarten(page: Page) {
+  await page.route("**/api/sessions/*/plan", async (route) => {
+    const gelesen = sessionSchema.parse(
+      await (await route.fetch({ method: "GET", url: route.request().url().replace(/\/plan$/, "") })).json(),
+    );
+    const plan: PlanSchritt[] = [{ nr: 1, name: "Das EKG", status: "laeuft", voraussetzungen: [], lernziele: [] }];
+    await route.fulfill({ status: 201, json: { ...gelesen, plan } });
+  });
+  await page.route("**/api/sessions/*/gespraech", async (route) => {
+    const gespraech: Gespraech = {
+      nachrichten: [],
+      offen: { art: "einschaetzung", text: "Wie gut kannst du „Das EKG“ schon?" },
+      dokumente: [],
+      bewertungen: [],
+      grobfragen: [],
+      hinweise: [],
+    };
+    await route.fulfill({ json: gespraech });
+  });
+  await page.getByRole("button", { name: de["kopf.neu"] }).click();
+  await page.getByRole("menuitem", { name: de["kopf.neu.session"] }).click();
+  const dialog = page.getByRole("dialog", { name: de["neue_session.titel"] });
+  await dialog.getByRole("textbox", { name: de["neue_session.schwerpunkt"] }).fill("wie ein EKG entsteht");
+  await dialog.getByRole("button", { name: de["neue_session.weiter"] }).click();
+  await dialog.getByRole("button", { name: de["neue_session.plan_erstellen"] }).click();
+  await page.getByRole("dialog", { name: de["ablenkung.titel"] }).getByRole("button", { name: de["ablenkung.trotzdem"] }).click();
+  await expect(page.getByText("Wie gut kannst du „Das EKG“ schon?")).toBeVisible();
+}
+
+test("eine Minute in einer offenen Session zählt für die Streak, auf der Übersicht keine (Ticket 172)", async ({ person: { page } }) => {
+  await page.clock.install();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: /^Hallo/ })).toBeVisible();
+  const koerper: unknown[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST" && new URL(r.url()).pathname === "/api/aktivitaet") koerper.push(r.postDataJSON());
+  });
+  await page.getByRole("textbox", { name: de["turny.eingabe"] }).click();
+  await page.clock.fastForward("01:00");
+  expect(koerper).toEqual([]);
+  const profil = async () => profilSchema.parse(await (await page.request.get("/api/profil")).json());
+  expect((await profil()).streak).toBe(0);
+
+  await sessionStarten(page);
+  await expect.poll(() => koerper.length).toBeGreaterThan(0);
+  expect(koerper[0]).toMatchObject({ lernen: true });
+  await expect.poll(async () => (await profil()).streak).toBe(1);
+});

@@ -1,0 +1,5313 @@
+{
+  "id": "85802412-9eae-44d8-b533-7bbb2b860132",
+  "prevId": "8745aae8-ad75-4b9d-b2f6-9e536ca52af8",
+  "version": "7",
+  "dialect": "postgresql",
+  "tables": {
+    "public.aenderung": {
+      "name": "aenderung",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "mitschrift_id": {
+          "name": "mitschrift_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "block_id": {
+          "name": "block_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "vorher": {
+          "name": "vorher",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "nachher": {
+          "name": "nachher",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "nachricht_id": {
+          "name": "nachricht_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "zeitpunkt": {
+          "name": "zeitpunkt",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "rueckgaengig": {
+          "name": "rueckgaengig",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        }
+      },
+      "indexes": {
+        "aenderung_person_id_idx": {
+          "name": "aenderung_person_id_idx",
+          "columns": [
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "aenderung_mitschrift_id_idx": {
+          "name": "aenderung_mitschrift_id_idx",
+          "columns": [
+            {
+              "expression": "mitschrift_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "aenderung_person_id_person_id_fk": {
+          "name": "aenderung_person_id_person_id_fk",
+          "tableFrom": "aenderung",
+          "tableTo": "person",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "aenderung_mitschrift_fk": {
+          "name": "aenderung_mitschrift_fk",
+          "tableFrom": "aenderung",
+          "tableTo": "mitschrift",
+          "columnsFrom": [
+            "mitschrift_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "aenderung_block_fk": {
+          "name": "aenderung_block_fk",
+          "tableFrom": "aenderung",
+          "tableTo": "mitschrift_block",
+          "columnsFrom": [
+            "block_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "aenderung_nachricht_fk": {
+          "name": "aenderung_nachricht_fk",
+          "tableFrom": "aenderung",
+          "tableTo": "nachricht",
+          "columnsFrom": [
+            "nachricht_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.aktivitaet": {
+      "name": "aktivitaet",
+      "schema": "",
+      "columns": {
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "minute": {
+          "name": "minute",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "aktivitaet_person_id_person_id_fk": {
+          "name": "aktivitaet_person_id_person_id_fk",
+          "tableFrom": "aktivitaet",
+          "tableTo": "person",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "aktivitaet_pk": {
+          "name": "aktivitaet_pk",
+          "columns": [
+            "person_id",
+            "minute"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.attrappe_klick": {
+      "name": "attrappe_klick",
+      "schema": "",
+      "columns": {
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "attrappe": {
+          "name": "attrappe",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "attrappe_klick_person_id_person_id_fk": {
+          "name": "attrappe_klick_person_id_person_id_fk",
+          "tableFrom": "attrappe_klick",
+          "tableTo": "person",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "attrappe_klick_pk": {
+          "name": "attrappe_klick_pk",
+          "columns": [
+            "person_id",
+            "attrappe"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.befinden": {
+      "name": "befinden",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "session_id": {
+          "name": "session_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "energie": {
+          "name": "energie",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "zeit": {
+          "name": "zeit",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "zeitpunkt": {
+          "name": "zeitpunkt",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "befinden_person_id_idx": {
+          "name": "befinden_person_id_idx",
+          "columns": [
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "befinden_session_id_idx": {
+          "name": "befinden_session_id_idx",
+          "columns": [
+            {
+              "expression": "session_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "befinden_person_id_person_id_fk": {
+          "name": "befinden_person_id_person_id_fk",
+          "tableFrom": "befinden",
+          "tableTo": "person",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "befinden_session_fk": {
+          "name": "befinden_session_fk",
+          "tableFrom": "befinden",
+          "tableTo": "session",
+          "columnsFrom": [
+            "session_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.bewertungspunkt": {
+      "name": "bewertungspunkt",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "versuch_id": {
+          "name": "versuch_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "nr": {
+          "name": "nr",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "wortlaut": {
+          "name": "wortlaut",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "dokument_id": {
+          "name": "dokument_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "seite": {
+          "name": "seite",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "zeitmarke": {
+          "name": "zeitmarke",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "pruefergebnis": {
+          "name": "pruefergebnis",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "urteil": {
+          "name": "urteil",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "aussage": {
+          "name": "aussage",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ursache": {
+          "name": "ursache",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "konzept_id": {
+          "name": "konzept_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "bewertungspunkt_person_id_idx": {
+          "name": "bewertungspunkt_person_id_idx",
+          "columns": [
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "bewertungspunkt_person_id_person_id_fk": {
+          "name": "bewertungspunkt_person_id_person_id_fk",
+          "tableFrom": "bewertungspunkt",
+          "tableTo": "person",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "bewertungspunkt_versuch_fk": {
+          "name": "bewertungspunkt_versuch_fk",
+          "tableFrom": "bewertungspunkt",
+          "tableTo": "versuch",
+          "columnsFrom": [
+            "versuch_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "bewertungspunkt_dokument_fk": {
+          "name": "bewertungspunkt_dokument_fk",
+          "tableFrom": "bewertungspunkt",
+          "tableTo": "dokument",
+          "columnsFrom": [
+            "dokument_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "bewertungspunkt_konzept_fk": {
+          "name": "bewertungspunkt_konzept_fk",
+          "tableFrom": "bewertungspunkt",
+          "tableTo": "konzept",
+          "columnsFrom": [
+            "konzept_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "bewertungspunkt_nr_eindeutig": {
+          "name": "bewertungspunkt_nr_eindeutig",
+          "nullsNotDistinct": false,
+          "columns": [
+            "versuch_id",
+            "nr"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.bildbeschreibung": {
+      "name": "bildbeschreibung",
+      "schema": "",
+      "columns": {
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "dokument_id": {
+          "name": "dokument_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "nr": {
+          "name": "nr",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "text": {
+          "name": "text",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "erstellt_am": {
+          "name": "erstellt_am",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "bildbeschreibung_person_id_idx": {
+          "name": "bildbeschreibung_person_id_idx",
+          "columns": [
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "bildbeschreibung_person_id_person_id_fk": {
+          "name": "bildbeschreibung_person_id_person_id_fk",
+          "tableFrom": "bildbeschreibung",
+          "tableTo": "person",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "bildbeschreibung_seite_fk": {
+          "name": "bildbeschreibung_seite_fk",
+          "tableFrom": "bildbeschreibung",
+          "tableTo": "seite",
+          "columnsFrom": [
+            "dokument_id",
+            "nr"
+          ],
+          "columnsTo": [
+            "dokument_id",
+            "nr"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "bildbeschreibung_dokument_fk": {
+          "name": "bildbeschreibung_dokument_fk",
+          "tableFrom": "bildbeschreibung",
+          "tableTo": "dokument",
+          "columnsFrom": [
+            "dokument_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "bildbeschreibung_pk": {
+          "name": "bildbeschreibung_pk",
+          "columns": [
+            "dokument_id",
+            "nr"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.dokument": {
+      "name": "dokument",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "thema_id": {
+          "name": "thema_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "session_id": {
+          "name": "session_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "art": {
+          "name": "art",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "zeitstempelformat": {
+          "name": "zeitstempelformat",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "zeitstempel_beispiel": {
+          "name": "zeitstempel_beispiel",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "zeitstempel_position": {
+          "name": "zeitstempel_position",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "dateiname": {
+          "name": "dateiname",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "seitenzahl": {
+          "name": "seitenzahl",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "seitenregeln": {
+          "name": "seitenregeln",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "woerter": {
+          "name": "woerter",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "nicht_vertraulich_am": {
+          "name": "nicht_vertraulich_am",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "nicht_vertraulich_fassung": {
+          "name": "nicht_vertraulich_fassung",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'wird_eingelesen'"
+        },
+        "inhaltsverzeichnis": {
+          "name": "inhaltsverzeichnis",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "hochgeladen_am": {
+          "name": "hochgeladen_am",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "dokument_person_id_idx": {
+          "name": "dokument_person_id_idx",
+          "columns": [
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "dokument_person_id_person_id_fk": {
+          "name": "dokument_person_id_person_id_fk",
+          "tableFrom": "dokument",
+          "tableTo": "person",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "dokument_thema_fk": {
+          "name": "dokument_thema_fk",
+          "tableFrom": "dokument",
+          "tableTo": "thema",
+          "columnsFrom": [
+            "thema_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "dokument_session_fk": {
+          "name": "dokument_session_fk",
+          "tableFrom": "dokument",
+          "tableTo": "session",
+          "columnsFrom": [
+            "session_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "dokument_id_person_id_eindeutig": {
+          "name": "dokument_id_person_id_eindeutig",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "person_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "dokument_ein_besitzer": {
+          "name": "dokument_ein_besitzer",
+          "value": "\"dokument\".\"thema_id\" IS NULL OR \"dokument\".\"session_id\" IS NULL"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.einwilligung": {
+      "name": "einwilligung",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "art": {
+          "name": "art",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "textfassung": {
+          "name": "textfassung",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "wortlaut": {
+          "name": "wortlaut",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "zeitpunkt": {
+          "name": "zeitpunkt",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "widerrufen_am": {
+          "name": "widerrufen_am",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "einwilligung_person_id_idx": {
+          "name": "einwilligung_person_id_idx",
+          "columns": [
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "einwilligung_fassung_eindeutig": {
+          "name": "einwilligung_fassung_eindeutig",
+          "columns": [
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "textfassung",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"einwilligung\".\"widerrufen_am\" IS NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "einwilligung_person_id_person_id_fk": {
+          "name": "einwilligung_person_id_person_id_fk",
+          "tableFrom": "einwilligung",
+          "tableTo": "person",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.fragekarte_antwort": {
+      "name": "fragekarte_antwort",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "versuch_id": {
+          "name": "versuch_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "fragekarte": {
+          "name": "fragekarte",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "wert": {
+          "name": "wert",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "zeitpunkt": {
+          "name": "zeitpunkt",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "fragekarte_antwort_person_id_idx": {
+          "name": "fragekarte_antwort_person_id_idx",
+          "columns": [
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "fragekarte_antwort_person_id_person_id_fk": {
+          "name": "fragekarte_antwort_person_id_person_id_fk",
+          "tableFrom": "fragekarte_antwort",
+          "tableTo": "person",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "fragekarte_antwort_versuch_fk": {
+          "name": "fragekarte_antwort_versuch_fk",
+          "tableFrom": "fragekarte_antwort",
+          "tableTo": "versuch",
+          "columnsFrom": [
+            "versuch_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "fragekarte_antwort_einmal": {
+          "name": "fragekarte_antwort_einmal",
+          "nullsNotDistinct": false,
+          "columns": [
+            "versuch_id",
+            "fragekarte"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.hinweis": {
+      "name": "hinweis",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "versuch_id": {
+          "name": "versuch_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "nachricht_id": {
+          "name": "nachricht_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kategorie": {
+          "name": "kategorie",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "wortlaut": {
+          "name": "wortlaut",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "nr": {
+          "name": "nr",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "angefordert": {
+          "name": "angefordert",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        }
+      },
+      "indexes": {
+        "hinweis_person_id_idx": {
+          "name": "hinweis_person_id_idx",
+          "columns": [
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "hinweis_versuch_id_idx": {
+          "name": "hinweis_versuch_id_idx",
+          "columns": [
+            {
+              "expression": "versuch_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "hinweis_person_id_person_id_fk": {
+          "name": "hinweis_person_id_person_id_fk",
+          "tableFrom": "hinweis",
+          "tableTo": "person",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "hinweis_versuch_fk": {
+          "name": "hinweis_versuch_fk",
+          "tableFrom": "hinweis",
+          "tableTo": "versuch",
+          "columnsFrom": [
+            "versuch_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.karteikarte": {
+      "name": "karteikarte",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "lernziel_id": {
+          "name": "lernziel_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "frage": {
+          "name": "frage",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "antwort": {
+          "name": "antwort",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "unklar": {
+          "name": "unklar",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "gesperrt": {
+          "name": "gesperrt",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "booster": {
+          "name": "booster",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "faellig": {
+          "name": "faellig",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "fsrs": {
+          "name": "fsrs",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "angelegt_am": {
+          "name": "angelegt_am",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "karteikarte_person_id_idx": {
+          "name": "karteikarte_person_id_idx",
+          "columns": [
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "karteikarte_lernziel_id_idx": {
+          "name": "karteikarte_lernziel_id_idx",
+          "columns": [
+            {
+              "expression": "lernziel_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "karteikarte_person_id_person_id_fk": {
+          "name": "karteikarte_person_id_person_id_fk",
+          "tableFrom": "karteikarte",
+          "tableTo": "person",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "karteikarte_lernziel_fk": {
+          "name": "karteikarte_lernziel_fk",
+          "tableFrom": "karteikarte",
+          "tableTo": "lernziel",
+          "columnsFrom": [
+            "lernziel_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.konzept": {
+      "name": "konzept",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "thema_id": {
+          "name": "thema_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "session_id": {
+          "name": "session_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "stand": {
+          "name": "stand",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'open'"
+        },
+        "fehlvorstellung_wortlaut": {
+          "name": "fehlvorstellung_wortlaut",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "fehlvorstellung_ursache": {
+          "name": "fehlvorstellung_ursache",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "fehlvorstellung_sicherheit": {
+          "name": "fehlvorstellung_sicherheit",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "fehlvorstellung_versuch_id": {
+          "name": "fehlvorstellung_versuch_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "konzept_person_id_idx": {
+          "name": "konzept_person_id_idx",
+          "columns": [
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "konzept_name_im_thema": {
+          "name": "konzept_name_im_thema",
+          "columns": [
+            {
+              "expression": "thema_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "name",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"konzept\".\"thema_id\" IS NOT NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "konzept_name_in_session": {
+          "name": "konzept_name_in_session",
+          "columns": [
+            {
+              "expression": "session_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "name",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"konzept\".\"thema_id\" IS NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "konzept_person_id_person_id_fk": {
+          "name": "konzept_person_id_person_id_fk",
+          "tableFrom": "konzept",
+          "tableTo": "person",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "konzept_thema_fk": {
+          "name": "konzept_thema_fk",
+          "tableFrom": "konzept",
+          "tableTo": "thema",
+          "columnsFrom": [
+            "thema_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "konzept_session_fk": {
+          "name": "konzept_session_fk",
+          "tableFrom": "konzept",
+          "tableTo": "session",
+          "columnsFrom": [
+            "session_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "konzept_fehlvorstellung_versuch_fk": {
+          "name": "konzept_fehlvorstellung_versuch_fk",
+          "tableFrom": "konzept",
+          "tableTo": "versuch",
+          "columnsFrom": [
+            "fehlvorstellung_versuch_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "konzept_id_person_id_eindeutig": {
+          "name": "konzept_id_person_id_eindeutig",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "person_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "konzept_thema_oder_session": {
+          "name": "konzept_thema_oder_session",
+          "value": "(\"konzept\".\"thema_id\" IS NULL) <> (\"konzept\".\"session_id\" IS NULL)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.lernhandlung": {
+      "name": "lernhandlung",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "session_id": {
+          "name": "session_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "nachricht_id": {
+          "name": "nachricht_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "versuch_id": {
+          "name": "versuch_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "weiterleitung": {
+          "name": "weiterleitung",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "abweichung": {
+          "name": "abweichung",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "lernhandlung": {
+          "name": "lernhandlung",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "art": {
+          "name": "art",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "eingeordnet_von": {
+          "name": "eingeordnet_von",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "konfidenz": {
+          "name": "konfidenz",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "grobfrage": {
+          "name": "grobfrage",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "zeitpunkt": {
+          "name": "zeitpunkt",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "lernhandlung_person_id_idx": {
+          "name": "lernhandlung_person_id_idx",
+          "columns": [
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "lernhandlung_session_id_idx": {
+          "name": "lernhandlung_session_id_idx",
+          "columns": [
+            {
+              "expression": "session_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "lernhandlung_nachricht_eindeutig": {
+          "name": "lernhandlung_nachricht_eindeutig",
+          "columns": [
+            {
+              "expression": "nachricht_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "lernhandlung_person_id_person_id_fk": {
+          "name": "lernhandlung_person_id_person_id_fk",
+          "tableFrom": "lernhandlung",
+          "tableTo": "person",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "lernhandlung_nachricht_id_nachricht_id_fk": {
+          "name": "lernhandlung_nachricht_id_nachricht_id_fk",
+          "tableFrom": "lernhandlung",
+          "tableTo": "nachricht",
+          "columnsFrom": [
+            "nachricht_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "lernhandlung_session_fk": {
+          "name": "lernhandlung_session_fk",
+          "tableFrom": "lernhandlung",
+          "tableTo": "session",
+          "columnsFrom": [
+            "session_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "lernhandlung_versuch_fk": {
+          "name": "lernhandlung_versuch_fk",
+          "tableFrom": "lernhandlung",
+          "tableTo": "versuch",
+          "columnsFrom": [
+            "versuch_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.lernziel": {
+      "name": "lernziel",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "thema_id": {
+          "name": "thema_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "nr": {
+          "name": "nr",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "wortlaut": {
+          "name": "wortlaut",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "denkstufe": {
+          "name": "denkstufe",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "erkennbar_an": {
+          "name": "erkennbar_an",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "prioritaet": {
+          "name": "prioritaet",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'normal'"
+        },
+        "stand": {
+          "name": "stand",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'open'"
+        },
+        "aus_kontext_entfernt": {
+          "name": "aus_kontext_entfernt",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "angelegt_am": {
+          "name": "angelegt_am",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "lernziel_person_id_idx": {
+          "name": "lernziel_person_id_idx",
+          "columns": [
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "lernziel_person_id_person_id_fk": {
+          "name": "lernziel_person_id_person_id_fk",
+          "tableFrom": "lernziel",
+          "tableTo": "person",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "lernziel_thema_fk": {
+          "name": "lernziel_thema_fk",
+          "tableFrom": "lernziel",
+          "tableTo": "thema",
+          "columnsFrom": [
+            "thema_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "lernziel_nr_eindeutig": {
+          "name": "lernziel_nr_eindeutig",
+          "nullsNotDistinct": false,
+          "columns": [
+            "thema_id",
+            "nr"
+          ]
+        },
+        "lernziel_id_person_id_eindeutig": {
+          "name": "lernziel_id_person_id_eindeutig",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "person_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "lernziel_prioritaet": {
+          "name": "lernziel_prioritaet",
+          "value": "\"lernziel\".\"prioritaet\" IN ('niedrig', 'normal', 'hoch')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.lernziel_grundlage": {
+      "name": "lernziel_grundlage",
+      "schema": "",
+      "columns": {
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "lernziel_id": {
+          "name": "lernziel_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "grundlage_id": {
+          "name": "grundlage_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "lernziel_grundlage_person_id_idx": {
+          "name": "lernziel_grundlage_person_id_idx",
+          "columns": [
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "lernziel_grundlage_grundlage_id_idx": {
+          "name": "lernziel_grundlage_grundlage_id_idx",
+          "columns": [
+            {
+              "expression": "grundlage_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "lernziel_grundlage_person_id_person_id_fk": {
+          "name": "lernziel_grundlage_person_id_person_id_fk",
+          "tableFrom": "lernziel_grundlage",
+          "tableTo": "person",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "lernziel_grundlage_lernziel_fk": {
+          "name": "lernziel_grundlage_lernziel_fk",
+          "tableFrom": "lernziel_grundlage",
+          "tableTo": "lernziel",
+          "columnsFrom": [
+            "lernziel_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "lernziel_grundlage_grundlage_fk": {
+          "name": "lernziel_grundlage_grundlage_fk",
+          "tableFrom": "lernziel_grundlage",
+          "tableTo": "lernziel",
+          "columnsFrom": [
+            "grundlage_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "lernziel_grundlage_pk": {
+          "name": "lernziel_grundlage_pk",
+          "columns": [
+            "lernziel_id",
+            "grundlage_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "lernziel_grundlage_nicht_selbst": {
+          "name": "lernziel_grundlage_nicht_selbst",
+          "value": "\"lernziel_grundlage\".\"lernziel_id\" <> \"lernziel_grundlage\".\"grundlage_id\""
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.markierung": {
+      "name": "markierung",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "dokument_id": {
+          "name": "dokument_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "seite": {
+          "name": "seite",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "rechtecke": {
+          "name": "rechtecke",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "text": {
+          "name": "text",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "notiz": {
+          "name": "notiz",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "farbe": {
+          "name": "farbe",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "angelegt_am": {
+          "name": "angelegt_am",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "markierung_dokument_id_idx": {
+          "name": "markierung_dokument_id_idx",
+          "columns": [
+            {
+              "expression": "dokument_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "seite",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "markierung_person_id_idx": {
+          "name": "markierung_person_id_idx",
+          "columns": [
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "markierung_person_id_person_id_fk": {
+          "name": "markierung_person_id_person_id_fk",
+          "tableFrom": "markierung",
+          "tableTo": "person",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "markierung_dokument_fk": {
+          "name": "markierung_dokument_fk",
+          "tableFrom": "markierung",
+          "tableTo": "dokument",
+          "columnsFrom": [
+            "dokument_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.mitschrift": {
+      "name": "mitschrift",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "session_id": {
+          "name": "session_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kurzbeschreibung": {
+          "name": "kurzbeschreibung",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "gesperrt": {
+          "name": "gesperrt",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        }
+      },
+      "indexes": {
+        "mitschrift_person_id_idx": {
+          "name": "mitschrift_person_id_idx",
+          "columns": [
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "mitschrift_person_id_person_id_fk": {
+          "name": "mitschrift_person_id_person_id_fk",
+          "tableFrom": "mitschrift",
+          "tableTo": "person",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "mitschrift_session_fk": {
+          "name": "mitschrift_session_fk",
+          "tableFrom": "mitschrift",
+          "tableTo": "session",
+          "columnsFrom": [
+            "session_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "mitschrift_eine_pro_session": {
+          "name": "mitschrift_eine_pro_session",
+          "nullsNotDistinct": false,
+          "columns": [
+            "session_id"
+          ]
+        },
+        "mitschrift_id_person_id_eindeutig": {
+          "name": "mitschrift_id_person_id_eindeutig",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "person_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.mitschrift_block": {
+      "name": "mitschrift_block",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "mitschrift_id": {
+          "name": "mitschrift_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "abschnitt": {
+          "name": "abschnitt",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "inhalt": {
+          "name": "inhalt",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reihenfolge": {
+          "name": "reihenfolge",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "angehaengt": {
+          "name": "angehaengt",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        }
+      },
+      "indexes": {
+        "mitschrift_block_person_id_idx": {
+          "name": "mitschrift_block_person_id_idx",
+          "columns": [
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "mitschrift_block_mitschrift_id_idx": {
+          "name": "mitschrift_block_mitschrift_id_idx",
+          "columns": [
+            {
+              "expression": "mitschrift_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "abschnitt",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "reihenfolge",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "mitschrift_block_person_id_person_id_fk": {
+          "name": "mitschrift_block_person_id_person_id_fk",
+          "tableFrom": "mitschrift_block",
+          "tableTo": "person",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "mitschrift_block_mitschrift_fk": {
+          "name": "mitschrift_block_mitschrift_fk",
+          "tableFrom": "mitschrift_block",
+          "tableTo": "mitschrift",
+          "columnsFrom": [
+            "mitschrift_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "mitschrift_block_id_person_id_eindeutig": {
+          "name": "mitschrift_block_id_person_id_eindeutig",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "person_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.modellkatalog": {
+      "name": "modellkatalog",
+      "schema": "",
+      "columns": {
+        "quelle": {
+          "name": "quelle",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "daten": {
+          "name": "daten",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "geladen_am": {
+          "name": "geladen_am",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.modellwahl": {
+      "name": "modellwahl",
+      "schema": "",
+      "columns": {
+        "art": {
+          "name": "art",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "anbieter": {
+          "name": "anbieter",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "modell": {
+          "name": "modell",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "geaendert_am": {
+          "name": "geaendert_am",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.nachricht": {
+      "name": "nachricht",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "nr": {
+          "name": "nr",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "identity": {
+            "type": "always",
+            "name": "nachricht_nr_seq",
+            "schema": "public",
+            "increment": "1",
+            "startWith": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "cache": "1",
+            "cycle": false
+          }
+        },
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "rolle": {
+          "name": "rolle",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "text": {
+          "name": "text",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "zeitpunkt": {
+          "name": "zeitpunkt",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "session_id": {
+          "name": "session_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "schritt_id": {
+          "name": "schritt_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "art": {
+          "name": "art",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "sicherheit": {
+          "name": "sicherheit",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "fundstellen": {
+          "name": "fundstellen",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "skizze_id": {
+          "name": "skizze_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "nachricht_person_id_idx": {
+          "name": "nachricht_person_id_idx",
+          "columns": [
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "nr",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "nachricht_session_id_idx": {
+          "name": "nachricht_session_id_idx",
+          "columns": [
+            {
+              "expression": "session_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "nr",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "nachricht_person_id_person_id_fk": {
+          "name": "nachricht_person_id_person_id_fk",
+          "tableFrom": "nachricht",
+          "tableTo": "person",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "nachricht_session_fk": {
+          "name": "nachricht_session_fk",
+          "tableFrom": "nachricht",
+          "tableTo": "session",
+          "columnsFrom": [
+            "session_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "nachricht_schritt_fk": {
+          "name": "nachricht_schritt_fk",
+          "tableFrom": "nachricht",
+          "tableTo": "schritt",
+          "columnsFrom": [
+            "schritt_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "nachricht_skizze_fk": {
+          "name": "nachricht_skizze_fk",
+          "tableFrom": "nachricht",
+          "tableTo": "skizze",
+          "columnsFrom": [
+            "skizze_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "nachricht_id_person_id_eindeutig": {
+          "name": "nachricht_id_person_id_eindeutig",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "person_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.nebenfrage": {
+      "name": "nebenfrage",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "session_id": {
+          "name": "session_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "frage": {
+          "name": "frage",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "rueckfrage": {
+          "name": "rueckfrage",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "gedanke": {
+          "name": "gedanke",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "antwort": {
+          "name": "antwort",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "zeitpunkt": {
+          "name": "zeitpunkt",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "nebenfrage_person_id_idx": {
+          "name": "nebenfrage_person_id_idx",
+          "columns": [
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "nebenfrage_session_id_idx": {
+          "name": "nebenfrage_session_id_idx",
+          "columns": [
+            {
+              "expression": "session_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "nebenfrage_person_id_person_id_fk": {
+          "name": "nebenfrage_person_id_person_id_fk",
+          "tableFrom": "nebenfrage",
+          "tableTo": "person",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "nebenfrage_session_fk": {
+          "name": "nebenfrage_session_fk",
+          "tableFrom": "nebenfrage",
+          "tableTo": "session",
+          "columnsFrom": [
+            "session_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.notiz": {
+      "name": "notiz",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "titel": {
+          "name": "titel",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "inhalt": {
+          "name": "inhalt",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "markdown": {
+          "name": "markdown",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "angelegt_am": {
+          "name": "angelegt_am",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "geaendert_am": {
+          "name": "geaendert_am",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "notiz_person_id_idx": {
+          "name": "notiz_person_id_idx",
+          "columns": [
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "angelegt_am",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "notiz_person_id_person_id_fk": {
+          "name": "notiz_person_id_person_id_fk",
+          "tableFrom": "notiz",
+          "tableTo": "person",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "notiz_id_person_id_eindeutig": {
+          "name": "notiz_id_person_id_eindeutig",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "person_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.notiz_bild": {
+      "name": "notiz_bild",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "notiz_id": {
+          "name": "notiz_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "art": {
+          "name": "art",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "groesse": {
+          "name": "groesse",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "angelegt_am": {
+          "name": "angelegt_am",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "notiz_bild_notiz_id_idx": {
+          "name": "notiz_bild_notiz_id_idx",
+          "columns": [
+            {
+              "expression": "notiz_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "notiz_bild_person_id_idx": {
+          "name": "notiz_bild_person_id_idx",
+          "columns": [
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "notiz_bild_person_id_person_id_fk": {
+          "name": "notiz_bild_person_id_person_id_fk",
+          "tableFrom": "notiz_bild",
+          "tableTo": "person",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "notiz_bild_notiz_fk": {
+          "name": "notiz_bild_notiz_fk",
+          "tableFrom": "notiz_bild",
+          "tableTo": "notiz",
+          "columnsFrom": [
+            "notiz_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.ordner": {
+      "name": "ordner",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reihenfolge": {
+          "name": "reihenfolge",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "angelegt_am": {
+          "name": "angelegt_am",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "ordner_person_id_idx": {
+          "name": "ordner_person_id_idx",
+          "columns": [
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "ordner_person_id_person_id_fk": {
+          "name": "ordner_person_id_person_id_fk",
+          "tableFrom": "ordner",
+          "tableTo": "person",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "ordner_id_person_id_eindeutig": {
+          "name": "ordner_id_person_id_eindeutig",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "person_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.person": {
+      "name": "person",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "username": {
+          "name": "username",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "email": {
+          "name": "email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "email_verified": {
+          "name": "email_verified",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "image": {
+          "name": "image",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "sprache": {
+          "name": "sprache",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'de'"
+        },
+        "muss_passwort_wechseln": {
+          "name": "muss_passwort_wechseln",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "hintergrund": {
+          "name": "hintergrund",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "ablenkungs_hinweis": {
+          "name": "ablenkungs_hinweis",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "pomodoro_pause": {
+          "name": "pomodoro_pause",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 5
+        },
+        "countdown": {
+          "name": "countdown",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "countdown_sekunden": {
+          "name": "countdown_sekunden",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 90
+        },
+        "mitschrift_automatisch": {
+          "name": "mitschrift_automatisch",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "kostenlimit_dollar": {
+          "name": "kostenlimit_dollar",
+          "type": "numeric",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "administrator": {
+          "name": "administrator",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "person_username_unique": {
+          "name": "person_username_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "username"
+          ]
+        },
+        "person_email_unique": {
+          "name": "person_email_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "email"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.schritt": {
+      "name": "schritt",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "session_id": {
+          "name": "session_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "nr": {
+          "name": "nr",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "voraussetzungen": {
+          "name": "voraussetzungen",
+          "type": "integer[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::integer[]"
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'offen'"
+        },
+        "einschaetzung": {
+          "name": "einschaetzung",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "schritt_person_id_idx": {
+          "name": "schritt_person_id_idx",
+          "columns": [
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "schritt_person_id_person_id_fk": {
+          "name": "schritt_person_id_person_id_fk",
+          "tableFrom": "schritt",
+          "tableTo": "person",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "schritt_session_fk": {
+          "name": "schritt_session_fk",
+          "tableFrom": "schritt",
+          "tableTo": "session",
+          "columnsFrom": [
+            "session_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "schritt_nr_eindeutig": {
+          "name": "schritt_nr_eindeutig",
+          "nullsNotDistinct": false,
+          "columns": [
+            "session_id",
+            "nr"
+          ]
+        },
+        "schritt_id_person_id_eindeutig": {
+          "name": "schritt_id_person_id_eindeutig",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "person_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.schritt_lernziel": {
+      "name": "schritt_lernziel",
+      "schema": "",
+      "columns": {
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "schritt_id": {
+          "name": "schritt_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "lernziel_id": {
+          "name": "lernziel_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "schritt_lernziel_person_id_idx": {
+          "name": "schritt_lernziel_person_id_idx",
+          "columns": [
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "schritt_lernziel_lernziel_id_idx": {
+          "name": "schritt_lernziel_lernziel_id_idx",
+          "columns": [
+            {
+              "expression": "lernziel_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "schritt_lernziel_person_id_person_id_fk": {
+          "name": "schritt_lernziel_person_id_person_id_fk",
+          "tableFrom": "schritt_lernziel",
+          "tableTo": "person",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "schritt_lernziel_schritt_fk": {
+          "name": "schritt_lernziel_schritt_fk",
+          "tableFrom": "schritt_lernziel",
+          "tableTo": "schritt",
+          "columnsFrom": [
+            "schritt_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "schritt_lernziel_lernziel_fk": {
+          "name": "schritt_lernziel_lernziel_fk",
+          "tableFrom": "schritt_lernziel",
+          "tableTo": "lernziel",
+          "columnsFrom": [
+            "lernziel_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "schritt_lernziel_pk": {
+          "name": "schritt_lernziel_pk",
+          "columns": [
+            "schritt_id",
+            "lernziel_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.seite": {
+      "name": "seite",
+      "schema": "",
+      "columns": {
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "dokument_id": {
+          "name": "dokument_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "nr": {
+          "name": "nr",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "zeitmarke": {
+          "name": "zeitmarke",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "zeitmarken": {
+          "name": "zeitmarken",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "text": {
+          "name": "text",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "zeichen": {
+          "name": "zeichen",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "bilder": {
+          "name": "bilder",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "bildlastig": {
+          "name": "bildlastig",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "seite_person_id_idx": {
+          "name": "seite_person_id_idx",
+          "columns": [
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "seite_person_id_person_id_fk": {
+          "name": "seite_person_id_person_id_fk",
+          "tableFrom": "seite",
+          "tableTo": "person",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "seite_dokument_fk": {
+          "name": "seite_dokument_fk",
+          "tableFrom": "seite",
+          "tableTo": "dokument",
+          "columnsFrom": [
+            "dokument_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "seite_pk": {
+          "name": "seite_pk",
+          "columns": [
+            "dokument_id",
+            "nr"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.session": {
+      "name": "session",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "thema_id": {
+          "name": "thema_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "schwerpunkt": {
+          "name": "schwerpunkt",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "vorwissen": {
+          "name": "vorwissen",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "fokus": {
+          "name": "fokus",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "tiefe": {
+          "name": "tiefe",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "abfrage_abstand": {
+          "name": "abfrage_abstand",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "weglassen": {
+          "name": "weglassen",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "tiefenfilter": {
+          "name": "tiefenfilter",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "materialtreue": {
+          "name": "materialtreue",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "regler": {
+          "name": "regler",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'laeuft'"
+        },
+        "angelegt_am": {
+          "name": "angelegt_am",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "session_person_id_idx": {
+          "name": "session_person_id_idx",
+          "columns": [
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "session_thema_id_idx": {
+          "name": "session_thema_id_idx",
+          "columns": [
+            {
+              "expression": "thema_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "session_person_id_person_id_fk": {
+          "name": "session_person_id_person_id_fk",
+          "tableFrom": "session",
+          "tableTo": "person",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "session_thema_fk": {
+          "name": "session_thema_fk",
+          "tableFrom": "session",
+          "tableTo": "thema",
+          "columnsFrom": [
+            "thema_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "session_id_person_id_eindeutig": {
+          "name": "session_id_person_id_eindeutig",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "person_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.session_dokument": {
+      "name": "session_dokument",
+      "schema": "",
+      "columns": {
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "session_id": {
+          "name": "session_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "dokument_id": {
+          "name": "dokument_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "session_dokument_person_id_idx": {
+          "name": "session_dokument_person_id_idx",
+          "columns": [
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "session_dokument_dokument_id_idx": {
+          "name": "session_dokument_dokument_id_idx",
+          "columns": [
+            {
+              "expression": "dokument_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "session_dokument_person_id_person_id_fk": {
+          "name": "session_dokument_person_id_person_id_fk",
+          "tableFrom": "session_dokument",
+          "tableTo": "person",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "session_dokument_session_fk": {
+          "name": "session_dokument_session_fk",
+          "tableFrom": "session_dokument",
+          "tableTo": "session",
+          "columnsFrom": [
+            "session_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "session_dokument_dokument_fk": {
+          "name": "session_dokument_dokument_fk",
+          "tableFrom": "session_dokument",
+          "tableTo": "dokument",
+          "columnsFrom": [
+            "dokument_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "session_dokument_pk": {
+          "name": "session_dokument_pk",
+          "columns": [
+            "session_id",
+            "dokument_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.session_lernziel": {
+      "name": "session_lernziel",
+      "schema": "",
+      "columns": {
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "session_id": {
+          "name": "session_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "lernziel_id": {
+          "name": "lernziel_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "session_lernziel_person_id_idx": {
+          "name": "session_lernziel_person_id_idx",
+          "columns": [
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "session_lernziel_lernziel_id_idx": {
+          "name": "session_lernziel_lernziel_id_idx",
+          "columns": [
+            {
+              "expression": "lernziel_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "session_lernziel_person_id_person_id_fk": {
+          "name": "session_lernziel_person_id_person_id_fk",
+          "tableFrom": "session_lernziel",
+          "tableTo": "person",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "session_lernziel_session_fk": {
+          "name": "session_lernziel_session_fk",
+          "tableFrom": "session_lernziel",
+          "tableTo": "session",
+          "columnsFrom": [
+            "session_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "session_lernziel_lernziel_fk": {
+          "name": "session_lernziel_lernziel_fk",
+          "tableFrom": "session_lernziel",
+          "tableTo": "lernziel",
+          "columnsFrom": [
+            "lernziel_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "session_lernziel_pk": {
+          "name": "session_lernziel_pk",
+          "columns": [
+            "session_id",
+            "lernziel_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.sitzung": {
+      "name": "sitzung",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "token": {
+          "name": "token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ip_address": {
+          "name": "ip_address",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "user_agent": {
+          "name": "user_agent",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "sitzung_person_id_idx": {
+          "name": "sitzung_person_id_idx",
+          "columns": [
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "sitzung_person_id_person_id_fk": {
+          "name": "sitzung_person_id_person_id_fk",
+          "tableFrom": "sitzung",
+          "tableTo": "person",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "sitzung_token_unique": {
+          "name": "sitzung_token_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "token"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.skizze": {
+      "name": "skizze",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "titel": {
+          "name": "titel",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "szene": {
+          "name": "szene",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "vorschau": {
+          "name": "vorschau",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "angelegt_am": {
+          "name": "angelegt_am",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "unter_skizzen": {
+          "name": "unter_skizzen",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "geaendert_am": {
+          "name": "geaendert_am",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "skizze_person_id_idx": {
+          "name": "skizze_person_id_idx",
+          "columns": [
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "angelegt_am",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "skizze_person_id_person_id_fk": {
+          "name": "skizze_person_id_person_id_fk",
+          "tableFrom": "skizze",
+          "tableTo": "person",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "skizze_id_person_id_eindeutig": {
+          "name": "skizze_id_person_id_eindeutig",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "person_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.termin": {
+      "name": "termin",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "thema_id": {
+          "name": "thema_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "art": {
+          "name": "art",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "datum": {
+          "name": "datum",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "uhrzeit": {
+          "name": "uhrzeit",
+          "type": "time",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "angelegt_am": {
+          "name": "angelegt_am",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "termin_person_id_idx": {
+          "name": "termin_person_id_idx",
+          "columns": [
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "datum",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "termin_person_id_person_id_fk": {
+          "name": "termin_person_id_person_id_fk",
+          "tableFrom": "termin",
+          "tableTo": "person",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "termin_thema_fk": {
+          "name": "termin_thema_fk",
+          "tableFrom": "termin",
+          "tableTo": "thema",
+          "columnsFrom": [
+            "thema_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "termin_uhrzeit_nur_lerntermin": {
+          "name": "termin_uhrzeit_nur_lerntermin",
+          "value": "(\"termin\".\"art\" = 'lerntermin') = (\"termin\".\"uhrzeit\" IS NOT NULL)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.thema": {
+      "name": "thema",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ordner_id": {
+          "name": "ordner_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "zweck": {
+          "name": "zweck",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "hintergrund": {
+          "name": "hintergrund",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "setting": {
+          "name": "setting",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "weglassen": {
+          "name": "weglassen",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "tiefenfilter": {
+          "name": "tiefenfilter",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "exakt_werte": {
+          "name": "exakt_werte",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "materialtreue": {
+          "name": "materialtreue",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'strikt'"
+        },
+        "kurzbeschreibung": {
+          "name": "kurzbeschreibung",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "angelegt_am": {
+          "name": "angelegt_am",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "thema_person_id_idx": {
+          "name": "thema_person_id_idx",
+          "columns": [
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "thema_person_id_person_id_fk": {
+          "name": "thema_person_id_person_id_fk",
+          "tableFrom": "thema",
+          "tableTo": "person",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "thema_ordner_fk": {
+          "name": "thema_ordner_fk",
+          "tableFrom": "thema",
+          "tableTo": "ordner",
+          "columnsFrom": [
+            "ordner_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "thema_id_person_id_eindeutig": {
+          "name": "thema_id_person_id_eindeutig",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "person_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.tokenverbrauch": {
+      "name": "tokenverbrauch",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "anbieter": {
+          "name": "anbieter",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "modell": {
+          "name": "modell",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "aufgabe": {
+          "name": "aufgabe",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "eingabe_tokens": {
+          "name": "eingabe_tokens",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cache_gelesen_tokens": {
+          "name": "cache_gelesen_tokens",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cache_geschrieben_tokens": {
+          "name": "cache_geschrieben_tokens",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ausgabe_tokens": {
+          "name": "ausgabe_tokens",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "kosten_dollar": {
+          "name": "kosten_dollar",
+          "type": "numeric",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "zeitpunkt": {
+          "name": "zeitpunkt",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "session_id": {
+          "name": "session_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "tokenverbrauch_person_id_idx": {
+          "name": "tokenverbrauch_person_id_idx",
+          "columns": [
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "zeitpunkt",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "tokenverbrauch_person_id_person_id_fk": {
+          "name": "tokenverbrauch_person_id_person_id_fk",
+          "tableFrom": "tokenverbrauch",
+          "tableTo": "person",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.ueberspringen": {
+      "name": "ueberspringen",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "session_id": {
+          "name": "session_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "versuch_id": {
+          "name": "versuch_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "nachricht_id": {
+          "name": "nachricht_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "art": {
+          "name": "art",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "gruende": {
+          "name": "gruende",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::text[]"
+        },
+        "anderer": {
+          "name": "anderer",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "zeitpunkt": {
+          "name": "zeitpunkt",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "ueberspringen_person_id_idx": {
+          "name": "ueberspringen_person_id_idx",
+          "columns": [
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "ueberspringen_session_id_idx": {
+          "name": "ueberspringen_session_id_idx",
+          "columns": [
+            {
+              "expression": "session_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "ueberspringen_person_id_person_id_fk": {
+          "name": "ueberspringen_person_id_person_id_fk",
+          "tableFrom": "ueberspringen",
+          "tableTo": "person",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "ueberspringen_session_fk": {
+          "name": "ueberspringen_session_fk",
+          "tableFrom": "ueberspringen",
+          "tableTo": "session",
+          "columnsFrom": [
+            "session_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "ueberspringen_versuch_fk": {
+          "name": "ueberspringen_versuch_fk",
+          "tableFrom": "ueberspringen",
+          "tableTo": "versuch",
+          "columnsFrom": [
+            "versuch_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.verifikation": {
+      "name": "verifikation",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "identifier": {
+          "name": "identifier",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "value": {
+          "name": "value",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.versuch": {
+      "name": "versuch",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "session_id": {
+          "name": "session_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "schritt_id": {
+          "name": "schritt_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "art": {
+          "name": "art",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "frage": {
+          "name": "frage",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "eigenschaften": {
+          "name": "eigenschaften",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::text[]"
+        },
+        "lernziel_id": {
+          "name": "lernziel_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "denkstufe": {
+          "name": "denkstufe",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "anlaeufe": {
+          "name": "anlaeufe",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "maengel": {
+          "name": "maengel",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "gestellt_am": {
+          "name": "gestellt_am",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "antwort": {
+          "name": "antwort",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "sicherheit": {
+          "name": "sicherheit",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "beantwortet_am": {
+          "name": "beantwortet_am",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "antwortzeit_ms": {
+          "name": "antwortzeit_ms",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "zeit_abgelaufen": {
+          "name": "zeit_abgelaufen",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "antwort_nachricht_id": {
+          "name": "antwort_nachricht_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ergebnis": {
+          "name": "ergebnis",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "stand_danach": {
+          "name": "stand_danach",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "xp": {
+          "name": "xp",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "loesung_gemeldet": {
+          "name": "loesung_gemeldet",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "ursprung_id": {
+          "name": "ursprung_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "abgeschlossen": {
+          "name": "abgeschlossen",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "format": {
+          "name": "format",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'free_recall'"
+        },
+        "optionen": {
+          "name": "optionen",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::text[]"
+        },
+        "richtige_option": {
+          "name": "richtige_option",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "option": {
+          "name": "option",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "fortschritt": {
+          "name": "fortschritt",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "skizze_id": {
+          "name": "skizze_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "kopie_von": {
+          "name": "kopie_von",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "karteikarte_id": {
+          "name": "karteikarte_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "versuch_person_id_idx": {
+          "name": "versuch_person_id_idx",
+          "columns": [
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "versuch_schritt_id_idx": {
+          "name": "versuch_schritt_id_idx",
+          "columns": [
+            {
+              "expression": "schritt_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "gestellt_am",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "versuch_person_id_person_id_fk": {
+          "name": "versuch_person_id_person_id_fk",
+          "tableFrom": "versuch",
+          "tableTo": "person",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "versuch_session_fk": {
+          "name": "versuch_session_fk",
+          "tableFrom": "versuch",
+          "tableTo": "session",
+          "columnsFrom": [
+            "session_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "versuch_schritt_fk": {
+          "name": "versuch_schritt_fk",
+          "tableFrom": "versuch",
+          "tableTo": "schritt",
+          "columnsFrom": [
+            "schritt_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "versuch_lernziel_fk": {
+          "name": "versuch_lernziel_fk",
+          "tableFrom": "versuch",
+          "tableTo": "lernziel",
+          "columnsFrom": [
+            "lernziel_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "versuch_skizze_fk": {
+          "name": "versuch_skizze_fk",
+          "tableFrom": "versuch",
+          "tableTo": "skizze",
+          "columnsFrom": [
+            "skizze_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "versuch_ursprung_fk": {
+          "name": "versuch_ursprung_fk",
+          "tableFrom": "versuch",
+          "tableTo": "versuch",
+          "columnsFrom": [
+            "ursprung_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "versuch_kopie_fk": {
+          "name": "versuch_kopie_fk",
+          "tableFrom": "versuch",
+          "tableTo": "versuch",
+          "columnsFrom": [
+            "kopie_von",
+            "person_id"
+          ],
+          "columnsTo": [
+            "id",
+            "person_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "versuch_id_person_id_eindeutig": {
+          "name": "versuch_id_person_id_eindeutig",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "person_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.zugang": {
+      "name": "zugang",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider_id": {
+          "name": "provider_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "password": {
+          "name": "password",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "access_token": {
+          "name": "access_token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "refresh_token": {
+          "name": "refresh_token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "id_token": {
+          "name": "id_token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "access_token_expires_at": {
+          "name": "access_token_expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "refresh_token_expires_at": {
+          "name": "refresh_token_expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "scope": {
+          "name": "scope",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "zugang_person_id_idx": {
+          "name": "zugang_person_id_idx",
+          "columns": [
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "zugang_person_id_person_id_fk": {
+          "name": "zugang_person_id_person_id_fk",
+          "tableFrom": "zugang",
+          "tableTo": "person",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    }
+  },
+  "enums": {},
+  "schemas": {},
+  "sequences": {},
+  "roles": {},
+  "policies": {},
+  "views": {},
+  "_meta": {
+    "columns": {},
+    "schemas": {},
+    "tables": {}
+  }
+}

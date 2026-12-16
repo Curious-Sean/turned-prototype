@@ -1,0 +1,4 @@
+data: {"candidates": [{"content": {"parts": [{"text": "Hallo, ich bin Turny."}], "role": "model"}, "index": 0}], "usageMetadata": {"promptTokenCount": 1542, "candidatesTokenCount": 0, "totalTokenCount": 1542, "promptTokensDetails": [{"modality": "TEXT", "tokenCount": 1542}]}, "modelVersion": "gemini-flash-latest", "responseId": "resp-hallo"}
+
+data: {"candidates": [{"content": {"parts": [{"text": " Was möchtest du lernen?"}], "role": "model"}, "index": 0, "finishReason": "STOP"}], "usageMetadata": {"promptTokenCount": 1542, "candidatesTokenCount": 14, "totalTokenCount": 1556, "promptTokensDetails": [{"modality": "TEXT", "tokenCount": 1542}]}, "modelVersion": "gemini-flash-latest", "responseId": "resp-hallo"}
+

@@ -1,0 +1,9 @@
+: OPENROUTER PROCESSING
+
+data: {"id": "gen-FA", "provider": "Nvidia", "model": "nvidia/nemotron-3.5-super-vl:free", "object": "chat.completion.chunk", "created": 1765300100, "choices": [{"index": 0, "delta": {"role": "assistant", "content": "", "reasoning": "Ich ordne zuerst die Lernziele. "}, "finish_reason": null, "native_finish_reason": null, "logprobs": null}]}
+
+data: {"id": "gen-FA", "provider": "Nvidia", "model": "nvidia/nemotron-3.5-super-vl:free", "object": "chat.completion.chunk", "created": 1765300100, "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": "length", "native_finish_reason": "length", "logprobs": null}]}
+
+data: {"id": "gen-FA", "provider": "Nvidia", "model": "nvidia/nemotron-3.5-super-vl:free", "object": "chat.completion.chunk", "created": 1765300100, "choices": [], "usage": {"prompt_tokens": 9000, "completion_tokens": 4096, "total_tokens": 13096, "cost": 0, "is_byok": false, "prompt_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0}, "cost_details": {"upstream_inference_cost": null}, "completion_tokens_details": {"reasoning_tokens": 4096}}}
+
+data: [DONE]

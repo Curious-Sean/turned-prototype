@@ -1,0 +1,1 @@
+ALTER TABLE "nachricht" ADD COLUMN "arbeitsschritte" jsonb DEFAULT '[]'::jsonb NOT NULL;

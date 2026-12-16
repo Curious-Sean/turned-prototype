@@ -1,0 +1,856 @@
+import {
+  asSchema,
+  isStepCount,
+  jsonSchema,
+  Output,
+  streamText,
+  tool,
+  ToolChoiceViolationError,
+  type LanguageModelUsage,
+  type ModelMessage,
+  type ProviderMetadata,
+  type FilePart,
+  type SystemModelMessage,
+  type TextPart,
+  type ToolChoice,
+  type ToolSet,
+} from "ai";
+import { asc } from "drizzle-orm";
+import { z } from "zod";
+import { alsPerson, type Datenbank } from "../db/client";
+import { tokenverbrauch } from "../db/schema";
+import type { Arbeitsschritt, Modus, ZweckDesAufrufs, Rolle, VerbrauchAnbieter } from "../../shared/schemas";
+import { sprachmodell, type Anbieter, type ModellZugang } from "./anbieter";
+import type { Kostenlimit } from "./kostenlimit";
+import { kostenBerechnen, type Grenzen, type Modellkatalog, type Preis } from "./katalog";
+import { werkzeugListe, type Werkzeuge } from "./werkzeuge";
+import {
+  behandeln,
+  KOMPAKTIERUNG_AB,
+  kontextZuLang,
+  protokollZeile,
+  REGELN_KOMPAKTIERUNG,
+  schnitt,
+  type Behandlung,
+} from "./kompaktierung";
+
+export { KeinSchluessel } from "./anbieter";
+export { kostenlimitAusDatenbank, type Kostenlimit, type Kostenstand, type Wochenkosten } from "./kostenlimit";
+export type { Grenzen, Modellkatalog, Preis } from "./katalog";
+export { SEITEN_PRO_AUFRUF, type SeitenWahl, type Werkzeuge, type Werkzeugergebnis } from "./werkzeuge";
+export { KOMPAKTIERUNG_AB } from "./kompaktierung";
+
+// Modell-Gateway, siehe 01-architektur.md, "Modell-Gateway": Auftrag hinein, geprüfte Antwort heraus.
+// Dahinter liegt die API des eingestellten Anbieters mit dem Schlüssel von turned (ADR 0006, Ticket 43).
+// Der Rest der App sieht nur `Gateway` und merkt nicht, welcher Anbieter antwortet.
+
+/**
+ * Was sich pro Turn ändert, Zeilen 4 bis 6 der Tabelle. Das Gateway hängt es an die aktuelle Nachricht der Person,
+ * hinter die Cache-Marke am Ende des Verlaufs. Es gehört nicht in den gespeicherten Verlauf.
+ */
+export interface Wechselnd {
+  /** Zustand der Session: Plan, aktueller Schritt, Zählstand der Fragearten, Fokus, Tiefe, Abfrage-Abstand, Regler. */
+  sitzung?: string;
+  /** Antwortzeit, Sicherheit, Energie, Gründe beim Überspringen. */
+  messwerte?: string;
+  /** Aktuelle Mitschrift und ausgewählte andere Mitschriften des Themas. */
+  mitschriften?: string;
+  /** Eigene Notizen der Person, die sie Turny in der Session zu lesen gibt (Ticket 174). */
+  notizen?: string;
+}
+
+/**
+ * Eine Nachricht im Verlauf. Material eines neuen Schritts und Suchtreffer hängt das Gateway als eigene Nachricht an,
+ * statt einen festen Block vor dem Verlauf auszutauschen. Sie gehen in einem Tag als Nachricht der Person ans Modell.
+ */
+export interface VerlaufsEintrag {
+  /**
+   * "zusammenfassung": was eine Kompaktierung vom älteren Gespräch übrig liess. "abgelehnt": ein Werkzeugaufruf, den der
+   * Code abgelehnt hat, mit Grund. Beide gehen wie Material in einem Tag als Nachricht der Person ans Modell.
+   */
+  rolle: Rolle | "material" | "suchtreffer" | "zusammenfassung" | "abgelehnt";
+  text: string;
+  /** Ein Bild, das vor dem Text in derselben Nachricht steht, etwa eine gerenderte Seite. Nur bei Rolle "person". */
+  bild?: { png: Uint8Array };
+  /** Eine Tonaufnahme, die vor dem Text in derselben Nachricht steht (Ticket 79). Nur bei Rolle "person". */
+  ton?: { daten: Uint8Array; mediaType: string };
+  /** Bleibt bei einer Kompaktierung im Wortlaut, etwa eine falsche Antwort oder eine Fehlvorstellung (Ticket 34). */
+  wortlaut?: boolean;
+}
+
+/**
+ * Ein Gespräch, das das Gateway kompaktieren darf (Ticket 34, 01-architektur.md, "Kompaktierung"). Das Gateway
+ * speichert nichts: Den kompaktierten Anfang hält der Aufrufer mit `speichern` fest, damit der nächste Turn mit ihm
+ * beginnt. Das volle Protokoll bleibt beim Aufrufer.
+ */
+export interface Kompaktierbar {
+  /** Eingabe-Tokens des letzten Aufrufs in diesem Gespräch, wie der Anbieter sie meldete. null: Das Gateway schätzt. */
+  zuletztGemeldet: number | null;
+  /** Ab jetzt stehen statt der ersten `ersetzt` Einträge des übergebenen Verlaufs die Einträge `durch`. */
+  speichern: (ersetzt: number, durch: VerlaufsEintrag[]) => Promise<void>;
+}
+
+/**
+ * Ein Auftrag an das Modell. Die Reihenfolge der Anfrage folgt 01-architektur.md, "Was der Code dem Modell mitgibt":
+ * Regeln, Rahmen, Verlauf, Wechselndes. Cache-Marken stehen nach Regeln, nach Rahmen und am Ende des Verlaufs.
+ */
+export interface Auftrag {
+  personId: string;
+  /** Wofür der Aufruf ist. Steht in `tokenverbrauch`. */
+  zweck: ZweckDesAufrufs;
+  /** Regeln für alle. Ändert sich fast nie. */
+  regeln: string;
+  /** Rahmen der Person: Hintergrund, Rahmen des Themas, Lernziele. Ändert sich selten. Leer: kein Block. */
+  rahmen: string;
+  /** Das Gespräch bis hier, älteste Nachricht zuerst, wächst nur durch Anhängen. Die letzte ist die der Person. */
+  verlauf: VerlaufsEintrag[];
+  wechselnd?: Wechselnd;
+  /** Die Session, für die der Aufruf ist. Steht in `tokenverbrauch`. */
+  sessionId?: string;
+  /**
+   * Führt "Suche" und "Seiten lesen" aus. Nur dann darf das Modell sie aufrufen, sonst sperrt `tool_choice` sie.
+   * In der Anfrage stehen beide immer (werkzeuge.ts).
+   */
+  werkzeuge?: Werkzeuge;
+  /**
+   * Erreicht die Eingabe `KOMPAKTIERUNG_AB` Tokens oder meldet der Anbieter "Kontext zu lang", fasst das Lehrmodell den
+   * älteren Verlauf zusammen. Ohne Angabe kompaktiert das Gateway nie.
+   */
+  kompaktierung?: Kompaktierbar;
+  /**
+   * Was von einem Eintrag des Verlaufs ans Modell geht, etwa ohne abgewählte Dokumente (Ticket 174). null: nichts.
+   * Wirkt erst beim Senden: Kompaktierung und `speichern` arbeiten mit dem vollen `verlauf`.
+   */
+  auswahl?: (eintrag: VerlaufsEintrag) => VerlaufsEintrag | null;
+}
+
+export interface Gateway {
+  /**
+   * Lässt das Modell antworten. Jedes Stück Text geht sofort an `beiText`. Gibt den ganzen Text zurück. Jeder
+   * Werkzeugaufruf und jedes Stück Reasoning, falls das Modell es liefert, geht an `beiSchritt` (Ticket 77).
+   */
+  antworten: (
+    auftrag: Auftrag,
+    beiText: (stueck: string) => Promise<void>,
+    beiSchritt?: (schritt: Arbeitsschritt) => Promise<void>,
+  ) => Promise<string>;
+  /**
+   * Lässt das Modell eine Antwort mit fester Form als JSON geben und prüft sie mit `schema`. Wie es die Form
+   * verlangt, hängt vom Modellkatalog ab: im strukturierten Modus, sonst über ein Werkzeug mit dem Schema als
+   * Eingabe, dessen Argumente die Antwort sind, sonst nur in der Anweisung. JSON in einem Codeblock oder mit Text
+   * davor und danach löst es vor der Prüfung heraus. Fällt die Antwort durch, steht sie gekürzt im Server-Log, mit
+   * Abbruchgrund und Ausgabe-Tokens, und das Gateway fordert einmal neu an (S11 Nr. 2). Fällt auch die zweite durch:
+   * `FormFehler`.
+   */
+  geformt: <T>(auftrag: Auftrag, schema: z.ZodType<T>) => Promise<T>;
+}
+
+/** Auch die zweite Antwort hatte nicht die verlangte Form. */
+export class FormFehler extends Error {
+  override name = "FormFehler";
+}
+
+/** Die Person hat ihr Kostenlimit der Woche erreicht. Kein Aufruf ging an den Anbieter. */
+export class KostenlimitErreicht extends Error {
+  override name = "KostenlimitErreicht";
+  /** Beginn der nächsten Woche. Ab dann antwortet Turny wieder. */
+  readonly bis: Date;
+  constructor(bis: Date) {
+    super(`Kostenlimit der Woche erreicht, Turny pausiert bis ${bis.toISOString()}`);
+    this.bis = bis;
+  }
+}
+
+/** Im Auftrag ist ein Ton, das Modell versteht laut Modellkatalog keinen. Kein Aufruf ging an den Anbieter (Ticket 79). */
+export class KeinAudio extends Error {
+  override name = "KeinAudio";
+}
+
+/**
+ * Der Verbrauch eines Aufrufs. `eingabeTokens` enthält die gelesenen und geschriebenen Cache-Tokens.
+ * `null` heisst: Der Anbieter meldet den Wert nicht. `kostenDollar` rechnet das Gateway aus den Tokens und dem Preis.
+ */
+export interface Verbrauch {
+  /** Ticket 133: auch "typesafe" für Jev, der nicht über das Gateway läuft, Ticket 203 "deepgram" für die Umschrift. */
+  anbieter: VerbrauchAnbieter;
+  modell: string;
+  zweck: ZweckDesAufrufs;
+  /** null: Der Aufruf war ausserhalb einer Session. */
+  sessionId: string | null;
+  eingabeTokens: number | null;
+  cacheGelesenTokens: number | null;
+  cacheGeschriebenTokens: number | null;
+  ausgabeTokens: number | null;
+  /** Dauer der Tonaufnahme in Sekunden, nur bei Deepgram (Ticket 203). Fehlt oder null bei allen übrigen Aufrufen. */
+  tonSekunden?: number | null;
+  /** null: Der Modellkatalog nennt keinen Preis, nur im Modus "eigenerSchluessel" (Ticket 51), oder Jev meldet keine Tokens (Ticket 133). */
+  kostenDollar: number | null;
+  /** Wer den Aufruf bezahlt, ADR 0007. Das Kostenlimit zählt nur "turned". */
+  modus: Modus;
+  zeitpunkt: Date;
+}
+
+/** Was mit dem Verbrauch jedes Aufrufs geschieht. Der Server schreibt ihn mit `verbrauchInDatenbank` fest. */
+export type Verbrauchsprotokoll = (
+  personId: string,
+  verbrauch: Verbrauch,
+  /** Kosten in Dollar, wie der Anbieter sie meldet. Nur OpenRouter meldet sie. */
+  gemeldeteKosten: number | null,
+) => Promise<void>;
+
+export type GatewayEinstellungen = ModellZugang & {
+  /**
+   * Wer zahlt, ADR 0007, Ticket 51. Ohne Angabe "turned": Das Gateway prüft das Kostenlimit und braucht den Preis.
+   * "eigenerSchluessel": kein Kostenlimit, und ein Modell ohne Preis im Katalog antwortet mit leeren Kosten.
+   */
+  modus?: Modus;
+  /**
+   * Woher Preis, Fähigkeiten und Grenzen des Modells kommen. Das Gateway fragt bei jedem Aufruf, so gilt ein neuer Katalog
+   * ohne Neustart.
+   */
+  katalog: Pick<Modellkatalog, "preis" | "strukturiert" | "werkzeuge" | "grenzen" | "ton">;
+  protokoll: Verbrauchsprotokoll;
+  kostenlimit: Kostenlimit;
+  /** Die Uhr. Bestimmt die Woche des Kostenlimits und den Zeitpunkt in `tokenverbrauch`. Tests stellen sie. */
+  jetzt?: () => Date;
+  /** Das Server-Log. Hier steht die Rohantwort, wenn die verlangte Form scheitert. Ohne Angabe `console.warn`. */
+  melden?: (text: string) => void;
+};
+
+/**
+ * Abstand zum Kontextfenster, weil Anbieter die Eingabe anders zählen als `eingabeSchaetzen`: mindestens
+ * `ABSTAND_TOKENS`, bei grosser Eingabe `ABSTAND_ANTEIL` davon. Werte von `clampMaxTokensToContext` in pi
+ * (github.com/badlogic/pi-mono, packages/ai/src/api/simple-options.ts): OpenRouter zählte Text bis 12 % höher
+ * als der Anbieter und lehnt Eingabe plus Ausgabegrenze über dem Kontextfenster ab.
+ */
+const ABSTAND_TOKENS = 4096;
+const ABSTAND_ANTEIL = 0.15;
+
+/** Zeichen pro Token in der Schätzung der Eingabe, wie früher in pi. */
+const ZEICHEN_PRO_TOKEN = 4;
+
+/**
+ * So viele Tokens zählt die Schätzung für ein Bild oder eine Datei, gleich welcher Grösse: die Obergrenze für ein Bild
+ * bei Claude ab 4.7 (platform.claude.com/docs/en/build-with-claude/vision, abgerufen am 11.12.2026). Ein grösseres
+ * Bild verkleinert der Anbieter vorher. Für kleinere Bilder und bei anderen Anbietern überschätzt das die Eingabe; die
+ * Ausgabegrenze sinkt dann etwas früher als nötig.
+ */
+const BILD_TOKENS = 4784;
+
+/**
+ * Grob geschätzte Tokens der Eingabe: Zeichen geteilt durch `ZEICHEN_PRO_TOKEN`, dazu `BILD_TOKENS` je Bild oder
+ * Datei. Werkzeugaufrufe und ihre Ergebnisse zählen als JSON, das Schema der verlangten Form ebenso.
+ */
+function eingabeSchaetzen(system: SystemModelMessage[], messages: ModelMessage[], schema?: z.ZodType): number {
+  let zeichen = 0;
+  let dateien = 0;
+  for (const m of [...system, ...messages]) {
+    if (typeof m.content === "string") {
+      zeichen += m.content.length;
+      continue;
+    }
+    for (const teil of m.content) {
+      if (teil.type === "text" || teil.type === "reasoning") zeichen += teil.text.length;
+      else if (teil.type === "image" || teil.type === "file") dateien++;
+      else zeichen += JSON.stringify(teil).length;
+    }
+  }
+  if (schema) zeichen += JSON.stringify(z.toJSONSchema(schema)).length;
+  return Math.ceil(zeichen / ZEICHEN_PRO_TOKEN) + dateien * BILD_TOKENS;
+}
+
+/**
+ * Die Ausgabegrenze für einen Aufruf: die des Modells, so weit sie mit der Eingabe und dem Abstand ins
+ * Kontextfenster passt. Passt die Eingabe selbst kaum hinein, bleibt 1; dann lehnt der Anbieter den Aufruf ab
+ * oder das Modell bricht mit Abbruchgrund length ab.
+ */
+function ausgabegrenze({ ausgabe, kontext }: Grenzen, eingabe: number): number {
+  const abstand = Math.max(ABSTAND_TOKENS, Math.ceil(eingabe * ABSTAND_ANTEIL));
+  return Math.min(ausgabe, Math.max(1, kontext - eingabe - abstand));
+}
+
+/**
+ * So viele Zeichen einer Rohantwort schreibt das Gateway höchstens ins Server-Log. Genug für den Anfang eines Plans,
+ * und eine Antwort mit viel Text vor dem JSON füllt das Log nicht.
+ */
+const ROH_HOECHSTENS = 2000;
+
+function gekuerzt(text: string): string {
+  if (text.length <= ROH_HOECHSTENS) return text;
+  return `${text.slice(0, ROH_HOECHSTENS)} [gekürzt, ganze Antwort ${String(text.length)} Zeichen]`;
+}
+
+/**
+ * Das Werkzeug, über das ein Modell ohne strukturierten Modus die verlangte Form abgibt. Name und Beschreibung
+ * sind Teil des Prompts.
+ */
+const FORM_WERKZEUG = "antwort_abgeben";
+const FORM_WERKZEUG_BESCHREIBUNG =
+  "Gib hier deine Antwort ab. Die Argumente sind deine ganze Antwort, nach dem Schema der Eingabe. " +
+  "Der Code liest nur diesen Aufruf.";
+
+/**
+ * Wie das Gateway die verlangte Form beim Anbieter verlangt: im strukturierten Modus, über das Werkzeug
+ * `FORM_WERKZEUG` oder nur in der Anweisung.
+ */
+type Formweg = "strukturiert" | "werkzeug" | "text";
+
+/** Was ein Aufruf an die API ergab. */
+interface Runde {
+  /** Der Text aller Runden. */
+  text: string;
+  /** Der Aufruf von `FORM_WERKZEUG`, falls das Modell ihn gemacht hat. */
+  formAufruf?: { id: string; input: unknown };
+  /** Warum die letzte Runde endete, so wie das AI SDK und der Anbieter es nennen. */
+  abbruchgrund: string;
+  abbruchgrundRoh: string | undefined;
+  /** Ausgabe-Tokens aller Runden, davon fürs Denken. `null`: Der Anbieter meldet sie nicht. */
+  ausgabeTokens: number | null;
+  reasoningTokens: number | null;
+}
+
+/** Abbruchgrund und Ausgabe-Tokens einer Runde für das Server-Log. */
+function abbruchText({ abbruchgrund, abbruchgrundRoh, ausgabeTokens, reasoningTokens }: Runde): string {
+  const roh = abbruchgrundRoh === undefined || abbruchgrundRoh === abbruchgrund ? "" : ` (Anbieter: ${abbruchgrundRoh})`;
+  const tokens = ausgabeTokens === null ? "unbekannt" : String(ausgabeTokens);
+  const denken = reasoningTokens === null ? "" : `, davon Reasoning ${String(reasoningTokens)}`;
+  return `Abbruchgrund ${abbruchgrund}${roh}, Ausgabe-Tokens ${tokens}${denken}`;
+}
+
+/** Summe gemeldeter Tokens. Meldet keine Runde etwas, bleibt sie `null`. */
+function plus(summe: number | null, wert: number | undefined): number | null {
+  return wert === undefined ? summe : (summe ?? 0) + wert;
+}
+
+/**
+ * Höchstens so viele Aufrufe pro Auftrag. Ruft das Modell nach einer Ablehnung immer wieder Werkzeuge,
+ * bricht das Gateway ab, statt weiter Tokens zu verbrauchen.
+ */
+const MAX_RUNDEN = 4;
+
+/** Der Verbrauch einer Person, ältester Aufruf zuerst. Grundlage für Kostenlimit und Verbrauch im Profil. */
+export function verbrauchLesen(db: Datenbank, personId: string): Promise<Verbrauch[]> {
+  return alsPerson(db, personId, (tx) =>
+    tx
+      .select({
+        anbieter: tokenverbrauch.anbieter,
+        modell: tokenverbrauch.modell,
+        zweck: tokenverbrauch.zweck,
+        sessionId: tokenverbrauch.sessionId,
+        eingabeTokens: tokenverbrauch.eingabeTokens,
+        cacheGelesenTokens: tokenverbrauch.cacheGelesenTokens,
+        cacheGeschriebenTokens: tokenverbrauch.cacheGeschriebenTokens,
+        ausgabeTokens: tokenverbrauch.ausgabeTokens,
+        tonSekunden: tokenverbrauch.tonSekunden,
+        kostenDollar: tokenverbrauch.kostenDollar,
+        modus: tokenverbrauch.modus,
+        zeitpunkt: tokenverbrauch.zeitpunkt,
+      })
+      .from(tokenverbrauch)
+      .orderBy(asc(tokenverbrauch.zeitpunkt)),
+  );
+}
+
+/** Schreibt den Verbrauch jedes Aufrufs in `tokenverbrauch`, im Namen der Person. */
+export function verbrauchInDatenbank(db: Datenbank): Verbrauchsprotokoll {
+  return async (personId, verbrauch) => {
+    await alsPerson(db, personId, (tx) => tx.insert(tokenverbrauch).values({ personId, ...verbrauch }));
+  };
+}
+
+/** Kosten, die OpenRouter in den Metadaten meldet. Andere Anbieter melden keine. */
+const openRouterKostenSchema = z.object({ openrouter: z.object({ usage: z.object({ cost: z.number() }) }) });
+
+function gemeldeteKosten(metadaten: ProviderMetadata | undefined): number | null {
+  const geprueft = openRouterKostenSchema.safeParse(metadaten);
+  return geprueft.success ? geprueft.data.openrouter.usage.cost : null;
+}
+
+function verbrauchAus(
+  auftrag: Auftrag,
+  anbieter: Anbieter,
+  modell: string,
+  usage: LanguageModelUsage,
+  preis: Preis | undefined,
+  modus: Modus,
+  zeitpunkt: Date,
+): Verbrauch {
+  const tokens = {
+    eingabeTokens: usage.inputTokens ?? null,
+    cacheGelesenTokens: usage.inputTokenDetails.cacheReadTokens ?? null,
+    cacheGeschriebenTokens: usage.inputTokenDetails.cacheWriteTokens ?? null,
+    ausgabeTokens: usage.outputTokens ?? null,
+  };
+  return {
+    anbieter,
+    modell,
+    zweck: auftrag.zweck,
+    sessionId: auftrag.sessionId ?? null,
+    ...tokens,
+    kostenDollar: preis ? kostenBerechnen(tokens, preis, mitTon(auftrag)) : null,
+    modus,
+    zeitpunkt,
+  };
+}
+
+/** Ob im Verlauf des Auftrags ein Ton ist. */
+function mitTon(auftrag: Auftrag): boolean {
+  return auftrag.verlauf.some((e) => e.ton !== undefined);
+}
+
+export function gatewayErstellen({
+  protokoll,
+  katalog,
+  kostenlimit,
+  modus = "turned",
+  jetzt = () => new Date(),
+  melden = (text) => {
+    console.warn(text);
+  },
+  ...zugang
+}: GatewayEinstellungen): Gateway {
+  const modell = sprachmodell(zugang);
+
+  /**
+   * Ruft die API, bis das Modell ohne Werkzeugaufruf endet. Erlaubt sind nur "Suche" und "Seiten lesen"
+   * (ADR 0002, S11 Nr. 1). Beide stehen in jeder Anfrage. Hat der Auftrag keine `werkzeuge`, sperrt
+   * `tool_choice: "none"` sie, und einen Aufruf trotzdem beantwortet der Code mit einem Fehler. Jeden Aufruf eines
+   * anderen Werkzeugs beantwortet das AI SDK mit einem Fehler, ohne etwas auszuführen, und das Modell antwortet in
+   * der nächsten Runde ohne Werkzeug. Gibt den Text aller Runden zurück, mit Abbruchgrund und Ausgabe-Tokens.
+   *
+   * Im Modus "turned" prüft es vorher das Kostenlimit der Person. Ist es erreicht, wirft es `KostenlimitErreicht`, ohne
+   * den Anbieter zu rufen. Die Runden eines Aufrufs prüft es nicht einzeln: Ein Aufruf darf das Limit überschreiten.
+   * Nennt der Modellkatalog keinen Preis mehr für das Modell, wirft es ebenfalls ohne Aufruf: Ohne Preis kein Limit.
+   * Im Modus "eigenerSchluessel" zahlt die Person selbst: kein Limit, und ohne Preis bleiben die Kosten leer (Ticket 51).
+   *
+   * Mit `form` verlangt es JSON nach dem Schema über die API: im Modus für strukturierte Ausgabe des Anbieters oder
+   * über das Werkzeug `FORM_WERKZEUG`, dann ohne `werkzeuge` in einer einzigen Runde. Mit `werkzeuge` darf das Modell
+   * vorher Suche und Seiten lesen aufrufen, die Runden enden mit dem Aufruf von `FORM_WERKZEUG` (Ticket 55). Prüfen muss der Aufrufer die Antwort trotzdem:
+   * Nicht jeder Anbieter hält das Schema sicher ein.
+   */
+  async function aufrufen(
+    auftrag: Auftrag,
+    messages: ModelMessage[],
+    beiText: (stueck: string) => Promise<void>,
+    form?: { weg: Formweg; schema: z.ZodType },
+    beiSchritt: (schritt: Arbeitsschritt) => Promise<void> = () => Promise.resolve(),
+  ): Promise<Runde> {
+    if (modus === "turned") {
+      const stand = await kostenlimit.pruefen(auftrag.personId, jetzt());
+      if (stand.erreicht) throw new KostenlimitErreicht(stand.bis);
+    }
+    if (mitTon(auftrag) && !katalog.ton(zugang.anbieter, zugang.modell)) {
+      throw new KeinAudio(`${zugang.modell} von ${zugang.anbieter} versteht laut Modellkatalog keinen Ton`);
+    }
+    const preis = katalog.preis(zugang.anbieter, zugang.modell);
+    if (preis === undefined && modus === "turned") throw new Error(`Der Modellkatalog nennt keinen Preis für ${zugang.modell} von ${zugang.anbieter}`);
+    const instructions = systemNachrichten(auftrag);
+    const eingabe = eingabeSchaetzen(instructions, messages, form && form.weg !== "text" ? form.schema : undefined);
+    const ergebnis = streamText({
+      model: modell,
+      maxOutputTokens: ausgabegrenze(katalog.grenzen(zugang.anbieter, zugang.modell), eingabe),
+      instructions,
+      messages,
+      stopWhen: isStepCount(form?.weg === "werkzeug" && !auftrag.werkzeuge ? 1 : MAX_RUNDEN),
+      ...(form?.weg === "strukturiert" ? { output: Output.object({ schema: form.schema }) } : {}),
+      ...werkzeugeDerAnfrage(auftrag.werkzeuge, form, beiSchritt),
+    });
+    let text = "";
+    let formAufruf: Runde["formAufruf"];
+    let letzterGrund = "";
+    let letzterGrundRoh: string | undefined;
+    let grundOhneWerkzeug: string | undefined;
+    let ausgabeTokens: number | null = null;
+    let reasoningTokens: number | null = null;
+    for await (const teil of ergebnis.stream) {
+      if (teil.type === "text-delta") {
+        text += teil.text;
+        await beiText(teil.text);
+      } else if (teil.type === "reasoning-delta") {
+        if (teil.text !== "") await beiSchritt({ art: "reasoning", text: teil.text });
+      } else if (teil.type === "tool-call" && teil.toolName === FORM_WERKZEUG && form?.weg === "werkzeug") {
+        formAufruf = { id: teil.toolCallId, input: teil.input };
+      } else if (teil.type === "finish-step") {
+        letzterGrund = grundOhneWerkzeug ?? teil.finishReason;
+        letzterGrundRoh = teil.rawFinishReason;
+        ausgabeTokens = plus(ausgabeTokens, teil.usage.outputTokens);
+        reasoningTokens = plus(reasoningTokens, teil.usage.outputTokenDetails.reasoningTokens);
+        await protokoll(
+          auftrag.personId,
+          verbrauchAus(auftrag, zugang.anbieter, teil.response.modelId, teil.usage, preis, modus, jetzt()),
+          gemeldeteKosten(teil.providerMetadata),
+        );
+      } else if (teil.type === "error" && form?.weg === "werkzeug" && ToolChoiceViolationError.isInstance(teil.error)) {
+        // Das Modell hat das erzwungene Werkzeug nicht aufgerufen. Für `geformt` ist das ein Versuch ohne Form.
+        // Das AI SDK meldet danach "error" als Abbruchgrund; ins Log gehört der Grund des Modells.
+        grundOhneWerkzeug = teil.error.finishReason;
+      } else if (teil.type === "error") {
+        throw teil.error instanceof Error ? teil.error : new Error(String(teil.error));
+      }
+    }
+    if (letzterGrund === "tool-calls" && form?.weg !== "werkzeug") {
+      throw new Error(`Modell ruft nach ${String(MAX_RUNDEN)} Runden noch Werkzeuge auf`);
+    }
+    return {
+      text,
+      ...(formAufruf ? { formAufruf } : {}),
+      abbruchgrund: letzterGrund,
+      abbruchgrundRoh: letzterGrundRoh,
+      ausgabeTokens,
+      reasoningTokens,
+    };
+  }
+
+  /**
+   * Kompaktiert den Verlauf des Auftrags: Was vor dem Schnitt steht, ersetzt das Gateway durch Verweise, Einträge im
+   * Wortlaut und eine Zusammenfassung des Lehrmodells an der Stelle des ersten zusammengefassten Eintrags. So bleibt ein
+   * unveränderter Anfang des Verlaufs, etwa das Material, vorn und im Cache. Hält das Ergebnis mit `speichern` fest.
+   */
+  async function kompaktieren(auftrag: Auftrag, k: Kompaktierbar): Promise<Auftrag> {
+    const bisher = angewandt.get(k);
+    const verlauf = bisher ? [...bisher.durch, ...auftrag.verlauf.slice(bisher.ersetzt)] : auftrag.verlauf;
+    const ab = schnitt(verlauf, { zeichenProToken: ZEICHEN_PRO_TOKEN, bildTokens: BILD_TOKENS });
+    if (ab === 0) return auftrag;
+    const alt: Behandlung[] = verlauf.slice(0, ab).map((e) => behandeln(e, auftrag.werkzeuge !== undefined));
+    const durch: VerlaufsEintrag[] = [];
+    let zusammenfassung: VerlaufsEintrag | undefined;
+    if (alt.some((b) => b.art === "zusammenfassen")) {
+      const text = alt.map(protokollZeile).join("\n\n");
+      const runde = await aufrufen(
+        {
+          personId: auftrag.personId,
+          ...(auftrag.sessionId === undefined ? {} : { sessionId: auftrag.sessionId }),
+          zweck: "kompaktierung",
+          regeln: REGELN_KOMPAKTIERUNG,
+          rahmen: "",
+          verlauf: [{ rolle: "person", text: `Protokoll des älteren Teils:\n\n${text}` }],
+        },
+        [{ role: "user", content: `Protokoll des älteren Teils:\n\n${text}` }],
+        () => Promise.resolve(),
+      );
+      zusammenfassung = { rolle: "zusammenfassung", text: runde.text.trim() };
+    }
+    for (const b of alt) {
+      if (b.art !== "zusammenfassen") durch.push(ohneBild(b.eintrag));
+      else if (zusammenfassung) {
+        durch.push(zusammenfassung);
+        zusammenfassung = undefined;
+      }
+    }
+    // Die Einträge des Aufrufers, die ersetzt sind: Eine frühere Kompaktierung in diesem Auftrag zählt mit.
+    const neu =
+      bisher === undefined
+        ? { ersetzt: ab, durch }
+        : ab <= bisher.durch.length
+          ? { ersetzt: bisher.ersetzt, durch: [...durch, ...bisher.durch.slice(ab)] }
+          : { ersetzt: bisher.ersetzt + ab - bisher.durch.length, durch };
+    await k.speichern(neu.ersetzt, neu.durch);
+    angewandt.set(k, neu);
+    return { ...auftrag, verlauf: [...durch, ...verlauf.slice(ab)] };
+  }
+
+  /**
+   * Führt `lauf` mit dem Auftrag aus, kompaktiert vorher ab `KOMPAKTIERUNG_AB` Tokens und nach der Meldung "Kontext zu
+   * lang" einmal, mit neuem Versuch. Hat das Modell schon Text gezeigt, versucht es nicht neu: Die Person sähe ihn
+   * doppelt. Ohne `kompaktierung` im Auftrag ruft es nur `lauf`.
+   */
+  async function mitKompaktierung<R>(auftrag: Auftrag, lauf: (a: Auftrag) => Promise<R>, gezeigt: () => boolean): Promise<R> {
+    const k = auftrag.kompaktierung;
+    if (!k) return lauf(auftrag);
+    const bisher = angewandt.get(k);
+    let a: Auftrag = bisher ? { ...auftrag, verlauf: [...bisher.durch, ...auftrag.verlauf.slice(bisher.ersetzt)] } : auftrag;
+    // Nach einer Kompaktierung ist die gemeldete Zahl veraltet, dann gilt die Schätzung.
+    const stand = (bisher ? null : k.zuletztGemeldet) ?? eingabeSchaetzen(systemNachrichten(a), nachrichten(a));
+    if (stand >= KOMPAKTIERUNG_AB) a = await kompaktieren(auftrag, k);
+    try {
+      return await lauf(a);
+    } catch (fehler) {
+      if (!kontextZuLang(fehler) || gezeigt()) throw fehler;
+      melden(`Kontext zu lang laut ${zugang.anbieter} ${zugang.modell}, Zweck ${auftrag.zweck}: kompaktiere und versuche einmal neu`);
+      return lauf(await kompaktieren(auftrag, k));
+    }
+  }
+
+  return {
+    antworten: async (auftrag, beiText, beiSchritt) => {
+      let gezeigt = false;
+      const weiter = async (stueck: string) => {
+        gezeigt = true;
+        await beiText(stueck);
+      };
+      return mitKompaktierung(
+        auftrag,
+        async (a) => (await aufrufen(a, nachrichten(a), weiter, undefined, beiSchritt)).text,
+        () => gezeigt,
+      );
+    },
+
+    geformt: <T>(auftrag: Auftrag, schema: z.ZodType<T>): Promise<T> =>
+      mitKompaktierung(auftrag, (a) => geformtOhneKompaktierung(a, schema), () => false),
+  };
+
+  async function geformtOhneKompaktierung<T>(auftrag: Auftrag, schema: z.ZodType<T>): Promise<T> {
+    const messages = nachrichten(auftrag);
+    const weg: Formweg = katalog.strukturiert(zugang.anbieter, zugang.modell)
+      ? "strukturiert"
+      : katalog.werkzeuge(zugang.anbieter, zugang.modell)
+        ? "werkzeug"
+        : "text";
+    let fehler = "";
+    for (let versuch = 1; versuch <= 2; versuch++) {
+      const runde = await aufrufen(auftrag, messages, () => Promise.resolve(), { weg, schema });
+      const { formAufruf } = runde;
+      // Die Argumente des Werkzeugs gehen durch dieselbe Prüfung wie Text. Kam kein Aufruf, zählt der Text.
+      const text = formAufruf ? argumenteAlsText(formAufruf.input) : runde.text;
+      const geprueft = formPruefen(text, schema);
+      if (geprueft.ok) return geprueft.wert;
+      fehler = geprueft.fehler;
+      melden(
+        `Antwort ohne verlangte Form, Versuch ${String(versuch)} von 2, Zweck ${auftrag.zweck}, ` +
+          `${zugang.anbieter} ${zugang.modell}: ${fehler}\n${abbruchText(runde)}\nRohantwort: ${gekuerzt(text)}`,
+      );
+      if (formAufruf) {
+        // Der Fehler geht als Ergebnis des Aufrufs zurück, so wie die API einen gescheiterten Aufruf erwartet.
+        const aufruf = { toolCallId: formAufruf.id, toolName: FORM_WERKZEUG };
+        messages.push(
+          { role: "assistant", content: [{ type: "tool-call", ...aufruf, input: formAufruf.input }] },
+          {
+            role: "tool",
+            content: [
+              {
+                type: "tool-result",
+                ...aufruf,
+                output: {
+                  type: "error-text",
+                  value: `Die Argumente haben nicht die verlangte Form: ${fehler}\nRuf ${FORM_WERKZEUG} noch einmal auf, mit berichtigten Argumenten.`,
+                },
+              },
+            ],
+          },
+        );
+      } else {
+        messages.push(
+          { role: "assistant", content: text.trim() === "" ? "(leer)" : text },
+          {
+            role: "user",
+            content: `Deine Antwort hat nicht die verlangte Form: ${fehler}\nAntworte nur mit JSON nach diesem Schema, ohne Codeblock: ${JSON.stringify(z.toJSONSchema(schema))}`,
+          },
+        );
+      }
+    }
+    throw new FormFehler(`Antwort zweimal ohne verlangte Form: ${fehler}`);
+  }
+}
+
+/**
+ * Was eine Kompaktierung für ein `Kompaktierbar` schon ergab, bezogen auf den Verlauf des Aufrufers. Ein zweiter Aufruf
+ * mit demselben Gespräch, etwa ein zweiter Anlauf nach einer Prüfung, beginnt dann mit dem kompaktierten Verlauf, auch
+ * bevor der Aufrufer ihn neu liest.
+ */
+const angewandt = new WeakMap<Kompaktierbar, { ersetzt: number; durch: VerlaufsEintrag[] }>();
+
+/** Ein Bild bleibt nicht über eine Kompaktierung hinaus: Der Aufrufer speichert nur Text. */
+function ohneBild({ rolle, text, wortlaut }: VerlaufsEintrag): VerlaufsEintrag {
+  return wortlaut === undefined ? { rolle, text } : { rolle, text, wortlaut };
+}
+
+export type GatewayMitWahlEinstellungen = Omit<GatewayEinstellungen, keyof ModellZugang> & {
+  /**
+   * Anbieter, Modell, Schlüssel und Modus, die jetzt für die Person gelten. Das Gateway fragt vor jedem Aufruf, so gilt
+   * eine neue Wahl des Administrators oder ein eigener Schlüssel der Person sofort (Tickets 50 und 51).
+   */
+  zugang: (personId: string) => Promise<Omit<ModellZugang, "fetch"> & { modus?: Modus }>;
+  /** Ersetzt `fetch` für die API des Anbieters. Tests spielen damit Aufnahmen ab. */
+  fetch?: ModellZugang["fetch"];
+};
+
+/**
+ * Ein Gateway, dessen Anbieter und Modell vor jedem Aufruf aus `zugang` kommen, etwa aus der Wahl des Administrators
+ * (ADR 0007, Ticket 50). So gilt eine neue Wahl beim nächsten Aufruf, ohne Neustart. Sonst wie `gatewayErstellen`.
+ */
+export function gatewayMitWahl({ zugang, fetch, ...rest }: GatewayMitWahlEinstellungen): Gateway {
+  const jetzt = async (personId: string) =>
+    gatewayErstellen({ ...rest, ...(await zugang(personId)), ...(fetch ? { fetch } : {}) });
+  return {
+    antworten: async (auftrag, beiText, beiSchritt) => (await jetzt(auftrag.personId)).antworten(auftrag, beiText, beiSchritt),
+    geformt: async (auftrag, schema) => (await jetzt(auftrag.personId)).geformt(auftrag, schema),
+  };
+}
+
+/**
+ * Das Werkzeug für die verlangte Form, und der Zwang, es aufzurufen. Wo der Anbieter den Zwang nicht kennt, setzt
+ * das AI SDK ihn auf "auto" herab; dann darf das Modell auch mit Text antworten. Das AI SDK prüft die Argumente
+ * nicht: Das tut `formPruefen` mit dem zod-Schema, mit Reparatur und Meldung wie beim Text.
+ */
+/**
+ * Werkzeuge und `tool_choice` einer Anfrage. Suche und Seiten lesen stehen immer vorn, frei nur mit `werkzeuge`
+ * (ADR 0004, Ergänzung vom 09.12.2026). Auf dem Weg "werkzeug" kommt das Formwerkzeug dahinter, und der Zwang gilt ihm.
+ * Mit `werkzeuge` muss das Modell irgendein Werkzeug aufrufen: Ein Zwang auf das Formwerkzeug schickte nur dieses.
+ */
+function werkzeugeDerAnfrage(
+  werkzeuge: Werkzeuge | undefined,
+  form: { weg: Formweg; schema: z.ZodType } | undefined,
+  beiSchritt: (schritt: Arbeitsschritt) => Promise<void>,
+): { tools: ToolSet; toolChoice: ToolChoice<ToolSet> } {
+  const material = werkzeugListe(werkzeuge, beiSchritt);
+  if (form?.weg !== "werkzeug") return { tools: material, toolChoice: werkzeuge ? "auto" : "none" };
+  return {
+    tools: {
+      ...material,
+      [FORM_WERKZEUG]: tool({
+        description: FORM_WERKZEUG_BESCHREIBUNG,
+        inputSchema: jsonSchema(() => asSchema(form.schema).jsonSchema),
+      }),
+    },
+    toolChoice: werkzeuge ? "required" : { type: "tool", toolName: FORM_WERKZEUG },
+  };
+}
+
+/** Argumente eines Werkzeugaufrufs als Text. Konnte das AI SDK sie nicht als JSON lesen, kommen sie als Text. */
+function argumenteAlsText(input: unknown): string {
+  return typeof input === "string" ? input : JSON.stringify(input);
+}
+
+/**
+ * Prüft die Antwort mit `schema`. Vorher löst es das JSON heraus, wo das Modell es eingepackt hat: in einem
+ * Markdown-Codeblock oder mit Text davor und danach. Es ergänzt nichts: Fehlt Inhalt, fällt die Antwort durch.
+ */
+function formPruefen<T>(text: string, schema: z.ZodType<T>): { ok: true; wert: T } | { ok: false; fehler: string } {
+  let ersterFehler: string | undefined;
+  for (const kandidat of jsonKandidaten(text)) {
+    let json: unknown;
+    try {
+      json = JSON.parse(kandidat);
+    } catch {
+      continue;
+    }
+    if (hatPlatzhalter(json)) {
+      ersterFehler ??= 'Ein Feld enthält nur den Platzhalter "..." aus dem Muster statt Inhalt';
+      continue;
+    }
+    const geprueft = schema.safeParse(json);
+    if (geprueft.success) return { ok: true, wert: geprueft.data };
+    ersterFehler ??= z.prettifyError(geprueft.error);
+  }
+  return { ok: false, fehler: ersterFehler ?? "kein gültiges JSON" };
+}
+
+/** Ob ein Textfeld nur aus "..." oder "…" besteht: Dann hat das Modell das Muster der Anweisung abgeschrieben (Ticket 179). */
+function hatPlatzhalter(json: unknown): boolean {
+  if (typeof json === "string") return /^\s*(\.{3}|…)\s*$/.test(json);
+  return typeof json === "object" && json !== null && Object.values(json).some(hatPlatzhalter);
+}
+
+/**
+ * Höchstens so viele öffnende Klammern prüft `klammerbloecke`, und alle Suchen nach der passenden Klammer lesen
+ * zusammen höchstens `MAX_GELESEN` Zeichen. Die Ausgabegrenze kommt aus dem Modellkatalog und kann über 2 Millionen
+ * Tokens liegen (Ticket 76); ohne die zweite Grenze wüchse die Prüfung mit der Länge der Antwort mal `MAX_KLAMMERN`.
+ * `MAX_GELESEN` erlaubt so viel wie früher 200 Suchen über eine ganze Antwort von 4096 Tokens zu 4 Zeichen.
+ */
+const MAX_KLAMMERN = 200;
+const MAX_GELESEN = MAX_KLAMMERN * 4096 * 4;
+
+/**
+ * Wo in der Antwort JSON stehen kann, das Wahrscheinlichste zuerst: die ganze Antwort, dann jeder Codeblock,
+ * dann jeder Block von einer öffnenden bis zur passenden schliessenden Klammer.
+ */
+function jsonKandidaten(text: string): string[] {
+  const codebloecke = [...text.matchAll(/```[a-zA-Z]*\s*\n([\s\S]*?)```/g)].map((m) => m[1] ?? "");
+  return [text, ...codebloecke, ...klammerbloecke(text)];
+}
+
+/**
+ * Jeder Abschnitt, der mit `{` oder `[` beginnt und mit der passenden Klammer endet, Klammern in Strings nicht
+ * mitgezählt. Schliesst eine Klammer nie, etwa weil die Antwort abbricht, ergibt sie keinen Abschnitt.
+ * Sind `MAX_KLAMMERN` Klammern geprüft oder `MAX_GELESEN` Zeichen gelesen, hört die Suche auf.
+ */
+function klammerbloecke(text: string): string[] {
+  const bloecke: string[] = [];
+  let geprueft = 0;
+  let gelesen = 0;
+  for (let start = 0; start < text.length && geprueft < MAX_KLAMMERN && gelesen < MAX_GELESEN; start++) {
+    if (text[start] !== "{" && text[start] !== "[") continue;
+    geprueft++;
+    const bis = Math.min(text.length, start + MAX_GELESEN - gelesen);
+    const ende = passendeKlammer(text, start, bis);
+    gelesen += (ende ?? bis - 1) - start + 1;
+    if (ende !== undefined) bloecke.push(text.slice(start, ende + 1));
+  }
+  return bloecke;
+}
+
+/** Die Stelle der Klammer, die die Klammer bei `start` schliesst, gesucht vor `bis`. */
+function passendeKlammer(text: string, start: number, bis: number): number | undefined {
+  let tiefe = 0;
+  let inString = false;
+  for (let i = start; i < bis; i++) {
+    const zeichen = text[i];
+    if (inString) {
+      if (zeichen === "\\") i++;
+      else if (zeichen === '"') inString = false;
+    } else if (zeichen === '"') {
+      inString = true;
+    } else if (zeichen === "{" || zeichen === "[") {
+      tiefe++;
+    } else if (zeichen === "}" || zeichen === "]") {
+      tiefe--;
+      if (tiefe === 0) return i;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Cache-Marke. Anthropic liest sie direkt, OpenRouter reicht sie an Anthropic-Modelle weiter.
+ * OpenAI, Mistral und Google cachen ohne Marke den längsten gleichen Anfang und übergehen sie,
+ * siehe 01-architektur.md, "Was der Code dem Modell mitgibt".
+ */
+const CACHE_MARKE = { anthropic: { cacheControl: { type: "ephemeral" } } } as const;
+
+/** Regeln und Rahmen, je mit Cache-Marke. Ändert sich der Rahmen, bleibt der Cache der Regeln gültig. */
+function systemNachrichten({ regeln, rahmen }: Auftrag): SystemModelMessage[] {
+  return [regeln, rahmen]
+    .filter((content) => content !== "")
+    .map((content): SystemModelMessage => ({ role: "system", content, providerOptions: CACHE_MARKE }));
+}
+
+/** Text in einem Tag, damit das Modell ihn vom Text der Person trennt. */
+function markiert(art: string, text: string): string {
+  return `<${art}>\n${text}\n</${art}>`;
+}
+
+/** Die Blöcke von `Wechselnd` in fester Reihenfolge. */
+const WECHSELND_REIHENFOLGE = ["sitzung", "messwerte", "mitschriften", "notizen"] as const satisfies (keyof Wechselnd)[];
+
+/**
+ * Der Verlauf im Format des AI SDK, mit wandernder Cache-Marke am letzten Stück und dem Wechselnden dahinter.
+ * Jeder Eintrag bleibt ein eigenes Textstück. Folgen zwei Einträge derselben Rolle, etwa nach einem Absturz,
+ * kommen sie in eine Nachricht. So bleibt ein früherer Verlauf beim nächsten Turn Stück für Stück gleich.
+ */
+function nachrichten({ verlauf, wechselnd = {}, auswahl = (e) => e }: Auftrag): ModelMessage[] {
+  const liste: { role: "user" | "assistant"; content: (TextPart | FilePart)[] }[] = [];
+  for (const n of verlauf.map(auswahl)) {
+    if (n === null) continue;
+    const role = n.rolle === "turny" ? "assistant" : "user";
+    const text = n.rolle === "person" || n.rolle === "turny" ? n.text : markiert(n.rolle, n.text);
+    const stuecke: (TextPart | FilePart)[] = [{ type: "text", text }];
+    if (n.bild && n.rolle === "person") stuecke.unshift({ type: "file", data: n.bild.png, mediaType: "image/png" });
+    if (n.ton && n.rolle === "person") stuecke.unshift({ type: "file", data: n.ton.daten, mediaType: n.ton.mediaType });
+    const letzte = liste.at(-1);
+    if (letzte?.role === role) letzte.content.push(...stuecke);
+    else liste.push({ role, content: stuecke });
+  }
+  const ende = liste.at(-1)?.content.at(-1);
+  if (ende) ende.providerOptions = CACHE_MARKE;
+
+  const angehaengt = WECHSELND_REIHENFOLGE.flatMap((art): TextPart[] => {
+    const text = wechselnd[art];
+    return text === undefined || text === "" ? [] : [{ type: "text", text: markiert(art, text) }];
+  });
+  if (angehaengt.length > 0) {
+    const letzte = liste.at(-1);
+    if (letzte?.role === "user") letzte.content.push(...angehaengt);
+    else liste.push({ role: "user", content: angehaengt });
+  }
+  return liste.map(({ role, content }): ModelMessage => (role === "user" ? { role, content } : { role, content }));
+}

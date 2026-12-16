@@ -1,0 +1,166 @@
+import { readFileSync } from "node:fs";
+import { de, expect, kartenEinfuegen, leisteOeffnen, test } from "./fixtures";
+
+// Ticket 25: Karten auf der Themenseite. Turny ist im Browser-Test nicht erreichbar: "Karten erstellen" fängt der Test
+// ab und legt die Karten selbst in der Datenbank an. Alles danach, Ändern und Export, läuft über den echten Server.
+
+const ORIGIN = { origin: process.env.TURNED_BROWSER_URL ?? "" };
+
+test("Karten erstellen, bearbeiten, markieren, entsperren und nach Anki exportieren", async ({ person: { page } }) => {
+  const thema = (await (await page.request.post("/api/themen", { headers: ORIGIN, data: { name: "Herz" } })).json()) as {
+    id: string;
+  };
+  const ziele = (await (
+    await page.request.post(`/api/themen/${thema.id}/lernziele`, {
+      headers: ORIGIN,
+      data: {
+        lernziele: [
+          { wortlaut: "die Ursachen der Herzinsuffizienz nennen", denkstufe: "remember", erkennbarAn: "" },
+          { wortlaut: "die Wirkung von ACE-Hemmern erklären", denkstufe: "understand", erkennbarAn: "" },
+        ],
+      },
+    })
+  ).json()) as { id: string; kurznummer: string }[];
+  let anfrage: unknown = null;
+  await page.route("**/api/themen/*/karten", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    anfrage = route.request().postDataJSON();
+    const karten = await kartenEinfuegen(ziele.slice(1), [
+      { frage: "Warum entlastet ein ACE-Hemmer das Herz?", antwort: "Er senkt die Nachlast." },
+    ]);
+    return route.fulfill({ status: 201, json: karten });
+  });
+  await page.reload();
+  const nav = await leisteOeffnen(page);
+  await nav.getByRole("button", { name: "Herz", exact: true }).click();
+  // Ticket 167: Die Karten stehen hinter dem Umschalter "Karten | Sessions", Sessions ist vorgewählt.
+  await page.getByRole("group", { name: de["thema.umschalter"] }).getByRole("button", { name: de["wiederholen.art.karten"], exact: true }).click();
+  const bereich = page.getByRole("region", { name: de["karten.titel"] });
+  await expect(bereich.getByText(de["karten.keine"])).toBeVisible();
+
+  await bereich.getByRole("button", { name: de["karten.erstellen"] }).click();
+  const dialog = page.getByRole("dialog", { name: de["karten.erstellen"] });
+  await expect(dialog.getByText(de["karten.grundlage_themen"])).toBeVisible();
+  await dialog.getByRole("checkbox", { name: /die Ursachen der Herzinsuffizienz nennen/ }).uncheck();
+  await dialog.getByRole("textbox", { name: de["karten.wunsch"] }).fill("kurze Antworten");
+  await dialog.getByRole("button", { name: de["karten.erstellen_anzahl"].replace("{anzahl}", "1"), exact: true }).click();
+
+  await expect(dialog).toBeHidden();
+  expect(anfrage).toEqual({ lernzielIds: [ziele[1]?.id], wunsch: "kurze Antworten" });
+  const karte = bereich.getByRole("listitem");
+  await expect(karte).toHaveCount(1);
+  await expect(karte).toContainText("Warum entlastet ein ACE-Hemmer das Herz?");
+  await expect(karte).toContainText(`L2 · ${de["karten.faellig_jetzt"]} · ${de["karten.gesperrt"]}`);
+  await expect(karte.getByRole("button", { name: de["karten.sperren"] })).toHaveAttribute("aria-pressed", "true");
+
+  await karte.getByRole("button", { name: de["karten.bearbeiten"] }).click();
+  await karte.getByRole("textbox", { name: de["karten.antwort"] }).fill('Er senkt die Nachlast,\n"Afterload".');
+  await karte.getByRole("button", { name: de["karten.speichern"] }).click();
+  await karte.getByRole("button", { name: de["karten.unklar"] }).click();
+  await expect(karte.getByRole("button", { name: de["karten.unklar"] })).toHaveAttribute("aria-pressed", "true");
+  await karte.getByRole("button", { name: de["karten.booster"] }).click();
+  await expect(karte.getByRole("button", { name: de["karten.booster"] })).toHaveAttribute("aria-pressed", "true");
+  await karte.getByRole("button", { name: de["karten.sperren"] }).click();
+  await expect(karte).not.toContainText(de["karten.gesperrt"]);
+
+  // Nach dem Neuladen zeigt die Seite, was der Server gespeichert hat.
+  await page.reload();
+  await (await leisteOeffnen(page)).getByRole("button", { name: "Herz", exact: true }).click();
+  await page.getByRole("group", { name: de["thema.umschalter"] }).getByRole("button", { name: de["wiederholen.art.karten"], exact: true }).click();
+  await expect(karte.getByRole("button", { name: de["karten.unklar"] })).toHaveAttribute("aria-pressed", "true");
+  await expect(karte.getByRole("button", { name: de["karten.sperren"] })).toHaveAttribute("aria-pressed", "false");
+
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    bereich.getByRole("link", { name: de["karten.anki"] }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe("Herz - Karteikarten.txt");
+  expect(readFileSync(await download.path(), "utf8")).toBe(
+    "#separator:tab\n#html:false\n#columns:Vorderseite\tRückseite\n" +
+      'Warum entlastet ein ACE-Hemmer das Herz?\t"Er senkt die Nachlast,\n""Afterload""."\n',
+  );
+});
+
+test("eine Karte nach Rückfrage löschen, Abbrechen lässt sie stehen", async ({ person: { page } }) => {
+  const thema = (await (await page.request.post("/api/themen", { headers: ORIGIN, data: { name: "Niere" } })).json()) as {
+    id: string;
+  };
+  const ziele = (await (
+    await page.request.post(`/api/themen/${thema.id}/lernziele`, {
+      headers: ORIGIN,
+      data: {
+        lernziele: [
+          { wortlaut: "die Filtration erklären", denkstufe: "understand", erkennbarAn: "" },
+          { wortlaut: "die Clearance berechnen", denkstufe: "apply", erkennbarAn: "" },
+        ],
+      },
+    })
+  ).json()) as { id: string; kurznummer: string }[];
+  await kartenEinfuegen(ziele, [
+    { frage: "Was treibt die glomeruläre Filtration an?", antwort: "Der effektive Filtrationsdruck." },
+    { frage: "Wie berechnest du die Clearance?", antwort: "Urinkonzentration mal Urinfluss durch Plasmakonzentration." },
+  ]);
+  await page.reload();
+  await (await leisteOeffnen(page)).getByRole("button", { name: "Niere", exact: true }).click();
+  // Ticket 167: Die Karten stehen hinter dem Umschalter "Karten | Sessions", Sessions ist vorgewählt.
+  await page.getByRole("group", { name: de["thema.umschalter"] }).getByRole("button", { name: de["wiederholen.art.karten"], exact: true }).click();
+  const bereich = page.getByRole("region", { name: de["karten.titel"] });
+  const karte = bereich.getByRole("listitem").filter({ hasText: "Was treibt die glomeruläre Filtration an?" });
+  await expect(bereich.getByRole("listitem")).toHaveCount(2);
+
+  await karte.getByRole("button", { name: de["karten.loeschen"] }).click();
+  await expect(karte).toContainText(de["karten.loeschen_frage"]);
+  await karte.getByRole("button", { name: de["karten.abbrechen"] }).click();
+  await expect(karte).not.toContainText(de["karten.loeschen_frage"]);
+  await expect(bereich.getByRole("listitem")).toHaveCount(2);
+
+  await karte.getByRole("button", { name: de["karten.loeschen"] }).click();
+  await karte.getByRole("button", { name: de["karten.loeschen_ja"], exact: true }).click();
+  await expect(bereich.getByRole("listitem")).toHaveCount(1);
+  await expect(bereich).not.toContainText("Was treibt die glomeruläre Filtration an?");
+
+  // Nach dem Neuladen fehlt die Karte weiterhin: Der Server hat sie gelöscht.
+  await page.reload();
+  await (await leisteOeffnen(page)).getByRole("button", { name: "Niere", exact: true }).click();
+  await page.getByRole("group", { name: de["thema.umschalter"] }).getByRole("button", { name: de["wiederholen.art.karten"], exact: true }).click();
+  await expect(bereich.getByRole("listitem")).toHaveCount(1);
+  await expect(bereich).toContainText("Wie berechnest du die Clearance?");
+});
+
+// Ticket 72: Eine Fehlermeldung nach der Anmeldung hat den Knopf "Melden". Er öffnet das Feedback-Fenster ohne Kategorien,
+// Freitext allein reicht zum Absenden. Das Laden der Karten scheitert im Test absichtlich, die Meldung geht an den echten
+// Server.
+test("Fehlermeldung mit Knopf Melden: Fenster ohne Kategorien, Absenden mit Text, dann die Bestätigung", async ({
+  person: { page },
+}) => {
+  await page.request.post("/api/themen", { headers: ORIGIN, data: { name: "Lunge" } });
+  await page.route("**/api/themen/*/karten", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    return route.fulfill({ status: 404, json: { code: "nicht_gefunden" } });
+  });
+  let gesendet: unknown = null;
+  page.on("request", (r) => {
+    if (r.url().endsWith("/api/meldungen") && r.method() === "POST") gesendet = r.postDataJSON();
+  });
+  await page.reload();
+  await (await leisteOeffnen(page)).getByRole("button", { name: "Lunge", exact: true }).click();
+  // Ticket 167: Die Karten stehen hinter dem Umschalter "Karten | Sessions", Sessions ist vorgewählt.
+  await page.getByRole("group", { name: de["thema.umschalter"] }).getByRole("button", { name: de["wiederholen.art.karten"], exact: true }).click();
+  const bereich = page.getByRole("region", { name: de["karten.titel"] });
+  const fehler = bereich.getByRole("alert").filter({ hasText: de["fehler.allgemein"] });
+  await fehler.getByRole("button", { name: de["melden.knopf"] }).click();
+
+  const fenster = page.getByRole("dialog", { name: de["melden.titel.fehler"] });
+  await expect(fenster.getByText(de["melden.frage"])).toHaveCount(0);
+  await expect(fenster.getByRole("checkbox", { name: de["melden.kontext"] })).toBeChecked();
+  await expect(fenster.getByText(de["melden.kontext.fehler"])).toBeVisible();
+  const absenden = fenster.getByRole("button", { name: de["melden.absenden"] });
+  await expect(absenden).toBeDisabled();
+  await fenster.getByRole("textbox", { name: de["melden.freitext"] }).fill("Die Karten laden nicht.");
+  await expect(absenden).toBeEnabled();
+  await absenden.click();
+
+  await expect(fenster).toBeHidden();
+  await expect(page.getByRole("status").filter({ hasText: de["melden.danke"] })).toBeVisible();
+  expect(gesendet).toMatchObject({ ort: "fehler", fehlertext: de["fehler.allgemein"], fehlercode: "404 nicht_gefunden" });
+});

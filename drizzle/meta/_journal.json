@@ -1,0 +1,853 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1796834886448,
+      "tag": "0000_grundtabellen",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796834910891,
+      "tag": "0001_rollen_und_rls",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796836605827,
+      "tag": "0002_einwilligung_eindeutig",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796836607068,
+      "tag": "0003_zugang_passwort_app",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796839627587,
+      "tag": "0004_nachricht",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796839981555,
+      "tag": "0005_tokenverbrauch",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796841562397,
+      "tag": "0006_anbieter",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796845775137,
+      "tag": "0007_kostenlimit",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796855971261,
+      "tag": "0008_thema",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796856242913,
+      "tag": "0009_ordner",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796856372252,
+      "tag": "0010_thema_im_ordner",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796856551651,
+      "tag": "0011_rahmen_aendern",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796858262756,
+      "tag": "0012_setting",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796858346453,
+      "tag": "0013_ordner_reihenfolge",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796858476785,
+      "tag": "0014_hintergrund",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1796863475310,
+      "tag": "0015_ordner_umsortieren",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796867350514,
+      "tag": "0016_termin",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796869046833,
+      "tag": "0017_dokument",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796871622716,
+      "tag": "0018_termin_lerntermin",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796873467088,
+      "tag": "0019_bildbeschreibung",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796897561429,
+      "tag": "0020_lernziel",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796898611299,
+      "tag": "0021_attrappe_klick",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796905995388,
+      "tag": "0022_markierung",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796912339655,
+      "tag": "0023_prioritaet",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796913900348,
+      "tag": "0024_zweck",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796914503092,
+      "tag": "0025_session",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796915608867,
+      "tag": "0026_modellkatalog",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796916092729,
+      "tag": "0027_text_transkript",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1796917170720,
+      "tag": "0028_seiten_wie_word",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796932295888,
+      "tag": "0029_seitenregeln",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1796932921691,
+      "tag": "0030_schritt_gespraech",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1796948255070,
+      "tag": "0031_versuch",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1796949902932,
+      "tag": "0032_dokument_ohne_thema",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1796952060228,
+      "tag": "0033_bewertung",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1796981183914,
+      "tag": "0034_dokument_doppelt",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1796982400345,
+      "tag": "0035_dokument_eigene_datei",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1796985735027,
+      "tag": "0036_ohne_thema_loeschen",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1796999468362,
+      "tag": "0037_administrator",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1797008710434,
+      "tag": "0038_modellwahl_rls",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1797016529288,
+      "tag": "0039_steuerung",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1797017921620,
+      "tag": "0040_hinweise",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1797071922751,
+      "tag": "0041_schritt_status",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1797073874346,
+      "tag": "0042_quellenpruefung",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1797075364614,
+      "tag": "0043_notiz",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1797088623192,
+      "tag": "0044_lernhandlung",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1797160795169,
+      "tag": "0045_antwort_ohne_begruendung",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1797162629989,
+      "tag": "0046_ueberspringen_format",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1797164162101,
+      "tag": "0047_notiz_bild",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1797166527313,
+      "tag": "0048_nebenfrage",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1797176416318,
+      "tag": "0049_suche",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1797181870267,
+      "tag": "0050_karteikarte",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1797185512400,
+      "tag": "0051_skizze",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1797188887149,
+      "tag": "0052_karteikarte_gesperrt_loeschen",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1797191642003,
+      "tag": "0053_skizze_ablage",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1797192656785,
+      "tag": "0054_fortschritt",
+      "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1797195255353,
+      "tag": "0055_skizze_ueberschreiben",
+      "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1797199167472,
+      "tag": "0056_zwischenfrage",
+      "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "7",
+      "when": 1797203158091,
+      "tag": "0057_aktivitaet",
+      "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1797203158092,
+      "tag": "0058_countdown_pomodoro",
+      "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1797205032913,
+      "tag": "0059_mitschrift",
+      "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1797207512137,
+      "tag": "0060_kopie_von_entfernen",
+      "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1797208995905,
+      "tag": "0061_abschnitt",
+      "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1797210660153,
+      "tag": "0062_abfrage_zwischenfrage",
+      "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1797239188876,
+      "tag": "0063_abschluss",
+      "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "7",
+      "when": 1797240693484,
+      "tag": "0064_skizze_kopie",
+      "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1797245781294,
+      "tag": "0065_notiz_herkunft",
+      "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1797250670349,
+      "tag": "0066_diagramm",
+      "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1797254398853,
+      "tag": "0067_fehler",
+      "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1797256444430,
+      "tag": "0068_profil",
+      "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1797256537145,
+      "tag": "0069_vorbild",
+      "breakpoints": true
+    },
+    {
+      "idx": 70,
+      "version": "7",
+      "when": 1797258033829,
+      "tag": "0070_einstellungen",
+      "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "7",
+      "when": 1797258768997,
+      "tag": "0071_speichern_zuruecknehmen",
+      "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1797259508038,
+      "tag": "0072_selbst_abhaken",
+      "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1797260185446,
+      "tag": "0073_kontext",
+      "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1797262376566,
+      "tag": "0074_freunde",
+      "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1797264929800,
+      "tag": "0075_begruessung",
+      "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1797266566253,
+      "tag": "0076_eigener_schluessel",
+      "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "7",
+      "when": 1797293846101,
+      "tag": "0077_arbeitsschritte",
+      "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1797297909453,
+      "tag": "0078_anbieterschluessel",
+      "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "7",
+      "when": 1797299113902,
+      "tag": "0079_bildart",
+      "breakpoints": true
+    },
+    {
+      "idx": 80,
+      "version": "7",
+      "when": 1797301127987,
+      "tag": "0080_dokumente_im_kontext",
+      "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "7",
+      "when": 1797301128923,
+      "tag": "0081_kontext_aus_entfaellt",
+      "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1797301909158,
+      "tag": "0082_meldung",
+      "breakpoints": true
+    },
+    {
+      "idx": 83,
+      "version": "7",
+      "when": 1797326634294,
+      "tag": "0083_open_lifeguard",
+      "breakpoints": true
+    },
+    {
+      "idx": 84,
+      "version": "7",
+      "when": 1797328060276,
+      "tag": "0084_special_mac_gargan",
+      "breakpoints": true
+    },
+    {
+      "idx": 85,
+      "version": "7",
+      "when": 1797329226092,
+      "tag": "0085_turnys_art",
+      "breakpoints": true
+    },
+    {
+      "idx": 86,
+      "version": "7",
+      "when": 1797330200410,
+      "tag": "0086_ohne_hilfe_sofort",
+      "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "7",
+      "when": 1797331119696,
+      "tag": "0087_startwerte",
+      "breakpoints": true
+    },
+    {
+      "idx": 88,
+      "version": "7",
+      "when": 1797333869899,
+      "tag": "0088_abnormal_nehzno",
+      "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "7",
+      "when": 1797335864541,
+      "tag": "0089_link",
+      "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "7",
+      "when": 1797338527170,
+      "tag": "0090_papierkorb",
+      "breakpoints": true
+    },
+    {
+      "idx": 91,
+      "version": "7",
+      "when": 1797341541314,
+      "tag": "0091_aufgabe",
+      "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "7",
+      "when": 1797345087145,
+      "tag": "0092_todo",
+      "breakpoints": true
+    },
+    {
+      "idx": 93,
+      "version": "7",
+      "when": 1797347746067,
+      "tag": "0093_papierkorb_dokumente",
+      "breakpoints": true
+    },
+    {
+      "idx": 94,
+      "version": "7",
+      "when": 1797349686330,
+      "tag": "0094_seite_skizzieren",
+      "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "7",
+      "when": 1797350043001,
+      "tag": "0095_papierkorb_bilder",
+      "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "7",
+      "when": 1797350770243,
+      "tag": "0096_papierkorb_ordner_themen",
+      "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "7",
+      "when": 1797351980195,
+      "tag": "0097_papierkorb_sessions",
+      "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "7",
+      "when": 1797353593829,
+      "tag": "0098_urteil_von",
+      "breakpoints": true
+    },
+    {
+      "idx": 99,
+      "version": "7",
+      "when": 1797366959490,
+      "tag": "0099_verraten",
+      "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "7",
+      "when": 1797369192326,
+      "tag": "0100_eigener_versuch",
+      "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "7",
+      "when": 1797374174817,
+      "tag": "0101_awesome_goliath",
+      "breakpoints": true
+    },
+    {
+      "idx": 102,
+      "version": "7",
+      "when": 1797375192588,
+      "tag": "0102_organic_shaman",
+      "breakpoints": true
+    },
+    {
+      "idx": 103,
+      "version": "7",
+      "when": 1797382955124,
+      "tag": "0103_flawless_red_hulk",
+      "breakpoints": true
+    },
+    {
+      "idx": 104,
+      "version": "7",
+      "when": 1797387578532,
+      "tag": "0104_feinfrage",
+      "breakpoints": true
+    },
+    {
+      "idx": 105,
+      "version": "7",
+      "when": 1797389867259,
+      "tag": "0105_lesezeichen_karteikarten",
+      "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "7",
+      "when": 1797412794288,
+      "tag": "0106_rare_mandrill",
+      "breakpoints": true
+    },
+    {
+      "idx": 107,
+      "version": "7",
+      "when": 1797415463687,
+      "tag": "0107_dienstschluessel",
+      "breakpoints": true
+    },
+    {
+      "idx": 108,
+      "version": "7",
+      "when": 1797418628845,
+      "tag": "0108_freunde_einfacher",
+      "breakpoints": true
+    },
+    {
+      "idx": 109,
+      "version": "7",
+      "when": 1797419679992,
+      "tag": "0109_abandoned_the_fury",
+      "breakpoints": true
+    },
+    {
+      "idx": 110,
+      "version": "7",
+      "when": 1797420537888,
+      "tag": "0110_deepgram",
+      "breakpoints": true
+    },
+    {
+      "idx": 111,
+      "version": "7",
+      "when": 1797421952176,
+      "tag": "0111_mitschrift_als_notiz",
+      "breakpoints": true
+    },
+    {
+      "idx": 112,
+      "version": "7",
+      "when": 1797423639480,
+      "tag": "0112_versuch_ohne_session",
+      "breakpoints": true
+    },
+    {
+      "idx": 113,
+      "version": "7",
+      "when": 1797425322016,
+      "tag": "0113_aktivitaet_session",
+      "breakpoints": true
+    },
+    {
+      "idx": 114,
+      "version": "7",
+      "when": 1797426769368,
+      "tag": "0114_mushy_rage",
+      "breakpoints": true
+    },
+    {
+      "idx": 115,
+      "version": "7",
+      "when": 1797429637501,
+      "tag": "0115_plan_an",
+      "breakpoints": true
+    },
+    {
+      "idx": 116,
+      "version": "7",
+      "when": 1797430819583,
+      "tag": "0116_nachfrage_bei_stille",
+      "breakpoints": true
+    },
+    {
+      "idx": 117,
+      "version": "7",
+      "when": 1797432749709,
+      "tag": "0117_kann_ich_schritt",
+      "breakpoints": true
+    },
+    {
+      "idx": 118,
+      "version": "7",
+      "when": 1797434496468,
+      "tag": "0118_lernziel_umbenennen",
+      "breakpoints": true
+    },
+    {
+      "idx": 119,
+      "version": "7",
+      "when": 1797437140205,
+      "tag": "0119_neat_the_captain",
+      "breakpoints": true
+    },
+    {
+      "idx": 120,
+      "version": "7",
+      "when": 1797438479576,
+      "tag": "0120_gemeinsamer_plan",
+      "breakpoints": true
+    }
+  ]
+}

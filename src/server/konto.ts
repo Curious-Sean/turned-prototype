@@ -1,0 +1,107 @@
+import { benutzernameSchema, passwortSchema } from "../shared/schemas";
+import type { Ablage } from "./dokumente/ablage";
+import type { Warteschlange } from "./dokumente/warteschlange";
+import type { Auth } from "./auth";
+
+/**
+ * Better Auth verlangt eine eindeutige E-Mail-Adresse und einen Namen.
+ * turned setzt beide aus dem Benutzernamen. Die Domain `.invalid` ist nach RFC 2606
+ * reserviert und kann nie Post erhalten.
+ */
+export function ersatzEmail(benutzername: string): string {
+  return `${benutzername}@benutzername.turned.invalid`;
+}
+
+/**
+ * Legt ein Konto an. Nur für den Gründer, über das Skript `konto:anlegen`. Mit `administrator` hat das Konto die Rolle
+ * Administrator (ADR 0007, Ticket 50).
+ */
+export async function kontoAnlegen(
+  auth: Auth,
+  eingabe: { benutzername: string; startpasswort: string; administrator?: boolean },
+): Promise<{ personId: string }> {
+  // Wie das Username-Plugin: Benutzernamen gelten ohne Rücksicht auf Gross- und Kleinschreibung.
+  const benutzername = benutzernameSchema.parse(eingabe.benutzername.trim().toLowerCase());
+  const startpasswort = passwortSchema.parse(eingabe.startpasswort);
+  const ctx = await auth.$context;
+  const person = await ctx.internalAdapter.createUser(
+    {
+      username: benutzername,
+      name: benutzername,
+      email: ersatzEmail(benutzername),
+      emailVerified: false,
+      administrator: eingabe.administrator ?? false,
+    },
+    { method: "admin" },
+  );
+  await ctx.internalAdapter.linkAccount({
+    userId: person.id,
+    providerId: "credential",
+    accountId: person.id,
+    password: await ctx.password.hash(startpasswort),
+  });
+  return { personId: person.id };
+}
+
+/**
+ * Setzt das Kostenlimit einer Person in Dollar pro Woche. `null` heisst: wieder der Startwert aus der Konfiguration.
+ * Nur für den Gründer, über das Skript `kostenlimit:setzen`. Wirft, wenn es den Benutzernamen nicht gibt.
+ */
+export async function kostenlimitSetzen(auth: Auth, benutzername: string, dollar: number | null): Promise<void> {
+  if (dollar !== null && !(Number.isFinite(dollar) && dollar >= 0)) {
+    throw new Error(`Kostenlimit muss eine Zahl ab 0 sein, nicht ${String(dollar)}`);
+  }
+  const name = benutzernameSchema.parse(benutzername.trim().toLowerCase());
+  const ctx = await auth.$context;
+  const geaendert = await ctx.adapter.update({
+    model: "user",
+    where: [{ field: "username", value: name }],
+    update: { kostenlimitDollar: dollar, updatedAt: new Date() },
+  });
+  if (!geaendert) throw new Error(`Kein Konto mit Benutzername ${name}`);
+}
+
+/**
+ * Gibt einem bestehenden Konto die Rolle Administrator (ADR 0007, Ticket 50). Nur für den Gründer, über das Skript
+ * `konto:anlegen`. Wirft, wenn es den Benutzernamen nicht gibt.
+ */
+export async function administratorMachen(auth: Auth, benutzername: string): Promise<void> {
+  const name = benutzernameSchema.parse(benutzername.trim().toLowerCase());
+  const ctx = await auth.$context;
+  const geaendert = await ctx.adapter.update({
+    model: "user",
+    where: [{ field: "username", value: name }],
+    update: { administrator: true, updatedAt: new Date() },
+  });
+  if (!geaendert) throw new Error(`Kein Konto mit Benutzername ${name}`);
+}
+
+/**
+ * "Konto löschen" (Ticket 40, 05-transparenz-datenschutz.md, "Löschung"): sofort und endgültig, ohne Papierkorb
+ * (02-datenmodell.md, "Papierkorb"). Nur mit dem richtigen Passwort der Person (Ticket 165, 04-oberflaeche.md,
+ * "Einstellungen"); Better Auth prüft es gegen den gespeicherten Hash, wie beim Anmelden. Better Auth löscht die Zeile in
+ * `person` als turned_auth; jede Tabelle mit Daten der Person hängt mit "on delete cascade" daran, auch Sitzungen und
+ * Zugang, so ist die Person überall abgemeldet. Erst danach fallen die Dateien: Bricht das ab, bleiben Dateien ohne Konto
+ * zurück, aber kein Konto ohne seine Dateien.
+ */
+export async function kontoLoeschen(
+  auth: Auth,
+  { ablage, warteschlange }: { ablage: Ablage; warteschlange: Warteschlange },
+  personId: string,
+  passwort: string,
+): Promise<"geloescht" | "falsches_passwort"> {
+  const ctx = await auth.$context;
+  const zugang = await ctx.internalAdapter.findCredentialAccount(personId);
+  if (!zugang?.password || !(await ctx.password.verify({ hash: zugang.password, password: passwort }))) {
+    return "falsches_passwort";
+  }
+  // Erst die Aufträge der Warteschlange (Ticket 166): Ein wartender startet so nicht mehr. Ein laufender rechnet zu Ende,
+  // aber jede Zeile, die er danach schreibt, scheitert am Fremdschlüssel auf person. Nach dem Löschen nochmals, für
+  // einen Auftrag, den ein Upload in einem zweiten Tab inzwischen eingereiht hat. Reiht er erst danach ein, räumt die
+  // Upload-Route selbst auf (dokumente/routen.ts).
+  await warteschlange.personEntfernen(personId);
+  await ctx.internalAdapter.deleteUser(personId);
+  await warteschlange.personEntfernen(personId);
+  await ablage.allesLoeschen(personId);
+  return "geloescht";
+}

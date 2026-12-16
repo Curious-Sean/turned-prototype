@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.env
+.env.*
+coverage/
+*.log
+.db/
+*.tsbuildinfo
+# Zwischenergebnisse der Typprüfung pro Worktree (Ticket 128)
+.pruefcache/
+# Bildschirmfotos und Traces aus npm run browser, nur bei Fehlern
+browser/ergebnisse/
+playwright-report/
+# Hochgeladene Dateien der Personen (ABLAGE_ORDNER)
+daten/

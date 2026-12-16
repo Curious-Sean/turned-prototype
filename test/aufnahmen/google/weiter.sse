@@ -1,0 +1,2 @@
+data: {"candidates": [{"content": {"parts": [{"text": "Gut, dann fangen wir mit der Vorlast an."}], "role": "model"}, "index": 0, "finishReason": "STOP"}], "usageMetadata": {"promptTokenCount": 1561, "candidatesTokenCount": 17, "totalTokenCount": 1578, "promptTokensDetails": [{"modality": "TEXT", "tokenCount": 1561}], "cachedContentTokenCount": 1530, "cacheTokensDetails": [{"modality": "TEXT", "tokenCount": 1530}]}, "modelVersion": "gemini-flash-latest", "responseId": "resp-weiter"}
+

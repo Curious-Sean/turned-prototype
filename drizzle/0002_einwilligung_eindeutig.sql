@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "einwilligung_fassung_eindeutig" ON "einwilligung" USING btree ("person_id","textfassung") WHERE "einwilligung"."widerrufen_am" IS NULL;

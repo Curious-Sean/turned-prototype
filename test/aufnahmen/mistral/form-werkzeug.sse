@@ -1,0 +1,7 @@
+data: {"id": "cmpl-fw", "object": "chat.completion.chunk", "created": 1765300300, "model": "mistral-medium-latest", "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": null}]}
+
+data: {"id": "cmpl-fw", "object": "chat.completion.chunk", "created": 1765300300, "model": "mistral-medium-latest", "choices": [{"index": 0, "delta": {"tool_calls": [{"id": "Antwort01", "function": {"name": "antwort_abgeben", "arguments": "{\"frage\": \"Was ist die Vorlast?\", \"lernzielId\": \"L1\"}"}, "index": 0}]}, "finish_reason": null}]}
+
+data: {"id": "cmpl-fw", "object": "chat.completion.chunk", "created": 1765300300, "model": "mistral-medium-latest", "choices": [{"index": 0, "delta": {"content": ""}, "finish_reason": "tool_calls"}], "usage": {"prompt_tokens": 120, "total_tokens": 150, "completion_tokens": 30}}
+
+data: [DONE]

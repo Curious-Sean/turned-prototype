@@ -1,0 +1,10 @@
+data: {"id": "cmpl-hallo", "object": "chat.completion.chunk", "created": 1765300300, "model": "mistral-medium-latest", "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": null}]}
+
+data: {"id": "cmpl-hallo", "object": "chat.completion.chunk", "created": 1765300300, "model": "mistral-medium-latest", "choices": [{"index": 0, "delta": {"content": "Hallo, ich bin Turny."}, "finish_reason": null}]}
+
+data: {"id": "cmpl-hallo", "object": "chat.completion.chunk", "created": 1765300300, "model": "mistral-medium-latest", "choices": [{"index": 0, "delta": {"content": " Was möchtest du lernen?"}, "finish_reason": null}]}
+
+data: {"id": "cmpl-hallo", "object": "chat.completion.chunk", "created": 1765300300, "model": "mistral-medium-latest", "choices": [{"index": 0, "delta": {"content": ""}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 1542, "total_tokens": 1556, "completion_tokens": 14}}
+
+data: [DONE]
+

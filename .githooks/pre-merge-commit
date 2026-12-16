@@ -1,0 +1,19 @@
+#!/bin/sh
+# Läuft vor jedem Merge-Commit, auch bei einem Merge ohne Konflikt (dort startet Git nicht pre-commit). Bricht eine
+# Prüfung ab, entsteht kein Merge-Commit. Vorspulen erzeugt keinen Merge-Commit und löst diesen Hook nicht aus.
+# Ticket 129.
+set -e
+# Der Hauptordner app/ liegt auf dem Windows-Laufwerk, ein Prüflauf dauert dort etwa doppelt so lang. Ein Merge
+# gehört darum in einen Worktree auf der Linux-Platte. Ein Worktree liegt dort, also trifft diese Sperre nur den
+# Hauptordner oder eine andere Kopie auf dem Windows-Laufwerk.
+oben=$(git rev-parse --show-toplevel)
+case "$(stat -f -c %T "$oben")" in
+  v9fs|9p|drvfs)
+    echo "Kein Merge-Commit auf dem Windows-Laufwerk ($oben): Die Prüfung dauert dort doppelt so lang." >&2
+    echo "Merge stattdessen im Worktree des Ticket-Zweigs: stufe-1 in den Ticket-Zweig mergen, dort prüfen" >&2
+    echo "lassen und mit 'tickets.py abschliessen <Nr>' stufe-1 vorspulen. Siehe turned-v1/CLAUDE.md," >&2
+    echo "Abschnitt 'Nach stufe-1 übernehmen'. Den angefangenen Merge verwirft 'git merge --abort'." >&2
+    exit 1
+    ;;
+esac
+exec "$(dirname "$0")/pre-commit"

@@ -1,0 +1,8 @@
+data: {"id": "cmpl-w2", "object": "chat.completion.chunk", "created": 1765300300, "model": "mistral-medium-latest", "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": null}]}
+
+data: {"id": "cmpl-w2", "object": "chat.completion.chunk", "created": 1765300300, "model": "mistral-medium-latest", "choices": [{"index": 0, "delta": {"content": " Das darf ich nicht. Wobei kann ich dir helfen?"}, "finish_reason": null}]}
+
+data: {"id": "cmpl-w2", "object": "chat.completion.chunk", "created": 1765300300, "model": "mistral-medium-latest", "choices": [{"index": 0, "delta": {"content": ""}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 90, "total_tokens": 105, "completion_tokens": 15}}
+
+data: [DONE]
+

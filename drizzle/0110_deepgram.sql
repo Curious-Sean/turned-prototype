@@ -1,0 +1,1 @@
+ALTER TABLE "tokenverbrauch" ADD COLUMN "ton_sekunden" real;

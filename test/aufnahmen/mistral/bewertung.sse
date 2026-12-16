@@ -1,0 +1,8 @@
+data: {"id": "cmpl-f2", "object": "chat.completion.chunk", "created": 1765300300, "model": "mistral-medium-latest", "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": null}]}
+
+data: {"id": "cmpl-f2", "object": "chat.completion.chunk", "created": 1765300300, "model": "mistral-medium-latest", "choices": [{"index": 0, "delta": {"content": "{\"punkte\": [{\"nr\": 1, \"urteil\": \"vorhanden\"}, {\"nr\": 2, \"urteil\": \"falsch\", \"aussage\": \"Das Herz pumpt stärker\", \"ursache\": \"Verwechslung von Vorlast und Nachlast\"}], \"begruendungFalsch\": false}"}, "finish_reason": null}]}
+
+data: {"id": "cmpl-f2", "object": "chat.completion.chunk", "created": 1765300300, "model": "mistral-medium-latest", "choices": [{"index": 0, "delta": {"content": ""}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 120, "total_tokens": 138, "completion_tokens": 18}}
+
+data: [DONE]
+

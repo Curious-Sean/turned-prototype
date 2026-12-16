@@ -1,0 +1,2 @@
+data: {"candidates": [{"content": {"parts": [{"text": "{\"punkte\": [{\"nr\": 1, \"urteil\": \"vorhanden\"}, {\"nr\": 2, \"urteil\": \"falsch\", \"aussage\": \"Das Herz pumpt stärker\", \"ursache\": \"Verwechslung von Vorlast und Nachlast\"}], \"begruendungFalsch\": false}"}], "role": "model"}, "index": 0, "finishReason": "STOP"}], "usageMetadata": {"promptTokenCount": 120, "candidatesTokenCount": 18, "totalTokenCount": 138, "promptTokensDetails": [{"modality": "TEXT", "tokenCount": 120}]}, "modelVersion": "gemini-flash-latest", "responseId": "resp-f2"}
+

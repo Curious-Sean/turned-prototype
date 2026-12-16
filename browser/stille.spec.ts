@@ -1,0 +1,95 @@
+import type { Page } from "@playwright/test";
+import { antwortEinfuegen, de, expect, sessionMitAntwort, test } from "./fixtures";
+
+// Ticket 172: Nachfrage bei Stille (04-oberflaeche.md, "Heatmap"). Schreibt die Person 4 Minuten nichts, fragt Turny nach.
+// Nach 3 Nachfragen ohne Reaktion pausiert die Session wie mit "Unterbrechen". Ist die Nachfrage aus, pausiert sie still
+// nach 12 Minuten. Turny ist im Browser-Test nicht erreichbar, die Nachfrage liefert eine abgefangene Antwort. Die Uhr
+// der Seite ist gestellt.
+
+const ursprung = () => ({ origin: process.env.TURNED_BROWSER_URL ?? "" });
+
+/** Fängt POST /nachfrage ab und zählt die Anfragen. Die Nachfrage steht danach wie vom Server gespeichert im Gespräch. */
+async function nachfragenAbfangen(page: Page): Promise<{ anzahl: number }> {
+  const zaehler = { anzahl: 0 };
+  await page.route("**/api/sessions/*/nachfrage", async (route) => {
+    zaehler.anzahl += 1;
+    const text = `Bist du noch da? (${String(zaehler.anzahl)})`;
+    await antwortEinfuegen(/\/api\/sessions\/([^/]+)\/nachfrage/.exec(route.request().url())?.[1] ?? "", text);
+    const fertig = {
+      art: "fertig",
+      nachricht: { id: crypto.randomUUID(), rolle: "turny", text, zeitpunkt: new Date().toISOString() },
+    };
+    await route.fulfill({ status: 200, headers: { "content-type": "text/event-stream" }, body: `event: fertig\ndata: ${JSON.stringify(fertig)}\n\n` });
+  });
+  return zaehler;
+}
+
+/** Die offene Frage. Ohne sie gibt es keine Nachfrage, die Session pausiert still. */
+const OFFEN = { art: "einschaetzung", text: "Wie gut kannst du „Nachlast“ schon?" } as const;
+
+const pausiert = (page: Page) => page.getByRole("button", { name: de["abschluss.fortsetzen"] });
+
+test("nach 4 Minuten Stille fragt Turny nach, 4 Minuten nach der dritten Nachfrage pausiert die Session", async ({ person: { page } }) => {
+  await page.clock.install();
+  await page.reload();
+  const nachfragen = await nachfragenAbfangen(page);
+  await sessionMitAntwort(page, "ACE-Hemmer senken die Nachlast.", OFFEN);
+  await expect(page.getByText("ACE-Hemmer senken die Nachlast.")).toBeVisible();
+
+  await page.clock.fastForward("03:50");
+  expect(nachfragen.anzahl).toBe(0);
+  for (const n of [1, 2, 3]) {
+    await page.clock.fastForward(n === 1 ? "00:10" : "04:00");
+    await expect(page.getByText(`Bist du noch da? (${String(n)})`)).toBeVisible();
+  }
+  await expect(pausiert(page)).toBeHidden();
+
+  await page.clock.fastForward("04:00");
+  await expect(pausiert(page)).toBeVisible();
+  expect(nachfragen.anzahl).toBe(3);
+});
+
+test("Tippen im Antwortfeld setzt die Uhr der Stille zurück", async ({ person: { page } }) => {
+  await page.clock.install();
+  await page.reload();
+  const nachfragen = await nachfragenAbfangen(page);
+  await sessionMitAntwort(page, "ACE-Hemmer senken die Nachlast.", OFFEN);
+  await expect(page.getByText("ACE-Hemmer senken die Nachlast.")).toBeVisible();
+
+  await page.clock.fastForward("03:00");
+  await page.getByRole("textbox", { name: de["schritt.eingabe"] }).pressSequentially("Die Nach");
+  await page.clock.fastForward("03:00");
+  expect(nachfragen.anzahl).toBe(0);
+  await page.clock.fastForward("01:00");
+  await expect(page.getByText("Bist du noch da? (1)")).toBeVisible();
+});
+
+test("ist die Nachfrage aus, pausiert die Session ohne Nachfrage nach 12 Minuten", async ({ person: { page } }) => {
+  expect((await page.request.patch("/api/ich", { headers: ursprung(), data: { nachfrageBeiStille: false } })).ok()).toBe(true);
+  await page.clock.install();
+  await page.reload();
+  const nachfragen = await nachfragenAbfangen(page);
+  await sessionMitAntwort(page, "ACE-Hemmer senken die Nachlast.", OFFEN);
+  await expect(page.getByText("ACE-Hemmer senken die Nachlast.")).toBeVisible();
+
+  await page.clock.fastForward("11:50");
+  expect(nachfragen.anzahl).toBe(0);
+  await expect(pausiert(page)).toBeHidden();
+  await page.clock.fastForward("00:10");
+  await expect(pausiert(page)).toBeVisible();
+  expect(nachfragen.anzahl).toBe(0);
+});
+
+test("Ticket 227: die Stille-Pause nimmt Turny sein angefangenes Strickstück nicht", async ({ person: { page } }) => {
+  expect((await page.request.patch("/api/ich", { headers: ursprung(), data: { nachfrageBeiStille: false } })).ok()).toBe(true);
+  await page.clock.install();
+  await page.reload();
+  await sessionMitAntwort(page, "ACE-Hemmer senken die Nachlast.", OFFEN);
+  await expect(page.getByText("ACE-Hemmer senken die Nachlast.")).toBeVisible();
+
+  await page.clock.runFor("12:00");
+  await expect(pausiert(page)).toBeVisible();
+  await expect(page.getByText(de["pomodoro.stueck_weg"])).toHaveCount(0);
+  await page.getByRole("button", { name: de["pomodoro.oeffnen"] }).click();
+  await expect(page.getByRole("progressbar", { name: de["pomodoro.strickstueck"] })).toHaveAttribute("aria-valuenow", /^4\d$/);
+});

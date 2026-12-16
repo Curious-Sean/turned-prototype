@@ -1,0 +1,115 @@
+import { useEffect, useState } from "react";
+import type { PapierkorbEintrag } from "../shared/schemas";
+import { papierkorbLaden, papierkorbLeeren, wiederherstellen } from "./api";
+import { useSprache, useT } from "./sprache";
+
+/**
+ * Ticket 99: der Papierkorb, geöffnet aus der Seitenleiste. Das Mockup hat keinen, darum aufgebaut wie die Seiten unter
+ * Inhalte: Liste, zuletzt Gelöschtes zuerst, mit "Wiederherstellen" je Eintrag. "Papierkorb leeren" fragt nach, wie
+ * "Löschen" an einer Notiz. Nach 30 Tagen löscht der Server einen Eintrag von selbst endgültig. Ein Bild, das die Person aus
+ * dem Text einer Notiz gelöscht hat, steht mit dem Titel seiner Notiz da (Ticket 192).
+ */
+export function Papierkorb(props: { melden: (text: string, stoerung?: boolean) => void }) {
+  const t = useT();
+  const { sprache } = useSprache();
+  const [eintraege, setEintraege] = useState<PapierkorbEintrag[] | null>(null);
+  const [rueckfrage, setRueckfrage] = useState(false);
+
+  async function laden() {
+    const ergebnis = await papierkorbLaden();
+    if (ergebnis.ok) setEintraege(ergebnis.wert);
+    else props.melden(t("papierkorb.fehler"), true);
+  }
+
+  useEffect(() => {
+    void laden();
+    // Einmal beim Öffnen laden. t und melden ändern sich mit jedem Rendern.
+  }, []);
+
+  async function zurueckholen(e: PapierkorbEintrag) {
+    const ergebnis = await wiederherstellen(e.art, e.id);
+    if (!ergebnis.ok) {
+      props.melden(t("papierkorb.fehler"), true);
+      return;
+    }
+    props.melden(t("papierkorb.wiederhergestellt"));
+    setEintraege((alt) => alt?.filter((x) => x.id !== e.id) ?? null);
+  }
+
+  async function leeren() {
+    const ergebnis = await papierkorbLeeren();
+    setRueckfrage(false);
+    if (!ergebnis.ok) {
+      props.melden(t("papierkorb.fehler"), true);
+      return;
+    }
+    props.melden(t("papierkorb.geleert"));
+    setEintraege([]);
+  }
+
+  const tag = new Intl.DateTimeFormat(sprache, { dateStyle: "medium" });
+  return (
+    <main className="start inhalte-seite papierkorb">
+      <div className="inhalte-kopf">
+        <div className="inhalte-titel">
+          <h1>{t("papierkorb")}</h1>
+          <span className="leise">{t("papierkorb.hinweis")}</span>
+        </div>
+        {eintraege !== null && eintraege.length > 0 && (
+          <button
+            type="button"
+            className="neben"
+            aria-expanded={rueckfrage}
+            onClick={() => {
+              setRueckfrage(!rueckfrage);
+            }}
+          >
+            {t("papierkorb.leeren")}
+          </button>
+        )}
+      </div>
+      {rueckfrage && (
+        <div className="rueckfrage" role="alertdialog" aria-label={t("papierkorb.leeren")}>
+          <span className="klein">{t("papierkorb.leeren_frage")}</span>
+          <div className="rueckfrage-knoepfe">
+            <button
+              type="button"
+              className="neben klein-knopf"
+              onClick={() => {
+                setRueckfrage(false);
+              }}
+            >
+              {t("loeschen.abbrechen")}
+            </button>
+            <button type="button" className="loeschen" onClick={() => void leeren()}>
+              {t("papierkorb.leeren_ja")}
+            </button>
+          </div>
+        </div>
+      )}
+      {eintraege === null ? (
+        <p className="leise">{t("papierkorb.laedt")}</p>
+      ) : eintraege.length === 0 ? (
+        <p className="leise">{t("papierkorb.leer")}</p>
+      ) : (
+        <ul className="inhalte-liste papierkorb-liste">
+          {eintraege.map((e) => (
+            <li key={`${e.art}-${e.id}`}>
+              {/* Ticket 192: Bei einem Bild aus einer Notiz steht dort deren Titel. Die Vorschau zeigt, welches Bild es ist. */}
+              {e.art === "bild" && <img className="papierkorb-bild" src={`/api/notiz-bilder/${e.id}`} alt="" />}
+              <div className="papierkorb-eintrag">
+                <span className="inhalte-liste-titel">{e.titel || t("papierkorb.ohne_titel")}</span>
+                <span className="inhalte-liste-ort">
+                  {t(`papierkorb.art.${e.art}`)} · {t("papierkorb.geloescht_am", { datum: tag.format(new Date(e.geloeschtAm)) })}
+                </span>
+              </div>
+              <button type="button" className="neben klein-knopf" onClick={() => void zurueckholen(e)}>
+                {t("papierkorb.wiederherstellen")}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </main>
+  );
+}
