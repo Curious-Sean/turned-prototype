@@ -5,7 +5,7 @@
 
 Turned ist eine personalisierte Lernplattform im Browser. Lernende laden ihre Unterlagen hoch und lernen im Gespräch mit Turny, dem KI-Tutor. Turny erklärt wenig und fragt viel, damit die lernende Person den Lernstoff selbst erarbeitet: Friction is the feature.
 
-**Stand:** Prototyp in Entwicklung. Oberfläche, Datenmodell und Abläufe ändern sich noch ohne Ankündigung. Mockup im Browser unter turned.ch verfügbar.
+**Stand:** Prototyp in Entwicklung. Oberfläche, Datenmodell und Abläufe ändern sich noch ohne Ankündigung. Mockup im Browser unter [turned.ch](https://turned.ch/) verfügbar.
 
 ![Startseite mit den Bereichen Weitermachen, Wiederholen und Themen](docs/startseite.png)
 
