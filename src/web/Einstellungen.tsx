@@ -1,60 +1,98 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import {
   COUNTDOWN_SEKUNDEN_MAX,
   COUNTDOWN_SEKUNDEN_MIN,
+  BEISPIELSEITEN_MAX,
+  BILDKRITERIUM_MAX,
+  LEITLINIEN_WEBSITES_MAX,
   POMODORO_PAUSE_MAX,
   POMODORO_PAUSE_MIN,
   spracheSchema,
   TURNY_EIGENER_TEXT_MAX,
+  ZEITFAKTOR_MAX,
+  ZEITFAKTOR_MIN,
+  ZEITFAKTOR_SCHRITT,
   ZWISCHENFRAGE_SEKUNDEN_MAX,
   ZWISCHENFRAGE_SEKUNDEN_MIN,
+  websiteNormalisieren,
+  type Beispieldokument,
+  type Beispielseite,
   type Ich,
   type DienstschluesselStand,
   type Modellzugang,
+  type Modus,
   type Profil,
 } from "../shared/schemas";
 import type { Schluessel } from "../shared/woerterbuch";
-import { blockierteLaden, DATEN_EXPORT, dienstschluesselLaden, einstellungenAendern, entblocken, kontoLoeschen, modellzugangLaden } from "./api";
-import { Dienstschluesselbereich, Modellzugangbereich } from "./Modellzugang";
+import { beispieldokumenteLaden, bildkriteriumVorschlagen, blockierteLaden, DATEN_EXPORT, dienstschluesselLaden, einstellungenAendern, entblocken, kontoLoeschen, modellzugangLaden } from "./api";
+import { Dienstschluesselbereich, Modellbereich } from "./Modellzugang";
 import { Hilfebereich } from "./Hilfe";
+import { useEscape } from "./escape";
+import { GUTTUN_ANKER, Guttunliste } from "./Guttun";
+import { VORLAGEN_ANKER } from "./Filterwahl";
+import { Vorlagenzeile, type Verlassen } from "./Vorlagen";
 import { useSprache, useT } from "./sprache";
-import { Icon } from "./Icon";
+import { Icon, type IconName } from "./Icon";
+import { angepassteMinuten, minutenText } from "./themenstand";
+import { signaltonSpielen } from "./signalton";
 
 /** Was die Person im Fenster "Einstellungen" wählt und was Ansichten tief unten lesen, etwa die Zwischenfrage. */
 export type Einstellungen = Pick<
   Ich,
   | "ablenkungsHinweis"
   | "pomodoroPause"
+  | "pausenton"
   | "countdown"
   | "countdownSekunden"
   | "mitschriftAutomatisch"
   | "zwischenfrage"
   | "zwischenfrageSekunden"
   | "karteikartenAlleThemen"
+  | "zahlenImZusammenhang"
   | "xpAnzeigen"
+  | "streakAnzeigen"
+  | "kontextGetrennt"
   | "stricken"
   | "nachfrageBeiStille"
   | "turnyBegeistert"
   | "turnyErmutigend"
   | "turnyEigenerText"
+  | "uebersichtAusgeblendet"
+  | "leitlinienWebsites"
+  | "bildkriterium"
+  | "tagEndetUm"
+  | "zeitfaktor"
+  | "ressourcen"
+  | "feiern"
 >;
 
 /** Startwerte wie auf dem Server, nur für Ansichten ausserhalb von `Start`, etwa in Tests einzelner Teile. */
 const STANDARD: Einstellungen = {
   ablenkungsHinweis: true,
   pomodoroPause: 5,
+  pausenton: true,
   countdown: false,
   countdownSekunden: 90,
   mitschriftAutomatisch: false,
   zwischenfrage: true,
   zwischenfrageSekunden: 5,
   karteikartenAlleThemen: false,
+  zahlenImZusammenhang: true,
   xpAnzeigen: true,
+  streakAnzeigen: true,
+  kontextGetrennt: false,
   stricken: true,
   nachfrageBeiStille: true,
   turnyBegeistert: false,
   turnyErmutigend: false,
   turnyEigenerText: "",
+  uebersichtAusgeblendet: [],
+  leitlinienWebsites: [],
+  bildkriterium: "",
+  tagEndetUm: "00:00",
+  zeitfaktor: 1,
+  ressourcen: [],
+  feiern: [],
 };
 
 export const EinstellungenKontext = createContext<Einstellungen>(STANDARD);
@@ -64,14 +102,44 @@ export function useEinstellungen(): Einstellungen {
   return useContext(EinstellungenKontext);
 }
 
+/** Ticket 283: die Bereiche im Menü links, in dieser Reihenfolge. Jede Einstellung steht in genau einem. */
+const BEREICHE = ["konto", "lernen", "schluessel", "darstellung", "daten", "hilfe"] as const;
+export type Bereich = (typeof BEREICHE)[number];
+
+/** Ticket 305: Wohin das Fenster beim Öffnen springt, ein Bereich und darin eine Überschrift mit dieser id. */
+export interface EinstellungenZiel {
+  bereich: Bereich;
+  anker?: string;
+}
+
+/** Ticket 305: öffnet die Einstellungen an einer Stelle, wo kein Knopf der Seitenleiste in der Nähe ist. */
+export const EinstellungenOeffnenKontext = createContext<((ziel: EinstellungenZiel) => void) | null>(null);
+/** Ticket 433: das Icon vor dem Namen im Menü links, je Bereich ein eigenes. "person" für das Konto wie im Mockup. */
+const BEREICHSICON: Record<Bereich, IconName> = {
+  konto: "person",
+  lernen: "school",
+  schluessel: "key",
+  darstellung: "visibility",
+  daten: "folder",
+  hilfe: "help",
+};
+const BEREICHSNAME: Record<Bereich, Schluessel> = {
+  konto: "einstellungen.konto",
+  lernen: "einstellungen.bereich_lernen",
+  schluessel: "einstellungen.bereich_schluessel",
+  darstellung: "einstellungen.bereich_darstellung",
+  daten: "einstellungen.bereich_daten",
+  hilfe: "hilfe.titel",
+};
+
 /**
- * Das Fenster "Einstellungen", Ticket 40, wie im Mockup: unten links über der Seitenleiste, mit den Bereichen Konto,
- * Modell (Ticket 51), Sprache, In der Session, Anzeige und Hilfe (Ticket 41). Jede Änderung gilt sofort und wird gespeichert. Im Konto stehen dazu Kosten und
- * Energie dieses Monats und der Rest des Kostenlimits dieser Woche (Ticket 38); die Energie ist eine Schätzung ohne Quelle,
- * siehe `KWH_PRO_MILLION_TOKENS` in src/server/profil.ts. Der Benutzername ist nur zu sehen:
- * Ihn vergibt der Gründer, und ob die Person ihn ändern darf, entscheidet er (Vorlage im Ticket). "Konto löschen" fragt
- * wie im Mockup einmal nach, weist dabei auf "Meine Daten herunterladen" hin und verlangt das Passwort (Ticket 165,
- * Ausnahme vom Mockup); erst dann löscht der Server alles sofort und endgültig.
+ * Die Einstellungen im Vollbild (Ticket 283, entschieden am 20.12.2026 vom Gründer, ersetzt das schmale Fenster des
+ * Mockups aus Ticket 40): links das Menü der Bereiche, rechts der gewählte Bereich. Jede Änderung gilt sofort und wird
+ * gespeichert. Im Konto stehen Benutzername, Hintergrund, Blockierte, Kosten und Energie dieses Monats mit dem Rest des
+ * Kostenlimits dieser Woche (Ticket 38) und "Abmelden" (Ticket 248); die Energie ist eine Schätzung ohne Quelle,
+ * siehe `KWH_PRO_MILLION_TOKENS` in src/server/profil.ts. Der Benutzername ist nur zu sehen, ihn vergibt der Gründer.
+ * "Konto löschen" im Bereich "Daten" fragt einmal nach, weist dabei auf "Meine Daten herunterladen" hin und verlangt
+ * das Passwort (Ticket 165); erst dann löscht der Server alles sofort und endgültig.
  */
 export function Einstellungsfenster(props: {
   /** Ticket 38: Verbrauch für die Kacheln im Konto, `null` solange er lädt. */
@@ -81,6 +149,8 @@ export function Einstellungsfenster(props: {
   hintergrundSpeichern: (neu: string) => Promise<boolean>;
   einstellungen: Einstellungen;
   aendern: (neu: Partial<Einstellungen>) => void;
+  /** Ticket 248: Abmelden steht hier im Konto, nicht mehr im Kopf. */
+  abmelden: () => void;
   /** Das Konto ist gelöscht, die Person damit abgemeldet. */
   kontoGeloescht: () => void;
   /** Ticket 41: öffnet die Seite "Transparenz und Datenschutz" und schliesst das Fenster. */
@@ -89,10 +159,21 @@ export function Einstellungsfenster(props: {
   impressumOeffnen: () => void;
   melden: (text: string, stoerung?: boolean) => void;
   schliessen: () => void;
+  /** Ticket 305: Ohne Ziel öffnet das Fenster beim Konto. */
+  ziel?: EinstellungenZiel;
 }) {
   const t = useT();
+  // Escape trifft nichts unter diesem Fenster, etwa Turnys laufende Antwort.
+  useEscape(true, () => undefined);
   const { sprache, aendern: spracheAendern } = useSprache();
-  const [kontoOffen, setKontoOffen] = useState(false);
+  // Ticket 484: Mit offenen Änderungen an einer Vorlage fragt deren Formular, bevor Bereich oder Fenster wechseln.
+  const vorlageVerlassen = useRef<Verlassen | null>(null);
+  const nachRueckfrage: Verlassen = (weiter) => { (vorlageVerlassen.current ?? ((w) => { w(); }))(weiter); };
+  const [bereich, setBereich] = useState<Bereich>(props.ziel?.bereich ?? "konto");
+  const anker = props.ziel?.anker;
+  useEffect(() => {
+    if (anker) document.getElementById(anker)?.scrollIntoView({ block: "start" });
+  }, [anker]);
   const [loeschenFragen, setLoeschenFragen] = useState(false);
   const [loescht, setLoescht] = useState(false);
   const [passwort, setPasswort] = useState("");
@@ -115,7 +196,7 @@ export function Einstellungsfenster(props: {
       if (ergebnis.ok) setDienste(ergebnis.wert);
     });
   }, []);
-  const eigenerSchluessel = zugang?.stand.modus === "eigenerSchluessel";
+  const modus = zugang?.stand.modus ?? "turned";
 
   async function hintergrundSichern() {
     const neu = hintergrund.trim();
@@ -140,30 +221,33 @@ export function Einstellungsfenster(props: {
   }
 
   return (
-    <>
-      <div className="einstellungen-hintergrund" onClick={props.schliessen} />
-      <div className="einstellungen" role="dialog" aria-label={t("einstellungen.titel")}>
-        <div className="einstellungen-kopf">
-          <span className="einstellungen-titel">{t("einstellungen.titel")}</span>
-          <button type="button" className="symbol" onClick={props.schliessen} title={t("einstellungen.schliessen")} aria-label={t("einstellungen.schliessen")}>
-            <Icon name="close" groesse={18} />
-          </button>
-        </div>
-
-        <span className="einstellungen-bereich">{t("einstellungen.bereich_konto")}</span>
-        <div className="einstellungen-konto">
-          <button
-            type="button"
-            className="einstellungen-aufklappen"
-            aria-expanded={kontoOffen}
-            onClick={() => {
-              setKontoOffen(!kontoOffen);
-            }}
-          >
-            <span className="wachsen">{t("einstellungen.konto")}</span>
-            <Icon name={kontoOffen ? "expand_less" : "expand_more"} groesse={20} className="leise-symbol" />
-          </button>
-          {kontoOffen && (
+    <div className="einstellungen" role="dialog" aria-modal="true" aria-label={t("einstellungen.titel")}>
+      <div className="einstellungen-kopf">
+        <span className="einstellungen-titel">{t("einstellungen.titel")}</span>
+        <button type="button" className="symbol" onClick={() => { nachRueckfrage(props.schliessen); }} title={t("einstellungen.schliessen")} aria-label={t("einstellungen.schliessen")}>
+          <Icon name="close" groesse={18} />
+        </button>
+      </div>
+      <div className="einstellungen-rumpf">
+        <nav className="einstellungen-menue" aria-label={t("einstellungen.menue")}>
+          {BEREICHE.map((b) => (
+            <button
+              key={b}
+              type="button"
+              className={b === bereich ? "an" : ""}
+              aria-current={b === bereich ? "page" : undefined}
+              onClick={() => {
+                nachRueckfrage(() => { setBereich(b); });
+              }}
+            >
+              <Icon name={BEREICHSICON[b]} groesse={20} />
+              <span>{t(BEREICHSNAME[b])}</span>
+            </button>
+          ))}
+        </nav>
+        <section className="einstellungen-inhalt" aria-label={t(BEREICHSNAME[bereich])}>
+          <h2 className="einstellungen-ueberschrift">{t(BEREICHSNAME[bereich])}</h2>
+          {bereich === "konto" && (
             <div className="einstellungen-konto-inhalt">
               <label>
                 {t("einstellungen.benutzername")}
@@ -183,19 +267,243 @@ export function Einstellungsfenster(props: {
               </label>
               {gescheitert && <span className="klein fehler">{t("einstellungen.ungespeichert")}</span>}
               <Blockierte melden={props.melden} />
-              {v && (
-                <>
-                  <div className="verbrauch-kacheln">
-                    <div title={t("einstellungen.kosten_monat")}>{v.dollarMonat === null ? t("einstellungen.kosten_unbekannt") : t("einstellungen.dollar", { dollar: v.dollarMonat.toFixed(2) })}</div>
-                    <div title={t("einstellungen.energie")}>{t("einstellungen.kwh", { kwh: v.kwhMonat.toFixed(1) })}</div>
-                  </div>
-                  <span className="klein leise">
-                    {eigenerSchluessel
-                      ? t("einstellungen.ohne_limit")
-                      : t("einstellungen.rest_woche", { rest: v.restWoche.toFixed(2), limit: v.limitWoche.toFixed(2) })}
-                  </span>
-                </>
-              )}
+              {v && <Wochenverbrauch verbrauch={v} modus={modus} />}
+              <button type="button" className="einstellungen-abmelden" onClick={props.abmelden}>
+                {t("start.abmelden")}
+              </button>
+            </div>
+          )}
+          {bereich === "lernen" && (
+            <>
+              <span className="einstellungen-bereich">{t("vorlagen.gruppe")}</span>
+              <Vorlagenzeile offen={anker === VORLAGEN_ANKER} verlassen={vorlageVerlassen} melden={props.melden} />
+
+              <span className="einstellungen-bereich">{t("einstellungen.bereich_session")}</span>
+              <div className="einstellungen-karte">
+                <Schalterzeile
+                  name="mitschrift.automatisch"
+                  hilfe="mitschrift.automatisch_hilfe"
+                  an={e.mitschriftAutomatisch}
+                  umschalten={(an) => {
+                    props.aendern({ mitschriftAutomatisch: an });
+                  }}
+                />
+                <Schalterzeile
+                  name="einstellungen.kontext_getrennt"
+                  hilfe="einstellungen.kontext_getrennt_hilfe"
+                  an={e.kontextGetrennt}
+                  umschalten={(an) => {
+                    props.aendern({ kontextGetrennt: an });
+                  }}
+                />
+                <Schalterzeile
+                  name="einstellungen.zwischenfrage"
+                  hilfe="einstellungen.zwischenfrage_hilfe"
+                  an={e.zwischenfrage}
+                  umschalten={(an) => {
+                    props.aendern({ zwischenfrage: an });
+                  }}
+                />
+                {e.zwischenfrage && (
+                  <Zahlzeile
+                    name="einstellungen.erscheint_nach"
+                    einheit="einstellungen.sekunden"
+                    wert={e.zwischenfrageSekunden}
+                    min={ZWISCHENFRAGE_SEKUNDEN_MIN}
+                    max={ZWISCHENFRAGE_SEKUNDEN_MAX}
+                    unter
+                    aendern={(n) => {
+                      props.aendern({ zwischenfrageSekunden: n });
+                    }}
+                  />
+                )}
+                {e.zwischenfrage && (
+                  <Schalterzeile
+                    name="einstellungen.karteikarten_alle_themen"
+                    hilfe="einstellungen.karteikarten_alle_themen_hilfe"
+                    an={e.karteikartenAlleThemen}
+                    umschalten={(an) => {
+                      props.aendern({ karteikartenAlleThemen: an });
+                    }}
+                  />
+                )}
+                <Schalterzeile
+                  name="einstellungen.countdown"
+                  an={e.countdown}
+                  umschalten={(an) => {
+                    props.aendern({ countdown: an });
+                  }}
+                />
+                {e.countdown && (
+                  <Zahlzeile
+                    name="einstellungen.zeitlimite"
+                    einheit="einstellungen.sekunden"
+                    wert={e.countdownSekunden}
+                    min={COUNTDOWN_SEKUNDEN_MIN}
+                    max={COUNTDOWN_SEKUNDEN_MAX}
+                    schritt={10}
+                    unter
+                    aendern={(n) => {
+                      props.aendern({ countdownSekunden: n });
+                    }}
+                  />
+                )}
+                <Schalterzeile
+                  name="einstellungen.zahlen"
+                  hilfe="einstellungen.zahlen_hilfe"
+                  an={e.zahlenImZusammenhang}
+                  umschalten={(an) => {
+                    props.aendern({ zahlenImZusammenhang: an });
+                  }}
+                />
+                <Schalterzeile
+                  name="einstellungen.nachfrage"
+                  hilfe="einstellungen.nachfrage_hilfe"
+                  an={e.nachfrageBeiStille}
+                  umschalten={(an) => {
+                    props.aendern({ nachfrageBeiStille: an });
+                  }}
+                />
+                <Schalterzeile
+                  name="einstellungen.ablenkung"
+                  hilfe="einstellungen.ablenkung_hilfe"
+                  an={e.ablenkungsHinweis}
+                  umschalten={(an) => {
+                    props.aendern({ ablenkungsHinweis: an });
+                  }}
+                />
+                <Zahlzeile
+                  name="einstellungen.pause"
+                  einheit="einstellungen.minuten"
+                  wert={e.pomodoroPause}
+                  min={POMODORO_PAUSE_MIN}
+                  max={POMODORO_PAUSE_MAX}
+                  aendern={(n) => {
+                    props.aendern({ pomodoroPause: n });
+                  }}
+                />
+                <Schalterzeile
+                  name="einstellungen.pausenton"
+                  hilfe="einstellungen.pausenton_hilfe"
+                  an={e.pausenton}
+                  umschalten={(an) => {
+                    if (an) void signaltonSpielen("pause");
+                    props.aendern({ pausenton: an });
+                  }}
+                />
+                <TagEndetUm
+                  wert={e.tagEndetUm}
+                  aendern={(uhrzeit) => {
+                    props.aendern({ tagEndetUm: uhrzeit });
+                  }}
+                />
+                <Zeitfaktor
+                  wert={e.zeitfaktor}
+                  aendern={(n) => {
+                    props.aendern({ zeitfaktor: n });
+                  }}
+                />
+              </div>
+
+              <Turnysart einstellungen={e} aendern={props.aendern} />
+
+              <span className="einstellungen-bereich" id={GUTTUN_ANKER}>
+                {t("guttun.bereich")}
+              </span>
+              <Guttunliste
+                liste="ressourcen"
+                eintraege={e.ressourcen}
+                aendern={(ressourcen) => {
+                  props.aendern({ ressourcen });
+                }}
+              />
+              <Guttunliste
+                liste="feiern"
+                eintraege={e.feiern}
+                aendern={(feiern) => {
+                  props.aendern({ feiern });
+                }}
+              />
+
+              <span className="einstellungen-bereich" id="einstellungen-evidenz">
+                {t("einstellungen.bereich_evidenz")}
+              </span>
+              <LeitlinienWebsites
+                websites={e.leitlinienWebsites}
+                aendern={(neu) => {
+                  props.aendern({ leitlinienWebsites: neu });
+                }}
+              />
+
+              <Bildkriterium
+                satz={e.bildkriterium}
+                aendern={(neu) => {
+                  props.aendern({ bildkriterium: neu });
+                }}
+              />
+            </>
+          )}
+          {bereich === "schluessel" && (
+            <>
+              {/* Ticket 332: dieselbe Übersicht wie in der Verwaltung, Mistral OCR steht nicht im Weg. */}
+              {zugang && dienste && <Modellbereich zugang={zugang} geaendert={setZugang} dienste={dienste} diensteGeaendert={setDienste} />}
+              {dienste && <Dienstschluesselbereich dienst="mistral" stand={dienste} geaendert={setDienste} />}
+            </>
+          )}
+          {bereich === "darstellung" && (
+            <>
+              <div className="einstellungen-zeile">
+                <span className="wachsen">{t("einstellungen.sprache")}</span>
+                <div className="einstellungen-sprache" role="group" aria-label={t("einstellungen.sprache")}>
+                  {spracheSchema.options.map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      className={s === sprache ? "an" : ""}
+                      aria-pressed={s === sprache}
+                      onClick={() => {
+                        spracheAendern(s);
+                        void einstellungenAendern({ sprache: s }).then((ergebnis) => {
+                          if (!ergebnis.ok) props.melden(t("fehler.allgemein"), true);
+                        });
+                      }}
+                    >
+                      {t(`sprache.${s}`)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <span className="einstellungen-bereich">{t("einstellungen.bereich_anzeige")}</span>
+              <div className="einstellungen-karte">
+                <Schalterzeile
+                  name="einstellungen.xp"
+                  hilfe="einstellungen.xp_hilfe"
+                  an={e.xpAnzeigen}
+                  umschalten={(an) => {
+                    props.aendern({ xpAnzeigen: an });
+                  }}
+                />
+                <Schalterzeile
+                  name="einstellungen.streak"
+                  hilfe="einstellungen.streak_hilfe"
+                  an={e.streakAnzeigen}
+                  umschalten={(an) => {
+                    props.aendern({ streakAnzeigen: an });
+                  }}
+                />
+                <Schalterzeile
+                  name="einstellungen.stricken"
+                  hilfe="einstellungen.stricken_hilfe"
+                  an={e.stricken}
+                  umschalten={(an) => {
+                    props.aendern({ stricken: an });
+                  }}
+                />
+              </div>
+            </>
+          )}
+          {bereich === "daten" && (
+            <div className="einstellungen-konto-inhalt">
               <a className="einstellungen-herunterladen" href={DATEN_EXPORT} download>
                 <Icon name="download" groesse={17} />
                 {t("einstellungen.herunterladen")}
@@ -252,149 +560,10 @@ export function Einstellungsfenster(props: {
               )}
             </div>
           )}
-        </div>
-
-        {zugang && <Modellzugangbereich zugang={zugang} geaendert={setZugang} />}
-        {dienste && <Dienstschluesselbereich dienst="typesafe" stand={dienste} geaendert={setDienste} />}
-        {dienste && <Dienstschluesselbereich dienst="deepgram" stand={dienste} geaendert={setDienste} />}
-
-        <div className="einstellungen-zeile">
-          <span className="wachsen">{t("einstellungen.sprache")}</span>
-          <div className="einstellungen-sprache" role="group" aria-label={t("einstellungen.sprache")}>
-            {spracheSchema.options.map((s) => (
-              <button
-                key={s}
-                type="button"
-                className={s === sprache ? "an" : ""}
-                aria-pressed={s === sprache}
-                onClick={() => {
-                  spracheAendern(s);
-                  void einstellungenAendern({ sprache: s }).then((ergebnis) => {
-                    if (!ergebnis.ok) props.melden(t("fehler.allgemein"), true);
-                  });
-                }}
-              >
-                {t(`sprache.${s}`)}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <span className="einstellungen-bereich">{t("einstellungen.bereich_session")}</span>
-        <div className="einstellungen-karte">
-          <Schalterzeile
-            name="mitschrift.automatisch"
-            hilfe="mitschrift.automatisch_hilfe"
-            an={e.mitschriftAutomatisch}
-            umschalten={(an) => {
-              props.aendern({ mitschriftAutomatisch: an });
-            }}
-          />
-          <Schalterzeile
-            name="einstellungen.zwischenfrage"
-            hilfe="einstellungen.zwischenfrage_hilfe"
-            an={e.zwischenfrage}
-            umschalten={(an) => {
-              props.aendern({ zwischenfrage: an });
-            }}
-          />
-          {e.zwischenfrage && (
-            <Zahlzeile
-              name="einstellungen.erscheint_nach"
-              einheit="einstellungen.sekunden"
-              wert={e.zwischenfrageSekunden}
-              min={ZWISCHENFRAGE_SEKUNDEN_MIN}
-              max={ZWISCHENFRAGE_SEKUNDEN_MAX}
-              unter
-              aendern={(n) => {
-                props.aendern({ zwischenfrageSekunden: n });
-              }}
-            />
-          )}
-          {e.zwischenfrage && (
-            <Schalterzeile
-              name="einstellungen.karteikarten_alle_themen"
-              hilfe="einstellungen.karteikarten_alle_themen_hilfe"
-              an={e.karteikartenAlleThemen}
-              umschalten={(an) => {
-                props.aendern({ karteikartenAlleThemen: an });
-              }}
-            />
-          )}
-          <Schalterzeile
-            name="einstellungen.countdown"
-            an={e.countdown}
-            umschalten={(an) => {
-              props.aendern({ countdown: an });
-            }}
-          />
-          {e.countdown && (
-            <Zahlzeile
-              name="einstellungen.zeitlimite"
-              einheit="einstellungen.sekunden"
-              wert={e.countdownSekunden}
-              min={COUNTDOWN_SEKUNDEN_MIN}
-              max={COUNTDOWN_SEKUNDEN_MAX}
-              schritt={10}
-              unter
-              aendern={(n) => {
-                props.aendern({ countdownSekunden: n });
-              }}
-            />
-          )}
-          <Schalterzeile
-            name="einstellungen.nachfrage"
-            hilfe="einstellungen.nachfrage_hilfe"
-            an={e.nachfrageBeiStille}
-            umschalten={(an) => {
-              props.aendern({ nachfrageBeiStille: an });
-            }}
-          />
-          <Schalterzeile
-            name="einstellungen.ablenkung"
-            hilfe="einstellungen.ablenkung_hilfe"
-            an={e.ablenkungsHinweis}
-            umschalten={(an) => {
-              props.aendern({ ablenkungsHinweis: an });
-            }}
-          />
-          <Zahlzeile
-            name="einstellungen.pause"
-            einheit="einstellungen.minuten"
-            wert={e.pomodoroPause}
-            min={POMODORO_PAUSE_MIN}
-            max={POMODORO_PAUSE_MAX}
-            aendern={(n) => {
-              props.aendern({ pomodoroPause: n });
-            }}
-          />
-        </div>
-
-        <Turnysart einstellungen={e} aendern={props.aendern} />
-
-        <span className="einstellungen-bereich">{t("einstellungen.bereich_anzeige")}</span>
-        <div className="einstellungen-karte">
-          <Schalterzeile
-            name="einstellungen.xp"
-            hilfe="einstellungen.xp_hilfe"
-            an={e.xpAnzeigen}
-            umschalten={(an) => {
-              props.aendern({ xpAnzeigen: an });
-            }}
-          />
-          <Schalterzeile
-            name="einstellungen.stricken"
-            hilfe="einstellungen.stricken_hilfe"
-            an={e.stricken}
-            umschalten={(an) => {
-              props.aendern({ stricken: an });
-            }}
-          />
-        </div>
-
-        <Hilfebereich datenschutzOeffnen={props.datenschutzOeffnen} impressumOeffnen={props.impressumOeffnen} />
+          {bereich === "hilfe" && <Hilfebereich ohneTitel datenschutzOeffnen={props.datenschutzOeffnen} impressumOeffnen={props.impressumOeffnen} />}
+        </section>
       </div>
-    </>
+    </div>
   );
 }
 
@@ -435,11 +604,7 @@ function Blockierte(props: { melden: (text: string, stoerung?: boolean) => void 
         {namen.map((name) => (
           <li key={name}>
             <span className="wachsen">{name}</span>
-            <button
-              type="button"
-              aria-label={`${t("einstellungen.blockieren_zuruecknehmen")} ${name}`}
-              onClick={() => void zuruecknehmen(name)}
-            >
+            <button type="button" aria-label={`${t("einstellungen.blockieren_zuruecknehmen")} ${name}`} onClick={() => void zuruecknehmen(name)}>
               {t("einstellungen.blockieren_zuruecknehmen")}
             </button>
           </li>
@@ -501,7 +666,281 @@ function Turnysart(props: { einstellungen: Einstellungen; aendern: (neu: Partial
   );
 }
 
+/**
+ * Ticket 345: der Satz, welche Bilder für die Person Lerninhalt sind (01-architektur.md, "Pipeline zum Einlesen", Punkt
+ * 4). Sie schreibt ihn selbst oder wählt bis zu 3 Beispielseiten aus ihren PDFs, und das günstige Modell schlägt ihn vor.
+ * Den Vorschlag übernimmt sie mit einem Klick und kann ihn danach ändern. Gespeichert wird erst beim Verlassen des Felds
+ * oder beim Übernehmen. Die Beispielseiten bleiben nicht gespeichert, sie sind nur Eingabe für den Vorschlag.
+ */
+function Bildkriterium(props: { satz: string; aendern: (neu: string) => void }) {
+  const t = useT();
+  const [text, setText] = useState(props.satz);
+  const [dokumente, setDokumente] = useState<Beispieldokument[] | null>(null);
+  const [seiten, setSeiten] = useState<Beispielseite[]>([]);
+  const [vorschlag, setVorschlag] = useState<string | null>(null);
+  const [laeuft, setLaeuft] = useState(false);
+  const [fehler, setFehler] = useState<string | null>(null);
+  useEffect(() => {
+    setText(props.satz);
+  }, [props.satz]);
+  useEffect(() => {
+    void beispieldokumenteLaden().then((ergebnis) => {
+      setDokumente(ergebnis.ok ? ergebnis.wert : []);
+    });
+  }, []);
+
+  function setzen(stelle: number, neu: Partial<Beispielseite>) {
+    setSeiten((alt) => alt.map((s, i) => (i === stelle ? { ...s, ...neu } : s)));
+  }
+
+  async function vorschlagen() {
+    setLaeuft(true);
+    setFehler(null);
+    setVorschlag(null);
+    const ergebnis = await bildkriteriumVorschlagen(seiten);
+    setLaeuft(false);
+    if (ergebnis.ok) setVorschlag(ergebnis.wert.satz);
+    else
+      setFehler(
+        t(
+          ergebnis.code === "kostenlimit_erreicht"
+            ? "einstellungen.bilder_kostenlimit"
+            : ergebnis.code === "modell_ohne_bilder"
+              ? "einstellungen.bilder_ohne_bilder"
+              : "einstellungen.bilder_fehler",
+        ),
+      );
+  }
+
+  const erstes = dokumente?.[0];
+  return (
+    <>
+      <span className="einstellungen-bereich" id="einstellungen-bilder">
+        {t("einstellungen.bereich_bilder")}
+      </span>
+      <div className="einstellungen-karte einstellungen-bildkriterium">
+        <span className="klein leise">{t("einstellungen.bilder_hilfe")}</span>
+        <label className="einstellungen-art-text">
+          {t("einstellungen.bilder_satz")}
+          <textarea
+            value={text}
+            maxLength={BILDKRITERIUM_MAX}
+            placeholder={t("einstellungen.bilder_platzhalter")}
+            onChange={(ereignis) => {
+              setText(ereignis.target.value);
+            }}
+            onBlur={() => {
+              const neu = text.trim();
+              if (neu !== props.satz) props.aendern(neu);
+            }}
+          />
+        </label>
+
+        <span>{t("einstellungen.bilder_beispiele")}</span>
+        <span className="klein leise">{t("einstellungen.bilder_beispiele_hilfe")}</span>
+        {dokumente !== null && dokumente.length === 0 && <span className="klein leise">{t("einstellungen.bilder_keine_pdfs")}</span>}
+        <ul aria-label={t("einstellungen.bilder_beispiele")}>
+          {seiten.map((s, i) => {
+            const d = dokumente?.find((x) => x.id === s.dokumentId);
+            return (
+              <li key={i} className="einstellungen-zeile">
+                <select
+                  className="wachsen"
+                  aria-label={t("einstellungen.bilder_dokument")}
+                  value={s.dokumentId}
+                  onChange={(ereignis) => {
+                    const neu = dokumente?.find((x) => x.id === ereignis.target.value);
+                    if (neu) setzen(i, { dokumentId: neu.id, seite: neu.ersteSeite });
+                  }}
+                >
+                  {dokumente?.map((x) => (
+                    <option key={x.id} value={x.id}>
+                      {x.dateiname}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="number"
+                  aria-label={t("einstellungen.bilder_seite")}
+                  min={d?.ersteSeite ?? 1}
+                  max={d ? d.ersteSeite + d.seitenzahl - 1 : undefined}
+                  value={s.seite}
+                  onChange={(ereignis) => {
+                    const n = Number(ereignis.target.value);
+                    if (Number.isInteger(n) && n >= 1) setzen(i, { seite: n });
+                  }}
+                />
+                <button
+                  type="button"
+                  className="symbol"
+                  title={t("einstellungen.bilder_seite_entfernen")}
+                  aria-label={t("einstellungen.bilder_seite_entfernen")}
+                  onClick={() => {
+                    setSeiten((alt) => alt.filter((_, j) => j !== i));
+                  }}
+                >
+                  <Icon name="close" groesse={16} />
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+        <div className="einstellungen-zeile">
+          {erstes && seiten.length < BEISPIELSEITEN_MAX && (
+            <button
+              type="button"
+              className="neben"
+              onClick={() => {
+                setSeiten((alt) => [...alt, { dokumentId: erstes.id, seite: erstes.ersteSeite }]);
+              }}
+            >
+              <Icon name="add" groesse={16} /> {t("einstellungen.bilder_seite_hinzufuegen")}
+            </button>
+          )}
+          <button
+            type="button"
+            className="haupt"
+            disabled={seiten.length === 0 || laeuft}
+            onClick={() => {
+              void vorschlagen();
+            }}
+          >
+            {laeuft ? t("einstellungen.bilder_schlaegt_vor") : t("einstellungen.bilder_vorschlagen")}
+          </button>
+        </div>
+        {vorschlag !== null && (
+          <div className="einstellungen-vorschlag" role="status">
+            <span className="klein leise">{t("einstellungen.bilder_vorschlag")}</span>
+            <span>{vorschlag}</span>
+            <div className="einstellungen-zeile">
+              <button
+                type="button"
+                className="haupt"
+                onClick={() => {
+                  setText(vorschlag);
+                  props.aendern(vorschlag);
+                  setVorschlag(null);
+                }}
+              >
+                {t("einstellungen.bilder_uebernehmen")}
+              </button>
+              <button
+                type="button"
+                className="neben"
+                onClick={() => {
+                  setVorschlag(null);
+                }}
+              >
+                {t("einstellungen.bilder_verwerfen")}
+              </button>
+            </div>
+          </div>
+        )}
+        {fehler !== null && (
+          <span className="klein fehler" role="alert">
+            {fehler}
+          </span>
+        )}
+      </div>
+    </>
+  );
+}
+
 /** Eine Zeile mit Umschalter wie im Mockup. `hilfe` erscheint wie dort beim Zeigen auf das ⓘ. */
+/**
+ * Ticket 305: die Websites für die Quellenart "Leitlinien & Behörden" der externen Evidenz (entschieden am 21.12.2026 vom
+ * Gründer). turned gibt keine vor. Jede Zeile lässt sich ändern und mit dem Kreuz entfernen, das leere Feld darunter
+ * nimmt eine neue auf. Eine Adresse wird zum Hostnamen, wie der Server sie speichert.
+ */
+function LeitlinienWebsites(props: { websites: string[]; aendern: (neu: string[]) => void }) {
+  const t = useT();
+  const { websites } = props;
+  const [neu, setNeu] = useState("");
+  const [falsch, setFalsch] = useState<string | null>(null);
+
+  /** Setzt die Website an `stelle`, hinter der letzten heisst neu. Leer entfernt sie. Falsch: bleibt, wie sie war. */
+  function setzen(stelle: number, eingabe: string) {
+    const ohne = websites.filter((_, i) => i !== stelle);
+    if (eingabe.trim() === "") {
+      setFalsch(null);
+      if (stelle < websites.length) props.aendern(ohne);
+      return true;
+    }
+    const host = websiteNormalisieren(eingabe);
+    if (host === null) {
+      setFalsch(eingabe.trim());
+      return false;
+    }
+    setFalsch(null);
+    const liste = [...websites];
+    liste.splice(stelle, stelle < websites.length ? 1 : 0, host);
+    const einmal = [...new Set(liste)];
+    if (einmal.join() !== websites.join()) props.aendern(einmal);
+    return true;
+  }
+
+  return (
+    <div className="einstellungen-karte einstellungen-websites">
+      <span className="klein leise">{t("einstellungen.leitlinien_hilfe")}</span>
+      <ul aria-label={t("einstellungen.leitlinien")}>
+        {websites.map((w, i) => (
+          <li key={w} className="einstellungen-zeile">
+            <input
+              className="wachsen"
+              defaultValue={w}
+              aria-label={t("einstellungen.leitlinien_website", { website: w })}
+              onBlur={(e) => {
+                if (!setzen(i, e.currentTarget.value)) e.currentTarget.value = w;
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") e.currentTarget.blur();
+              }}
+            />
+            <button
+              type="button"
+              className="symbol"
+              title={t("einstellungen.leitlinien_entfernen", { website: w })}
+              aria-label={t("einstellungen.leitlinien_entfernen", { website: w })}
+              onClick={() => {
+                props.aendern(websites.filter((x) => x !== w));
+              }}
+            >
+              <Icon name="close" groesse={16} />
+            </button>
+          </li>
+        ))}
+      </ul>
+      {websites.length < LEITLINIEN_WEBSITES_MAX && (
+        <form
+          className="einstellungen-zeile"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (setzen(websites.length, neu)) setNeu("");
+          }}
+        >
+          <input
+            className="wachsen"
+            value={neu}
+            placeholder={t("einstellungen.leitlinien_platzhalter")}
+            aria-label={t("einstellungen.leitlinien_neu")}
+            onChange={(e) => {
+              setNeu(e.target.value);
+            }}
+          />
+          <button type="submit" className="symbol" title={t("einstellungen.leitlinien_neu")} aria-label={t("einstellungen.leitlinien_neu")}>
+            <Icon name="add" groesse={16} />
+          </button>
+        </form>
+      )}
+      {falsch !== null && (
+        <span className="klein fehler" role="alert">
+          {t("einstellungen.leitlinien_falsch", { eingabe: falsch })}
+        </span>
+      )}
+    </div>
+  );
+}
+
 function Schalterzeile(props: { name: Schluessel; hilfe?: Schluessel; an: boolean; umschalten: (an: boolean) => void }) {
   const t = useT();
   return (
@@ -528,6 +967,92 @@ function Schalterzeile(props: { name: Schluessel; hilfe?: Schluessel; an: boolea
         <span />
       </button>
     </div>
+  );
+}
+
+/**
+ * Ticket 359, entschieden am 22.12.2026 vom Gründer: "Tag endet um", beliebige Uhrzeit. Eine gültige Uhrzeit gilt sofort,
+ * ein leeres Feld springt beim Verlassen auf den letzten Wert zurück.
+ */
+function TagEndetUm(props: { wert: string; aendern: (uhrzeit: string) => void }) {
+  const t = useT();
+  const [text, setText] = useState(props.wert);
+  useEffect(() => {
+    setText(props.wert);
+  }, [props.wert]);
+  return (
+    <div className="einstellungen-zeile">
+      <span className="wachsen">
+        {t("einstellungen.tag_endet_um")}
+        <span className="einstellungen-info" title={t("einstellungen.tag_endet_um_hilfe")} aria-label={t("einstellungen.tag_endet_um_hilfe")}>
+          {" "}
+          <Icon name="info" groesse={15} />
+        </span>
+      </span>
+      <input
+        type="time"
+        aria-label={t("einstellungen.tag_endet_um")}
+        value={text}
+        onChange={(ereignis) => {
+          setText(ereignis.target.value);
+          if (/^([01]\d|2[0-3]):[0-5]\d$/.test(ereignis.target.value)) props.aendern(ereignis.target.value);
+        }}
+        onBlur={() => {
+          setText(props.wert);
+        }}
+      />
+    </div>
+  );
+}
+
+/**
+ * Ticket 431, entschieden am 23.12.2026 vom Gründer: Faktor für jede geschätzte Lernzeit des Kontos. Das Beispiel
+ * darunter zeigt, was er mit 30 Minuten macht. Ein Wert ausserhalb von 0,5 bis 3 oder mit mehr als einer
+ * Dezimalstelle gilt nicht, das Feld springt beim Verlassen zurück.
+ */
+function Zeitfaktor(props: { wert: number; aendern: (n: number) => void }) {
+  const t = useT();
+  const [text, setText] = useState(String(props.wert));
+  useEffect(() => {
+    setText(String(props.wert));
+  }, [props.wert]);
+  const n = Number(text);
+  const gueltig = text.trim() !== "" && n >= ZEITFAKTOR_MIN && n <= ZEITFAKTOR_MAX && Math.abs(n * 10 - Math.round(n * 10)) < 1e-9;
+  const beispiel = 30;
+  return (
+    <>
+      <div className="einstellungen-zeile">
+        <span className="wachsen">
+          {t("einstellungen.zeitfaktor")}
+          <span className="einstellungen-info" title={t("einstellungen.zeitfaktor_hilfe")} aria-label={t("einstellungen.zeitfaktor_hilfe")}>
+            {" "}
+            <Icon name="info" groesse={15} />
+          </span>
+        </span>
+        <input
+          type="number"
+          min={ZEITFAKTOR_MIN}
+          max={ZEITFAKTOR_MAX}
+          step={ZEITFAKTOR_SCHRITT}
+          aria-label={t("einstellungen.zeitfaktor")}
+          value={text}
+          onChange={(ereignis) => {
+            setText(ereignis.target.value);
+            const neu = Number(ereignis.target.value);
+            if (ereignis.target.value.trim() !== "" && neu >= ZEITFAKTOR_MIN && neu <= ZEITFAKTOR_MAX && Math.abs(neu * 10 - Math.round(neu * 10)) < 1e-9) props.aendern(neu);
+          }}
+          onBlur={() => {
+            setText(String(props.wert));
+          }}
+        />
+      </div>
+      <span className="leise klein" data-testid="zeitfaktor-beispiel">
+        {t("einstellungen.zeitfaktor_beispiel", {
+          von: minutenText(beispiel),
+          zu: minutenText(angepassteMinuten(beispiel, null, gueltig ? n : props.wert)),
+        })}
+      </span>
+    </>
   );
 }
 
@@ -579,17 +1104,77 @@ export function einstellungenAus(ich: Ich): Einstellungen {
   return {
     ablenkungsHinweis: ich.ablenkungsHinweis,
     pomodoroPause: ich.pomodoroPause,
+    pausenton: ich.pausenton,
     countdown: ich.countdown,
     countdownSekunden: ich.countdownSekunden,
     mitschriftAutomatisch: ich.mitschriftAutomatisch,
     zwischenfrage: ich.zwischenfrage,
     zwischenfrageSekunden: ich.zwischenfrageSekunden,
     karteikartenAlleThemen: ich.karteikartenAlleThemen,
+    zahlenImZusammenhang: ich.zahlenImZusammenhang,
     xpAnzeigen: ich.xpAnzeigen,
+    streakAnzeigen: ich.streakAnzeigen,
+    kontextGetrennt: ich.kontextGetrennt,
     stricken: ich.stricken,
     nachfrageBeiStille: ich.nachfrageBeiStille,
     turnyBegeistert: ich.turnyBegeistert,
     turnyErmutigend: ich.turnyErmutigend,
     turnyEigenerText: ich.turnyEigenerText,
+    uebersichtAusgeblendet: ich.uebersichtAusgeblendet,
+    leitlinienWebsites: ich.leitlinienWebsites,
+    bildkriterium: ich.bildkriterium,
+    tagEndetUm: ich.tagEndetUm,
+    zeitfaktor: ich.zeitfaktor,
+    ressourcen: ich.ressourcen,
+    feiern: ich.feiern,
   };
+}
+
+const WOCHE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * Ticket 319: Verbrauch der Woche als Balken wie auf der Nutzungsseite von Claude, nach der Vorlage
+ * `work/prototyp-verbrauch-suche-nebenfenster.html`. Der Strich zeigt, wie viel der Woche vergangen ist. Mit eigenem
+ * Schlüssel und über Claude Code (Ticket 466) gilt kein Kostenlimit: Die Zeile ist ausgegraut, ohne Prozent und Strich.
+ */
+function Wochenverbrauch({ verbrauch, modus }: { verbrauch: Profil["verbrauch"]; modus: Modus }) {
+  const ohneLimit = modus !== "turned";
+  const t = useT();
+  const { sprache } = useSprache();
+  const bis = new Date(verbrauch.bisWoche);
+  const vergangen = Math.min(1, Math.max(0, 1 - (bis.getTime() - Date.now()) / WOCHE_MS));
+  const tag = Math.min(7, Math.floor(vergangen * 7) + 1);
+  const genutzt = verbrauch.limitWoche > 0 ? Math.min(1, Math.max(0, 1 - verbrauch.restWoche / verbrauch.limitWoche)) : 1;
+  const prozent = Math.round(genutzt * 100);
+  const zuruecksetzung = `${new Intl.DateTimeFormat(sprache, { weekday: "short" }).format(bis)}, ${new Intl.DateTimeFormat(sprache, { hour: "2-digit", minute: "2-digit" }).format(bis)}`;
+  return (
+    <div className={ohneLimit ? "wochenverbrauch aus" : "wochenverbrauch"} data-testid="wochenverbrauch">
+      <div className="wochenverbrauch-zeile">
+        <div>
+          <div className="wochenverbrauch-titel">{t("einstellungen.diese_woche")}</div>
+          <div className="wochenverbrauch-zeit">{t("einstellungen.zuruecksetzung", { zeit: zuruecksetzung })}</div>
+        </div>
+        <div className="wochenverbrauch-spur">
+          <div
+            className="wochenverbrauch-balken"
+            role="progressbar"
+            aria-label={t("einstellungen.diese_woche")}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={ohneLimit ? undefined : prozent}
+          >
+            <i style={{ width: `${prozent}%` }} />
+          </div>
+          {!ohneLimit && (
+            <>
+              <b className="wochenverbrauch-jetzt" style={{ left: `${vergangen * 100}%` }} />
+              <div className="wochenverbrauch-zeit">{t("einstellungen.jetzt_tag", { tag: String(tag) })}</div>
+            </>
+          )}
+        </div>
+        <span className="wochenverbrauch-prozent">{ohneLimit ? "" : `${prozent} %`}</span>
+      </div>
+      {ohneLimit && <div className="wochenverbrauch-zeit">{t(modus === "claudeCode" ? "einstellungen.verbrauch_im_abo" : "einstellungen.verbrauch_beim_anbieter")}</div>}
+    </div>
+  );
 }

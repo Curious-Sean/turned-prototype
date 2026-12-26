@@ -200,15 +200,15 @@ export function steuern(lage: Steuerlage): Steuerung {
   if (ueberblickOffen(fragen) && !lage.abschluss) {
     const was =
       lage.schritte > 1
-        ? "wie die Schritte des Plans zusammenhängen oder sich unterscheiden"
-        : "wie die Teile des Schritts zusammenhängen oder sich unterscheiden";
+        ? "wie die Lernzielgruppen des Plans zusammenhängen oder sich unterscheiden"
+        : "wie die Teile der Lernzielgruppe zusammenhängen oder sich unterscheiden";
     zeilen.push(
       `Untergrenze: Diese Lernzielfrage ist die erste Inhaltsfrage der Session. Sie fragt, ${was}, und trägt die Eigenschaft big_picture.`,
     );
     return { zeilen, verlangt: ["big_picture"] };
   }
   if ((lage.letzterSchritt || lage.abschluss) && offeneEigenschaften.length > 0) {
-    const denn = lage.abschluss ? "die Session wird abgeschlossen" : "der Schritt ist der letzte des Plans";
+    const denn = lage.abschluss ? "die Session wird abgeschlossen" : "die Lernzielgruppe ist die letzte des Plans";
     zeilen.push(`Untergrenze: Diese Lernzielfrage trägt die Eigenschaft ${offeneEigenschaften.join(" oder ")}, denn ${denn}.`);
     return { zeilen, verlangt: [...offeneEigenschaften] };
   }

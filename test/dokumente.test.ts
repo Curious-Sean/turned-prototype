@@ -25,8 +25,8 @@ afterAll(async () => {
 
 const ZWEI_SEITEN = { name: "skript.pdf", daten: pdfBauen([{ zeilen: ["Herzinsuffizienz"] }, { zeilen: ["Therapie"] }]) };
 
-/** Ein PDF mit `n` Seiten, auf jeder nur `wort`. */
-const seiten = (n: number, wort: string) => pdfBauen(Array.from({ length: n }, () => ({ zeilen: [wort] })));
+/** Ein PDF mit `n` Seiten, auf jeder eine Zeile mit `wort`, lang genug, dass LiteParse sie nicht als "no-text" meldet. */
+const seiten = (n: number, wort: string) => pdfBauen(Array.from({ length: n }, () => ({ zeilen: [`${wort}: Herz und Kreislauf, Text der Seite`] })));
 
 async function inhaltLesen(cookie: string, dokumentId: string): Promise<DokumentInhalt> {
   const antwort = await u.anfrage(`/api/dokumente/${dokumentId}`, { cookie });
@@ -65,9 +65,9 @@ describe("Häkchen nicht vertraulich", () => {
     const zustimmungen = zustimmungListeSchema.parse(await (await u.anfrage("/api/zustimmungen", { cookie })).json());
     expect(zustimmungen.filter((z) => z.art === "nicht_vertraulich")).toEqual([
       expect.objectContaining({
-        textfassung: "nicht_vertraulich/2026-12-10/de",
+        textfassung: "nicht_vertraulich/2026-12-22b/de",
         wortlaut:
-          "Ich lade nur Dokumente hoch, die nicht vertraulich sind. Insbesondere keine Patientendaten, keine Personendaten Dritter und keine Unterlagen, die ich nicht weitergeben darf.",
+          "Ich lade nur Dokumente hoch, die nicht vertraulich sind. Insbesondere keine Personendaten und geschützte Unterlagen.",
         widerrufenAm: null,
       }),
     ]);

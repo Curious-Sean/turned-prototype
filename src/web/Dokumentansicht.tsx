@@ -14,12 +14,11 @@ import {
 } from "@anaralabs/lector";
 import "pdfjs-dist/web/pdf_viewer.css";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { Dokument, Seite, VerlinktVonNachZiel } from "../shared/schemas";
+import type { Dokument, Seite, Suchtreffer, VerlinktVonNachZiel } from "../shared/schemas";
 import { viewerBereich, type Zeichenbereich } from "../shared/seitentext";
 import { zeilenTeilen } from "../shared/zeilenumbruch";
-import { dokumentDatei, dokumentInhaltLaden, verlinktVonDokument } from "./api";
+import { dokumentDatei, dokumentInhaltLaden, suchen as suchenImServer, verlinktVonDokument } from "./api";
 import { VerlinktVonAbschnitt } from "./Verlinkt";
-import { useLeistensuche } from "./Leistensuche";
 import { MarkierungenAnbieter, Markierungsflaechen, Markierungsliste, Markierungsmenue } from "./Markierungen";
 import type { Schluessel } from "../shared/woerterbuch";
 import { useT } from "./sprache";
@@ -55,12 +54,11 @@ export function Dokumentansicht(props: {
   zurueckText?: Schluessel;
 }) {
   const t = useT();
-  const leistensuche = useLeistensuche();
-  /** "Alle Dokumente": Der Viewer schliesst sich wie mit "‹", die Seitenleiste sucht weiter (Ticket 124). */
-  const alleDokumente = (anfrage: string) => {
-    props.zurueck();
-    leistensuche(anfrage);
-  };
+  /** Ticket 396: Ein Treffer aus "Alle Dokumente" öffnet im selben Viewer, die Ansicht bleibt. */
+  const [gewaehlt, setGewaehlt] = useState<Treffergewaehlt | null>(null);
+  const suchstand = useState<Suchstand>(SUCHE_LEER);
+  const dokument = gewaehlt?.dokument ?? props.dokument;
+  const fundstelle = gewaehlt ? gewaehlt.fundstelle : props.fundstelle;
   return (
     <main className="seite">
       <div className="seiten-kopf">
@@ -69,18 +67,22 @@ export function Dokumentansicht(props: {
             <Icon name="chevron_left" groesse={16} />
             {t(props.zurueckText ?? "dokument.zurueck")}
           </button>
-          <h1>{props.dokument.dateiname}</h1>
+          <h1>{dokument.dateiname}</h1>
         </div>
       </div>
-      {props.dokument.art === "pdf" ? (
+      {dokument.art === "pdf" ? (
         <PdfViewer
-          dokument={props.dokument}
-          alleDokumente={alleDokumente}
-          {...(props.fundstelle ? { fundstelle: props.fundstelle } : props.seite !== undefined ? { ziel: { seite: props.seite } } : {})}
+          key={schluesselVon(dokument, fundstelle)}
+          dokument={dokument}
+          suchstand={suchstand}
+          trefferOeffnen={(tr) => {
+            setGewaehlt(trefferZiel(tr));
+          }}
+          {...(fundstelle ? { fundstelle } : !gewaehlt && props.seite !== undefined ? { ziel: { seite: props.seite } } : {})}
           {...(props.verlinktZeigen ? { verlinktZeigen: true } : {})}
         />
       ) : (
-        <Textansicht dokument={props.dokument} {...(props.fundstelle ? { ziel: { seite: props.fundstelle.seite } } : {})} />
+        <Textansicht key={schluesselVon(dokument, fundstelle)} dokument={dokument} {...(fundstelle ? { ziel: { seite: fundstelle.seite } } : {})} />
       )}
     </main>
   );
@@ -95,18 +97,49 @@ export type Gezeigt = Pick<Dokument, "id" | "dateiname" | "art">;
  * des Belegs als Zeichenbereich (Ticket 130). Ein PDF springt dann dorthin und markiert sie gelb wie ein Suchtreffer.
  */
 export function Quellansicht(props: { dokument: Gezeigt; ziel: Sprungziel; fundstelle?: Fundstelle }) {
-  // Hier bleibt das Dokument offen: Es gehört zur Session, die Seitenleiste legt sich nur darüber.
-  const leistensuche = useLeistensuche();
-  return props.dokument.art === "pdf" ? (
+  // Ticket 396: Ein Treffer aus "Alle Dokumente" öffnet im selben Viewer, ohne die Session zu verlassen.
+  const [gewaehlt, setGewaehlt] = useState<Treffergewaehlt | null>(null);
+  const suchstand = useState<Suchstand>(SUCHE_LEER);
+  const dokument = gewaehlt?.dokument ?? props.dokument;
+  const fundstelle = gewaehlt ? gewaehlt.fundstelle : props.fundstelle;
+  return dokument.art === "pdf" ? (
     <PdfViewer
-      dokument={props.dokument}
-      {...(props.fundstelle ? { fundstelle: props.fundstelle } : { ziel: props.ziel })}
-      alleDokumente={leistensuche}
+      key={schluesselVon(dokument, fundstelle)}
+      dokument={dokument}
+      suchstand={suchstand}
+      trefferOeffnen={(tr) => {
+        setGewaehlt(trefferZiel(tr));
+      }}
+      {...(fundstelle ? { fundstelle } : !gewaehlt ? { ziel: props.ziel } : {})}
     />
   ) : (
-    <Textansicht dokument={props.dokument} ziel={props.ziel} />
+    <Textansicht
+      key={schluesselVon(dokument, fundstelle)}
+      dokument={dokument}
+      ziel={fundstelle ? { seite: fundstelle.seite } : props.ziel}
+    />
   );
 }
+
+/** Das Dokument und die Stelle, die ein Treffer aus "Alle Dokumente" im Viewer öffnet. */
+type Treffergewaehlt = { dokument: Gezeigt; fundstelle: Fundstelle | undefined };
+
+/** Ein Treffer im Dateinamen hat keine Stelle im Text, der Viewer öffnet Seite 1 (Ticket 82). */
+function trefferZiel(tr: Suchtreffer): Treffergewaehlt {
+  return {
+    dokument: { id: tr.dokumentId, dateiname: tr.dateiname, art: tr.art },
+    fundstelle: tr.fundort === "name" ? undefined : { seite: tr.seite, von: tr.von, bis: tr.bis },
+  };
+}
+
+/** Ein neues Dokument oder eine neue Stelle braucht eine neue Instanz des Viewers. */
+function schluesselVon(dokument: Gezeigt, fundstelle: Fundstelle | undefined): string {
+  return `${dokument.id}-${fundstelle ? `${String(fundstelle.seite)}:${String(fundstelle.von)}` : ""}`;
+}
+
+/** Reiter und Anfrage der Suchleiste. Sie liegen beim Host, damit sie beim Wechsel des Dokuments bleiben. */
+type Suchstand = { art: Suchart; anfrage: string };
+const SUCHE_LEER: Suchstand = { art: "wortlaut", anfrage: "" };
 
 /** Eine gelbe Fläche im PDF. `aktuell` heisst: kräftig gelb, sonst hellgelb. */
 type Marke = HighlightRect & { aktuell: boolean };
@@ -122,8 +155,10 @@ function PdfViewer(props: {
   dokument: Gezeigt;
   ziel?: Sprungziel;
   fundstelle?: Fundstelle;
-  /** Sucht in allen Dokumenten über die Seitenleiste, Reiter "Alle Dokumente" (Ticket 124). */
-  alleDokumente: (anfrage: string) => void;
+  /** Reiter und Anfrage der Suchleiste, vom Host, damit sie beim Wechsel des Dokuments bleiben (Ticket 396). */
+  suchstand: readonly [Suchstand, (s: Suchstand) => void];
+  /** Ein Treffer aus "Alle Dokumente" öffnet im selben Viewer (Ticket 396). */
+  trefferOeffnen: (treffer: Suchtreffer) => void;
   verlinktZeigen?: boolean;
 }) {
   const t = useT();
@@ -168,7 +203,7 @@ function PdfViewer(props: {
             }}
           >
             <Search loading={<p className="leise klein">{t("dokument.suche.bereitet")}</p>}>
-              <Suchleiste markieren={setMarken} alleDokumente={props.alleDokumente} />
+              <Suchleiste markieren={setMarken} suchstand={props.suchstand} trefferOeffnen={props.trefferOeffnen} />
               {inDatei && <Fundstellenmarke fundstelle={inDatei} markieren={setFundstellenMarken} />}
               {props.ziel && "seite" in props.ziel && versatz !== null && <Seitensprung seite={props.ziel.seite - versatz} />}
             </Search>
@@ -449,13 +484,19 @@ type Suchart = "wortlaut" | "alle";
  * "insuffizienz" findet "Herzinsuffizienz" (S12 Nr. 1). Nur genaue Treffer, keine ähnlichen Wörter.
  * Im PDF sind alle Treffer hellgelb. Klick in der Liste oder ‹ › machen einen Treffer zum
  * aktuellen: Er wird kräftig gelb und das PDF springt hin.
- * "Alle Dokumente" gibt die Anfrage mit Enter an `alleDokumente` weiter, also an die Suche der Seitenleiste
- * (Ticket 124). Steht beim Wechsel auf den Reiter schon eine Anfrage im Feld, geht sie sofort weiter.
+ * "Alle Dokumente" fragt mit Enter die Suche auf dem Server (Ticket 124, 396). Steht beim Wechsel auf den Reiter
+ * schon eine Anfrage im Feld, geht sie sofort los. Die Treffer stehen als Liste mit Dokument, Seite und Ausschnitt im
+ * Viewer, ein Klick öffnet das Dokument an der Stelle im selben Viewer.
  */
-function Suchleiste(props: { markieren: (marken: Marke[]) => void; alleDokumente: (anfrage: string) => void }) {
+function Suchleiste(props: {
+  markieren: (marken: Marke[]) => void;
+  suchstand: readonly [Suchstand, (s: Suchstand) => void];
+  trefferOeffnen: (treffer: Suchtreffer) => void;
+}) {
   const t = useT();
-  const [art, setArt] = useState<Suchart>("wortlaut");
-  const [anfrage, setAnfrage] = useState("");
+  const [{ art, anfrage }, suchstandSetzen] = props.suchstand;
+  /** Ticket 396: die Treffer aus allen Dokumenten. `null` heisst: Der Server hat nicht geantwortet. */
+  const [alle, setAlle] = useState<{ anfrage: string; treffer: Suchtreffer[] | null } | null>(null);
   const { search, searchResults, textContent } = useSearch();
   const seiteHolen = usePdf((s) => s.getPdfPageProxy);
   const { scrollToHighlightRects } = usePdfJump();
@@ -482,17 +523,28 @@ function Suchleiste(props: { markieren: (marken: Marke[]) => void; alleDokumente
   }, [flaechen, aktuell, markieren]);
 
   function suchen(text: string) {
-    setAnfrage(text);
+    suchstandSetzen({ art, anfrage: text });
     setAktuell(null);
     if (art === "wortlaut") search(text, { threshold: 1, limit: HOECHSTENS_TREFFER });
   }
 
-  function alleDokumenteSuchen() {
-    if (anfrage.trim() !== "") props.alleDokumente(anfrage.trim());
+  function alleDokumenteSuchen(q: string = anfrage) {
+    const frage = q.trim();
+    if (frage === "") return;
+    void suchenImServer(frage).then((antwort) => {
+      setAlle({ anfrage: frage, treffer: antwort.ok ? antwort.wert.treffer : null });
+    });
   }
 
+  // Nach dem Wechsel auf ein anderes Dokument steht die Anfrage noch im Feld: Die Liste kommt wieder.
+  useEffect(() => {
+    if (art === "alle") alleDokumenteSuchen();
+    else if (anfrage.trim() !== "") search(anfrage, { threshold: 1, limit: HOECHSTENS_TREFFER });
+    // Nur beim Öffnen des Viewers.
+  }, []);
+
   function reiterWaehlen(neu: Suchart) {
-    setArt(neu);
+    suchstandSetzen({ art: neu, anfrage });
     setAktuell(null);
     if (neu === "wortlaut") search(anfrage, { threshold: 1, limit: HOECHSTENS_TREFFER });
     else alleDokumenteSuchen();
@@ -575,6 +627,30 @@ function Suchleiste(props: { markieren: (marken: Marke[]) => void; alleDokumente
           </>
         )}
       </div>
+      {art === "alle" && alle && alle.treffer === null && <span className="klein leise">{t("leiste.suche.fehler")}</span>}
+      {art === "alle" && alle?.treffer?.length === 0 && <span className="klein leise">{t("dokument.suche.keine")}</span>}
+      {art === "alle" && alle?.treffer && alle.treffer.length > 0 && (
+        <ul className="treffer" aria-label={t("dokument.suche.treffer_liste")}>
+          {alle.treffer.map((tr) => (
+            <li key={`${tr.dokumentId}-${String(tr.seite)}-${String(tr.von)}`}>
+              <button type="button" onClick={() => { props.trefferOeffnen(tr); }}>
+                <span className="treffer-seite">{t("dokument.suche.seite", { n: String(tr.seite) })}</span>
+                <span>
+                  <strong>{tr.dateiname}</strong>
+                  {tr.fundort === "inhalt" && (
+                    <>
+                      <br />
+                      {tr.ausschnitt.vor}
+                      <mark>{tr.ausschnitt.treffer}</mark>
+                      {tr.ausschnitt.nach}
+                    </>
+                  )}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       {gesucht && treffer.length === 0 && <span className="klein leise">{t("dokument.suche.keine")}</span>}
       {treffer.length > 0 && (
         <ul className="treffer" aria-label={t("dokument.suche.treffer_liste")}>

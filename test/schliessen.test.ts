@@ -31,10 +31,17 @@ afterAll(async () => {
   await datenbankLoeschen(adminUrl);
 });
 
-/** Verbindungen, die Postgres zu dieser Datenbank zählt, ohne die des Zählers. */
+/**
+ * Verbindungen von Clients, die Postgres zu dieser Datenbank zählt, ohne die des Zählers.
+ *
+ * `backend_type = 'client backend'` schliesst die Prozesse aus, die Postgres selbst startet. Ein
+ * Autovacuum-Prozess steht für Millisekunden mit dem Namen der Datenbank in `pg_stat_activity`, etwa mit
+ * "autovacuum: ANALYZE public.person" nach den Konten dieses Tests. Ohne den Filter zählte der Test ihn
+ * als offene Verbindung und scheiterte in vollen Prüfläufen gelegentlich (Ticket 276).
+ */
 async function offeneVerbindungen(): Promise<number> {
   const ergebnis = await zaehler.query<{ anzahl: number }>(
-    "SELECT count(*)::int AS anzahl FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()",
+    "SELECT count(*)::int AS anzahl FROM pg_stat_activity WHERE datname = current_database() AND backend_type = 'client backend' AND pid <> pg_backend_pid()",
   );
   return ergebnis.rows[0]?.anzahl ?? -1;
 }

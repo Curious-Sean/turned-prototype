@@ -7,8 +7,9 @@ import { OhneGeheimnis, SchluesselAbgelehnt } from "./eigener-schluessel";
 import type { Angemeldet } from "./http";
 import { entschluesseln, schluesselAbleiten, Unlesbar, verschluesseln } from "./verschluesselung";
 
-// Eigene Schlüssel einer Person für Dienste neben den Sprachmodellen: Jev von TypeSafe (Ticket 202) und Deepgram für die
-// Umschrift des Mikrofons (Ticket 203). Nur der Schlüssel, keine Adresse und kein Modell (entschieden am 15.12.2026 vom
+// Eigene Schlüssel einer Person für Dienste neben den Sprachmodellen: Jev von TypeSafe (Ticket 202), Deepgram für die
+// Umschrift des Mikrofons (Ticket 203), Tavily für die Websuche (Ticket 291), Mistral OCR zum Einlesen (Ticket 344) und
+// Cohere für die Suche im Material (Ticket 332, entschieden am 21.12.2026 vom Gründer). Nur der Schlüssel, keine Adresse und kein Modell (entschieden am 15.12.2026 vom
 // Gründer). Der Schlüssel gilt unabhängig vom Modus für die Sprachmodelle, Aufrufe darüber zählen nicht zum Kostenlimit
 // (entschieden am 16.12.2026 vom Gründer).
 // Speicherung, Prüfaufruf, Anzeige, Löschen und Herausgabe wie beim eigenen Schlüssel (Ticket 51).
@@ -17,8 +18,6 @@ import { entschluesseln, schluesselAbleiten, Unlesbar, verschluesseln } from "./
 export type DienstPruefaufruf = (dienst: Dienst, schluessel: string) => Promise<void>;
 
 export interface Dienstschluessel {
-  /** Pro Dienst, ob die Oberfläche den Schlüssel anbietet: SCHLUESSEL_GEHEIMNIS ist gesetzt, und `angeboten` sagt ja. */
-  verfuegbar: Record<Dienst, boolean>;
   lesen: (personId: string) => Promise<DienstschluesselStand>;
   /** Prüft den Schlüssel mit einem Aufruf und speichert ihn erst dann, verschlüsselt. Wirft `SchluesselAbgelehnt`, ohne etwas zu ändern. */
   speichern: (personId: string, dienst: Dienst, schluessel: string) => Promise<DienstschluesselStand>;
@@ -32,8 +31,8 @@ export interface Dienstschluessel {
 }
 
 /** Name des Dienstes und seines Anbieters in Meldungen. */
-const DIENSTNAME: Record<Dienst, string> = { typesafe: "Jev", deepgram: "Deepgram" };
-const ANBIETERNAME: Record<Dienst, string> = { typesafe: "TypeSafe", deepgram: "Deepgram" };
+const DIENSTNAME: Record<Dienst, string> = { typesafe: "Jev", deepgram: "Deepgram", tavily: "die Websuche", mistral: "Mistral OCR", cohere: "die Suche im Material" };
+const ANBIETERNAME: Record<Dienst, string> = { typesafe: "TypeSafe", deepgram: "Deepgram", tavily: "Tavily", mistral: "Mistral", cohere: "Cohere" };
 
 /** Zweck der Schlüsselableitung aus SCHLUESSEL_GEHEIMNIS. Ändern macht gespeicherte Schlüssel unlesbar. */
 const ZWECK = "turned dienstschluessel v1";
@@ -42,20 +41,30 @@ export function dienstschluesselErstellen({
   db,
   geheimnis,
   angeboten,
+  vorgabe,
   pruefaufruf,
 }: {
   db: Datenbank;
   /** SCHLUESSEL_GEHEIMNIS aus `.env`. Ohne Angabe lässt sich kein Schlüssel speichern. */
   geheimnis: string | undefined;
   /**
-   * Pro Dienst, ob turned ihn anbietet. Jev nur mit TYPESAFE_API_KEY, sonst ginge ein Schlüssel der Person nie an Jev.
+   * Pro Dienst, ob turned ihn anbietet. Jev nur, wenn turned selbst einen Jev-Schlüssel hat, sonst ginge ein Schlüssel der Person nie an Jev.
    * Deepgram immer: Das Mikrofon geht stets an Deepgram, mit eigenem Schlüssel auch ohne DEEPGRAM_API_KEY.
    */
-  angeboten: Record<Dienst, boolean>;
+  angeboten: Record<Dienst, boolean | (() => Promise<boolean>)>;
+  /** Ticket 284: ob turned für den Dienst einen Schlüssel hat, die Vorgabe des Administrators. Bei jedem Lesen neu gefragt. */
+  vorgabe: (dienst: Dienst) => Promise<boolean>;
   pruefaufruf: DienstPruefaufruf;
 }): Dienstschluessel {
   const geheim = geheimnis ? schluesselAbleiten(geheimnis, ZWECK) : null;
-  const verfuegbar: Record<Dienst, boolean> = { typesafe: geheim !== null && angeboten.typesafe, deepgram: geheim !== null && angeboten.deepgram };
+  /** Ticket 261: Ob turned Jev nutzt, kann sich ohne Neustart ändern, darum bei jedem Lesen neu. */
+  async function verfuegbar(): Promise<Record<Dienst, boolean>> {
+    const an = async (d: Dienst) => {
+      const a = angeboten[d];
+      return geheim !== null && (typeof a === "function" ? await a() : a);
+    };
+    return { typesafe: await an("typesafe"), deepgram: await an("deepgram"), tavily: await an("tavily"), mistral: await an("mistral"), cohere: await an("cohere") };
+  }
   // Person und Dienst sind als zusätzliche Prüfangabe eingebunden: Ein Schlüsseltext taugt nur für seine Zeile.
   const bindung = (personId: string, dienst: Dienst) => `${personId}/${dienst}`;
 
@@ -71,7 +80,21 @@ export function dienstschluesselErstellen({
 
   async function lesen(personId: string): Promise<DienstschluesselStand> {
     const zeilen = await alsPerson(db, personId, (tx) => tx.select().from(tabelle).where(eq(tabelle.personId, personId)));
-    const stand: DienstschluesselStand = { verfuegbar, typesafe: null, deepgram: null };
+    const stand: DienstschluesselStand = {
+      verfuegbar: await verfuegbar(),
+      vorgabe: {
+        typesafe: await vorgabe("typesafe"),
+        deepgram: await vorgabe("deepgram"),
+        tavily: await vorgabe("tavily"),
+        mistral: await vorgabe("mistral"),
+        cohere: await vorgabe("cohere"),
+      },
+      typesafe: null,
+      deepgram: null,
+      tavily: null,
+      mistral: null,
+      cohere: null,
+    };
     for (const z of zeilen) {
       // Ohne lesbaren Schlüssel zeigt die Oberfläche keine Endung, die Person kann ihn aber löschen.
       let endung = "";
@@ -86,11 +109,10 @@ export function dienstschluesselErstellen({
   }
 
   return {
-    verfuegbar,
     lesen,
 
     speichern: async (personId, dienst, neu) => {
-      if (!geheim || !verfuegbar[dienst]) throw new SchluesselAbgelehnt(`Auf diesem Server lässt sich kein Schlüssel für ${DIENSTNAME[dienst]} speichern.`);
+      if (!geheim || !(await verfuegbar())[dienst]) throw new SchluesselAbgelehnt(`Auf diesem Server lässt sich kein Schlüssel für ${DIENSTNAME[dienst]} speichern.`);
       try {
         await pruefaufruf(dienst, neu);
       } catch (fehler) {

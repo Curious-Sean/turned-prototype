@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { notizSchema } from "../src/shared/schemas";
 import { pdfBauen } from "../test/pdf";
-import { de, expect, leisteOeffnen, test } from "./fixtures";
+import { de, hochladenBisBereit, expect, leisteOeffnen, test } from "./fixtures";
 
 // Ticket 106: Über "/" oder "![[" bettet die Person eine eigene Notiz, einen Abschnitt ab einer Überschrift oder eine
 // Seite eines PDFs ein. Eingebettetes zeigt den aktuellen Stand, nur lesend; bearbeitet wird am Ursprung.
@@ -92,17 +92,7 @@ const SKRIPT = pdfBauen([{ zeilen: ["Herz"] }, { zeilen: ["Niere"] }, { zeilen: 
 
 async function pdfHochladen(page: Page) {
   const thema = (await (await page.request.post("/api/themen", { headers: ursprung, data: { name: "Kardiologie" } })).json()) as { id: string };
-  const upload = await page.request.post(`/api/themen/${thema.id}/dokumente`, {
-    headers: ursprung,
-    multipart: { datei: { name: "skript.pdf", mimeType: "application/pdf", buffer: Buffer.from(SKRIPT) }, nichtVertraulich: "true" },
-  });
-  const { id } = (await upload.json()) as { id: string };
-  await expect
-    .poll(async () => ((await (await page.request.get(`/api/dokumente/${id}`)).json()) as { dokument: { status: string } }).dokument.status, {
-      timeout: 15_000,
-    })
-    .toBe("bereit");
-  return id;
+  return hochladenBisBereit(page, `/api/themen/${thema.id}/dokumente`, { name: "skript.pdf", buffer: SKRIPT });
 }
 
 test('"/" und "Einbetten" bettet eine PDF-Seite als Bild ein, ein Klick öffnet den Viewer dort', async ({ person: { page } }) => {

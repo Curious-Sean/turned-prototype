@@ -32,6 +32,8 @@ function mitschrift(teil: Partial<Mitschrift> = {}): Mitschrift {
     bloecke: [],
     markdown: "",
     nachrichtIds: [],
+    zurueckMoeglich: false,
+    zuletztGeaendert: null,
     ...teil,
   };
 }
@@ -41,7 +43,7 @@ async function sessionMitAntwort(page: Page) {
     const gelesen = sessionSchema.parse(
       await (await route.fetch({ method: "GET", url: route.request().url().replace(/\/plan$/, "") })).json(),
     );
-    const plan: PlanSchritt[] = [{ nr: 1, name: "ACE-Hemmer", status: "laeuft", voraussetzungen: [], lernziele: [] }];
+    const plan: PlanSchritt[] = [{ nr: 1, name: "ACE-Hemmer", status: "laeuft", voraussetzungen: [], gruppe: null, lernziele: [] }];
     await route.fulfill({ status: 201, json: { ...gelesen, plan } });
   });
   await page.route("**/api/sessions/*/gespraech", async (route) => {
@@ -59,6 +61,7 @@ async function sessionMitAntwort(page: Page) {
   await page.getByRole("menuitem", { name: de["kopf.neu.session"] }).click();
   const dialog = page.getByRole("dialog", { name: de["neue_session.titel"] });
   await dialog.getByRole("textbox", { name: de["neue_session.schwerpunkt"] }).fill("ACE-Hemmer");
+  await dialog.getByRole("textbox", { name: de["lernziele.eigenes_platzhalter"] }).fill("ACE-Hemmer");
   await dialog.getByRole("button", { name: de["neue_session.weiter"] }).click();
   await dialog.getByRole("button", { name: de["neue_session.plan_erstellen"] }).click();
   await page.getByRole("dialog", { name: de["ablenkung.titel"] }).getByRole("button", { name: de["ablenkung.trotzdem"] }).click();
@@ -80,7 +83,7 @@ test("„In die Mitschrift“ schickt Turnys Antwort hinein, der Reiter zeigt si
           text("b2", "bulletListItem", "ACE-Hemmer senken die Nachlast (skript.pdf S. 1)"),
         ],
       }),
-      bloecke: [{ id: "b1", blockIds: ["b1", "b2"], abschnitt: "konzepte", inhalt: "", angehaengt: false, aenderungId: null }],
+      bloecke: [{ id: "b1", blockIds: ["b1", "b2"], abschnitt: "konzepte", inhalt: "", angehaengt: false }],
       nachrichtIds: [ANTWORT_ID],
     });
     await route.fulfill({ json: stand });
@@ -91,13 +94,17 @@ test("„In die Mitschrift“ schickt Turnys Antwort hinein, der Reiter zeigt si
   await page.getByRole("button", { name: de["mitschrift.weg.umformuliert"] }).click();
 
   await expect(page.getByRole("button", { name: new RegExp(de["mitschrift.drin"]) })).toBeVisible();
-  await imViewerOeffnen(page, de["viewer.mitschrift_eintrag"]);
+  // Ticket 263: Der Viewer öffnet die Mitschrift von selbst.
   const editor = page.locator(".mitschrift-text");
   for (const name of [de["mitschrift.faehigkeiten"], de["mitschrift.konzepte"], de["mitschrift.fakten"]])
     await expect(editor.getByRole("heading", { name, exact: true })).toBeVisible();
   await expect(editor.getByRole("heading", { name: "Nachlast" })).toBeVisible();
   await expect(editor).toContainText("ACE-Hemmer senken die Nachlast (skript.pdf S. 1)");
-  await expect(page.getByRole("link", { name: de["notiz.als_md_png"] })).toHaveAttribute("href", `/api/notizen/${NOTIZ_ID}/obsidian`);
+  // Ticket 257: Herunterladen ist ein Icon, die Wahl darunter nennt PDF und das ZIP mit MD und PNG.
+  await page.getByRole("button", { name: de["notiz.herunterladen"], exact: true }).click();
+  const wahl = page.getByRole("group", { name: de["notiz.herunterladen"] });
+  await expect(wahl.getByRole("button", { name: de["notiz.als_pdf"] })).toBeVisible();
+  await expect(wahl.getByRole("link", { name: de["notiz.als_md_png"] })).toHaveAttribute("href", `/api/notizen/${NOTIZ_ID}/obsidian`);
 });
 
 test("markierter Text in Turnys Antwort geht wörtlich in die Mitschrift (Ticket 186)", async ({ person: { page } }) => {
@@ -110,7 +117,7 @@ test("markierter Text in Turnys Antwort geht wörtlich in die Mitschrift (Ticket
     stand = mitschrift({
       fassung: 1,
       inhalt: inhalt({ fakten: [text("b3", "paragraph", "ACE-Hemmer senken die Nachlast.")] }),
-      bloecke: [{ id: "b3", blockIds: ["b3"], abschnitt: "fakten", inhalt: "ACE-Hemmer senken die Nachlast.", angehaengt: false, aenderungId: null }],
+      bloecke: [{ id: "b3", blockIds: ["b3"], abschnitt: "fakten", inhalt: "ACE-Hemmer senken die Nachlast.", angehaengt: false }],
     });
     await route.fulfill({ json: stand });
   });
@@ -118,14 +125,14 @@ test("markierter Text in Turnys Antwort geht wörtlich in die Mitschrift (Ticket
 
   // Ein Dreifachklick markiert den ganzen Absatz, wie mit der Maus angestrichen.
   await page.getByText("ACE-Hemmer senken die Nachlast.").click({ clickCount: 3 });
-  const menue = page.getByRole("toolbar", { name: de["mitschrift.hinein"] });
+  const menue = page.getByRole("toolbar", { name: de["zitat.leiste"] });
+  await menue.getByRole("button", { name: de["mitschrift.hinein"] }).click();
   await menue.getByRole("button", { name: de["mitschrift.weg.woertlich"] }).click();
 
-  await expect(menue.getByText(de["mitschrift.drin"])).toBeVisible();
+  await expect(menue).toBeHidden();
+  await expect(page.locator(".mitschrift-text")).toContainText("ACE-Hemmer senken die Nachlast.");
   // Nur ein Teil der Antwort ist drin, der Knopf für die ganze Antwort bleibt.
   await expect(page.getByRole("button", { name: de["mitschrift.hinein"], exact: true })).toBeVisible();
-  await imViewerOeffnen(page, de["viewer.mitschrift_eintrag"]);
-  await expect(page.locator(".mitschrift-text")).toContainText("ACE-Hemmer senken die Nachlast.");
 });
 
 test("die Person sperrt die Mitschrift und schreibt im Editor, nach neuem Laden steht der Text da (Ticket 204)", async ({ person: { page } }) => {

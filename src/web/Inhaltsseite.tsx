@@ -4,6 +4,7 @@ import type { InhaltArt, InhaltEintrag, ThemenUebersicht, WiederholKarte } from 
 import { todosOrdnen } from "../shared/todos";
 import { antwortDiagrammeSpeichern, diagrammAnlegen, inhalteLaden, inPapierkorbLegen, mitschriftEintragen, skizzeBildAdresse, skizzeLaden, themenLaden } from "./api";
 import { TodoFormular, Todoliste } from "./Todos";
+import { TagesTodosAbschnitt } from "./TagesTodos";
 import { Info } from "./Rahmenfelder";
 import { Skizzeneditor, type Vorlage } from "./Skizzeneditor";
 import { Diagramm } from "./TurnyFragen";
@@ -18,6 +19,8 @@ import { Icon } from "./Icon";
 const AUSZUG_ZEICHEN = 160;
 
 /**
+ * Kopf jeder Seite (Ticket 281, entschieden am 20.12.2026 vom Gründer): Überschrift, rechts daneben der Knopf zum
+ * Hinzufügen mit Plus und Beschriftung im dunkelgrünen Kasten, darunter das Suchfeld.
  * Eine Seite unter Inhalte (Ticket 36): Überschrift, Zahl und Suchfeld wie die Seiten "Karten", "Lernziele",
  * "Mitschriften" und "Skizzen" im Mockup. Die Suche läuft im Browser über Titel und Text (01-architektur.md, "Drei Arten
  * von Suche"). Skizzen stehen als Raster mit Bild und "Bearbeiten" wie im Mockup; Bearbeiten überschreibt die Skizze
@@ -38,6 +41,8 @@ export function Inhaltsseite(props: {
   anfrage: string;
   /** Ticket 188: legt eine eigene Notiz an und öffnet sie, wie das + in der Seitenleiste. */
   neueNotiz: () => void;
+  /** Ticket 350: Die Seite öffnet mit offenem "+ Neue Skizze" oder "+ Neues Todo", aus dem Plus der Seitenleiste. */
+  neu: boolean;
 }) {
   const t = useT();
   const [eintraege, setEintraege] = useState<InhaltEintrag[] | null>(null);
@@ -45,7 +50,10 @@ export function Inhaltsseite(props: {
   const [fehler, setFehler] = useState(false);
   const { art } = props;
 
+  /** Ticket 359: zählt das Laden. Der Abschnitt "Heute" lädt dann mit, etwa nach einem neuen Todo. */
+  const [geladen, setGeladen] = useState(0);
   const laden = useCallback(async () => {
+    setGeladen((n) => n + 1);
     const ergebnis = await inhalteLaden(art);
     setFehler(!ergebnis.ok);
     if (ergebnis.ok) setEintraege(ergebnis.wert);
@@ -57,7 +65,7 @@ export function Inhaltsseite(props: {
 
   // Ticket 108: Themen und Ordner für den Ort eines Todos.
   const [orte, setOrte] = useState<ThemenUebersicht>({ themen: [], ordner: [] });
-  const [neuesTodo, setNeuesTodo] = useState(false);
+  const [neuesTodo, setNeuesTodo] = useState(props.neu && props.art === "todos");
   useEffect(() => {
     if (art !== "todos") return;
     void themenLaden().then((e) => {
@@ -71,75 +79,79 @@ export function Inhaltsseite(props: {
   return (
     <main className="start inhalte-seite">
       <div className="inhalte-kopf">
-        <div className="inhalte-titel">
-          <h1>{name}</h1>
-          {art === "mitschriften" && <span className="leise">{t("inhalte.mitschriften.unterzeile")}</span>}
-          {eintraege && art !== "lernziele" && art !== "mitschriften" && art !== "diagramme" && (
-            <span className="leise">
-              {art === "karten"
-                ? t("inhalte.karten.anzahl", { gefunden: String(gefunden.length), gesamt: String(eintraege.length) })
-                : t("inhalte.anzahl", { anzahl: String(eintraege.length) })}
-            </span>
+        <div className="inhalte-kopfzeile">
+          <div className="inhalte-titel">
+            <h1>{name}</h1>
+            {art === "mitschriften" && <span className="leise">{t("inhalte.mitschriften.unterzeile")}</span>}
+            {eintraege && art !== "lernziele" && art !== "mitschriften" && art !== "diagramme" && (
+              <span className="leise">
+                {art === "karten"
+                  ? t("inhalte.karten.anzahl", { gefunden: String(gefunden.length), gesamt: String(eintraege.length) })
+                  : t("inhalte.anzahl", { anzahl: String(eintraege.length) })}
+              </span>
+            )}
+          </div>
+          {art === "diagramme" && <EigenesDiagramm oeffnen={props.diagrammOeffnen} />}
+          {art === "skizzen" && <NeueSkizze offen={props.neu} gespeichert={() => void laden()} />}
+          {art === "notizen" && (
+            <button type="button" className="inhalte-knopf dunkel" onClick={props.neueNotiz}>
+              <Icon name="add" groesse={17} />
+              {t("leiste.inhalte.neue_notiz")}
+            </button>
+          )}
+          {art === "todos" && (
+            <button
+              type="button"
+              className="inhalte-knopf dunkel"
+              aria-expanded={neuesTodo}
+              onClick={() => {
+                setNeuesTodo(!neuesTodo);
+              }}
+            >
+              <Icon name="add" groesse={17} />
+              {t("todo.neu")}
+            </button>
+          )}
+          {art === "karten" && (
+            <button type="button" className="inhalte-knopf" onClick={props.zurAuswahl}>
+              <Icon name="check_box" groesse={17} />
+              {t("inhalte.karten.zur_auswahl")}
+            </button>
           )}
         </div>
-        <label className="inhalte-suche">
-          <Icon name="search" groesse={18} className="leise-symbol" />
-          <input
-            type="search"
-            value={anfrage}
-            placeholder={t(`inhalte.suche.${art}`)}
-            aria-label={t(`inhalte.suche.${art}`)}
-            onChange={(e) => {
-              setAnfrage(e.target.value);
-            }}
-          />
-        </label>
-        {art === "lernziele" && eintraege && (
-          <Reiter
-            namen={LERNZIEL_REITER}
-            filter={filter}
-            setFilter={setFilter}
-            anzahlen={anzahlen(eintraege, (e) => (e.lernziel?.mitschriften.length ?? 0) > 0)}
-            hilfe={t("inhalte.lernziele.reiter_hilfe")}
-            standHilfe
-          />
-        )}
-        {art === "diagramme" && eintraege && (
-          <Reiter
-            namen={DIAGRAMM_REITER}
-            filter={filter}
-            setFilter={setFilter}
-            anzahlen={anzahlen(eintraege, (e) => e.diagramm?.inMitschrift ?? false)}
-            hilfe={t("inhalte.diagramme.reiter_hilfe")}
-          />
-        )}
-        {art === "diagramme" && <EigenesDiagramm oeffnen={props.diagrammOeffnen} />}
-        {art === "skizzen" && <NeueSkizze gespeichert={() => void laden()} />}
-        {art === "notizen" && (
-          <button type="button" className="inhalte-knopf" onClick={props.neueNotiz}>
-            <Icon name="add" groesse={17} />
-            {t("leiste.inhalte.neue_notiz")}
-          </button>
-        )}
-        {art === "todos" && (
-          <button
-            type="button"
-            className="inhalte-knopf"
-            aria-expanded={neuesTodo}
-            onClick={() => {
-              setNeuesTodo(!neuesTodo);
-            }}
-          >
-            <Icon name="add" groesse={17} />
-            {t("todo.neu")}
-          </button>
-        )}
-        {art === "karten" && (
-          <button type="button" className="inhalte-knopf" onClick={props.zurAuswahl}>
-            <Icon name="check_box" groesse={17} />
-            {t("inhalte.karten.zur_auswahl")}
-          </button>
-        )}
+        <div className="inhalte-suchzeile">
+          <label className="inhalte-suche">
+            <Icon name="search" groesse={18} className="leise-symbol" />
+            <input
+              type="search"
+              value={anfrage}
+              placeholder={t(`inhalte.suche.${art}`)}
+              aria-label={t(`inhalte.suche.${art}`)}
+              onChange={(e) => {
+                setAnfrage(e.target.value);
+              }}
+            />
+          </label>
+          {art === "lernziele" && eintraege && (
+            <Reiter
+              namen={LERNZIEL_REITER}
+              filter={filter}
+              setFilter={setFilter}
+              anzahlen={anzahlen(eintraege, (e) => (e.lernziel?.mitschriften.length ?? 0) > 0)}
+              hilfe={t("inhalte.lernziele.reiter_hilfe")}
+              standHilfe
+            />
+          )}
+          {art === "diagramme" && eintraege && (
+            <Reiter
+              namen={DIAGRAMM_REITER}
+              filter={filter}
+              setFilter={setFilter}
+              anzahlen={anzahlen(eintraege, (e) => e.diagramm?.inMitschrift ?? false)}
+              hilfe={t("inhalte.diagramme.reiter_hilfe")}
+            />
+          )}
+        </div>
       </div>
       {fehler && <Fehlermeldung text={t("fehler.allgemein")} />}
       {art === "todos" && neuesTodo && (
@@ -155,6 +167,7 @@ export function Inhaltsseite(props: {
           }}
         />
       )}
+      {art === "todos" && <TagesTodosAbschnitt neu={geladen} themen={orte.themen} ordner={orte.ordner} />}
       {art === "karten" ? (
         eintraege && <Kartentabelle name={name} eintraege={gefunden} abfragen={props.abfragen} />
       ) : art === "lernziele" ? (
@@ -256,7 +269,7 @@ function Kartentabelle(props: { name: string; eintraege: InhaltEintrag[]; abfrag
                   >
                     <span className="karten-frage-text">{k.frage}</span>
                     <span className="karten-frage-ort">
-                      {`${k.thema} · ${k.kurznummer}`}
+                      {`${k.thema ?? t("lernziel.ohne_thema")} · ${k.kurznummer}`}
                       {k.unklar && (
                         <>
                           {" · "}
@@ -368,9 +381,10 @@ function Lernzielgruppen(props: { eintraege: InhaltEintrag[]; oeffnen: (eintrag:
   const t = useT();
   const gruppen: { themaId: string; name: string; eintraege: InhaltEintrag[] }[] = [];
   for (const e of props.eintraege) {
-    const gruppe = gruppen.find((g) => g.themaId === e.themaId);
+    const gruppe = gruppen.find((g) => g.themaId === (e.themaId ?? ""));
     if (gruppe) gruppe.eintraege.push(e);
-    else gruppen.push({ themaId: e.themaId ?? "", name: e.ort, eintraege: [e] });
+    // Ticket 292: Lernziele einer Session ohne Thema stehen gemeinsam unter "Ohne Thema".
+    else gruppen.push({ themaId: e.themaId ?? "", name: e.themaId === null ? t("lernziel.ohne_thema") : e.ort, eintraege: [e] });
   }
   if (gruppen.length === 0) return <p className="leise">{t("inhalte.nichts")}</p>;
   return (
@@ -639,6 +653,7 @@ function InDieMitschrift(props: { sessionId: string; nachrichtId: string; fertig
           });
         }}
       >
+        <Icon name="edit_note" groesse={15} />
         {t(zustand === "laeuft" ? "mitschrift.schreibt" : "mitschrift.hinein")}
       </button>
     </>
@@ -723,18 +738,19 @@ function Skizzenkarte(props: { eintrag: InhaltEintrag; gespeichert: () => void }
 }
 
 /** "Neue Skizze" wie im Mockup: zeichnet eine Skizze, die unter Skizzen liegt. */
-function NeueSkizze(props: { gespeichert: () => void }) {
+function NeueSkizze(props: { offen: boolean; gespeichert: () => void }) {
   const t = useT();
-  const [offen, setOffen] = useState(false);
+  const [offen, setOffen] = useState(props.offen);
   return (
     <>
       <button
         type="button"
-        className="dunkel"
+        className="inhalte-knopf dunkel"
         onClick={() => {
           setOffen(true);
         }}
       >
+        <Icon name="add" groesse={17} />
         {t("inhalte.neue_skizze")}
       </button>
       {offen && (

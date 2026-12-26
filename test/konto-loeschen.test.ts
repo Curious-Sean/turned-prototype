@@ -64,7 +64,7 @@ describe("Konto löschen", () => {
     const { cookie, passwort } = await personMitPasswort(u, "mara");
     const andere = await personAnmelden(u, "ben");
     const themaId = await themaAnlegen(u, cookie, "Kardiologie");
-    const pdf = { name: "skript.pdf", daten: pdfBauen([{ zeilen: ["Herzinsuffizienz"] }]) };
+    const pdf = { name: "skript.pdf", daten: pdfBauen([{ zeilen: ["Herzinsuffizienz, Text der Seite"] }]) };
     const dokument = dokumentSchema.parse(await (await hochladen(u, cookie, themaId, pdf)).json());
     await skizzeAnlegen(u, cookie, pngBauen(4, 4));
     const { id: notizId } = notizSchema.parse(await (await u.anfrage("/api/notizen", { cookie, body: {} })).json());
@@ -75,12 +75,14 @@ describe("Konto löschen", () => {
       body: { anbieter: "anthropic", gut: "claude-opus-5-5", guenstig: null, schluessel: "sk-ant-mara" },
     });
     expect(schluessel.status).toBe(200);
+    const werte = { fokus: null, tiefe: "standard", zeit: 30, eintraege: 10, folge: "faellig" };
+    expect((await u.anfrage("/api/vorlagen", { cookie, body: { name: "Praktikum", werte } })).status).toBe(201);
     const fremdesThema = await themaAnlegen(u, andere, "Pharmakologie");
     const fremdesDokument = dokumentSchema.parse(await (await hochladen(u, andere, fremdesThema, pdf)).json());
     const mara = await personId("mara");
     const ben = await personId("ben");
     const vorher = await zeilenDerPerson(mara);
-    expect(Object.keys(vorher)).toEqual(expect.arrayContaining(["person", "thema", "dokument", "skizze", "notiz", "zugang", "sitzung", "eigener_schluessel"]));
+    expect(Object.keys(vorher)).toEqual(expect.arrayContaining(["person", "thema", "dokument", "skizze", "notiz", "zugang", "sitzung", "eigener_schluessel", "uebersicht_vorlage"]));
 
     const antwort = await loeschen(cookie, { passwort });
 
@@ -112,7 +114,7 @@ describe("Konto löschen", () => {
     expect(ohne.status).toBe(400);
     expect(leer.status).toBe(400);
     expect(falsch.status).toBe(403);
-    expect(await falsch.json()).toEqual({ code: "falsches_passwort" });
+    expect(await falsch.json()).toMatchObject({ code: "falsches_passwort" });
     expect(fremd.status).toBe(403);
     expect(await zeilenDerPerson(lea)).toEqual(vorher);
     expect((await u.anfrage("/api/ich", { cookie })).status).toBe(200);

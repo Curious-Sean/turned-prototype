@@ -6,6 +6,7 @@ import { useSprache, useT } from "./sprache";
 import { VerlinktKontext } from "./Verlinkt";
 import type { Zeichnung } from "./Zeichenflaeche";
 import { Icon } from "./Icon";
+import { DialogHintergrund } from "./DialogHintergrund";
 
 const Zeichenflaeche = lazy(() => import("./Zeichenflaeche"));
 
@@ -82,7 +83,7 @@ export function Skizzeneditor(props: {
   }
 
   return (
-    <div className="dialog-hintergrund">
+    <DialogHintergrund>
       <div className="dialog skizze-dialog" role="dialog" aria-modal="true" aria-labelledby="skizze-titel">
         <div className="dialog-kopf">
           <h3 id="skizze-titel">{t(props.vorlage && !props.neu ? "skizze.titel_bearbeiten" : "skizze.titel")}</h3>
@@ -118,6 +119,7 @@ export function Skizzeneditor(props: {
               {t("skizze.seite_link", { name: seite.dateiname, n: String(seite.seite) })} · {t("link.im_papierkorb")}{" "}
               <button
                 type="button"
+                className="link"
                 onClick={() => {
                   void wiederherstellen("dokument", seite.dokumentId).then((ergebnis) => {
                     if (ergebnis.ok) setSeite({ dokumentId: seite.dokumentId, dateiname: seite.dateiname, seite: seite.seite });
@@ -174,7 +176,7 @@ export function Skizzeneditor(props: {
           }}
         />
       )}
-    </div>
+    </DialogHintergrund>
   );
 }
 
@@ -185,7 +187,7 @@ export function Skizzeneditor(props: {
 function FruehereSkizzen(props: { skizzen: SkizzeKurz[]; waehlen: (skizzeId: string) => void; schliessen: () => void }) {
   const t = useT();
   return (
-    <div className="dialog-hintergrund">
+    <DialogHintergrund>
       <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="fruehere-skizzen-titel">
         <div className="dialog-kopf">
           <h3 id="fruehere-skizzen-titel">{t("skizze.fruehere")}</h3>
@@ -212,7 +214,7 @@ function FruehereSkizzen(props: { skizzen: SkizzeKurz[]; waehlen: (skizzeId: str
           </ul>
         </section>
       </div>
-    </div>
+    </DialogHintergrund>
   );
 }
 

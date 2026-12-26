@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { Challenge, Freund, Lernziel, ThemenUebersicht } from "../shared/schemas";
 import {
   blockieren,
+  challengeAendern,
   challengeAktion,
   challengeAnlegen,
   challengeEinladen,
@@ -13,13 +14,14 @@ import {
   lernzieleLaden,
   themenLaden,
 } from "./api";
+import { ELearningKarte } from "./ELearning";
 import { Info } from "./Rahmenfelder";
 import { useSprache, useT } from "./sprache";
 import { Icon } from "./Icon";
 
 // Ticket 39: die Ansicht "Gemeinsam lernen" mit der Karte "Challenge" wie im Mockup, als XP-Challenge: Balken und
 // "XP/Ziel XP" statt "6/8" Lernziele (04-oberflaeche.md, "Challenge"; 00-ueberblick.md, "Challenge"). Die Karte
-// "E-Learning" kommt mit ihrem eigenen Ticket. Ticket 169: daneben die Lernziel-Challenge wie im Mockup, "Drachenkunde ·
+// "E-Learning" kam mit Ticket 42, siehe `ELearning.tsx`. Ticket 169: daneben die Lernziel-Challenge wie im Mockup, "Drachenkunde ·
 // alle Lernziele bis 12.12." und "6/8". Ihre Liste steht aufklappbar in der Karte, getrennt von den Themen der Person.
 
 /** Ein Tag in `tage` Tagen ab heute, im Format JJJJ-MM-TT, nach der Uhr des Browsers. */
@@ -37,7 +39,16 @@ function tagKurz(tag: string): string {
 
 type Melden = (text: string, stoerung?: boolean) => void;
 
-export function Gemeinsam(props: { zurueck: () => void; melden: Melden; themenGeaendert: () => void }) {
+export function Gemeinsam(props: {
+  zurueck: () => void;
+  melden: Melden;
+  themenGeaendert: () => void;
+  /** Ticket 42: ein angeklickter Link zu einem E-Learning, steht schon im Dialog "Link öffnen". */
+  link?: string;
+  eLearningErstellen: () => void;
+  eLearningAendern: (id: string) => void;
+  eLearningGeoeffnet: (themaId: string) => void;
+}) {
   const t = useT();
   const [liste, setListe] = useState<Challenge[] | null>(null);
   const [freunde, setFreunde] = useState<Freund[]>([]);
@@ -79,6 +90,13 @@ export function Gemeinsam(props: { zurueck: () => void; melden: Melden; themenGe
         }}
         melden={props.melden}
       />
+      <ELearningKarte
+        erstellen={props.eLearningErstellen}
+        aendern={props.eLearningAendern}
+        melden={props.melden}
+        geoeffnet={props.eLearningGeoeffnet}
+        {...(props.link === undefined ? {} : { link: props.link })}
+      />
     </main>
   );
 }
@@ -94,6 +112,7 @@ function ChallengeKarte(props: {
   const { sprache } = useSprache();
   const c = props.challenge;
   const [wahl, setWahl] = useState("");
+  const [aendert, setAendert] = useState(false);
   const [blockierenFrage, setBlockierenFrage] = useState<string | null>(null);
   const ich = c.teilnehmende.find((p) => p.du);
   const zahl = (n: number) => new Intl.NumberFormat(sprache === "de" ? "de-CH" : "en").format(n);
@@ -213,7 +232,25 @@ function ChallengeKarte(props: {
           )}
         </div>
       )}
+      {aendert && c.aenderbar && (
+        <ChallengeAendern
+          challenge={c}
+          fertig={() => {
+            setAendert(false);
+            props.geaendert();
+            // Der neue Name einer Lernziel-Challenge gilt auch für ihr Thema in der Leiste.
+            if (c.art === "lernziele") props.themenGeaendert();
+          }}
+          abbrechen={() => { setAendert(false); }}
+          melden={props.melden}
+        />
+      )}
       <div className="knoepfe">
+        {c.aenderbar && !aendert && (
+          <button type="button" onClick={() => { setAendert(true); }}>
+            {t("challenge.aendern")}
+          </button>
+        )}
         {c.beigetreten ? (
           <button type="button" onClick={() => void aktion("austreten")}>
             {t("challenge.austreten")}
@@ -230,6 +267,64 @@ function ChallengeKarte(props: {
         )}
       </div>
     </section>
+  );
+}
+
+/**
+ * Ticket 273: Name oder XP-Ziel und letzter Tag der eigenen Challenge, mit den Feldern von "Neue Challenge". Tritt
+ * jemand bei, während das Formular offen ist, lehnt der Server ab; die Person liest den Grund und die Karte lädt neu.
+ */
+function ChallengeAendern(props: { challenge: Challenge; fertig: () => void; abbrechen: () => void; melden: Melden }) {
+  const t = useT();
+  const c = props.challenge;
+  const [ziel, setZiel] = useState(String(c.zielXp ?? ""));
+  const [name, setName] = useState(c.name);
+  const [ende, setEnde] = useState(c.ende);
+  const zielXp = Number(ziel);
+  const vollstaendig = ende !== "" && (c.art === "xp" ? Number.isInteger(zielXp) && zielXp >= 1 : name.trim() !== "");
+
+  async function speichern() {
+    const ergebnis = await challengeAendern(c.id, c.art === "xp" ? { zielXp, ende } : { name: name.trim(), ende });
+    if (!ergebnis.ok && ergebnis.code !== "schon_beigetreten") {
+      props.melden(t("fehler.allgemein"), true);
+      return;
+    }
+    if (ergebnis.ok) props.melden(t("challenge.geaendert"));
+    else props.melden(t("challenge.schon_beigetreten"), true);
+    props.fertig();
+  }
+
+  return (
+    <form
+      className="challenge-felder"
+      aria-label={t("challenge.aendern")}
+      onSubmit={(e) => {
+        e.preventDefault();
+        void speichern();
+      }}
+    >
+      {c.art === "xp" ? (
+        <label>
+          {t("challenge.ziel")}
+          <input type="number" min={1} max={100_000} value={ziel} onChange={(e) => { setZiel(e.target.value); }} />
+        </label>
+      ) : (
+        <label>
+          {t("challenge.name")}
+          <input value={name} maxLength={120} onChange={(e) => { setName(e.target.value); }} />
+        </label>
+      )}
+      <label>
+        {t("challenge.ende")}
+        <input type="date" min={inTagen(0)} value={ende} onChange={(e) => { setEnde(e.target.value); }} />
+      </label>
+      <button type="submit" disabled={!vollstaendig}>
+        {t("challenge.lernziel_speichern")}
+      </button>
+      <button type="button" onClick={props.abbrechen}>
+        {t("freunde.abbrechen")}
+      </button>
+    </form>
   );
 }
 

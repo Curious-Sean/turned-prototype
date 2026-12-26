@@ -13,6 +13,22 @@ const umgebungSchema = z.object({
   VERTRAUTE_URSPRUENGE: z.string().default("http://localhost:5173"),
   PORT: z.coerce.number().int().positive().default(3000),
   /**
+   * Adresse, auf der der Server Verbindungen annimmt (Ticket 417). Vorgabe: nur dieser Rechner. Im Container setzt das
+   * Dockerfile `0.0.0.0`, sonst erreicht der veröffentlichte Port den Server nicht.
+   */
+  HOST: z.string().min(1).default("127.0.0.1"),
+  /**
+   * Adresse, unter der ein Handy den Server erreicht, für den QR-Code von "Foto vom Handy" (Ticket 505). Im WLAN etwa
+   * `http://192.168.1.20:3000`. Ohne Angabe gilt die Adresse, unter der die Person Turned am Computer geöffnet hat.
+   */
+  HANDY_ADRESSE: z.url({ protocol: /^https?$/ }).optional(),
+  /**
+   * Ticket 508: Anzeige-Port von `cloudflared`, etwa `http://tunnel:2000`. Ist er gesetzt, öffnet der Server HANDY_PORT nur
+   * mit der Seite für das Handy, und der QR-Code nimmt die Adresse des Tunnels statt HANDY_ADRESSE.
+   */
+  HANDY_TUNNEL: z.url({ protocol: /^http$/ }).optional(),
+  HANDY_PORT: z.coerce.number().int().positive().default(3001),
+  /**
    * Schlüssel von turned je Anbieter (ADR 0006, Ticket 43). Nur der Webserver braucht den des gewählten
    * Anbieters, nicht `konto:anlegen`. Namen siehe `SCHLUESSEL_VARIABLE`.
    */
@@ -36,7 +52,7 @@ const umgebungSchema = z.object({
   COHERE_API_KEY: z.string().optional(),
   /**
    * Schlüssel von turned für Deepgram, die Umschrift des Mikrofons (Ticket 203). Ohne ihn meldet der Server das beim Start,
-   * und das Mikrofon zeigt Personen ohne eigenen Deepgram-Schlüssel einen Fehler. Geprüft in `deepgramSchluessel`.
+   * und das Mikrofon zeigt Personen ohne eigenen Deepgram-Schlüssel einen Fehler. Gelesen in `dienste-von-turned.ts`, wie der Schlüssel von der Seite "Modelle" (Ticket 261).
    */
   DEEPGRAM_API_KEY: z.string().optional(),
   /** Schwelle für Jev, siehe `jevEinstellung`. */
@@ -189,25 +205,28 @@ const JEV_SCHWELLE_START = 0.7;
 export function jevEinstellung(umgebung: Partial<Record<string, string>>): JevEinstellung | null {
   const schluessel = leerAlsFehlend(umgebung.TYPESAFE_API_KEY);
   if (schluessel === undefined) return null;
+  return { schluessel, schwelle: jevSchwelle(umgebung) };
+}
+
+/**
+ * `JEV_SCHWELLE`, ohne Angabe 0.7. Gilt auch für einen Jev-Schlüssel, den der Administrator erst später auf der Seite
+ * "Modelle" einträgt (Ticket 261), darum geprüft beim Start, mit oder ohne Schlüssel.
+ */
+export function jevSchwelle(umgebung: Partial<Record<string, string>>): number {
   const roh = leerAlsFehlend(umgebung.JEV_SCHWELLE);
   const schwelle = roh === undefined ? JEV_SCHWELLE_START : Number(roh);
   if (!Number.isFinite(schwelle) || schwelle < 0 || schwelle > 1) {
     throw new Error(`JEV_SCHWELLE=${roh ?? ""} ist keine Zahl von 0 bis 1, etwa 0.7.`);
   }
-  return { schluessel, schwelle };
+  return schwelle;
 }
 
 /**
  * Schlüssel für Cohere aus `COHERE_API_KEY` (Ticket 30). null ohne Schlüssel: Dann bettet turned nichts ein, und die
- * Suche findet nur Wortlaut. Der Schlüssel steht nur in `.env` oder in der Umgebung, nie im Code.
+ * Suche findet nur Wortlaut. Nur für Skripte, der Server liest auch den Schlüssel von der Seite "Modelle" (Ticket 261).
  */
 export function cohereSchluessel(umgebung: Partial<Record<string, string>>): string | null {
   return leerAlsFehlend(umgebung.COHERE_API_KEY) ?? null;
-}
-
-/** DEEPGRAM_API_KEY, null ohne oder leer (Ticket 203). */
-export function deepgramSchluessel(umgebung: Partial<Record<string, string>>): string | null {
-  return leerAlsFehlend(umgebung.DEEPGRAM_API_KEY) ?? null;
 }
 
 /**
@@ -215,8 +234,10 @@ export function deepgramSchluessel(umgebung: Partial<Record<string, string>>): s
  * Fehlt `BETTER_AUTH_SECRET` in beiden, erzeugt turned ein zufälliges Geheimnis und hängt es an `datei` an, so bleibt es
  * nach einem Neustart gleich (Ticket 70). Es liegt also nur in `.env` oder in der Umgebung, nie in der Datenbank: Aus ihm
  * leitet turned den Schlüssel ab, mit dem die API-Schlüssel in der Datenbank verschlüsselt sind.
+ * `ENV_DATEI` nennt einen anderen Ort der Datei (Ticket 417): Im Container liegt sie im Volume der Daten, sonst ginge
+ * das erzeugte Geheimnis mit dem Container verloren.
  */
-export function umgebungLaden(datei = ".env", umgebung: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+export function umgebungLaden(datei = process.env.ENV_DATEI ?? ".env", umgebung: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const vorhanden = existsSync(datei) ? readFileSync(datei, "utf8") : "";
   for (const [name, wert] of Object.entries(parseEnv(vorhanden))) umgebung[name] ??= wert;
   if (leerAlsFehlend(umgebung.BETTER_AUTH_SECRET) === undefined) {

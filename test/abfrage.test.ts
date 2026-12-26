@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "vitest";
-import { abfrageZiel, lernzielfrageDavor, zwischenfrageZiel, type AbfrageVersuch, type Abfragelage } from "../src/server/abfrage";
+import { abfrageZiel, lernzielfrageDavor, zwischenfrageZiele, type AbfrageVersuch, type Abfragelage } from "../src/server/abfrage";
 import type { Aufnahme } from "../scripts/aufnahme";
 import { and, eq } from "drizzle-orm";
 import { versucheLesen } from "../src/server/versuch";
@@ -103,7 +103,7 @@ describe("wann eine Abfrage kommt und welches Lernziel", () => {
   test("nie: keine Abfrage, auch keine Zwischenfrage", () => {
     const versuche = [frage("L1"), frage("L2")];
     expect(abfrageZiel(lage(versuche, { abstand: "nie" }))).toBeNull();
-    expect(zwischenfrageZiel("nie", DREI, versuche, null)).toBeNull();
+    expect(zwischenfrageZiele("nie", DREI, versuche, null)).toEqual([]);
   });
 
   test("Schritt: nur beim Schrittwechsel, nicht nach dem letzten Schritt", () => {
@@ -149,14 +149,14 @@ describe("wann eine Abfrage kommt und welches Lernziel", () => {
 
   test("als Zwischenfrage nur, solange die Abfrage im Gespräch läuft, nie zwischen zwei Abfragen (Ticket 154)", () => {
     const versuche = [frage("L1"), frage("L2"), frage("L3")];
-    expect(zwischenfrageZiel("schritt", DREI, versuche, null)).toBeNull();
+    expect(zwischenfrageZiele("schritt", DREI, versuche, null)).toEqual([]);
     const laeuft = [...versuche, offeneAbfrage("L1")];
-    expect(zwischenfrageZiel("schritt", DREI, laeuft, "L1")).toBe("L2");
+    expect(zwischenfrageZiele("schritt", DREI, laeuft, "L1")[0]).toBe("L2");
     // Schon in dieser Abfrage im Gespräch: kommt nicht noch einmal als Zwischenfrage.
-    expect(zwischenfrageZiel("schritt", DREI, [...versuche, abfrage("L1", "wrong")], null)).toBe("L2");
-    expect(zwischenfrageZiel("schritt", DREI, [...laeuft, zwischen("L2", "wrong")], "L1")).toBeNull();
+    expect(zwischenfrageZiele("schritt", DREI, [...versuche, abfrage("L1", "wrong")], null)[0]).toBe("L2");
+    expect(zwischenfrageZiele("schritt", DREI, [...laeuft, zwischen("L2", "wrong")], "L1")).toEqual([]);
     // Die Abfrage ist vorbei, Neues kam: keine Abfrage als Zwischenfrage bis zur nächsten.
-    expect(zwischenfrageZiel("schritt", DREI, [...versuche, abfrage("L1", "wrong"), abfrage("L2", "wrong"), VERMUTUNG], null)).toBeNull();
+    expect(zwischenfrageZiele("schritt", DREI, [...versuche, abfrage("L1", "wrong"), abfrage("L2", "wrong"), VERMUTUNG], null)).toEqual([]);
   });
 
   test("eine selbst bewertete Zwischenfrage, nicht richtig: nicht in derselben Abfrage, aber in der nächsten (Ticket 156)", () => {
@@ -169,7 +169,7 @@ describe("wann eine Abfrage kommt und welches Lernziel", () => {
   test("eine nur gezeigte Zwischenfrage zählt nicht: das Lernziel kommt wieder oder im Gespräch (Ticket 154)", () => {
     const laeuft = [frage("L1"), frage("L2"), frage("L3"), offeneAbfrage("L1")];
     const gezeigt: AbfrageVersuch = { ...zwischen("L2", null), beantwortet: false, abgeschlossen: false };
-    expect(zwischenfrageZiel("schritt", DREI, [...laeuft, gezeigt], "L1")).toBe("L2");
+    expect(zwischenfrageZiele("schritt", DREI, [...laeuft, gezeigt], "L1")[0]).toBe("L2");
     expect(abfrageZiel(lage([frage("L1"), frage("L2"), frage("L3"), abfrage("L1", "wrong"), gezeigt], { offen: "abfrage" }))).toBe("L2");
   });
 
@@ -185,12 +185,13 @@ describe("wann eine Abfrage kommt und welches Lernziel", () => {
 const SKRIPT = { name: "skript.txt", daten: "ACE-Hemmer senken die Nachlast." };
 const FOLIEN = { name: "folien.md", daten: "Gegen einen tieferen Druck pumpt das Herz mit weniger Kraft." };
 
-/** Der Plan aus plan.sse mit L1 und L2 im ersten Schritt. Die Grundlage G1 bleibt im zweiten, der dritte Schritt fällt weg. */
+/** Der Plan aus plan.sse mit L1 und L2 im ersten Schritt. Die Grundlage G1 bleibt im zweiten, der dritte Schritt fällt weg.
+ * Ticket 299: G1 ohne Pfeil zu L2, sonst stünde sie im Pfad des Themas vor L2. */
 const PLAN_ZWEI_ZIELE_ZUERST: Aufnahme = {
   datei: "plan.sse",
   ersetzen: {
-    von: '\\"lernziele\\":[\\"L1\\"],\\"voraussetzungen\\":[]},{\\"name\\":\\"Vorlast und Nachlast\\",\\"lernziele\\":[\\"G1\\"],\\"voraussetzungen\\":[1]},{\\"name\\":\\"Wie ACE-Hemmer wirken\\",\\"lernziele\\":[\\"L2\\"],\\"voraussetzungen\\":[1,2]}',
-    durch: '\\"lernziele\\":[\\"L1\\",\\"L2\\"],\\"voraussetzungen\\":[]},{\\"name\\":\\"Vorlast und Nachlast\\",\\"lernziele\\":[\\"G1\\"],\\"voraussetzungen\\":[1]}',
+    von: '\\"fuer\\":[\\"L2\\"]}],\\"schritte\\":[{\\"name\\":\\"Der Kreislauf\\",\\"lernziele\\":[\\"L1\\"],\\"voraussetzungen\\":[]},{\\"name\\":\\"Vorlast und Nachlast\\",\\"lernziele\\":[\\"G1\\"],\\"voraussetzungen\\":[1]},{\\"name\\":\\"Wie ACE-Hemmer wirken\\",\\"lernziele\\":[\\"L2\\"],\\"voraussetzungen\\":[1,2]}',
+    durch: '\\"fuer\\":[]}],\\"schritte\\":[{\\"name\\":\\"Der Kreislauf\\",\\"lernziele\\":[\\"L1\\",\\"L2\\"],\\"voraussetzungen\\":[]},{\\"name\\":\\"Vorlast und Nachlast\\",\\"lernziele\\":[\\"G1\\"],\\"voraussetzungen\\":[1]}',
   },
 };
 
@@ -238,7 +239,7 @@ const RICHTIG = "Die Nachlast sinkt, das Herz pumpt gegen weniger Druck mit weni
 
 /** Einschätzung, Vermutung, Wiedergabe und richtige Antwort zu L1, dann Vermutung, Wiedergabe und Antwort zu L2. */
 async function beideLernziele(umgebung: Umgebung, cookie: string, id: string) {
-  await antworten(umgebung, cookie, id, { text: "Neu für mich", sicherheit: null, neuFuerMich: true });
+  await antworten(umgebung, cookie, id, { text: "Weiss nicht", sicherheit: null });
   await antworten(umgebung, cookie, id, { text: "Weil es weniger drücken muss?", sicherheit: 30 });
   await antworten(umgebung, cookie, id, { text: "Das Herz pumpt gegen weniger Druck.", sicherheit: 70 });
   await antworten(umgebung, cookie, id, { text: RICHTIG, sicherheit: 90 });
@@ -292,13 +293,13 @@ describe("Abfrage im Gespräch", () => {
     const abfrage = sitzungVon(u, 9);
     expect(abfrage).toContain("Vorgabe: Abfrage zu L1: den Kreislauf beschreiben.");
     expect(abfrage).toContain("Frage davor: Ein Patient nimmt neu einen ACE-Hemmer.");
-    expect(abfrage).not.toContain("Schritt 1 ist erledigt");
+    expect(abfrage).not.toContain("Lernzielgruppe 1 ist erledigt");
     expect(await planStatus(u, cookie, id)).toEqual(["laeuft", "offen"]);
     expect((await gespraech(u, cookie, id)).offen?.art).toBe("abfrage");
 
     await antworten(u, cookie, id, { text: RICHTIG, sicherheit: 90 });
 
-    expect(sitzungVon(u, 11)).toContain("Vorgabe: Schritt 1 ist erledigt.");
+    expect(sitzungVon(u, 11)).toContain("Vorgabe: Lernzielgruppe 1 ist erledigt.");
     expect(await planStatus(u, cookie, id)).toEqual(["erledigt", "laeuft"]);
     expect((await gespraech(u, cookie, id)).offen?.art).toBe("einschaetzung");
     const versuche = await versucheLesen(u.db, await personVon(u, cookie), id);
@@ -314,7 +315,7 @@ describe("Abfrage im Gespräch", () => {
 
     await antworten(u, cookie, id, { text: "Das Herz pumpt stärker.", sicherheit: 90 });
 
-    expect(sitzungVon(u, 11)).toContain("Vorgabe: Schritt 1 ist erledigt.");
+    expect(sitzungVon(u, 11)).toContain("Vorgabe: Lernzielgruppe 1 ist erledigt.");
     const versuche = await versucheLesen(u.db, await personVon(u, cookie), id);
     expect(versuche.filter((v) => v.art === "abfrage")).toMatchObject([{ lernziel: "L1", abgeschlossen: true }]);
     expect(versuche.filter((v) => v.art === "schleife")).toHaveLength(0);
@@ -326,7 +327,7 @@ describe("Abfrage im Gespräch", () => {
     const id = await session(u, cookie, "nie");
     await beideLernziele(u, cookie, id);
 
-    expect(sitzungVon(u, 9)).toContain("Vorgabe: Schritt 1 ist erledigt.");
+    expect(sitzungVon(u, 9)).toContain("Vorgabe: Lernzielgruppe 1 ist erledigt.");
     expect(await planStatus(u, cookie, id)).toEqual(["erledigt", "laeuft"]);
   });
 });
@@ -339,7 +340,7 @@ async function zwischenfrage(umgebung: Umgebung, cookie: string, id: string) {
 
 /** Bis zur Lernzielfrage zu L2: Ab dann ist L1 als Zwischenfrage fällig. Anfragen 0 bis 7. */
 async function bisFrageL2(umgebung: Umgebung, cookie: string, id: string) {
-  await antworten(umgebung, cookie, id, { text: "Neu für mich", sicherheit: null, neuFuerMich: true });
+  await antworten(umgebung, cookie, id, { text: "Weiss nicht", sicherheit: null });
   await antworten(umgebung, cookie, id, { text: "Weil es weniger drücken muss?", sicherheit: 30 });
   await antworten(umgebung, cookie, id, { text: "Das Herz pumpt gegen weniger Druck.", sicherheit: 70 });
   await antworten(umgebung, cookie, id, { text: RICHTIG, sicherheit: 90 });
@@ -365,7 +366,7 @@ describe("Abfrage als Zwischenfrage", () => {
     );
     const cookie = await personAnmelden(u, "lena");
     const id = await session(u, cookie, "schritt");
-    await antworten(u, cookie, id, { text: "Neu für mich", sicherheit: null, neuFuerMich: true });
+    await antworten(u, cookie, id, { text: "Weiss nicht", sicherheit: null });
     await antworten(u, cookie, id, { text: "Weil es weniger drücken muss?", sicherheit: 30 });
     await antworten(u, cookie, id, { text: "Das Herz pumpt gegen weniger Druck.", sicherheit: 70 });
     await antworten(u, cookie, id, { text: RICHTIG, sicherheit: 90 });
@@ -391,7 +392,7 @@ describe("Abfrage als Zwischenfrage", () => {
 
     await antworten(u, cookie, id, { text: RICHTIG, sicherheit: 90 });
 
-    expect(sitzungVon(u, 13)).toContain("Vorgabe: Schritt 1 ist erledigt.");
+    expect(sitzungVon(u, 13)).toContain("Vorgabe: Lernzielgruppe 1 ist erledigt.");
     const versuche = await versucheLesen(u.db, await personVon(u, cookie), id);
     expect(versuche.filter((v) => v.lernziel === "L1" && v.art === "abfrage")).toMatchObject([
       { art: "abfrage", frage: VORAUS, stand: "unaided" },
@@ -402,7 +403,7 @@ describe("Abfrage als Zwischenfrage", () => {
     u = await umgebungErstellen([...BIS_L2.slice(0, 6), frageZu("L1")], undefined, { vorschreiben: true });
     const cookie = await personAnmelden(u, "lena");
     const id = await session(u, cookie, "schritt");
-    await antworten(u, cookie, id, { text: "Neu für mich", sicherheit: null, neuFuerMich: true });
+    await antworten(u, cookie, id, { text: "Weiss nicht", sicherheit: null });
     await antworten(u, cookie, id, { text: "Weil es weniger drücken muss?", sicherheit: 30 });
     await antworten(u, cookie, id, { text: "Das Herz pumpt gegen weniger Druck.", sicherheit: 70 });
     await antworten(u, cookie, id, { text: RICHTIG, sicherheit: 90 });
@@ -482,7 +483,7 @@ describe("Lesezeichen an der Abfragefrage (Ticket 154)", () => {
     await u.anfrage(`/api/karten/${karte?.id ?? ""}/wiederholung`, { cookie, body: { ergebnis: "richtig", sicherheit: 90 } });
     const gewarnt = await lesezeichen(versuchId, "DELETE");
     expect(gewarnt.status).toBe(409);
-    expect(await gewarnt.json()).toEqual({ code: "geaendert" });
+    expect(await gewarnt.json()).toMatchObject({ code: "geaendert" });
     expect(await karten()).toHaveLength(1);
     expect((await lesezeichen(versuchId, "DELETE", true)).status).toBe(204);
     expect(await karten()).toEqual([]);

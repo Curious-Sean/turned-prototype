@@ -4,6 +4,16 @@ import { de, expect, leiste, leisteOeffnen, test } from "./fixtures";
 
 // Ticket 107: Export einer eigenen Notiz. "Als PDF" öffnet das Drucken des Browsers, gedruckt wird nur die Notiz ohne
 // Kopfleiste, Seitenleiste und Knöpfe. "Als MD und PNG" (Ticket 153) lädt ein ZIP mit dem Titel der Notiz als Namen herunter.
+// Ticket 257: Beides steht hinter einem Icon zum Herunterladen, die Wahl zeigt zwei Icons mit Namen.
+
+/** Öffnet die Wahl hinter dem Icon zum Herunterladen. */
+async function wahlOeffnen(page: Page) {
+  const knopf = page.getByRole("button", { name: de["notiz.herunterladen"], exact: true });
+  await expect(knopf).toHaveText("");
+  await expect(knopf).toHaveAttribute("title", de["notiz.herunterladen"]);
+  await knopf.click();
+  return page.getByRole("group", { name: de["notiz.herunterladen"] });
+}
 
 const ursprung = { origin: process.env.TURNED_BROWSER_URL ?? "" };
 
@@ -33,7 +43,15 @@ test("Als PDF druckt nur die Notiz, ohne Kopfleiste, Seitenleiste und Knöpfe", 
     };
   });
 
-  await page.getByRole("button", { name: de["notiz.als_pdf"] }).click();
+  // Vor dem Klick stehen die Formate nicht da, nur das Icon.
+  await expect(page.getByRole("button", { name: de["notiz.als_pdf"] })).toHaveCount(0);
+  await expect(page.getByText(de["notiz.als_md_png"])).toHaveCount(0);
+  const wahl = await wahlOeffnen(page);
+  await expect(wahl.getByRole("link", { name: de["notiz.als_md_png"] })).toHaveAttribute("title", de["notiz.als_md_png"]);
+  await expect(wahl.getByRole("link", { name: de["notiz.als_md_png"] })).toHaveText("");
+  await expect(wahl.getByRole("button", { name: de["notiz.als_pdf"] })).toHaveAttribute("title", de["notiz.als_pdf"]);
+  await wahl.getByRole("button", { name: de["notiz.als_pdf"] }).click();
+  await expect(wahl).toBeHidden();
 
   expect(await page.evaluate(() => (window as unknown as { gedruckt: number }).gedruckt)).toBe(1);
   await leisteOeffnen(page);
@@ -42,16 +60,28 @@ test("Als PDF druckt nur die Notiz, ohne Kopfleiste, Seitenleiste und Knöpfe", 
   await expect(page.getByText("Systole vor Diastole")).toBeVisible();
   await expect(page.locator("header.kopf")).toBeHidden();
   await expect(leiste(page)).toBeHidden();
-  await expect(page.getByRole("button", { name: de["notiz.als_pdf"] })).toBeHidden();
-  await expect(page.getByRole("link", { name: "Als MD und PNG" })).toBeHidden();
+  await expect(page.getByRole("button", { name: de["notiz.herunterladen"] })).toBeHidden();
   await expect(page.getByText(de["notiz.art"])).toBeHidden();
 });
 
 test("Als MD und PNG lädt die Notiz als ZIP mit ihrem Titel herunter", async ({ person: { page } }) => {
   await notizOeffnen(page, "Herzzyklus", "Systole");
 
+  const wahl = await wahlOeffnen(page);
   const download = page.waitForEvent("download");
-  await page.getByRole("link", { name: "Als MD und PNG" }).click();
+  await wahl.getByRole("link", { name: de["notiz.als_md_png"] }).click();
 
   expect((await download).suggestedFilename()).toBe("Herzzyklus.zip");
+});
+
+test("Escape und ein Klick daneben schliessen die Wahl, ohne etwas herunterzuladen", async ({ person: { page } }) => {
+  await notizOeffnen(page, "Niere", "Filtration");
+
+  const wahl = await wahlOeffnen(page);
+  await page.keyboard.press("Escape");
+  await expect(wahl).toBeHidden();
+  await expect(page.getByRole("button", { name: de["notiz.herunterladen"] })).toBeFocused();
+  await wahlOeffnen(page);
+  await page.mouse.click(5, 400);
+  await expect(wahl).toBeHidden();
 });

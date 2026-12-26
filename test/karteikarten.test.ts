@@ -71,6 +71,23 @@ describe("Turny schreibt Karteikarten auf Wunsch", () => {
     expect(anfrage).toContain("kurze Antworten");
   });
 
+  test("Ticket 419: Die Regeln zu Zahlen stehen im Auftrag, bis die Person sie in den Einstellungen ausschaltet", async () => {
+    u = await umgebungErstellen(["karteikarten-schreiben.sse", "karteikarten-schreiben.sse"]);
+    const cookie = await personAnmelden(u, "nora");
+    const { themaId, ziele } = await themaMitLernzielen(u, cookie);
+    const schreiben = () => u?.anfrage(`/api/themen/${themaId}/karten`, { cookie, body: { lernzielIds: ziele } });
+
+    await schreiben();
+    await u.anfrage("/api/ich", { cookie, methode: "PATCH", body: { zahlenImZusammenhang: false } });
+    expect((await schreiben())?.status).toBe(201);
+
+    const [an, aus] = u.api.anfragen.map((a) => JSON.stringify(a));
+    expect(an).toContain("Für sich allein fragst du nur eine Zahl ab, die im Rahmen unter Exakt-Werte steht.");
+    expect(aus).toContain("Auftrag: Karteikarten schreiben.");
+    expect(aus).not.toContain("Für sich allein fragst du");
+    expect(aus).not.toContain('unter \\"Zahlen\\"');
+  });
+
   test("auch eine Karte, die ohne Angabe zur Sperre in die Datenbank kommt, ist gesperrt", async () => {
     u = await umgebungErstellen([]);
     const cookie = await personAnmelden(u, "lena");
@@ -160,7 +177,7 @@ describe("Die Person löscht ihre Karten", () => {
     expect((await u.anfrage(`/api/karten/${l1.id}`, { cookie, methode: "DELETE" })).status).toBe(404);
     // Ticket 99: Sie liegt im Papierkorb, mit der Frage als Titel.
     const papierkorb = papierkorbEintragSchema.array().parse(await (await u.anfrage("/api/papierkorb", { cookie })).json());
-    expect(papierkorb).toEqual([{ art: "karteikarte", id: l1.id, titel: l1.frage, geloeschtAm: expect.any(String) as string }]);
+    expect(papierkorb).toEqual([{ art: "karteikarte", id: l1.id, titel: l1.frage, text: expect.any(String) as string, geloeschtAm: expect.any(String) as string }]);
   });
 
   test("eine fremde Karte kann die Person nicht löschen, sie bleibt", async () => {
@@ -319,5 +336,42 @@ describe("Export nach Anki", () => {
     const fremd = await personAnmelden(u, "mara");
 
     expect((await u.anfrage(`/api/themen/${themaId}/karten/anki`, { cookie: fremd })).status).toBe(404);
+  });
+});
+
+describe("Eigene Karteikarte (Ticket 490)", () => {
+  const schreiben = (umgebung: Umgebung, cookie: string, themaId: string, lernziel: object) =>
+    umgebung.anfrage(`/api/themen/${themaId}/karten/eigene`, { cookie, body: { frage: "Was hemmt Aspirin?", antwort: "Die COX, irreversibel.", lernziel } });
+
+  test("zu einem Lernziel des Themas, sofort fällig, gesperrt und ohne Modellaufruf", async () => {
+    u = await umgebungErstellen([]);
+    const cookie = await personAnmelden(u, "ben490");
+    const { themaId, ziele } = await themaMitLernzielen(u, cookie);
+    const antwort = await schreiben(u, cookie, themaId, { id: ziele[1] });
+    expect(antwort.status).toBe(201);
+    expect(karteikarteSchema.parse(await antwort.json())).toMatchObject({ kurznummer: "L2", frage: "Was hemmt Aspirin?", gesperrt: true });
+    expect(u.api.anfragen).toHaveLength(0);
+  });
+
+  test("mit neuem Lernziel, das im Thema und in seinem Plan steht", async () => {
+    u = await umgebungErstellen([]);
+    const cookie = await personAnmelden(u, "ben491");
+    const themaId = await themaAnlegen(u, cookie, "Schmerz");
+    const karte = karteikarteSchema.parse(await (await schreiben(u, cookie, themaId, { neu: "die Wirkung von Aspirin erklären" })).json());
+    expect(karte.kurznummer).toBe("L1");
+    const ziele = lernzielListeSchema.parse(await (await u.anfrage(`/api/themen/${themaId}/lernziele`, { cookie })).json());
+    expect(ziele.map((l) => [l.wortlaut, l.stand])).toEqual([["die Wirkung von Aspirin erklären", "open"]]);
+    expect(await (await u.anfrage(`/api/themen/${themaId}/lernzielplan`, { cookie })).text()).toContain(ziele[0]?.id);
+  });
+
+  test("ein Lernziel aus einem anderen Thema und ein fremdes Thema gehen nicht, und nichts entsteht", async () => {
+    u = await umgebungErstellen([]);
+    const cookie = await personAnmelden(u, "ben492");
+    const fremd = await personAnmelden(u, "eva492");
+    const { themaId, ziele } = await themaMitLernzielen(u, cookie);
+    const anderes = await themaAnlegen(u, cookie, "Schmerz");
+    expect((await schreiben(u, cookie, anderes, { id: ziele[0] })).status).toBe(404);
+    expect((await schreiben(u, fremd, themaId, { neu: "Fremdes" })).status).toBe(404);
+    expect(lernzielListeSchema.parse(await (await u.anfrage(`/api/themen/${themaId}/lernziele`, { cookie })).json())).toHaveLength(2);
   });
 });

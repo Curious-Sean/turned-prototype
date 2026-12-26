@@ -12,11 +12,17 @@ afterEach(async () => {
   u = null;
 });
 
-/** Ein Skript mit 34 Seiten, so holt Turny das Material mit "Suche" und "Seiten lesen". Digoxin steht auf Seite 33. */
+/** Eine dichte Skriptseite: 45 Zeilen zu je 100 Zeichen. */
+const DICHT = Array.from({ length: 45 }, () => "Kreislauf und Herz. ".repeat(5).trim());
+
+/**
+ * Ein Skript mit 34 dichten Seiten, mehr als `ZEICHEN_GANZ`, so holt Turny das Material mit "Suche" und "Seiten lesen".
+ * Digoxin steht auf Seite 33.
+ */
 const SEITEN: TestSeite[] = Array.from({ length: 34 }, (_, i): TestSeite => {
   const nr = i + 1;
   if (nr === 33) return { zeilen: ["Digitalis", "Digoxin hemmt die Na-K-ATPase."] };
-  return { zeilen: [`Kapitel ${String(nr)}`, `Kreislauf und Herz, Abschnitt ${String(nr)}.`] };
+  return { zeilen: [`Kapitel ${String(nr)}`, ...DICHT] };
 });
 
 async function sessionMit(umgebung: Umgebung, cookie: string, datei: { name: string; daten: Uint8Array | string }) {

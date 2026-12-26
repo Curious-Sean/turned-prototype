@@ -1,0 +1,1 @@
+ALTER TABLE "e_learning" DROP COLUMN "mit_turny";

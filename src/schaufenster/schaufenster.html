@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' file: data:; frame-src 'self' file:; connect-src 'none'; form-action 'none'" />
+    <title>Turned: Demo</title>
+    <meta name="description" content="Demo von Turned: eine ganze Session mit dem KI-Tutor Turny zum Brotbacken, ohne Konto." />
+    <link rel="icon" type="image/png" href="dateien/tab-logo.png" />
+    <style>
+      html, body { margin: 0; height: 100%; }
+      body { display: flex; flex-direction: column; height: 100dvh; background: #0f2e27; color: #fff; font: 14px/1.4 "Plus Jakarta Sans", system-ui, sans-serif; }
+      header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 6px 14px; background: #ffd76a; color: #1f1d18; }
+      header p { flex: 1 1 260px; margin: 0; }
+      header nav { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+      a, button { font: inherit; font-weight: 600; color: inherit; background: none; border: 0; padding: 6px 2px; text-decoration: underline; cursor: pointer; }
+      button[aria-pressed="true"] { text-decoration: none; background: #1f1d18; color: #fff; border-radius: 6px; padding: 3px 8px; }
+      .sprache { display: flex; align-items: center; gap: 6px; }
+      :focus-visible { outline: 2px solid #1f1d18; outline-offset: 2px; }
+      iframe { flex: 1; width: 100%; border: 0; background: #e9e5db; }
+      @media (max-width: 600px) { header { padding: 4px 10px; font-size: 12px; } header p { flex-basis: 100%; } a, button { padding: 3px 0; } }
+    </style>
+  </head>
+  <body>
+    <header>
+      <p id="hinweis"></p>
+      <nav>
+        <a id="zurueck" href="index.html"></a>
+        <button id="neu" type="button"></button>
+        <span class="sprache" role="group" aria-label="Sprache / Language">
+          <button type="button" data-sprache="de" lang="de" title="Deutsch">DE</button>
+          <button type="button" data-sprache="en" lang="en" title="English">EN</button>
+        </span>
+      </nav>
+    </header>
+    <iframe id="app" title="Turned"></iframe>
+    <script>
+      const TEXTE = {
+        de: {
+          titel: "Turned: Demo",
+          hinweis: "Demo: Das ist eine Simulation. Turnys Antworten sind aufgezeichnet, und nichts, was du eingibst, verlässt deinen Browser.",
+          zurueck: "Zurück zur Bibliothek",
+          neu: "Neu beginnen",
+        },
+        en: {
+          titel: "Turned: Demo",
+          hinweis: "Demo: this is a simulation. Turny's answers are recorded, and nothing you enter leaves your browser.",
+          zurueck: "Back to the library",
+          neu: "Start again",
+        },
+      };
+      // Wie auf der Landingpage: Adresse, dann gemerkte Wahl, sonst Deutsch. Die Sprache des Browsers zählt nicht.
+      const SPEICHER = "turned-seite-sprache";
+      const gueltig = (s) => (s === "de" || s === "en" ? s : null);
+      const gemerkt = () => { try { return localStorage.getItem(SPEICHER); } catch { return null; } };
+      let sprache = gueltig(new URLSearchParams(location.search).get("sprache")) ?? gueltig(gemerkt()) ?? "de";
+      const app = document.getElementById("app");
+
+      function zeigen(neu) {
+        try { localStorage.setItem(SPEICHER, sprache); } catch { /* ohne Speicher gilt die Adresse */ }
+        try { history.replaceState(null, "", "?sprache=" + sprache); } catch { /* manche Browser sperren das bei Dateien */ }
+        const t = TEXTE[sprache];
+        document.documentElement.lang = sprache;
+        document.title = t.titel;
+        for (const id of ["hinweis", "zurueck", "neu"]) document.getElementById(id).textContent = t[id];
+        document.getElementById("zurueck").href = "index.html?sprache=" + sprache;
+        for (const k of document.querySelectorAll("[data-sprache]")) k.setAttribute("aria-pressed", String(k.dataset.sprache === sprache));
+        app.src = "dateien/app.html?sprache=" + sprache + (neu ? "&neu=" + Date.now() : "");
+      }
+      for (const k of document.querySelectorAll("[data-sprache]")) {
+        k.addEventListener("click", () => { if (k.dataset.sprache !== sprache) { sprache = k.dataset.sprache; zeigen(false); } });
+      }
+      document.getElementById("neu").addEventListener("click", () => zeigen(true));
+      addEventListener("message", (e) => {
+        if (e.source !== app.contentWindow || e.data?.schaufenster !== "sprache") return;
+        const neu = gueltig(e.data.sprache);
+        if (neu && neu !== sprache) { sprache = neu; zeigen(false); }
+      });
+      zeigen(false);
+    </script>
+  </body>
+</html>

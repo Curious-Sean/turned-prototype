@@ -1,22 +1,29 @@
 import { useEffect, useRef, useState } from "react";
-import { rahmenSchema, zweckSchema, type Ordner, type Rahmen, type Zweck, type Thema } from "../shared/schemas";
+import { rahmenSchema, zweckSchema, type DokumentHochgeladen, type Ordner, type Rahmen, type Zweck, type Thema } from "../shared/schemas";
 import type { Schluessel } from "../shared/woerterbuch";
 import {
   dokumentHochladen,
   kurzbeschreibungSchreiben,
   lernzielVorschlagHolen,
   lernzieleSpeichern,
+  probePdfsHinzufuegen,
   themaAnlegen,
+  type Ergebnis,
 } from "./api";
 import { DeinHintergrund } from "./DeinHintergrund";
-import { DateiWahl, hochladenMeldung, NichtVertraulich } from "./Dokumente";
+import { DateiWahl, hochgeladen, hochladenMeldungen, NichtVertraulich } from "./Dokumente";
+import type { Auswahl } from "./hochladeauswahl";
+import { ProbePdfWahl } from "./ProbePdfs";
+import { demoLaeuft } from "./Demo";
 import { LernzielWahl, zumSpeichern, type ZielEntwurf } from "./LernzielWahl";
 import { Info, Rahmenfelder } from "./Rahmenfelder";
+import { ExaktVorschlaege } from "./ExaktVorschlaege";
 import { useT } from "./sprache";
 import { abstandText, heuteIso, tageBis } from "../shared/termine";
 import { useTermine } from "./Termine";
 import { Fehlermeldung } from "./Meldefenster";
 import { Icon } from "./Icon";
+import { DialogHintergrund } from "./DialogHintergrund";
 
 /** Schritte des Dialogs wie im Mockup: Thema, Rahmen, Material, Lernziele. */
 const SCHRITTE: Schluessel[] = [
@@ -35,7 +42,8 @@ const VERSUCHE = 150;
 /** Zustand des Vorschlags: Turny arbeitet, ist fertig oder meldet einen Fehler. */
 type Vorschlag = { art: "ruht" } | { art: "laedt" } | { art: "fehler"; text: Schluessel };
 
-const ZWECK: Record<Zweck, Schluessel> = {
+/** Texte der drei Zwecke, auch auf der Themenseite (Ticket 236). */
+export const ZWECK: Record<Zweck, Schluessel> = {
   pruefung: "neues_thema.zweck.pruefung",
   praxis: "neues_thema.zweck.praxis",
   beides: "neues_thema.zweck.beides",
@@ -49,11 +57,15 @@ const ZWECK: Record<Zweck, Schluessel> = {
  *
  * Turny braucht für den Vorschlag das Thema und sein Material. Deshalb legt "Weiter" nach dem Material das Thema an,
  * mit Termin und Dokument. Ab dann gibt es kein Zurück mehr, und Schliessen behält das Thema ohne Lernziele.
+ * Ticket 515, entschieden am 26.12.2026 vom Gründer: Die Probe-PDFs zum Brotbacken, in der Oberfläche "Beispiel-PDFs",
+ * gibt es nur während der Demo. Dann stehen sie in Schritt 3 vorgewählt, ein eigenes PDF geht auch. Ohne Demo fehlen sie.
  * "Thema anlegen" speichert die gewählten Lernziele, Turny schreibt danach die Kurzbeschreibung. `angelegt` bekommt
  * die Meldung des Uploads und, falls der erste Termin scheitert, einen Hinweis darauf.
  */
 export function NeuesThema(props: {
   ordner: Ordner[];
+  /** Ticket 309: vorgewählter Ordner, etwa vom Plus an einem Thema der Seitenleiste. */
+  ordnerId?: string | null;
   hintergrund: string;
   hintergrundSpeichern: (neu: string) => Promise<boolean>;
   schliessen: () => void;
@@ -62,7 +74,7 @@ export function NeuesThema(props: {
   const t = useT();
   const [schritt, setSchritt] = useState(0);
   const [name, setName] = useState("");
-  const [ordnerId, setOrdnerId] = useState<string | null>(null);
+  const [ordnerId, setOrdnerId] = useState<string | null>(props.ordnerId ?? null);
   /** Datum der Prüfung oder Deadline als JJJJ-MM-TT, leer heisst keine. */
   const [datum, setDatum] = useState("");
   const { anlegen: terminAnlegen } = useTermine();
@@ -71,13 +83,18 @@ export function NeuesThema(props: {
   const [rahmen, setRahmen] = useState<Rahmen>(() => rahmenSchema.parse({}));
   const [meldung, setMeldung] = useState<Schluessel | null>(null);
   const [sendet, setSendet] = useState(false);
-  const [datei, setDatei] = useState<File | null>(null);
+  /** Ticket 395: eine Datei oder ein Ordner, dessen Dateien flach ins neue Thema gehen. */
+  const [auswahl, setAuswahl] = useState<Auswahl | null>(null);
+  const datei = (auswahl?.dateien.length ?? 0) > 0;
   const [nichtVertraulich, setNichtVertraulich] = useState(false);
+  /** Ticket 515: Die Probe-PDFs gibt es nur in der Demo, dort sind sie vorgewählt. */
+  const [demo] = useState(demoLaeuft);
+  const [probe, setProbe] = useState(demo);
   /** Das angelegte Thema, ab Schritt 4. */
   const [thema, setThema] = useState<Thema | null>(null);
   /** Meldungen zu Termin und Upload, gesammelt beim Anlegen. */
   const [hinweis, setHinweis] = useState("");
-  /** Name der hochgeladenen Datei. Null ohne Material oder wenn der Upload scheiterte. */
+  /** Namen der hochgeladenen Dateien. Null ohne Material oder wenn der Upload scheiterte. */
   const [material, setMaterial] = useState<string | null>(null);
   const [ziele, setZiele] = useState<ZielEntwurf[]>([]);
   const [eigenes, setEigenes] = useState("");
@@ -163,15 +180,22 @@ export function NeuesThema(props: {
         art: "pruefung",
         datum,
       }));
-    const upload = datei ? await dokumentHochladen(ergebnis.wert.id, datei, true) : null;
+    const uploads: Ergebnis<DokumentHochgeladen>[] = [];
+    if (probe) {
+      const probePdfs = await probePdfsHinzufuegen(ergebnis.wert.id);
+      if (probePdfs.ok) uploads.push(...probePdfs.wert.map((wert) => ({ ok: true as const, wert })));
+      else uploads.push(probePdfs);
+    }
+    for (const { datei: d } of auswahl?.dateien ?? []) uploads.push(await dokumentHochladen(ergebnis.wert.id, d, true));
     setSendet(false);
-    const meldungen = [terminOk ? null : t("neues_thema.termin_fehler"), upload ? hochladenMeldung(upload, t) : null];
+    const meldungen = [terminOk ? null : t("neues_thema.termin_fehler"), uploads.length > 0 ? hochladenMeldungen(uploads, t).text : null];
     setHinweis(meldungen.filter((m) => m !== null).join(" "));
     setThema(ergebnis.wert);
     setMeldung(null);
     setSchritt(LERNZIELE);
-    if (datei && upload?.ok) {
-      setMaterial(datei.name);
+    const namen = hochgeladen(uploads).map((d) => d.dateiname);
+    if (namen.length > 0) {
+      setMaterial(namen.join(", "));
       void vorschlagHolen(ergebnis.wert.id);
     }
   }
@@ -206,8 +230,8 @@ export function NeuesThema(props: {
   }
 
   return (
-    <div className="dialog-hintergrund">
-      <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="neues-thema-titel">
+    <DialogHintergrund>
+      <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="neues-thema-titel" data-schritt={schritt}>
         <div className="dialog-kopf">
           <h3 id="neues-thema-titel">{t("neues_thema.titel")}</h3>
           <button
@@ -333,9 +357,16 @@ export function NeuesThema(props: {
             <span className="feldname">
               {t("neues_thema.schritt.material")} <Info text={t("neues_thema.material_hilfe")} />
             </span>
+            {demo && (
+              <>
+                <ProbePdfWahl an={probe} aendern={setProbe} />
+                <span className="feldname">{t("probe.oder_eigenes")}</span>
+              </>
+            )}
             <span className="erklaerung">{t("upload.erklaerung")}</span>
-            <DateiWahl datei={datei} waehlen={setDatei} text={t("neues_thema.material_datei")} />
-            <NichtVertraulich an={nichtVertraulich} aendern={setNichtVertraulich} />
+            <DateiWahl auswahl={auswahl} waehlen={setAuswahl} text={t("neues_thema.material_datei")} />
+            {/* Die Probe-PDFs kommen von Turned. Das Häkchen braucht es nur für eine eigene Datei. */}
+            {(datei || !probe) && <NichtVertraulich an={nichtVertraulich} aendern={setNichtVertraulich} />}
           </>
         )}
 
@@ -351,6 +382,13 @@ export function NeuesThema(props: {
             setEigenes={setEigenes}
             allgemeinHolen={() => void vorschlagHolen(thema.id)}
           />
+        )}
+        {/* Ticket 420: Erst hier gibt es Material, darum sucht Turny die Zahlen zur Umschreibung in diesem Schritt. */}
+        {schritt === LERNZIELE && thema && thema.rahmen.exaktWerte.trim() !== "" && (
+          <section>
+            <h3>{t("rahmen.exaktWerte")}</h3>
+            <ExaktVorschlaege thema={thema} umschreibung={thema.rahmen.exaktWerte} vorher={() => Promise.resolve()} geaendert={setThema} />
+          </section>
         )}
 
         {meldung && (
@@ -383,6 +421,6 @@ export function NeuesThema(props: {
           )}
         </div>
       </div>
-    </div>
+    </DialogHintergrund>
   );
 }

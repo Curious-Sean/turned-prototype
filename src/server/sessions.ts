@@ -1,10 +1,12 @@
 import { Hono } from "hono";
-import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import {
   aktivitaet,
   lernziel,
+  dokument,
   nacherzaehlung,
+  ordner,
   schritt,
   schrittLernziel,
   session,
@@ -12,8 +14,9 @@ import {
   sessionLernziel,
   thema,
 } from "./db/schema";
+import { sessionHerausziehen, sessionInsThema, sessionUmziehen, umzugLesen } from "./session-umzug";
 import { insThemaUebergeben, materialGeben, waehlbareDokumente } from "./dokumente/besitz";
-import { idAusPfad, type Angemeldet } from "./http";
+import { idAusPfad, type Angemeldet, eingabeLesen, idPflicht } from "./http";
 import { sessionInPapierkorbLegen, sessionUmfang } from "./papierkorb";
 import { startlage } from "../shared/einlesestand";
 import {
@@ -21,6 +24,7 @@ import {
   sessionLoeschenWahlSchema,
   sessionOffen,
   sessionStartenSchema,
+  sessionUmbenennenSchema,
   sessionZuordnenSchema,
   startregler,
   type Fehler,
@@ -30,6 +34,7 @@ import {
   type Session,
   type SessionKurz,
   type SessionUmfang,
+  type SessionUmzug,
   type Stand,
   type ThemenSession,
 } from "../shared/schemas";
@@ -61,12 +66,13 @@ async function planLesen(tx: AppDb, sessionId: string, zielIds: Set<string>): Pr
         schritte.map((s) => s.id),
       ),
     )
-    .orderBy(asc(lernziel.nr));
+    .orderBy(asc(schrittLernziel.stelle), asc(lernziel.nr));
   return schritte.map((s) => ({
     nr: s.nr,
     name: s.name,
     status: s.status,
     voraussetzungen: s.voraussetzungen,
+    gruppe: s.gruppeId,
     lernziele: zuordnung
       .filter((z) => z.schrittId === s.id)
       .map((z) => ({ id: z.id, kurznummer: `L${String(z.nr)}`, wortlaut: z.wortlaut, grundlage: !zielIds.has(z.id) })),
@@ -78,7 +84,7 @@ export async function sessionLesen(tx: AppDb, sessionId: string): Promise<Sessio
   const [s] = await tx.select().from(session).where(eq(session.id, sessionId));
   if (!s) return null;
   const ziele = await tx
-    .select({ id: sessionLernziel.lernzielId })
+    .select({ id: sessionLernziel.lernzielId, wortlaut: lernziel.wortlaut })
     .from(sessionLernziel)
     .innerJoin(lernziel, eq(lernziel.id, sessionLernziel.lernzielId))
     .where(eq(sessionLernziel.sessionId, sessionId))
@@ -87,6 +93,14 @@ export async function sessionLesen(tx: AppDb, sessionId: string): Promise<Sessio
     .select({ id: sessionDokument.dokumentId })
     .from(sessionDokument)
     .where(eq(sessionDokument.sessionId, sessionId));
+  const material = (
+    await tx
+      .select({ dateiname: dokument.dateiname })
+      .from(sessionDokument)
+      .innerJoin(dokument, eq(dokument.id, sessionDokument.dokumentId))
+      .where(and(eq(sessionDokument.sessionId, sessionId), ne(sessionDokument.zustand, "entfernt"), isNull(dokument.geloeschtAm)))
+      .orderBy(asc(sessionDokument.nr))
+  ).map((d) => d.dateiname);
   const lernzielIds = ziele.map((z) => z.id);
   return {
     id: s.id,
@@ -106,7 +120,9 @@ export async function sessionLesen(tx: AppDb, sessionId: string): Promise<Sessio
     status: s.status,
     plan: await planLesen(tx, sessionId, new Set(lernzielIds)),
     planmodus: s.planmodus,
+    planStand: s.planStand,
     planAn: s.planAn,
+    abrufMaterial: material.length === 0 ? null : { titel: (material[0] as string).replace(/\.[^./]+$/, ""), weitere: material.length - 1 },
   };
 }
 
@@ -190,12 +206,12 @@ export function sessionRouten({ db }: { db: Datenbank }) {
 
   // Speichert die Felder von "Neue Session". Lernziele und Dokumente müssen zum gewählten Thema gehören, die Dokumente
   // eingelesen sein (Ticket 67) und zusammen höchstens 200 Seiten haben (Ticket 74). Ohne Thema nimmt die Session
-  // Dokumente unter "Nicht zugeordnet" oder direkt in einem Ordner, die danach ihr gehören (Tickets 68, 81 und 191).
+  // Dokumente unter "Nicht zugeordnet" oder direkt in einem Ordner, die danach ihr gehören (Tickets 68, 81 und 191), und
+  // eigene Lernziele (Ticket 294).
   routen.post("/sessions", async (c) => {
     const { personId } = c.var;
-    const eingabe = sessionStartenSchema.safeParse(await c.req.json().catch(() => null));
-    if (!eingabe.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
-    const e = eingabe.data;
+    const eingabe = await eingabeLesen(c, sessionStartenSchema);
+    const e = eingabe;
     const lernzielIds = [...new Set(e.lernzielIds)];
     const dokumentIds = [...new Set(e.dokumentIds)];
     const ergebnis = await alsPerson(db, personId, async (tx): Promise<Session | Fehler> => {
@@ -231,20 +247,51 @@ export function sessionRouten({ db }: { db: Datenbank }) {
         .values({
           personId,
           themaId: e.themaId,
-          name: sessionName(e.schwerpunkt, ziele[0]?.wortlaut),
+          name: sessionName(e.schwerpunkt, ziele[0]?.wortlaut ?? e.neueLernziele[0]?.wortlaut),
           schwerpunkt: e.schwerpunkt,
           vorwissen: e.vorwissen,
           fokus: e.fokus,
           tiefe: e.tiefe,
           abfrageAbstand: e.abfrageAbstand,
           ...werte,
+          ...(t ? {} : { exaktWerte: e.exaktWerte, exaktVorschlaege: e.exaktVorschlaege }),
           fuerThema,
           regler: e.regler ?? startregler(e.fokus),
         })
         .returning({ id: session.id });
       if (!neu) throw new Error("Session nicht angelegt");
-      if (lernzielIds.length > 0) {
-        await tx.insert(sessionLernziel).values(lernzielIds.map((lernzielId) => ({ personId, sessionId: neu.id, lernzielId })));
+      // Ticket 294, ADR 0011: Ohne Thema gehören die neuen Lernziele der Session, L1 bis Ln, und sind ihre Ziele. Ticket
+      // 401: Ihre Grundlagen werden Pfeile im Plan der Session (Ticket 377).
+      const angelegt =
+        e.neueLernziele.length === 0
+          ? []
+          : await tx
+              .insert(lernziel)
+              .values(
+                e.neueLernziele.map((l, stelle) => ({
+                  personId,
+                  sessionId: neu.id,
+                  nr: stelle + 1,
+                  wortlaut: l.wortlaut,
+                  denkstufe: l.denkstufe,
+                  erkennbarAn: l.erkennbarAn,
+                  ...(l.prioritaet ? { prioritaet: l.prioritaet } : {}),
+                  ...(l.aufgabe === undefined ? {} : { aufgabe: l.aufgabe }),
+                })),
+              )
+              .returning({ id: lernziel.id, nr: lernziel.nr });
+      // Die Stelle in `neueLernziele` ist die Kurznummer minus 1.
+      const idVon = new Map(angelegt.map((l) => [l.nr - 1, l.id]));
+      const pfeile = e.neueLernziele.flatMap((l, stelle) =>
+        l.grundlagen.flatMap((g) => {
+          const [von, nach] = [idVon.get(g), idVon.get(stelle)];
+          return von !== undefined && nach !== undefined && von !== nach ? [{ von, nach }] : [];
+        }),
+      );
+      if (pfeile.length > 0) await tx.update(session).set({ lernzielPfeile: pfeile }).where(eq(session.id, neu.id));
+      const zielIds = [...lernzielIds, ...angelegt.map((l) => l.id)];
+      if (zielIds.length > 0) {
+        await tx.insert(sessionLernziel).values(zielIds.map((lernzielId) => ({ personId, sessionId: neu.id, lernzielId })));
       }
       await materialGeben(tx, personId, neu.id, e.themaId, dokumentIds);
       const gelesen = await sessionLesen(tx, neu.id);
@@ -256,19 +303,40 @@ export function sessionRouten({ db }: { db: Datenbank }) {
   });
 
   // Ordnet eine Session ohne Thema einem Thema zu, siehe 02-datenmodell.md, "Ordnung". Ihre Dokumente gehen samt
-  // Markierungen und Notizen in das Thema über (Ticket 68), ihre Werte mit Häkchen in leere Startwerte (Ticket 87). Eine Session mit Thema bleibt, wo sie ist.
+  // Markierungen und Notizen in das Thema über (Ticket 68), ihre Werte mit Häkchen in leere Startwerte (Ticket 87).
+  // Eine Session mit Thema zieht nur mit `bestaetigt` um, siehe `session-umzug.ts` (Ticket 221).
   routen.patch("/sessions/:id", async (c) => {
-    const sessionId = idAusPfad(c);
-    if (!sessionId) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
-    const eingabe = sessionZuordnenSchema.safeParse(await c.req.json().catch(() => null));
-    if (!eingabe.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
-    const { themaId } = eingabe.data;
+    const sessionId = idPflicht(c);
+    const { themaId, ordnerId, bestaetigt } = await eingabeLesen(c, sessionZuordnenSchema);
     const ergebnis = await alsPerson(db, c.var.personId, async (tx): Promise<Session | Fehler> => {
       const [s] = await tx.select().from(session).where(eq(session.id, sessionId)).for("update");
+      // Ticket 268: `themaId` null zieht die Session auf die oberste Ebene, ihre Lernziele gehören danach ihr.
+      // Ticket 340: mit `ordnerId` in diesen Ordner. Eine Session mit Thema verlässt es dabei, nur nach Bestätigung.
+      if (themaId === null) {
+        if (!s) return { code: "nicht_gefunden" };
+        if (s.themaId === null) {
+          if (s.ordnerId === ordnerId) return { code: "bereits_erledigt" };
+          if (ordnerId !== null && (await tx.select({ id: ordner.id }).from(ordner).where(eq(ordner.id, ordnerId))).length === 0)
+            return { code: "nicht_gefunden" };
+          await tx.update(session).set({ ordnerId }).where(eq(session.id, sessionId));
+          return (await sessionLesen(tx, sessionId)) ?? { code: "nicht_gefunden" };
+        }
+        if (!bestaetigt) return { code: "bereits_erledigt" };
+        if (ordnerId !== null && (await tx.select({ id: ordner.id }).from(ordner).where(eq(ordner.id, ordnerId))).length === 0)
+          return { code: "nicht_gefunden" };
+        await sessionHerausziehen(tx, c.var.personId, { id: s.id, themaId: s.themaId });
+        await tx.update(session).set({ ordnerId }).where(eq(session.id, sessionId));
+        return (await sessionLesen(tx, sessionId)) ?? { code: "nicht_gefunden" };
+      }
+      if (s?.themaId && s.themaId !== themaId && bestaetigt) {
+        if (!(await sessionUmziehen(tx, c.var.personId, { id: s.id, themaId: s.themaId }, themaId))) return { code: "nicht_gefunden" };
+        return (await sessionLesen(tx, sessionId)) ?? { code: "nicht_gefunden" };
+      }
       const [t] = await tx.select().from(thema).where(eq(thema.id, themaId)).for("update");
       if (!s || !t) return { code: "nicht_gefunden" };
       if (s.themaId !== null) return { code: "bereits_erledigt" };
-      await tx.update(session).set({ themaId }).where(eq(session.id, sessionId));
+      // Ticket 340: In ein Thema verlässt die Session ihren Ordner.
+      await tx.update(session).set({ themaId, ordnerId: null }).where(eq(session.id, sessionId));
       // Ticket 87: Werte mit Häkchen gehen ans Thema, aber nur in Felder, für die es noch keinen Wert hat.
       const leer = { weglassen: t.weglassen === "", tiefenfilter: t.tiefenfilter === "", materialtreue: t.materialtreue === null };
       await startwerteSetzen(tx, themaId, s, {
@@ -277,6 +345,7 @@ export function sessionRouten({ db }: { db: Datenbank }) {
         materialtreue: s.fuerThema.materialtreue && leer.materialtreue,
       });
       await insThemaUebergeben(tx, sessionId, themaId);
+      await sessionInsThema(tx, c.var.personId, sessionId, themaId);
       const gelesen = await sessionLesen(tx, sessionId);
       if (!gelesen) throw new Error("Session nicht lesbar");
       return gelesen;
@@ -285,14 +354,26 @@ export function sessionRouten({ db }: { db: Datenbank }) {
     return c.json<Session>(ergebnis);
   });
 
+  // Ticket 407: Die Person benennt die Session von Hand um. Der Name gilt danach als gesetzt, Turnys kurzer Name aus dem
+  // Plan (Ticket 404) überschreibt ihn nie.
+  routen.patch("/sessions/:id/name", async (c) => {
+    const sessionId = idPflicht(c);
+    const eingabe = await eingabeLesen(c, sessionUmbenennenSchema);
+    const ergebnis = await alsPerson(db, c.var.personId, async (tx): Promise<Session | Fehler> => {
+      const [s] = await tx.select({ id: session.id }).from(session).where(eq(session.id, sessionId)).for("update");
+      if (!s) return { code: "nicht_gefunden" };
+      await tx.update(session).set({ name: eingabe.name, nameVonHand: true }).where(eq(session.id, sessionId));
+      return (await sessionLesen(tx, sessionId)) ?? { code: "nicht_gefunden" };
+    });
+    if ("code" in ergebnis) return c.json<Fehler>(ergebnis, FEHLERSTATUS[ergebnis.code] ?? 400);
+    return c.json<Session>(ergebnis);
+  });
+
   // "Anpassen" während der Session: Fokus, Tiefe, Abfrage-Abstand, Regler, Materialtreue, Weglassen und Tiefenfilter,
   // die letzten drei mit Häkchen "Für alle Sessions dieses Themas" (Ticket 87). Turny liest sie bei jedem Turn neu. Ohne Material erklärt Turny aus Modellwissen, die Materialtreue bleibt dann flexibel (03-lernablauf.md).
   routen.patch("/sessions/:id/einstellungen", async (c) => {
-    const sessionId = idAusPfad(c);
-    if (!sessionId) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
-    const eingabe = sessionAnpassenSchema.safeParse(await c.req.json().catch(() => null));
-    if (!eingabe.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
-    const { fuerThema: haekchen, ...werte } = eingabe.data;
+    const sessionId = idPflicht(c);
+    const { fuerThema: haekchen, ...werte } = await eingabeLesen(c, sessionAnpassenSchema);
     const neu = await alsPerson(db, c.var.personId, async (tx): Promise<Session | Fehler> => {
       const vorher = await sessionLesen(tx, sessionId);
       if (!vorher) return { code: "nicht_gefunden" };
@@ -320,8 +401,7 @@ export function sessionRouten({ db }: { db: Datenbank }) {
     ["weitermachen", "unterbrochen", "laeuft"],
   ] as const) {
     routen.post(`/sessions/:id/${weg}`, async (c) => {
-      const sessionId = idAusPfad(c);
-      if (!sessionId) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+      const sessionId = idPflicht(c);
       const ergebnis = await alsPerson(db, c.var.personId, async (tx): Promise<Fehler | null> => {
         const [s] = await tx.select({ status: session.status }).from(session).where(eq(session.id, sessionId)).for("update");
         if (!s) return { code: "nicht_gefunden" };
@@ -354,8 +434,7 @@ export function sessionRouten({ db }: { db: Datenbank }) {
   });
 
   routen.get("/sessions/:id", async (c) => {
-    const sessionId = idAusPfad(c);
-    if (!sessionId) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const sessionId = idPflicht(c);
     const s = await alsPerson(db, c.var.personId, (tx) => sessionLesen(tx, sessionId));
     if (!s) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
     return c.json<Session>(s);
@@ -368,6 +447,15 @@ export function sessionRouten({ db }: { db: Datenbank }) {
     if (!wahl.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
     const gelegt = id !== null && (await alsPerson(db, c.var.personId, (tx) => sessionInPapierkorbLegen(tx, id, wahl.data)));
     return gelegt ? c.body(null, 204) : c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+  });
+
+  // Ticket 221: was beim Verschieben in ein anderes Thema mitgeht, für die Meldung davor. Mit `?nach=oben` für die
+  // oberste Ebene (Ticket 268).
+  routen.get("/sessions/:id/umzug", async (c) => {
+    const id = idAusPfad(c);
+    const nachOben = c.req.query("nach") === "oben";
+    const umzug = id === null ? null : await alsPerson(db, c.var.personId, (tx) => umzugLesen(tx, id, nachOben));
+    return umzug ? c.json<SessionUmzug>(umzug) : c.json<Fehler>({ code: "nicht_gefunden" }, 404);
   });
 
   routen.get("/sessions/:id/umfang", async (c) => {

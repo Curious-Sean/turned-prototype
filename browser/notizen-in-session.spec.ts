@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { notizSchema, sessionSchema, type Gespraech, type PlanSchritt } from "../src/shared/schemas";
-import { de, expect, imViewerOeffnen, test } from "./fixtures";
+import { de, expect, imViewerOeffnen, test, zurSessionHolen } from "./fixtures";
 
 // Ticket 103: eigene Notizen neben dem Gespräch, seit Ticket 217 im Viewer, siehe 04-oberflaeche.md, "Seitenbereiche". Die Person öffnet und
 // schreibt dort eigene Notizen und gibt sie Turny mit "An Turny schicken" zu lesen. Plan und Gespräch kommen
@@ -13,7 +13,7 @@ async function sessionStarten(page: Page) {
     const gelesen = sessionSchema.parse(
       await (await route.fetch({ method: "GET", url: route.request().url().replace(/\/plan$/, "") })).json(),
     );
-    const plan: PlanSchritt[] = [{ nr: 1, name: "ACE-Hemmer", status: "laeuft", voraussetzungen: [], lernziele: [] }];
+    const plan: PlanSchritt[] = [{ nr: 1, name: "ACE-Hemmer", status: "laeuft", voraussetzungen: [], gruppe: null, lernziele: [] }];
     await route.fulfill({ status: 201, json: { ...gelesen, plan } });
   });
   await page.route("**/api/sessions/*/gespraech", async (route) => {
@@ -31,6 +31,7 @@ async function sessionStarten(page: Page) {
   await page.getByRole("menuitem", { name: de["kopf.neu.session"] }).click();
   const dialog = page.getByRole("dialog", { name: de["neue_session.titel"] });
   await dialog.getByRole("textbox", { name: de["neue_session.schwerpunkt"] }).fill("ACE-Hemmer");
+  await dialog.getByRole("textbox", { name: de["lernziele.eigenes_platzhalter"] }).fill("ACE-Hemmer");
   await dialog.getByRole("button", { name: de["neue_session.weiter"] }).click();
   await dialog.getByRole("button", { name: de["neue_session.plan_erstellen"] }).click();
   await page.getByRole("dialog", { name: de["ablenkung.titel"] }).getByRole("button", { name: de["ablenkung.trotzdem"] }).click();
@@ -49,7 +50,7 @@ test("im Viewer eine Notiz neu anlegen, schreiben und eine andere wählen", asyn
   await page.request.patch(`/api/notizen/${alt.id}`, { headers: ursprung, data: { titel: "Vorlast" } });
   await sessionStarten(page);
 
-  await page.getByRole("tab", { name: de["schritt.reiter.viewer"], exact: true }).click();
+  await zurSessionHolen(page, "Vorlast");
   const reiter = page.getByRole("tabpanel");
   await reiter.getByRole("button", { name: de["leiste.inhalte.neue_notiz"] }).click();
   const titel = reiter.getByRole("textbox", { name: de["notiz.titel"] });
@@ -71,13 +72,16 @@ test("im Viewer eine Notiz neu anlegen, schreiben und eine andere wählen", asyn
   await expect(reiter.locator(".notiz-text")).toContainText("Widerstand der Aorta");
 });
 
-test("An Turny schicken legt die Notiz mit Schalter unter Quellen", async ({ person: { page } }) => {
+test("mit Kontext getrennt bestimmen: eine ausgeschaltete Notiz bietet An Turny schicken, das schaltet sie wieder ein (Ticket 244)", async ({ person: { page } }) => {
   const notiz = notizSchema.parse(await (await page.request.post("/api/notizen", { headers: ursprung, data: {} })).json());
   await page.request.patch(`/api/notizen/${notiz.id}`, { headers: ursprung, data: { titel: "Merkzettel" } });
+  expect((await page.request.patch("/api/ich", { headers: ursprung, data: { kontextGetrennt: true } })).ok()).toBe(true);
+  await page.reload();
   await sessionStarten(page);
+  await zurSessionHolen(page, "Merkzettel");
 
+  // Was in der Session liegt, liest Turny: Die offene Notiz zeigt "Bei Turny" statt des Knopfs.
   const viewer = await imViewerOeffnen(page, "Merkzettel");
-  await page.getByRole("button", { name: de["notizen.reiter.an_turny"] }).click();
   await expect(page.getByText(de["notizen.reiter.bei_turny"])).toBeVisible();
   await expect(page.getByRole("button", { name: de["notizen.reiter.an_turny"] })).toBeHidden();
 

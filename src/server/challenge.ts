@@ -2,8 +2,8 @@ import { Hono } from "hono";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { alsPerson, type Datenbank } from "./db/client";
-import { idAusPfad, type Angemeldet } from "./http";
-import { challengeAnlegenSchema, challengeEinladenSchema, challengeLernzielAendernSchema, challengeLernzieleHinzufuegenSchema, type Challenge, type Fehler } from "../shared/schemas";
+import { idAusPfad, type Angemeldet, eingabeLesen, idPflicht } from "./http";
+import { challengeAendernSchema, challengeAnlegenSchema, challengeEinladenSchema, challengeLernzielAendernSchema, challengeLernzieleHinzufuegenSchema, type Challenge, type Fehler } from "../shared/schemas";
 
 /** Eine Liste von UUIDs als SQL-Wert vom Typ uuid[]. */
 function uuidListe(ids: string[]) {
@@ -15,16 +15,15 @@ function uuidListe(ids: string[]) {
 
 /**
  * XP-Challenge, Ticket 39, und Lernziel-Challenge, Ticket 169 (04-oberflaeche.md, "Challenge"). Wer wen sieht und welche
- * Zahlen, entscheiden die Funktionen `challenge_*` der Migrationen 0074 und 0114 unter der Person der Sitzung, wie bei
+ * Zahlen, entscheiden die Funktionen `challenge_*` der Migrationen 0074, 0114 und 0125 unter der Person der Sitzung, wie bei
  * den Freunden (`freunde.ts`).
  */
 export function challengeRouten({ db, zeitzone }: { db: Datenbank; zeitzone: string }) {
   const geschuetzt = new Hono<Angemeldet>();
 
   geschuetzt.post("/challenges", async (c) => {
-    const eingabe = challengeAnlegenSchema.safeParse(await c.req.json().catch(() => null));
-    if (!eingabe.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
-    const e = eingabe.data;
+    const eingabe = await eingabeLesen(c, challengeAnlegenSchema);
+    const e = eingabe;
     const zeile = await alsPerson(db, c.var.personId, async (tx) =>
       (
         await tx.execute(
@@ -55,6 +54,7 @@ export function challengeRouten({ db, zeitzone }: { db: Datenbank; zeitzone: str
           beginn: z.string(),
           ende: z.string(),
           eigene: z.boolean(),
+          aenderbar: z.boolean(),
           beigetreten: z.boolean(),
           benutzername: z.string(),
           du: z.boolean(),
@@ -73,6 +73,7 @@ export function challengeRouten({ db, zeitzone }: { db: Datenbank; zeitzone: str
         beginn: z.beginn,
         ende: z.ende,
         eigene: z.eigene,
+        aenderbar: z.aenderbar,
         beigetreten: z.beigetreten,
         lernziele: lernziele.filter((l) => l.challenge_id === z.id).map((l) => ({ id: l.id, wortlaut: l.wortlaut })),
         teilnehmende: [],
@@ -81,6 +82,22 @@ export function challengeRouten({ db, zeitzone }: { db: Datenbank; zeitzone: str
       nachId.set(z.id, ch);
     }
     return c.json<Challenge[]>([...nachId.values()]);
+  });
+
+  // Ticket 273: Nur die anlegende Person, und nur solange keine andere beigetreten ist. Das prüft die Datenbank beim Speichern.
+  geschuetzt.patch("/challenges/:id", async (c) => {
+    const id = idPflicht(c);
+    const eingabe = await eingabeLesen(c, challengeAendernSchema);
+    const e = eingabe;
+    const [zielXp, name] = "zielXp" in e ? [e.zielXp, null] : [null, e.name];
+    const zeile = await alsPerson(db, c.var.personId, async (tx) =>
+      (await tx.execute(sql`SELECT challenge_aendern(${id}::uuid, ${zielXp}::integer, ${name}::text, ${e.ende}::date, ${zeitzone}) AS ergebnis`)).rows[0],
+    );
+    const { ergebnis } = z.object({ ergebnis: z.enum(["geaendert", "nicht_gefunden", "schon_beigetreten", "ungueltig"]) }).parse(zeile);
+    if (ergebnis === "nicht_gefunden") return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    if (ergebnis === "schon_beigetreten") return c.json<Fehler>({ code: "schon_beigetreten" }, 409);
+    if (ergebnis === "ungueltig") return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
+    return c.body(null, 204);
   });
 
   geschuetzt.post("/challenges/:id/einladen", async (c) => {
@@ -98,8 +115,7 @@ export function challengeRouten({ db, zeitzone }: { db: Datenbank; zeitzone: str
   });
 
   geschuetzt.post("/challenges/:id/beitreten", async (c) => {
-    const id = idAusPfad(c);
-    if (!id) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const id = idPflicht(c);
     const zeile = await alsPerson(db, c.var.personId, async (tx) =>
       (await tx.execute(sql`SELECT challenge_beitreten(${id}::uuid, ${zeitzone}) AS ok`)).rows[0],
     );
@@ -108,8 +124,7 @@ export function challengeRouten({ db, zeitzone }: { db: Datenbank; zeitzone: str
   });
 
   geschuetzt.post("/challenges/:id/austreten", async (c) => {
-    const id = idAusPfad(c);
-    if (!id) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const id = idPflicht(c);
     const zeile = await alsPerson(db, c.var.personId, async (tx) =>
       (await tx.execute(sql`SELECT challenge_austreten(${id}::uuid) AS ok`)).rows[0],
     );
@@ -122,22 +137,19 @@ export function challengeRouten({ db, zeitzone }: { db: Datenbank; zeitzone: str
     const id = idAusPfad(c);
     const lernziel = z.uuid().safeParse(c.req.param("lernziel"));
     if (!id || !lernziel.success) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
-    const eingabe = challengeLernzielAendernSchema.safeParse(await c.req.json().catch(() => null));
-    if (!eingabe.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
+    const eingabe = await eingabeLesen(c, challengeLernzielAendernSchema);
     const zeile = await alsPerson(db, c.var.personId, async (tx) =>
-      (await tx.execute(sql`SELECT challenge_lernziel_aendern(${id}::uuid, ${lernziel.data}::uuid, ${eingabe.data.wortlaut}) AS ok`)).rows[0],
+      (await tx.execute(sql`SELECT challenge_lernziel_aendern(${id}::uuid, ${lernziel.data}::uuid, ${eingabe.wortlaut}) AS ok`)).rows[0],
     );
     if (!z.object({ ok: z.boolean() }).parse(zeile).ok) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
     return c.body(null, 204);
   });
 
   geschuetzt.post("/challenges/:id/lernziele", async (c) => {
-    const id = idAusPfad(c);
-    if (!id) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
-    const eingabe = challengeLernzieleHinzufuegenSchema.safeParse(await c.req.json().catch(() => null));
-    if (!eingabe.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
+    const id = idPflicht(c);
+    const eingabe = await eingabeLesen(c, challengeLernzieleHinzufuegenSchema);
     const zeile = await alsPerson(db, c.var.personId, async (tx) =>
-      (await tx.execute(sql`SELECT challenge_lernziele_hinzufuegen(${id}::uuid, ${uuidListe(eingabe.data.lernziele)}) AS ok`)).rows[0],
+      (await tx.execute(sql`SELECT challenge_lernziele_hinzufuegen(${id}::uuid, ${uuidListe(eingabe.lernziele)}) AS ok`)).rows[0],
     );
     if (!z.object({ ok: z.boolean() }).parse(zeile).ok) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
     return c.body(null, 204);

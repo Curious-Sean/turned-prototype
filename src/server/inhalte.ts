@@ -1,11 +1,12 @@
 import { Hono } from "hono";
-import { asc, desc, eq, inArray, isNull } from "drizzle-orm";
+import { asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { diagrammeFuerInhalte } from "./diagramme";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import { dokument, karteikarte, lernziel, mitschrift, notiz, ordner, seite, session, sessionLernziel, skizze, thema } from "./db/schema";
 import type { Angemeldet } from "./http";
 import { mitPapierkorb } from "./papierkorb";
 import { todosLesen } from "./todos";
+import { aufraeumen, type Tagesuhr } from "./tages-todos";
 import { inhaltArtSchema, type Fehler, type InhaltArt, type InhaltEintrag, type SkizzeSzene } from "../shared/schemas";
 import { alleEintraegeLesen } from "./mitschrift";
 
@@ -14,14 +15,18 @@ import { alleEintraegeLesen } from "./mitschrift";
  * Text; die Suche darin läuft im Browser (01-architektur.md, "Drei Arten von Suche"). Row-Level Security lässt nur
  * Zeilen der Person durch, die in `personId` steht.
  */
-export function inhalteRouten(db: Datenbank) {
+export function inhalteRouten(db: Datenbank, uhr: Tagesuhr) {
   const routen = new Hono<Angemeldet>();
 
   routen.get("/inhalte/:art", async (c) => {
     const art = inhaltArtSchema.safeParse(c.req.param("art"));
     if (!art.success) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
     const { personId } = c.var;
-    const liste = await alsPerson(db, personId, (tx) => LESEN[art.data](tx, personId));
+    const liste = await alsPerson(db, personId, async (tx) => {
+      // Ticket 359: Erledigte Tages-Todos vergangener Tage stehen danach bei den übrigen Todos.
+      if (art.data === "todos") await aufraeumen(tx, personId, uhr);
+      return LESEN[art.data](tx, personId);
+    });
     return c.json<InhaltEintrag[]>(liste);
   });
 
@@ -60,13 +65,14 @@ const LESEN: Record<InhaltArt, (tx: AppDb, personId: string) => Promise<InhaltEi
   },
 
   // Nach Thema, darin in der Reihenfolge der Lernziele. Ein Lernziel steht in der Mitschrift jeder Session, in der es
-  // Ziel war und die eine Mitschrift hat (Ticket 152, Reiter wie im Mockup).
+  // Ziel war und die eine Mitschrift hat (Ticket 152, Reiter wie im Mockup). Ticket 292: Lernziele einer Session ohne
+  // Thema stehen zuletzt, mit leerem Ort; die Oberfläche schreibt "Ohne Thema".
   lernziele: async (tx) => {
     const zeilen = await tx
       .select({ l: lernziel, ort: thema.name })
       .from(lernziel)
-      .innerJoin(thema, eq(thema.id, lernziel.themaId))
-      .orderBy(asc(thema.name), asc(thema.id), asc(lernziel.nr));
+      .leftJoin(thema, eq(thema.id, lernziel.themaId))
+      .orderBy(sql`${thema.name} NULLS LAST`, asc(thema.id), asc(lernziel.sessionId), asc(lernziel.nr));
     const inMitschrift = await tx
       .select({ lernzielId: sessionLernziel.lernzielId, sessionId: session.id, name: session.name })
       .from(sessionLernziel)
@@ -77,9 +83,9 @@ const LESEN: Record<InhaltArt, (tx: AppDb, personId: string) => Promise<InhaltEi
       id: l.id,
       titel: l.wortlaut,
       text: l.erkennbarAn,
-      ort,
+      ort: ort ?? "",
       themaId: l.themaId,
-      sessionId: null,
+      sessionId: l.sessionId,
       lernziel: {
         kurznummer: `L${String(l.nr)}`,
         denkstufe: l.denkstufe,
@@ -89,27 +95,28 @@ const LESEN: Record<InhaltArt, (tx: AppDb, personId: string) => Promise<InhaltEi
     }));
   },
 
-  // Nach Thema, darin nach Lernziel und Alter der Karte. Stand ist der des Lernziels, wie beim Wiederholen.
+  // Nach Thema, darin nach Lernziel und Alter der Karte. Stand ist der des Lernziels, wie beim Wiederholen. Ticket 292:
+  // Karten zu Lernzielen einer Session ohne Thema stehen zuletzt, ohne Thema.
   karten: (tx) =>
     tx
-      .select({ k: karteikarte, nr: lernziel.nr, stand: lernziel.stand, prioritaet: lernziel.prioritaet, t: thema })
+      .select({ k: karteikarte, nr: lernziel.nr, stand: lernziel.stand, prioritaet: lernziel.prioritaet, sessionId: lernziel.sessionId, t: thema })
       .from(karteikarte)
       .innerJoin(lernziel, eq(lernziel.id, karteikarte.lernzielId))
-      .innerJoin(thema, eq(thema.id, lernziel.themaId))
-      .orderBy(asc(thema.name), asc(thema.id), asc(lernziel.nr), asc(karteikarte.angelegtAm), asc(karteikarte.id))
+      .leftJoin(thema, eq(thema.id, lernziel.themaId))
+      .orderBy(sql`${thema.name} NULLS LAST`, asc(thema.id), asc(lernziel.sessionId), asc(lernziel.nr), asc(karteikarte.angelegtAm), asc(karteikarte.id))
       .then((zeilen) =>
-        zeilen.map(({ k, nr, stand, prioritaet, t }) => ({
+        zeilen.map(({ k, nr, stand, prioritaet, sessionId, t }) => ({
           id: k.id,
           titel: k.frage,
           text: k.antwort,
-          ort: t.name,
-          themaId: t.id,
-          sessionId: null,
+          ort: t?.name ?? "",
+          themaId: t?.id ?? null,
+          sessionId: t === null ? sessionId : null,
           karte: {
             id: k.id,
             lernzielId: k.lernzielId,
-            themaId: t.id,
-            thema: t.name,
+            themaId: t?.id ?? null,
+            thema: t?.name ?? null,
             kurznummer: `L${String(nr)}`,
             frage: k.frage,
             antwort: k.antwort,
@@ -152,17 +159,20 @@ const LESEN: Record<InhaltArt, (tx: AppDb, personId: string) => Promise<InhaltEi
   // Ticket 157: alle Sessions, neueste zuerst. Ort ist das Thema, leer bei einer Session ohne Thema.
   sessions: async (tx) => {
     const zeilen = await tx
-      .select({ s: session, ort: thema.name })
+      .select({ s: session, ort: thema.name, ordnerName: ordner.name })
       .from(session)
       .leftJoin(thema, eq(thema.id, session.themaId))
+      .leftJoin(ordner, eq(ordner.id, session.ordnerId))
       .orderBy(desc(session.angelegtAm), desc(session.id));
-    return zeilen.map(({ s, ort }) => ({
+    return zeilen.map(({ s, ort, ordnerName }) => ({
       id: s.id,
       titel: s.name,
       text: s.schwerpunkt,
-      ort: ort ?? "",
+      // Ticket 340: Eine Session ohne Thema in einem Ordner hat den Ordner als Ort.
+      ort: ort ?? ordnerName ?? "",
       themaId: s.themaId,
       sessionId: s.id,
+      ordnerId: s.ordnerId,
       session: { status: s.status, datum: s.angelegtAm.toISOString() },
     }));
   },

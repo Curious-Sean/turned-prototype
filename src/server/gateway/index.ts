@@ -1,4 +1,6 @@
 import {
+  APICallError,
+  RetryError,
   asSchema,
   isStepCount,
   jsonSchema,
@@ -21,13 +23,16 @@ import { alsPerson, type Datenbank } from "../db/client";
 import { tokenverbrauch } from "../db/schema";
 import type { Arbeitsschritt, Modus, ZweckDesAufrufs, Rolle, VerbrauchAnbieter } from "../../shared/schemas";
 import { sprachmodell, type Anbieter, type ModellZugang } from "./anbieter";
+import { CLAUDE_CODE_KATALOG } from "./claude-code";
 import type { Kostenlimit } from "./kostenlimit";
 import { kostenBerechnen, type Grenzen, type Modellkatalog, type Preis } from "./katalog";
 import { werkzeugListe, type Werkzeuge } from "./werkzeuge";
+import { AnbieterFehler, wortlautVon } from "../fehlergrund";
 import {
   behandeln,
   KOMPAKTIERUNG_AB,
   kontextZuLang,
+  bilderAbgelehnt,
   protokollZeile,
   REGELN_KOMPAKTIERUNG,
   schnitt,
@@ -37,7 +42,7 @@ import {
 export { KeinSchluessel } from "./anbieter";
 export { kostenlimitAusDatenbank, type Kostenlimit, type Kostenstand, type Wochenkosten } from "./kostenlimit";
 export type { Grenzen, Modellkatalog, Preis } from "./katalog";
-export { SEITEN_PRO_AUFRUF, type SeitenWahl, type Werkzeuge, type Werkzeugergebnis } from "./werkzeuge";
+export { ZEICHEN_PRO_AUFRUF, type SeitenWahl, type Werkzeuge, type Werkzeugergebnis } from "./werkzeuge";
 export { KOMPAKTIERUNG_AB } from "./kompaktierung";
 
 // Modell-Gateway, siehe 01-architektur.md, "Modell-Gateway": Auftrag hinein, geprüfte Antwort heraus.
@@ -72,6 +77,8 @@ export interface VerlaufsEintrag {
   text: string;
   /** Ein Bild, das vor dem Text in derselben Nachricht steht, etwa eine gerenderte Seite. Nur bei Rolle "person". */
   bild?: { png: Uint8Array };
+  /** Ticket 278: weitere Bilder derselben Nachricht, nach `bild` und vor dem Text. Nur bei Rolle "person". */
+  weitereBilder?: { png: Uint8Array }[];
   /** Eine Tonaufnahme, die vor dem Text in derselben Nachricht steht (Ticket 79). Nur bei Rolle "person". */
   ton?: { daten: Uint8Array; mediaType: string };
   /** Bleibt bei einer Kompaktierung im Wortlaut, etwa eine falsche Antwort oder eine Fehlvorstellung (Ticket 34). */
@@ -105,6 +112,11 @@ export interface Auftrag {
   /** Das Gespräch bis hier, älteste Nachricht zuerst, wächst nur durch Anhängen. Die letzte ist die der Person. */
   verlauf: VerlaufsEintrag[];
   wechselnd?: Wechselnd;
+  /**
+   * Für `geformt`: die verlangte Form als JSON-Beispiel. Nur ein Modell ohne strukturierte Ausgabe und ohne Werkzeuge
+   * bekommt es, am Ende der Regeln. Den übrigen gibt der Anbieter das Schema (Ticket 530).
+   */
+  form?: string;
   /** Die Session, für die der Aufruf ist. Steht in `tokenverbrauch`. */
   sessionId?: string;
   /**
@@ -122,6 +134,11 @@ export interface Auftrag {
    * Wirkt erst beim Senden: Kompaktierung und `speichern` arbeiten mit dem vollen `verlauf`.
    */
   auswahl?: (eintrag: VerlaufsEintrag) => VerlaufsEintrag | null;
+  /**
+   * Ticket 379: Die Person bricht ab. Das Gateway beendet dann den Aufruf beim Anbieter, damit keine weiteren Kosten
+   * entstehen. `antworten` gibt den Text bis dahin zurück, `geformt` wirft `Abgebrochen`.
+   */
+  abbruch?: AbortSignal;
 }
 
 export interface Gateway {
@@ -143,6 +160,22 @@ export interface Gateway {
    * `FormFehler`.
    */
   geformt: <T>(auftrag: Auftrag, schema: z.ZodType<T>) => Promise<T>;
+  /**
+   * Ob das Modell, das jetzt für die Person gilt, laut Modellkatalog Bilder liest (Ticket 264). Steht keins fest, etwa
+   * ohne Schlüssel, `true`: Dann meldet der Aufruf selbst, was fehlt.
+   */
+  liestBilder: (personId: string) => Promise<boolean>;
+}
+
+/** Ticket 379: Die Person hat den Aufruf abgebrochen. Kein Fehler, nur das Ende ohne Ergebnis. */
+export class Abgebrochen extends Error {
+  override name = "Abgebrochen";
+  /** Was Turny bis zum Abbruch geschrieben hatte, mit den Tags, die die Person nicht sieht. */
+  readonly text: string;
+  constructor(text = "") {
+    super("Von der Person abgebrochen");
+    this.text = text;
+  }
 }
 
 /** Auch die zweite Antwort hatte nicht die verlangte Form. */
@@ -167,6 +200,28 @@ export class KeinAudio extends Error {
 }
 
 /**
+ * Der Auftrag fragt nach einem Bild, das Modell liest laut Modellkatalog keine. Kein Aufruf ging an den Anbieter
+ * (Ticket 264). Im Gespräch wirft das Gateway das nicht: Dort ersetzt `OHNE_BILD` ein früheres Bild.
+ */
+export class KeineBilder extends Error {
+  override name = "KeineBilder";
+}
+
+/**
+ * Der Anbieter lehnt die Anfrage wegen ihrer Bilder ab, etwa zu viele oder zu grosse (Ticket 278). turned setzt selbst
+ * keine Obergrenze, darum erfährt die Person den Grund erst hier.
+ */
+export class BilderAbgelehnt extends Error {
+  override name = "BilderAbgelehnt";
+}
+
+/** Ticket 333: Fehler, die der Anbieter im Stream meldet. `mitAnbieterfehler` macht daraus einen `AnbieterFehler`. */
+const vomAnbieter = new WeakSet<Error>();
+
+/** Was ein Modell ohne Bilder an der Stelle eines früheren Bildes liest, etwa nach einem Wechsel des Modells. */
+const OHNE_BILD = "[Hier steht ein Bild der Person. Du kannst es nicht sehen.]";
+
+/**
  * Der Verbrauch eines Aufrufs. `eingabeTokens` enthält die gelesenen und geschriebenen Cache-Tokens.
  * `null` heisst: Der Anbieter meldet den Wert nicht. `kostenDollar` rechnet das Gateway aus den Tokens und dem Preis.
  */
@@ -183,7 +238,7 @@ export interface Verbrauch {
   ausgabeTokens: number | null;
   /** Dauer der Tonaufnahme in Sekunden, nur bei Deepgram (Ticket 203). Fehlt oder null bei allen übrigen Aufrufen. */
   tonSekunden?: number | null;
-  /** null: Der Modellkatalog nennt keinen Preis, nur im Modus "eigenerSchluessel" (Ticket 51), oder Jev meldet keine Tokens (Ticket 133). */
+  /** null: Der Modellkatalog nennt keinen Preis, nur im Modus "eigenerSchluessel" (Ticket 51), der Aufruf lief über Claude Code (Ticket 466) oder Jev meldet keine Tokens (Ticket 133). */
   kostenDollar: number | null;
   /** Wer den Aufruf bezahlt, ADR 0007. Das Kostenlimit zählt nur "turned". */
   modus: Modus;
@@ -202,13 +257,14 @@ export type GatewayEinstellungen = ModellZugang & {
   /**
    * Wer zahlt, ADR 0007, Ticket 51. Ohne Angabe "turned": Das Gateway prüft das Kostenlimit und braucht den Preis.
    * "eigenerSchluessel": kein Kostenlimit, und ein Modell ohne Preis im Katalog antwortet mit leeren Kosten.
+   * "claudeCode" (Ticket 466): kein Kostenlimit, Kosten immer leer, Fähigkeiten aus `CLAUDE_CODE_KATALOG`.
    */
   modus?: Modus;
   /**
    * Woher Preis, Fähigkeiten und Grenzen des Modells kommen. Das Gateway fragt bei jedem Aufruf, so gilt ein neuer Katalog
    * ohne Neustart.
    */
-  katalog: Pick<Modellkatalog, "preis" | "strukturiert" | "werkzeuge" | "grenzen" | "ton">;
+  katalog: Pick<Modellkatalog, "preis" | "strukturiert" | "werkzeuge" | "grenzen" | "ton" | "bilder">;
   protokoll: Verbrauchsprotokoll;
   kostenlimit: Kostenlimit;
   /** Die Uhr. Bestimmt die Woche des Kostenlimits und den Zeitpunkt in `tokenverbrauch`. Tests stellen sie. */
@@ -238,6 +294,15 @@ const ZEICHEN_PRO_TOKEN = 4;
 const BILD_TOKENS = 4784;
 
 /**
+ * Das Schema als JSON-Schema, wie das Modell es erfüllen soll: die Seite vor einer Umwandlung mit `transform`, so wie
+ * das AI SDK es dem Anbieter schickt. Die Seite danach kennt JSON-Schema nicht, `z.toJSONSchema` bricht dort ab
+ * (Ticket 458, Schema des Entscheiders).
+ */
+function schemaFuersModell(schema: z.ZodType): unknown {
+  return z.toJSONSchema(schema, { io: "input" });
+}
+
+/**
  * Grob geschätzte Tokens der Eingabe: Zeichen geteilt durch `ZEICHEN_PRO_TOKEN`, dazu `BILD_TOKENS` je Bild oder
  * Datei. Werkzeugaufrufe und ihre Ergebnisse zählen als JSON, das Schema der verlangten Form ebenso.
  */
@@ -255,7 +320,7 @@ function eingabeSchaetzen(system: SystemModelMessage[], messages: ModelMessage[]
       else zeichen += JSON.stringify(teil).length;
     }
   }
-  if (schema) zeichen += JSON.stringify(z.toJSONSchema(schema)).length;
+  if (schema) zeichen += JSON.stringify(schemaFuersModell(schema)).length;
   return Math.ceil(zeichen / ZEICHEN_PRO_TOKEN) + dateien * BILD_TOKENS;
 }
 
@@ -289,6 +354,9 @@ const FORM_WERKZEUG_BESCHREIBUNG =
   "Gib hier deine Antwort ab. Die Argumente sind deine ganze Antwort, nach dem Schema der Eingabe. " +
   "Der Code liest nur diesen Aufruf.";
 
+/** Verlangt die Form auf dem Weg "text", danach folgt `Auftrag.form`. */
+const FORM_ANWEISUNG = "Der Code liest deine Antwort als JSON. Antworte nur mit JSON ohne Codeblock, in dieser Form:";
+
 /**
  * Wie das Gateway die verlangte Form beim Anbieter verlangt: im strukturierten Modus, über das Werkzeug
  * `FORM_WERKZEUG` oder nur in der Anweisung.
@@ -302,6 +370,8 @@ interface Runde {
   /** Der Aufruf von `FORM_WERKZEUG`, falls das Modell ihn gemacht hat. */
   formAufruf?: { id: string; input: unknown };
   /** Warum die letzte Runde endete, so wie das AI SDK und der Anbieter es nennen. */
+  /** Ticket 379: Die Person hat abgebrochen, `text` ist, was bis dahin kam. */
+  abgebrochen?: true;
   abbruchgrund: string;
   abbruchgrundRoh: string | undefined;
   /** Ausgabe-Tokens aller Runden, davon fürs Denken. `null`: Der Anbieter meldet sie nicht. */
@@ -323,8 +393,8 @@ function plus(summe: number | null, wert: number | undefined): number | null {
 }
 
 /**
- * Höchstens so viele Aufrufe pro Auftrag. Ruft das Modell nach einer Ablehnung immer wieder Werkzeuge,
- * bricht das Gateway ab, statt weiter Tokens zu verbrauchen.
+ * Höchstens so viele Runden mit Werkzeugen pro Auftrag. Ruft das Modell auch in der letzten noch Werkzeuge, folgt
+ * eine Runde ohne Werkzeuge: Turny antwortet mit dem, was gelesen ist, statt abzubrechen (Ticket 460).
  */
 const MAX_RUNDEN = 4;
 
@@ -400,7 +470,7 @@ function mitTon(auftrag: Auftrag): boolean {
 
 export function gatewayErstellen({
   protokoll,
-  katalog,
+  katalog: modellkatalog,
   kostenlimit,
   modus = "turned",
   jetzt = () => new Date(),
@@ -410,10 +480,12 @@ export function gatewayErstellen({
   ...zugang
 }: GatewayEinstellungen): Gateway {
   const modell = sprachmodell(zugang);
+  const katalog = modus === "claudeCode" ? CLAUDE_CODE_KATALOG : modellkatalog;
+  const bilder = () => katalog.bilder(zugang.anbieter, zugang.modell);
 
   /**
-   * Ruft die API, bis das Modell ohne Werkzeugaufruf endet. Erlaubt sind nur "Suche" und "Seiten lesen"
-   * (ADR 0002, S11 Nr. 1). Beide stehen in jeder Anfrage. Hat der Auftrag keine `werkzeuge`, sperrt
+   * Ruft die API, bis das Modell ohne Werkzeugaufruf endet, nach `MAX_RUNDEN` Runden mit Werkzeugen ohne sie.
+   * Erlaubt sind nur "Suche" und "Seiten lesen" (ADR 0002, S11 Nr. 1). Beide stehen in jeder Anfrage. Hat der Auftrag keine `werkzeuge`, sperrt
    * `tool_choice: "none"` sie, und einen Aufruf trotzdem beantwortet der Code mit einem Fehler. Jeden Aufruf eines
    * anderen Werkzeugs beantwortet das AI SDK mit einem Fehler, ohne etwas auszuführen, und das Modell antwortet in
    * der nächsten Runde ohne Werkzeug. Gibt den Text aller Runden zurück, mit Abbruchgrund und Ausgabe-Tokens.
@@ -425,7 +497,8 @@ export function gatewayErstellen({
    *
    * Mit `form` verlangt es JSON nach dem Schema über die API: im Modus für strukturierte Ausgabe des Anbieters oder
    * über das Werkzeug `FORM_WERKZEUG`, dann ohne `werkzeuge` in einer einzigen Runde. Mit `werkzeuge` darf das Modell
-   * vorher Suche und Seiten lesen aufrufen, die Runden enden mit dem Aufruf von `FORM_WERKZEUG` (Ticket 55). Prüfen muss der Aufrufer die Antwort trotzdem:
+   * vorher Suche und Seiten lesen aufrufen, die Runden enden mit dem Aufruf von `FORM_WERKZEUG` (Ticket 55), auch bei
+   * Modellen mit strukturierter Ausgabe (Ticket 330). Prüfen muss der Aufrufer die Antwort trotzdem:
    * Nicht jeder Anbieter hält das Schema sicher ein.
    */
   async function aufrufen(
@@ -442,6 +515,9 @@ export function gatewayErstellen({
     if (mitTon(auftrag) && !katalog.ton(zugang.anbieter, zugang.modell)) {
       throw new KeinAudio(`${zugang.modell} von ${zugang.anbieter} versteht laut Modellkatalog keinen Ton`);
     }
+    if (auftrag.zweck === "bildbeschreibung" && !bilder()) {
+      throw new KeineBilder(`${zugang.modell} von ${zugang.anbieter} liest laut Modellkatalog keine Bilder`);
+    }
     const preis = katalog.preis(zugang.anbieter, zugang.modell);
     if (preis === undefined && modus === "turned") throw new Error(`Der Modellkatalog nennt keinen Preis für ${zugang.modell} von ${zugang.anbieter}`);
     const instructions = systemNachrichten(auftrag);
@@ -451,8 +527,10 @@ export function gatewayErstellen({
       maxOutputTokens: ausgabegrenze(katalog.grenzen(zugang.anbieter, zugang.modell), eingabe),
       instructions,
       messages,
-      stopWhen: isStepCount(form?.weg === "werkzeug" && !auftrag.werkzeuge ? 1 : MAX_RUNDEN),
+      stopWhen: isStepCount(form?.weg === "werkzeug" && !auftrag.werkzeuge ? 1 : MAX_RUNDEN + 1),
+      prepareStep: ({ stepNumber }) => (stepNumber === MAX_RUNDEN ? letzteRunde(form) : undefined),
       ...(form?.weg === "strukturiert" ? { output: Output.object({ schema: form.schema }) } : {}),
+      ...(auftrag.abbruch ? { abortSignal: auftrag.abbruch } : {}),
       ...werkzeugeDerAnfrage(auftrag.werkzeuge, form, beiSchritt),
     });
     let text = "";
@@ -462,7 +540,9 @@ export function gatewayErstellen({
     let grundOhneWerkzeug: string | undefined;
     let ausgabeTokens: number | null = null;
     let reasoningTokens: number | null = null;
+    try {
     for await (const teil of ergebnis.stream) {
+      if (teil.type === "abort") break;
       if (teil.type === "text-delta") {
         text += teil.text;
         await beiText(teil.text);
@@ -485,12 +565,17 @@ export function gatewayErstellen({
         // Das AI SDK meldet danach "error" als Abbruchgrund; ins Log gehört der Grund des Modells.
         grundOhneWerkzeug = teil.error.finishReason;
       } else if (teil.type === "error") {
-        throw teil.error instanceof Error ? teil.error : new Error(String(teil.error));
+        // Ticket 333: Ein Objekt aus dem Stream behält seinen Wortlaut, etwa "content safety screening is temporarily unavailable".
+        const fehler = teil.error instanceof Error ? teil.error : new Error(wortlautVon(teil.error), { cause: teil.error });
+        vomAnbieter.add(fehler);
+        throw fehler;
       }
     }
-    if (letzterGrund === "tool-calls" && form?.weg !== "werkzeug") {
-      throw new Error(`Modell ruft nach ${String(MAX_RUNDEN)} Runden noch Werkzeuge auf`);
+    } catch (fehler) {
+      // Ein Abbruch der Person ist kein Fehler des Anbieters, auch wenn der Strom ihn als solchen meldet.
+      if (!auftrag.abbruch?.aborted) throw fehler;
     }
+    if (auftrag.abbruch?.aborted) return { text, abbruchgrund: "abgebrochen", abbruchgrundRoh: undefined, ausgabeTokens, reasoningTokens, abgebrochen: true };
     return {
       text,
       ...(formAufruf ? { formAufruf } : {}),
@@ -560,7 +645,7 @@ export function gatewayErstellen({
     const bisher = angewandt.get(k);
     let a: Auftrag = bisher ? { ...auftrag, verlauf: [...bisher.durch, ...auftrag.verlauf.slice(bisher.ersetzt)] } : auftrag;
     // Nach einer Kompaktierung ist die gemeldete Zahl veraltet, dann gilt die Schätzung.
-    const stand = (bisher ? null : k.zuletztGemeldet) ?? eingabeSchaetzen(systemNachrichten(a), nachrichten(a));
+    const stand = (bisher ? null : k.zuletztGemeldet) ?? eingabeSchaetzen(systemNachrichten(a), nachrichten(a, bilder()));
     if (stand >= KOMPAKTIERUNG_AB) a = await kompaktieren(auftrag, k);
     try {
       return await lauf(a);
@@ -571,6 +656,33 @@ export function gatewayErstellen({
     }
   }
 
+  /** Ticket 278: Scheitert ein Aufruf mit Bildern an den Bildern, wirft das Gateway `BilderAbgelehnt` statt des Rohfehlers. */
+  async function mitBildfehler<R>(auftrag: Auftrag, lauf: () => Promise<R>): Promise<R> {
+    try {
+      return await lauf();
+    } catch (fehler) {
+      const mitBild = bilder() && auftrag.verlauf.some((n) => n.bild ?? n.weitereBilder?.length);
+      if (!mitBild || !bilderAbgelehnt(fehler)) throw fehler;
+      throw new BilderAbgelehnt(`${zugang.anbieter} ${zugang.modell} lehnt die Bilder ab: ${fehler instanceof Error ? fehler.message : String(fehler)}`, { cause: fehler });
+    }
+  }
+
+  /**
+   * Ticket 333: Ein Fehler des Anbieters kommt als `AnbieterFehler` mit Anbieter, Modell, HTTP-Status und Meldung heraus.
+   * Innen bleibt der Rohfehler, damit Kompaktierung und Bildfehler ihn erkennen. Fehler von turned bleiben, wie sie sind.
+   */
+  async function mitAnbieterfehler<R>(lauf: () => Promise<R>): Promise<R> {
+    try {
+      return await lauf();
+    } catch (fehler) {
+      const roh = RetryError.isInstance(fehler) ? fehler.lastError : fehler;
+      const vomAnbieterGemeldet = APICallError.isInstance(roh) || (fehler instanceof Error && vomAnbieter.has(fehler));
+      if (!vomAnbieterGemeldet) throw fehler;
+      const status = APICallError.isInstance(roh) ? roh.statusCode : undefined;
+      throw new AnbieterFehler(zugang.anbieter, zugang.modell, status, wortlautVon(roh), { cause: fehler });
+    }
+  }
+
   return {
     antworten: async (auftrag, beiText, beiSchritt) => {
       let gezeigt = false;
@@ -578,27 +690,41 @@ export function gatewayErstellen({
         gezeigt = true;
         await beiText(stueck);
       };
-      return mitKompaktierung(
-        auftrag,
-        async (a) => (await aufrufen(a, nachrichten(a), weiter, undefined, beiSchritt)).text,
-        () => gezeigt,
+      return mitAnbieterfehler(() =>
+        mitBildfehler(auftrag, () =>
+          mitKompaktierung(
+            auftrag,
+            async (a) => (await aufrufen({ ...a, ...(auftrag.abbruch ? { abbruch: auftrag.abbruch } : {}) }, nachrichten(a, bilder()), weiter, undefined, beiSchritt)).text,
+            () => gezeigt,
+          ),
+        ),
       );
     },
 
     geformt: <T>(auftrag: Auftrag, schema: z.ZodType<T>): Promise<T> =>
-      mitKompaktierung(auftrag, (a) => geformtOhneKompaktierung(a, schema), () => false),
+      mitAnbieterfehler(() => mitBildfehler(auftrag, () => mitKompaktierung(auftrag, (a) => geformtOhneKompaktierung(auftrag.abbruch ? { ...a, abbruch: auftrag.abbruch } : a, schema), () => false))),
+
+    liestBilder: () => Promise.resolve(bilder()),
   };
 
   async function geformtOhneKompaktierung<T>(auftrag: Auftrag, schema: z.ZodType<T>): Promise<T> {
-    const messages = nachrichten(auftrag);
-    const weg: Formweg = katalog.strukturiert(zugang.anbieter, zugang.modell)
-      ? "strukturiert"
-      : katalog.werkzeuge(zugang.anbieter, zugang.modell)
+    const messages = nachrichten(auftrag, bilder());
+    // Ticket 330: Mit `werkzeuge` im Auftrag geht die Form über das Werkzeug, auch wenn das Modell strukturierte Ausgabe
+    // kann. Im strukturierten Modus schrieb ein Modell sofort JSON und las keine Seite, der Vorschlag kam leer zurück.
+    const kannWerkzeuge = katalog.werkzeuge(zugang.anbieter, zugang.modell);
+    const weg: Formweg =
+      auftrag.werkzeuge && kannWerkzeuge
         ? "werkzeug"
-        : "text";
+        : katalog.strukturiert(zugang.anbieter, zugang.modell)
+          ? "strukturiert"
+          : kannWerkzeuge
+            ? "werkzeug"
+            : "text";
+    const mitForm = weg === "text" && auftrag.form !== undefined ? { ...auftrag, regeln: `${auftrag.regeln}\n\n${FORM_ANWEISUNG}\n${auftrag.form}` } : auftrag;
     let fehler = "";
     for (let versuch = 1; versuch <= 2; versuch++) {
-      const runde = await aufrufen(auftrag, messages, () => Promise.resolve(), { weg, schema });
+      const runde = await aufrufen(mitForm, messages, () => Promise.resolve(), { weg, schema });
+      if (runde.abgebrochen) throw new Abgebrochen(runde.text);
       const { formAufruf } = runde;
       // Die Argumente des Werkzeugs gehen durch dieselbe Prüfung wie Text. Kam kein Aufruf, zählt der Text.
       const text = formAufruf ? argumenteAlsText(formAufruf.input) : runde.text;
@@ -633,7 +759,7 @@ export function gatewayErstellen({
           { role: "assistant", content: text.trim() === "" ? "(leer)" : text },
           {
             role: "user",
-            content: `Deine Antwort hat nicht die verlangte Form: ${fehler}\nAntworte nur mit JSON nach diesem Schema, ohne Codeblock: ${JSON.stringify(z.toJSONSchema(schema))}`,
+            content: `Deine Antwort hat nicht die verlangte Form: ${fehler}\nAntworte nur mit JSON nach diesem Schema, ohne Codeblock: ${JSON.stringify(schemaFuersModell(schema))}`,
           },
         );
       }
@@ -674,6 +800,14 @@ export function gatewayMitWahl({ zugang, fetch, ...rest }: GatewayMitWahlEinstel
   return {
     antworten: async (auftrag, beiText, beiSchritt) => (await jetzt(auftrag.personId)).antworten(auftrag, beiText, beiSchritt),
     geformt: async (auftrag, schema) => (await jetzt(auftrag.personId)).geformt(auftrag, schema),
+    liestBilder: async (personId) => {
+      try {
+        return await (await jetzt(personId)).liestBilder(personId);
+      } catch {
+        // Ohne gültigen Zugang scheitert der Aufruf selbst und nennt den Grund.
+        return true;
+      }
+    },
   };
 }
 
@@ -704,6 +838,14 @@ function werkzeugeDerAnfrage(
     },
     toolChoice: werkzeuge ? "required" : { type: "tool", toolName: FORM_WERKZEUG },
   };
+}
+
+/**
+ * Die Runde nach `MAX_RUNDEN` Runden mit Werkzeugen: ohne Suche und Seiten lesen. Mit Form über das Werkzeug
+ * erzwingt sie `FORM_WERKZEUG`, sonst sperrt `tool_choice: "none"` alle Werkzeuge.
+ */
+function letzteRunde(form: { weg: Formweg } | undefined): { toolChoice: ToolChoice<ToolSet> } {
+  return { toolChoice: form?.weg === "werkzeug" ? { type: "tool", toolName: FORM_WERKZEUG } : "none" };
 }
 
 /** Argumente eines Werkzeugaufrufs als Text. Konnte das AI SDK sie nicht als JSON lesen, kommen sie als Text. */
@@ -826,15 +968,23 @@ const WECHSELND_REIHENFOLGE = ["sitzung", "messwerte", "mitschriften", "notizen"
  * Der Verlauf im Format des AI SDK, mit wandernder Cache-Marke am letzten Stück und dem Wechselnden dahinter.
  * Jeder Eintrag bleibt ein eigenes Textstück. Folgen zwei Einträge derselben Rolle, etwa nach einem Absturz,
  * kommen sie in eine Nachricht. So bleibt ein früherer Verlauf beim nächsten Turn Stück für Stück gleich.
+ * Liest das Modell keine Bilder (`mitBildern` falsch), steht an ihrer Stelle `OHNE_BILD`.
  */
-function nachrichten({ verlauf, wechselnd = {}, auswahl = (e) => e }: Auftrag): ModelMessage[] {
+function nachrichten({ verlauf, wechselnd = {}, auswahl = (e) => e }: Auftrag, mitBildern: boolean): ModelMessage[] {
   const liste: { role: "user" | "assistant"; content: (TextPart | FilePart)[] }[] = [];
   for (const n of verlauf.map(auswahl)) {
     if (n === null) continue;
     const role = n.rolle === "turny" ? "assistant" : "user";
     const text = n.rolle === "person" || n.rolle === "turny" ? n.text : markiert(n.rolle, n.text);
     const stuecke: (TextPart | FilePart)[] = [{ type: "text", text }];
-    if (n.bild && n.rolle === "person") stuecke.unshift({ type: "file", data: n.bild.png, mediaType: "image/png" });
+    if (n.rolle === "person") {
+      const bilder = [...(n.bild ? [n.bild] : []), ...(n.weitereBilder ?? [])];
+      stuecke.unshift(
+        ...bilder.map((b): TextPart | FilePart =>
+          mitBildern ? { type: "file", data: b.png, mediaType: "image/png" } : { type: "text", text: OHNE_BILD },
+        ),
+      );
+    }
     if (n.ton && n.rolle === "person") stuecke.unshift({ type: "file", data: n.ton.daten, mediaType: n.ton.mediaType });
     const letzte = liste.at(-1);
     if (letzte?.role === role) letzte.content.push(...stuecke);

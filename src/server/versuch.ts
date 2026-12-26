@@ -1,11 +1,12 @@
-import { and, arrayContains, asc, desc, eq, gt, inArray, isNull, lt, ne, notInArray, or } from "drizzle-orm";
+import { and, arrayContains, asc, desc, eq, gt, inArray, isNull, lt, notInArray, or } from "drizzle-orm";
+import { gefestigtNachfuehren } from "./gefestigt";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import { bewertungspunkt, hinweis, lernziel, nachricht, person, ueberspringen, versuch } from "./db/schema";
 import { schwaechsterStand, type GespeicherteEtappe } from "./aufgabe";
 import type { Bewertung, Folgen } from "./bewertung";
 import type { Verratsurteil } from "./entscheider";
 import { weiterNachBewertung, type Weiter } from "./hinweise";
-import { konzepteNachBewertung } from "./konzept";
+import { konzepteFesthalten, konzepteNachBewertung, type Ort } from "./konzept";
 import type { Format, GepruefterPunkt, Mangel } from "./fragepruefung";
 import {
   frageArtSchema,
@@ -50,6 +51,8 @@ export interface Bewertungspunkt {
   dokumentId: string | null;
   seite: number | null;
   zeitmarke: string | null;
+  /** Ticket 400: die Marken der Fundstelle nach der ersten. */
+  weitereBelege: WeitererBeleg[];
   pruefergebnis: Pruefergebnis;
   /** Leer, bis Turny die Antwort beurteilt hat. */
   urteil: Urteil | null;
@@ -146,26 +149,59 @@ export interface NeueFrage {
   verrat?: Verratsurteil;
 }
 
+/** Ticket 400: eine weitere Marke der Fundstelle eines Bewertungspunkts. */
+export interface WeitererBeleg {
+  dokumentId: string;
+  seite: number | null;
+  zeitmarke: string | null;
+}
+
 /** Ein Bewertungspunkt einer neuen Frage. */
 export interface NeuerPunkt {
   wortlaut: string;
   dokumentId: string | null;
   seite: number | null;
   zeitmarke: string | null;
+  /** Ticket 400: die Marken nach der ersten. Fehlt bei Punkten mit einer Marke. */
+  weitereBelege?: WeitererBeleg[];
   pruefergebnis: Pruefergebnis;
   konzeptId: string | null;
 }
 
-/** Ein geprüfter Punkt als neuer Punkt. `dokumentId` und `konzeptId` hat der Aufrufer nachgeschlagen. */
-export function neuerPunkt(p: GepruefterPunkt, dokumentId: string | null, konzeptId: string | null): NeuerPunkt {
+/**
+ * Ein geprüfter Punkt als neuer Punkt. `dokumente`: Kürzel und ID der Dokumente der Session. `konzeptId` hat der
+ * Aufrufer nachgeschlagen. Ticket 400: Marken nach der ersten kommen unter `weitereBelege`, ohne Marken auf unbekannte Dokumente.
+ */
+function neuerPunkt(p: GepruefterPunkt, dokumente: { kurz: string; id: string }[], konzeptId: string | null): NeuerPunkt {
+  const idVon = (kurz: string) => dokumente.find((d) => d.kurz === kurz)?.id ?? null;
+  const weitere = p.belege.slice(1).flatMap((b): WeitererBeleg[] => {
+    const dokumentId = idVon(b.dokument);
+    return dokumentId === null ? [] : [{ dokumentId, seite: b.seite, zeitmarke: b.zeitmarke }];
+  });
   return {
     wortlaut: p.wortlaut,
-    dokumentId,
+    dokumentId: p.beleg ? idVon(p.beleg.dokument) : null,
     seite: p.beleg?.seite ?? null,
     zeitmarke: p.beleg?.zeitmarke ?? null,
+    ...(weitere.length > 0 ? { weitereBelege: weitere } : {}),
     pruefergebnis: p.pruefergebnis,
     konzeptId,
   };
+}
+
+/** Die geprüften Punkte einer Frage, bereit zum Speichern. Ihre Konzepte legt der Code am Ort an, wenn sie fehlen. */
+export async function punkteAnlegen(
+  tx: AppDb,
+  ort: Ort,
+  punkte: GepruefterPunkt[],
+  dokumente: { kurz: string; id: string }[],
+): Promise<NeuerPunkt[]> {
+  const konzepte = await konzepteFesthalten(
+    tx,
+    ort,
+    punkte.map((p) => p.konzept).filter((k) => k !== null),
+  );
+  return punkte.map((p) => neuerPunkt(p, dokumente, p.konzept === null ? null : (konzepte.get(p.konzept) ?? null)));
 }
 
 /** Legt den Versuch zu einer gestellten Frage an, mit seinen Bewertungspunkten. Gibt seine ID zurück. */
@@ -532,7 +568,8 @@ export async function bewertungFesthalten(
   const [zeit] = await tx.select({ abgelaufen: versuch.zeitAbgelaufen }).from(versuch).where(eq(versuch.id, v.id));
   const xp = zeit?.abgelaufen ? Math.ceil(volleXp / 2) : volleXp;
   await tx.update(versuch).set({ ergebnis: b.ergebnis, standDanach: stand, xp }).where(eq(versuch.id, v.id));
-  // Ticket 84: "Ohne Hilfe sofort" senkt nie einen Stand "ohne Hilfe später". Der Versuch behält seinen Stand und sein XP.
+  // Ticket 84: "Ohne Hilfe sofort" senkt nie einen Stand "ohne Hilfe später", Ticket 271 nie "gefestigt". Der Versuch
+  // behält seinen Stand und sein XP.
   // Ticket 85: Bei einer Aufgabe setzt erst das Ende der letzten Etappe den Stand des Lernziels, den der schwächsten.
   const wurzel = kette[0];
   const lernzielStand =
@@ -545,7 +582,7 @@ export async function bewertungFesthalten(
     await tx
       .update(lernziel)
       .set({ stand: lernzielStand })
-      .where(and(eq(lernziel.id, v.lernzielId), ...(lernzielStand === "unaided_now" ? [ne(lernziel.stand, "unaided")] : [])));
+      .where(and(eq(lernziel.id, v.lernzielId), ...(lernzielStand === "unaided_now" ? [notInArray(lernziel.stand, ["unaided", "retained"])] : [])));
   }
   await konzepteNachBewertung(tx, { versuchId: v.id, stand, sicherheit: v.sicherheit, fehlvorstellung: b.fehlvorstellung });
   if (weiter.art === "fertig" || weiter.art === "zweiter_ausgang") {
@@ -554,6 +591,7 @@ export async function bewertungFesthalten(
       .set({ abgeschlossen: true })
       .where(or(eq(versuch.id, v.kette), eq(versuch.ursprungId, v.kette)));
   }
+  if (v.lernzielId !== null) await gefestigtNachfuehren(tx, v.lernzielId);
   const punkte = await punkteLesen(tx, v.id);
   const nichtVorhanden = punkte.filter((p) => p.urteil !== "vorhanden");
   const offen = (nichtVorhanden.length > 0 ? nichtVorhanden : punkte).map(
@@ -562,6 +600,7 @@ export async function bewertungFesthalten(
       dokumentId: p.dokumentId,
       seite: p.seite,
       zeitmarke: p.zeitmarke,
+      weitereBelege: p.weitereBelege,
       pruefergebnis: p.pruefergebnis,
       konzeptId: p.konzeptId,
     }),
@@ -591,7 +630,10 @@ export async function selbstbewertungFesthalten(
     .update(versuch)
     .set({ ergebnis: folgen.ergebnis, standDanach: folgen.stand, xp: folgen.xp, abgeschlossen: true })
     .where(eq(versuch.id, v.id));
-  if (v.lernzielId !== null) await tx.update(lernziel).set({ stand: folgen.stand }).where(eq(lernziel.id, v.lernzielId));
+  if (v.lernzielId !== null) {
+    await tx.update(lernziel).set({ stand: folgen.stand }).where(eq(lernziel.id, v.lernzielId));
+    await gefestigtNachfuehren(tx, v.lernzielId);
+  }
   await konzepteNachBewertung(tx, { versuchId: v.id, stand: folgen.stand, sicherheit: v.sicherheit, fehlvorstellung: false });
 }
 
@@ -679,17 +721,6 @@ export async function ueberspringenFesthalten(
     gruende: neu.gruende,
     anderer: neu.anderer,
   });
-}
-
-/** Die übersprungenen Fragen einer Session, älteste zuerst. */
-export function ueberspringenLesen(db: Datenbank, personId: string, sessionId: string): Promise<Uebersprungen[]> {
-  return alsPerson(db, personId, (tx) =>
-    tx
-      .select({ art: ueberspringen.art, gruende: ueberspringen.gruende, anderer: ueberspringen.anderer, versuchId: ueberspringen.versuchId })
-      .from(ueberspringen)
-      .where(eq(ueberspringen.sessionId, sessionId))
-      .orderBy(asc(ueberspringen.zeitpunkt), asc(ueberspringen.id)),
-  );
 }
 
 /** Die Versuche einer Session im Hauptgespräch, ältester zuerst, mit ihren Bewertungspunkten. */
@@ -785,6 +816,7 @@ export async function versucheIn(tx: AppDb, sessionId: string): Promise<Versuch[
         dokumentId: p.dokumentId,
         seite: p.seite,
         zeitmarke: p.zeitmarke,
+        weitereBelege: p.weitereBelege,
         pruefergebnis: p.pruefergebnis,
         urteil: p.urteil,
         aussage: p.aussage,

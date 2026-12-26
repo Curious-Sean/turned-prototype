@@ -1,23 +1,43 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Abschluss, Session } from "../shared/schemas";
+import { FUER_THEMA_ALLE, LEISTENNAME_MAX, type Abschluss, type Lernziel, type Lernzielplan, type Materialtreue, type Session, type SessionPfeile, type Themenplan } from "../shared/schemas";
 import type { Schluessel } from "../shared/woerterbuch";
 import {
+  abrufLaden,
+  abrufVormerken,
   kontextAendern,
+  lernzielAendern,
+  lernzieleLaden,
+  lernzielLoeschen,
+  lernzielplanLaden,
+  lernzielplanSpeichern,
+  sessionPfeileLaden,
+  sessionPfeileSpeichern,
+  pfadSetzen,
   planErstellen,
   planmodusSchalten,
+  sessionAnpassen,
   sessionLaden,
+  sessionUmbenennen,
   sessionUnterbrechen,
   sessionVerlassen,
   sessionZuordnen,
 } from "./api";
 import { planZeichnen } from "./plandiagramm";
+import { planStand, pfeilUmschalten } from "./lernzielplan";
+import { Netz } from "./Netz";
+import { sessionNetz } from "./sessionnetz";
 import { Kontextschalter } from "./Kontextschalter";
 import { Schrittgespraech } from "./Schrittgespraech";
 import { SessionAnpassen } from "./SessionAnpassen";
 import { SessionLoeschen } from "./SessionLoeschen";
+import { SessionZuordnen, ZuordnenKontext, type Zielthema } from "./SessionZuordnen";
+import { useRueckgaengig } from "./rueckgaengig";
 import { useSprache, useT } from "./sprache";
 import { Fehlermeldung } from "./Meldefenster";
 import { Icon } from "./Icon";
+import type { Ort } from "./Nebenkarte";
+import { abruffrageText } from "../shared/abruf";
+import { Planabruf, type Abrufantwort } from "./Planabruf";
 
 type Zustand =
   | { art: "laedt" }
@@ -26,17 +46,34 @@ type Zustand =
   | { art: "fehler"; session: Session | null; text: Schluessel };
 
 /**
- * Eine laufende Session. Oben der Name und der Plan als Diagramm, wie im Mockup oben im Gespräch, mit dem Knopf "Plan"
- * zum Ein- und Ausklappen. Hat die Session noch keinen Plan, bittet die Ansicht Turny darum. Darunter das Gespräch im
+ * Eine laufende Session. Oben der Name, über dem Gespräch der Kopf des Schritts mit dem Link "Plan", der den Plan als
+ * Diagramm auf- und zuklappt, wie im Mockup (Ticket 243). Hat die Session noch keinen Plan, bittet die Ansicht Turny darum. Darunter das Gespräch im
  * laufenden Schritt (Ticket 13). Der Knopf "Anpassen" öffnet "Session anpassen" (Ticket 18).
  * Eine Session ohne Thema zeigt unter dem Namen die Auswahl "Thema" wie in "Neue Session", mit "Keine" gewählt. Wählt
  * die Person ein Thema, liegt die Session samt Material danach dort, und die Auswahl verschwindet (Ticket 68).
- * Ticket 27: "Unterbrechen" und "Abschliessen" oben rechts wie im Mockup. Unterbrochen steht ein Hinweis mit "Fortsetzen"
- * über dem Gespräch. "Abschliessen" fragt einmal nach, danach führt das Gespräch durch Nacherzählung und Reibungsfrage.
+ * Ticket 27 und 252: Pause und "Abschliessen" stehen im Pomodoro (`Sessionsteuerung`). Unterbrochen steht ein Hinweis
+ * mit "Fortsetzen" über dem Gespräch. Nach "Abschliessen" führt das Gespräch durch Nacherzählung und Reibungsfrage.
  * Verlässt die Person die Session dabei, ist sie unterbrochen (Entscheid vom 14.12.2026), ebenso beim Schliessen der Seite.
- * Ticket 83: "Plan ändern" schaltet den Planmodus und klappt den Plan auf. Über dem Gespräch steht dann ein Hinweis mit
- * "Weiter lernen". Nach jeder Antwort von Turny im Planmodus lädt die Ansicht den Plan neu.
+ * Ticket 83: "Plan ändern" im aufgeklappten Plan schaltet den Planmodus. Nach jeder Antwort von Turny im Planmodus lädt
+ * die Ansicht den Plan neu. Ticket 346: "Weiter lernen" steht in der Karte "Plan ändern", nicht mehr über dem Gespräch.
  */
+/**
+ * Ticket 252, entschieden am 20.12.2026 vom Gründer: Pause und Abschliessen stehen im Pomodoro, nicht im Kopf der
+ * Session. Damit steuert der Pomodoro die offene Session.
+ */
+export interface Sessionsteuerung {
+  /** Die Session läuft. Dann unterbricht das Pausezeichen sie. */
+  laeuft: boolean;
+  /** "Abschliessen" ist möglich: nicht abgeschlossen und nicht schon im Abschluss. */
+  abschliessbar: boolean;
+  /** Ticket 327: Die Session ist abgeschlossen. "Weiter" im Pomodoro führt dann nicht mehr zu ihr zurück. */
+  abgeschlossen: boolean;
+  /** Unterbricht die Session und führt zu ihrem Thema, ohne Thema zur Übersicht. */
+  pausieren: () => void;
+  /** Startet nach der Rückfrage im Pomodoro die Nacherzählung. */
+  abschliessen: () => void;
+}
+
 export function SessionAnsicht(props: {
   id: string;
   themen: { id: string; name: string }[];
@@ -46,11 +83,17 @@ export function SessionAnsicht(props: {
   /** Ticket 27: true, solange die Session unterbrochen oder fertig ist. Dann steht der Pomodoro still. */
   ruht?: (ruht: boolean) => void;
   /**
-   * Ticket 227: Die Person bricht ab, mit "Unterbrechen" oder "Abschliessen". Die Stille-Pause und ein Fehler der App
-   * melden nichts, sie kosten Turny sein Strickstück nicht.
+   * Ticket 227: Die Person bricht mit "Abschliessen" ab. Die Stille-Pause und ein Fehler der App melden nichts, sie
+   * kosten Turny sein Strickstück nicht. Das Pausezeichen zählt der Pomodoro selbst.
    */
   abgebrochen?: () => void;
+  /** Ticket 221: steigt, wenn eine Session in ein anderes Thema zog. Die Ansicht liest Thema und Lernziele dann neu. */
+  umzuege?: number;
   zurUebersicht?: () => void;
+  /** Ticket 503: öffnet "Neues Thema" und meldet das angelegte, ohne die Session zu verlassen. */
+  neuesThema: (angelegt: (thema: Zielthema) => void) => void;
+  /** Ticket 503: Die Session liegt jetzt in einem Thema, die Übersicht liest neu. */
+  zugeordnet: () => void;
   /** Ticket 110: öffnet die Einstellungen, wenn Turny nach einer Abweichung auf Countdown und XP verweist. */
   einstellungenOeffnen?: () => void;
   /** Ticket 104: Das Gespräch springt zu dieser Nachricht, etwa über die Herkunft einer Notiz. */
@@ -61,13 +104,18 @@ export function SessionAnsicht(props: {
   geloescht?: (name: string) => void;
   /** Ticket 172: Der Pomodoro steht in der Pause. Dann fragt Turny bei Stille nicht nach, und nichts pausiert. */
   pomodoroPause?: boolean;
+  /** Ticket 252: gibt dem Pomodoro Pause und Abschliessen dieser Session. null, sobald die Ansicht schliesst. */
+  steuern?: (steuerung: Sessionsteuerung | null) => void;
+  /** Ticket 252 und 479: Die Session ist pausiert, im Pomodoro oder nach Stille. `themaId`: ihr Thema, null ohne. */
+  pausiert?: (themaId: string | null) => void;
 }) {
   const t = useT();
   const [zustand, setZustand] = useState<Zustand>({ art: "laedt" });
   /** Ticket 195: Der Plan startet eingeklappt, auch direkt nach dem Erstellen, damit Turnys erste Frage im Blick steht. */
   const [planOffen, setPlanOffen] = useState(false);
   const [anpassen, setAnpassen] = useState(false);
-  const [abschliessenFragen, setAbschliessenFragen] = useState(false);
+  /** Ticket 407: der Name im Feld, solange die Person ihn ändert, sonst null. */
+  const [neuerName, setNeuerName] = useState<string | null>(null);
   const [abschliessen, setAbschliessen] = useState(0);
   /** Ticket 27: wo der Abschluss steht, wie das Gespräch ihn meldet. null vor dem Abschliessen. */
   const [abschluss, setAbschluss] = useState<Abschluss | null>(null);
@@ -118,16 +166,65 @@ export function SessionAnsicht(props: {
     );
   }
 
-  /** `vonPerson`: Die Person hat "Unterbrechen" gedrückt, nicht die Stille-Pause (Ticket 227). */
-  async function unterbrechen(weiter: boolean, vonPerson = false) {
-    const ergebnis = await sessionUnterbrechen(props.id, weiter);
-    if (ergebnis.ok) {
-      statusSetzen(weiter ? "laeuft" : "unterbrochen");
-      if (vonPerson) props.abgebrochen?.();
-    } else props.melden(t("fehler.allgemein"), true);
-  }
+  // Ticket 252: Der Pomodoro pausiert und schliesst die Session ab. Die Funktionen lesen den Stand beim Aufruf.
+  // Ticket 479, entschieden am 24.12.2026 vom Gründer: Die Stille-Pause führt ebenso aus der Session und kostet die Socke.
+  const themaId = zustand.art === "da" ? zustand.session.themaId : null;
+  const pausierenRef = useRef(() => {});
+  pausierenRef.current = () => {
+    void sessionUnterbrechen(props.id, false).then((ergebnis) => {
+      if (!ergebnis.ok) {
+        props.melden(t("fehler.allgemein"), true);
+        return;
+      }
+      statusSetzen("unterbrochen");
+      props.pausiert?.(themaId);
+    });
+  };
+  const abschliessenRef = useRef(() => {});
+  abschliessenRef.current = () => {
+    setAbschliessen((n) => n + 1);
+    props.abgebrochen?.();
+  };
+  const steuern = props.steuern;
+  const abschliessbar = status !== null && status !== "abgeschlossen" && abschluss === null && abschliessen === 0;
+  useEffect(() => {
+    steuern?.({
+      laeuft: status === "laeuft",
+      abschliessbar,
+      abgeschlossen: status === "abgeschlossen",
+      pausieren: () => {
+        pausierenRef.current();
+      },
+      abschliessen: () => {
+        abschliessenRef.current();
+      },
+    });
+  }, [steuern, status, abschliessbar]);
+  useEffect(
+    () => () => {
+      steuern?.(null);
+    },
+    [steuern],
+  );
+
+  /**
+   * Ticket 356: der Abruf während der Planerstellung, nur beim ersten Plan einer neuen Session. null: Es gibt keinen,
+   * oder die Antwort ist abgegangen. Ist der Plan fertig und hat die Person nichts begonnen, gilt der gewohnte Ablauf.
+   */
+  const [abruf, setAbruf] = useState<{ antwort: Abrufantwort | null; beschaeftigt: boolean } | null>(null);
+  const beschaeftigt = useCallback((ja: boolean) => {
+    setAbruf((alt) => alt && { ...alt, beschaeftigt: ja });
+  }, []);
+  const planDa = zustand.art === "da";
+  const abrufOffen = abruf !== null && abruf.antwort === null && !abruf.beschaeftigt;
+  useEffect(() => {
+    if (planDa && abrufOffen) setAbruf(null);
+  }, [planDa, abrufOffen]);
+  /** Der Abruf steht noch da: Der Plan fehlt, oder die Person schreibt oder bearbeitet. */
+  const abrufZeigen = abruf !== null && !(planDa && abruf.antwort !== null && !abruf.beschaeftigt) && !(planDa && abrufOffen);
 
   const planen = useCallback(async (session: Session) => {
+    setAbruf((alt) => alt ?? { antwort: null, beschaeftigt: false });
     setZustand({ art: "plant", session });
     const ergebnis = await planErstellen(session.id);
     if (ergebnis.ok) setZustand({ art: "da", session: ergebnis.wert });
@@ -141,13 +238,29 @@ export function SessionAnsicht(props: {
   }, []);
 
   useEffect(() => {
-    void sessionLaden(props.id).then((ergebnis) => {
+    // Ticket 366: Die vorgemerkte Antwort liegt auf dem Server und erscheint nach einem Neuladen wieder.
+    void Promise.all([sessionLaden(props.id), abrufLaden(props.id)]).then(([ergebnis, vorgemerkt]) => {
+      if (vorgemerkt.ok && vorgemerkt.wert !== null) {
+        const antwort = vorgemerkt.wert;
+        setAbruf({ antwort, beschaeftigt: false });
+      }
       if (!ergebnis.ok)
         setZustand({ art: "fehler", session: null, text: "session.fehlt" });
       else if (ergebnis.wert.plan === null) void planen(ergebnis.wert);
-      else setZustand({ art: "da", session: ergebnis.wert });
+      else {
+        setZustand({ art: "da", session: ergebnis.wert });
+        // Ticket 338, entschieden am 21.12.2026 vom Gründer: Wer eine pausierte Session öffnet, lernt weiter. Sie läuft
+        // sofort, der Timer zählt, ohne Klick auf "Fortsetzen". Die Stille-Pause in der offenen Session bleibt.
+        if (ergebnis.wert.status === "unterbrochen")
+          void sessionUnterbrechen(ergebnis.wert.id, true).then((weiter) => {
+            if (weiter.ok) setZustand((alt) => (alt.art === "da" ? { ...alt, session: { ...alt.session, status: "laeuft" } } : alt));
+          });
+      }
     });
   }, [props.id, planen]);
+
+  // Ticket 376: Wo die Person "Plan ändern" gedrückt hat, dort öffnet die Karte.
+  const [planOrt, setPlanOrt] = useState<Ort | null>(null);
 
   async function planmodus(an: boolean) {
     const ergebnis = await planmodusSchalten(props.id, an);
@@ -178,6 +291,43 @@ export function SessionAnsicht(props: {
       );
   }, [props.id]);
 
+  const { umzuege = 0 } = props;
+  useEffect(() => {
+    if (umzuege > 0) void planNeuLaden();
+  }, [umzuege, planNeuLaden]);
+
+  /**
+   * Ticket 256: Die Liste am Knopf "Quellen" ändert die Materialtreue wie "Session anpassen", die übrigen Werte bleiben.
+   * Sie gilt ab der nächsten Frage.
+   */
+  async function materialtreueSetzen(materialtreue: Materialtreue, fuerThema: boolean): Promise<boolean> {
+    if (zustand.art !== "da") return false;
+    const { fokus, tiefe, abfrageAbstand, regler } = zustand.session;
+    const ergebnis = await sessionAnpassen(zustand.session.id, {
+      fokus,
+      tiefe,
+      abfrageAbstand,
+      regler,
+      materialtreue,
+      fuerThema: { ...FUER_THEMA_ALLE, materialtreue: fuerThema },
+    });
+    if (!ergebnis.ok) return false;
+    setZustand({ art: "da", session: ergebnis.wert });
+    return true;
+  }
+
+  /** Ticket 503: die Themenwahl aus dem Hinweis neben dem Lesezeichen. `ziel`: ein eben angelegtes Thema. */
+  const [zuordnenOffen, setZuordnenOffen] = useState<{ ziel: Zielthema | null } | null>(null);
+  const fokusZurueck = useRef<HTMLElement | null>(null);
+  const zuordnenOeffnen = useCallback((zurueck: HTMLElement | null) => {
+    fokusZurueck.current = zurueck;
+    setZuordnenOffen({ ziel: null });
+  }, []);
+  function zuordnenSchliessen() {
+    setZuordnenOffen(null);
+    fokusZurueck.current?.focus();
+  }
+
   async function zuordnen(session: Session, themaId: string) {
     const ergebnis = await sessionZuordnen(session.id, themaId);
     if (!ergebnis.ok) {
@@ -204,54 +354,61 @@ export function SessionAnsicht(props: {
     );
   }
 
-  if (zustand.art === "laedt") return <main className="seite" />;
+  /** Ticket 407: speichert den Namen von Hand. Leer oder unverändert bleibt der alte Name. */
+  async function nameFertig(aktuell: Session) {
+    const neu = (neuerName ?? "").trim();
+    setNeuerName(null);
+    if (neu === "" || neu === aktuell.name) return;
+    const ergebnis = await sessionUmbenennen(props.id, neu);
+    if (!ergebnis.ok) {
+      props.melden(t("fehler.allgemein"), true);
+      return;
+    }
+    setZustand((alt) => (alt.art === "da" ? { ...alt, session: { ...alt.session, name: ergebnis.wert.name } } : alt));
+  }
+
+  if (zustand.art === "laedt") return <main className="seite session-seite" />;
   const session = zustand.session;
   return (
-    <main className="seite">
-      <div className="seiten-kopf">
-        <div className="seiten-titel">{session && <h1>{session.name}</h1>}</div>
-        {zustand.art === "da" && (
-          <button
-            type="button"
-            className={planOffen ? "neben an" : "neben"}
-            aria-expanded={planOffen}
-            onClick={() => {
-              setPlanOffen(!planOffen);
-            }}
-          >
-            <Icon name="account_tree" groesse={16} />
-            {t("session.plan")}
-            <Icon name={planOffen ? "expand_less" : "expand_more"} groesse={17} />
-          </button>
-        )}
-        {zustand.art === "da" &&
-          zustand.session.status === "laeuft" &&
-          abschluss === null &&
-          abschliessen === 0 && (
-            <button
-              type="button"
-              className={zustand.session.planmodus ? "neben an" : "neben"}
-              title={t("planmodus.knopf_hilfe")}
-              aria-pressed={zustand.session.planmodus}
-              onClick={() => void planmodus(!zustand.session.planmodus)}
-            >
-              <Icon name="alt_route" groesse={16} />
-              {t("planmodus.knopf")}
-            </button>
+    <main className="seite session-seite">
+      <div className="seiten-kopf session-kopf">
+        <div className="seiten-titel">
+          {session && neuerName === null && (
+            <h1 className="session-name-kurz" title={session.name}>
+              {session.name}
+              <button
+                type="button"
+                className="thema-umbenennen"
+                title={t("session.umbenennen")}
+                aria-label={t("session.umbenennen")}
+                onClick={() => {
+                  setNeuerName(session.name);
+                }}
+              >
+                <Icon name="edit" groesse={18} />
+              </button>
+            </h1>
           )}
-        {zustand.art === "da" && (
-          <button
-            type="button"
-            className="icon-knopf"
-            title={t("anpassen.knopf_hilfe")}
-            aria-label={t("anpassen.knopf")}
-            onClick={() => {
-              setAnpassen(true);
-            }}
-          >
-            <Icon name="instant_mix" groesse={19} />
-          </button>
-        )}
+          {session && neuerName !== null && (
+            <input
+              className="thema-name-feld"
+              value={neuerName}
+              maxLength={LEISTENNAME_MAX}
+              aria-label={t("session.name")}
+              autoFocus
+              onChange={(e) => {
+                setNeuerName(e.target.value);
+              }}
+              onBlur={() => void nameFertig(session)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void nameFertig(session);
+                if (e.key !== "Escape") return;
+                e.stopPropagation();
+                setNeuerName(null);
+              }}
+            />
+          )}
+        </div>
         {zustand.art === "da" && props.geloescht && (
           <SessionLoeschen
             id={props.id}
@@ -260,101 +417,7 @@ export function SessionAnsicht(props: {
             }}
           />
         )}
-        {zustand.art === "da" && zustand.session.status === "laeuft" && (
-          <button
-            type="button"
-            className="icon-knopf"
-            title={t("abschluss.unterbrechen_hilfe")}
-            aria-label={t("abschluss.unterbrechen")}
-            onClick={() => void unterbrechen(false, true)}
-          >
-            <Icon name="pause" groesse={20} />
-          </button>
-        )}
-        {zustand.art === "da" &&
-          zustand.session.status !== "abgeschlossen" &&
-          abschluss === null &&
-          abschliessen === 0 && (
-            <span className="abschliessen-ort">
-              <button
-                type="button"
-                className="icon-knopf abschliessen-knopf"
-                title={t("abschluss.abschliessen_hilfe")}
-                aria-label={t("abschluss.abschliessen")}
-                aria-expanded={abschliessenFragen}
-                onClick={() => {
-                  setAbschliessenFragen(!abschliessenFragen);
-                }}
-              >
-                <Icon name="task_alt" groesse={20} />
-              </button>
-              {abschliessenFragen && (
-                <div
-                  className="abschliessen-frage"
-                  role="dialog"
-                  aria-label={t("abschluss.frage")}
-                >
-                  <strong className="klein">{t("abschluss.frage")}</strong>
-                  <span className="klein">{t("abschluss.frage_text")}</span>
-                  <div className="zug-knoepfe">
-                    <span className="wachsen" />
-                    <button
-                      type="button"
-                      className="neben"
-                      onClick={() => {
-                        setAbschliessenFragen(false);
-                      }}
-                    >
-                      {t("abschluss.zurueck")}
-                    </button>
-                    <button
-                      type="button"
-                      className="abschliessen-knopf"
-                      onClick={() => {
-                        setAbschliessenFragen(false);
-                        setAbschliessen((n) => n + 1);
-                        props.abgebrochen?.();
-                      }}
-                    >
-                      {t("abschluss.abschliessen")}
-                    </button>
-                  </div>
-                </div>
-              )}
-            </span>
-          )}
       </div>
-      {zustand.art === "da" && zustand.session.status === "unterbrochen" && (
-        <div className="hinweis pausiert" role="status">
-          <span className="wachsen">
-            <strong>{t("abschluss.pausiert")}</strong> ·{" "}
-            {t("abschluss.pausiert_text")}
-          </span>
-          <button
-            type="button"
-            className="haupt"
-            onClick={() => void unterbrechen(true)}
-          >
-            {t("abschluss.fortsetzen")}
-          </button>
-        </div>
-      )}
-      {zustand.art === "da" &&
-        zustand.session.planmodus &&
-        zustand.session.status === "laeuft" && (
-          <div className="hinweis planmodus" role="status">
-            <span className="wachsen">
-              <strong>{t("planmodus.titel")}</strong> · {t("planmodus.text")}
-            </span>
-            <button
-              type="button"
-              className="haupt"
-              onClick={() => void planmodus(false)}
-            >
-              {t("planmodus.weiter")}
-            </button>
-          </div>
-        )}
       {session?.themaId === null && (
         <label className="feld session-thema">
           <span className="feldname">{t("session.thema")}</span>
@@ -374,11 +437,30 @@ export function SessionAnsicht(props: {
         </label>
       )}
       {zustand.art === "plant" && <p className="leise">{t("session.plant")}</p>}
+      {abrufZeigen && session && (
+        <Planabruf
+          sessionId={session.id}
+          frage={abruffrageText(t, props.themen.find((th) => th.id === session.themaId)?.name ?? null, session.abrufMaterial)}
+          planFertig={planDa}
+          plant={zustand.art === "plant"}
+          antwort={abruf.antwort}
+          vormerken={(antwort) => {
+            setAbruf((alt) => alt && { ...alt, antwort });
+            // Steht der Plan schon, geht die Antwort sofort ab und muss kein Neuladen überstehen.
+            if (!planDa)
+              void abrufVormerken(session.id, antwort).then((ergebnis) => {
+                if (!ergebnis.ok && ergebnis.status !== 409) props.melden(t("fehler.allgemein"), true);
+              });
+          }}
+          beschaeftigt={beschaeftigt}
+        />
+      )}
       {zustand.art === "fehler" && (
         <Fehlermeldung
           als="div"
           text={t(zustand.text)}
           meldbar={zustand.text === "session.plan_fehler"}
+          {...(zustand.text === "session.plan_kostenlimit" ? { klasse: "turny-gesperrt" } : {})}
         >
           {" "}
           {session && (
@@ -392,23 +474,40 @@ export function SessionAnsicht(props: {
           )}
         </Fehlermeldung>
       )}
-      {zustand.art === "da" && planOffen && zustand.session.plan && (
-        <>
-          <div className="plan-schalter">
-            <Kontextschalter
-              an={zustand.session.planAn}
-              name={t("session.diese_session")}
-              setzen={(an) => void planUmschalten(an)}
-              grund={t("session.diese_session_warnung_grund")}
-            />
-            <span title={t("session.diese_session_hilfe")}>{t("session.diese_session")}</span>
-          </div>
-          <Plandiagramm session={zustand.session} />
-        </>
-      )}
-      {zustand.art === "da" && (
+      {zustand.art === "da" && !abrufZeigen && (
+        <ZuordnenKontext value={zustand.session.themaId === null ? zuordnenOeffnen : null}>
         <Schrittgespraech
           sessionId={zustand.session.id}
+          {...(abruf?.antwort ? { vorgemerkt: abruf.antwort } : {})}
+          vorgemerktGesendet={() => {
+            setAbruf(null);
+          }}
+          kopf={
+            <Schrittkopf
+              session={zustand.session}
+              offen={planOffen}
+              umschalten={() => {
+                setPlanOffen(!planOffen);
+              }}
+              planSetzen={(an) => void planUmschalten(an)}
+              neuLaden={() => void planNeuLaden()}
+              melden={(text) => {
+                props.melden(text, true);
+              }}
+              planmodusSetzen={
+                zustand.session.status === "laeuft" && abschluss === null && abschliessen === 0
+                  ? (an, ort) => {
+                      setPlanOrt(an ? ort : null);
+                      void planmodus(an);
+                    }
+                  : null
+              }
+            />
+          }
+          anpassen={() => {
+            setAnpassen(true);
+          }}
+          materialtreue={{ wert: zustand.session.materialtreue, setzen: materialtreueSetzen }}
           countdown={props.countdown}
           schritt={
             zustand.session.plan?.find((p) => p.status === "laeuft")?.name ??
@@ -418,12 +517,16 @@ export function SessionAnsicht(props: {
           schritte={(zustand.session.plan ?? []).map((p) => p.name)}
           abschlussMelden={abschlussMelden}
           planmodus={zustand.session.planmodus}
+          planOrt={planOrt}
           ruht={zustand.session.status !== "laeuft" || abschluss?.phase === "fertig"}
           pomodoroPause={props.pomodoroPause ?? false}
-          stillePause={() => void unterbrechen(false)}
+          stillePause={() => {
+            pausierenRef.current();
+          }}
           frei={!zustand.session.planAn}
           planGeaendert={planNeuLaden}
           planAnpassen={() => void planmodus(true)}
+          planBeenden={() => void planmodus(false)}
           {...(props.einstellungenOeffnen ? { einstellungenOeffnen: props.einstellungenOeffnen } : {})}
           planmodusGeoeffnet={async () => {
             setPlanOffen(true);
@@ -434,6 +537,29 @@ export function SessionAnsicht(props: {
           {...(props.zurUebersicht
             ? { zurUebersicht: props.zurUebersicht }
             : {})}
+        />
+        </ZuordnenKontext>
+      )}
+      {zustand.art === "da" && zuordnenOffen && (
+        <SessionZuordnen
+          key={zuordnenOffen.ziel?.id ?? ""}
+          session={zustand.session}
+          themen={props.themen}
+          vorgabe={zuordnenOffen.ziel}
+          neuesThema={() => {
+            zuordnenSchliessen();
+            props.neuesThema((ziel) => {
+              setZuordnenOffen({ ziel });
+            });
+          }}
+          schliessen={zuordnenSchliessen}
+          zugeordnet={(neu, ziel) => {
+            zuordnenSchliessen();
+            // Kurznummern und Plan können sich im Thema ändern, darum gilt die Session, wie der Server sie jetzt hat.
+            setZustand({ art: "da", session: neu });
+            props.melden(t("session.zugeordnet", { name: ziel.name }));
+            props.zugeordnet();
+          }}
         />
       )}
       {zustand.art === "da" && anpassen && (
@@ -448,6 +574,264 @@ export function SessionAnsicht(props: {
       )}
     </main>
   );
+}
+
+/**
+ * Der Kopf des laufenden Schritts über dem Gespräch, wie im Mockup (Ticket 243): ein Strich je Schritt, der Name des
+ * Schritts und der Link "Plan". Der aufgeklappte Plan steht darunter in einer Karte, auf ihrer Leiste der Schalter "Nach Plan"
+ * und "Plan ändern" (Ticket 347). Ist der Plan aus, zeigt die Karte statt des Netzes, dass die Person frei lernt.
+ * `planmodusSetzen` ist null, solange die Person den Plan nicht ändern kann, etwa in einer unterbrochenen Session.
+ */
+function Schrittkopf(props: {
+  session: Session;
+  offen: boolean;
+  umschalten: () => void;
+  planSetzen: (an: boolean) => void;
+  planmodusSetzen: ((an: boolean, ort: Ort) => void) | null;
+  /** Lädt die Session neu, etwa nach einem neuen Namen eines Lernziels. */
+  neuLaden: () => void;
+  melden: (text: string) => void;
+}) {
+  const t = useT();
+  const { session, planmodusSetzen } = props;
+  const plan = session.plan ?? [];
+  return (
+    <div className="schritt-kopf">
+      <div className="schritt-kopf-zeile">
+        <span className="schritt-balken" aria-hidden="true">
+          {plan.map((p) => (
+            <span key={p.nr} className={p.status} />
+          ))}
+        </span>
+        <span className="schritt-kopf-name">{plan.find((p) => p.status === "laeuft")?.name}</span>
+        <button
+          type="button"
+          className="plan-link"
+          title={t("session.plan")}
+          aria-label={t("session.plan")}
+          aria-expanded={props.offen}
+          onClick={props.umschalten}
+        >
+          <Icon name={props.offen ? "close" : "account_tree"} groesse={17} />
+          {!props.offen && t("session.plan")}
+        </button>
+      </div>
+      {props.offen && session.plan && (
+        // Ticket 347, entschieden am 21.12.2026 vom Gründer (Variante C, `work/prototyp-plankopf.html`): der Plan in einer
+        // Karte, oben eine Werkzeugleiste wie die des Netzes, links der Schalter, rechts "Plan ändern" als Symbolknopf.
+        <div className="plan-karte">
+          <div className="plan-karte-leiste">
+            <Kontextschalter
+              an={session.planAn}
+              name={t("session.diese_session")}
+              setzen={props.planSetzen}
+              grund={t("session.diese_session_warnung_grund")}
+            />
+            <span title={t("session.diese_session_hilfe")}>{t("session.diese_session")}</span>
+            <span className="wachsen" />
+            {planmodusSetzen && (
+              <button
+                type="button"
+                className={`plan-knopf netz-symbol${session.planmodus ? " an" : ""}`}
+                title={t("planmodus.knopf_hilfe")}
+                aria-label={t("planmodus.knopf_hilfe")}
+                aria-pressed={session.planmodus}
+                onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  planmodusSetzen(!session.planmodus, { links: r.left, oben: r.top, unten: r.bottom });
+                }}
+              >
+                <Icon name="alt_route" />
+              </button>
+            )}
+          </div>
+          <div className="plan-karte-inhalt">
+            {session.planAn ? (
+              <Sessionplan session={session} neuLaden={props.neuLaden} melden={props.melden} />
+            ) : (
+              <p className="leise klein">{t("session.plan_aus")}</p>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Ticket 302: der aufgeklappte Plan als Netz wie auf der Themenseite, siehe `sessionnetz.ts`. Pfeil und Name eines
+ * Lernziels ändert die Geste im Plan des Themas, ohne Thema in der Session, siehe `eigen`.
+ * Ticket 223: Pfad und Gruppen ändert die Person hier auch, der Server schneidet die Session ab dem laufenden Stück neu
+ * und ordnet das Thema mit, siehe `src/server/pfad-von-hand.ts`. Lernziele erledigter und ausgelassener Stücke sind fest.
+ * Ohne Lernziele im Plan bleibt das Diagramm von Pele.
+ * Ticket 377: Pfeile und Namen ändert die Person auch ohne Thema. Die Pfeile gehören dann der Session (`eigen`).
+ */
+function Sessionplan(props: { session: Session; neuLaden: () => void; melden: (text: string) => void }) {
+  const t = useT();
+  const { session } = props;
+  const themaId = session.themaId;
+  const [thema, setThema] = useState<{ plan: Themenplan; ziele: Lernziel[] } | null>(null);
+  // Die Stände vor den letzten Änderungen an den Pfeilen, für den Pfeil zurück. Nur solange der Plan offen ist.
+  const [eigen, setEigen] = useState<SessionPfeile | null>(null);
+  const { aendern, zurueck } = useRueckgaengig<Lernzielplan>();
+  const lernziele = (session.plan ?? []).flatMap((p) => p.lernziele.map((l) => `${l.id}:${l.wortlaut}`)).join(",");
+
+  useEffect(() => {
+    if (themaId) return;
+    let aktuell = true;
+    // Mit dem Stand des Plans ändern sich die Pfeile, die Turny im Planmodus setzt (Ticket 381).
+    void sessionPfeileLaden(session.id).then((e) => {
+      if (aktuell && e.ok) setEigen(e.wert);
+    });
+    return () => {
+      aktuell = false;
+    };
+  }, [themaId, session.id, lernziele, session.planStand]);
+
+  useEffect(() => {
+    if (!themaId) return;
+    let aktuell = true;
+    // Mit den Lernzielen der Session ändern sich auch die des Themas, etwa durch eine neue Grundlage. Mit dem Stand des
+    // Plans ändern sich die Pfeile, die Turny im Planmodus setzt (Ticket 378).
+    void Promise.all([lernzielplanLaden(themaId), lernzieleLaden(themaId)]).then(([plan, ziele]) => {
+      if (aktuell && plan.ok && ziele.ok) setThema({ plan: plan.wert, ziele: ziele.wert });
+    });
+    return () => {
+      aktuell = false;
+    };
+  }, [themaId, lernziele, session.planStand]);
+
+  const netz = useMemo(() => {
+    if (themaId ? !thema : !eigen) return undefined;
+    return sessionNetz(session.plan ?? [], thema, eigen?.pfeile);
+  }, [session.plan, themaId, thema, eigen]);
+  if (netz === undefined) return null;
+  if (netz === null) return <Plandiagramm session={session} />;
+
+  // Ticket 223: die offenen Lernziele in neuer Reihenfolge an den Server. Ohne laufendes Stück ist nichts mehr zu ändern.
+  const veraenderbar = (session.plan ?? []).some((p) => p.status === "laeuft") && session.status === "laeuft";
+  const n = netz;
+  const offen = sortiertNachPfad(n.plan.schritte).filter((id) => !n.status.has(id));
+  async function pfadSenden(folge: string[], gruppen?: { lernziel: string; gruppe: string }[]): Promise<boolean> {
+    const ergebnis = await pfadSetzen(session.id, { folge, ...(gruppen ? { gruppen } : {}), stand: session.planStand });
+    if (!ergebnis.ok) props.melden(t(ergebnis.code === "geaendert" ? "netz.plan_geaendert" : "fehler.allgemein"));
+    props.neuLaden();
+    return ergebnis.ok;
+  }
+  // Ticket 304: "Ganz löschen" nimmt das Lernziel erst aus dem Pfad, wie "Aus dieser Session entfernen", und legt es dann
+  // in den Papierkorb. So bleibt kein leeres Stück in der Session.
+  async function ganzLoeschen(id: string) {
+    if (!(await pfadSenden(offen.filter((x) => x !== id)))) return;
+    const ergebnis = await lernzielLoeschen(id);
+    if (!ergebnis.ok) props.melden(t("fehler.allgemein"));
+    props.neuLaden();
+  }
+  const imPlan = new Set(Object.keys(n.plan.schritte));
+  const hinzu = thema ? thema.ziele.filter((z) => !imPlan.has(z.id)) : [];
+  const themengruppe = new Set(thema?.plan.gruppen.map((g) => g.id) ?? []);
+
+  async function pfeilSpeichern(neu: Lernzielplan): Promise<boolean> {
+    if (!themaId) {
+      if (!eigen) return false;
+      const vorherEigen = eigen;
+      setEigen({ ...eigen, pfeile: neu.pfeile });
+      const gespeichert = await sessionPfeileSpeichern(session.id, neu.pfeile);
+      if (gespeichert.ok) setEigen(gespeichert.wert);
+      else {
+        setEigen(vorherEigen);
+        props.melden(t("fehler.allgemein"));
+      }
+      return gespeichert.ok;
+    }
+    if (!thema) return false;
+    const vorher = thema;
+    setThema({ ...thema, plan: { ...neu, wieVorschlag: thema.plan.wieVorschlag } });
+    const ergebnis = await lernzielplanSpeichern(themaId, neu);
+    if (ergebnis.ok) setThema((alt) => (alt ? { ...alt, plan: ergebnis.wert } : alt));
+    else {
+      setThema(vorher);
+      props.melden(t("fehler.allgemein"));
+    }
+    return ergebnis.ok;
+  }
+
+  return (
+    <section className="flaeche plan">
+      <Netz
+        ziele={netz.ziele}
+        plan={netz.plan}
+        aktuell={netz.aktuell}
+        status={netz.status}
+        farbstellen={netz.farbstellen}
+        onPfad={
+          veraenderbar
+            ? (folge) => {
+                void pfadSenden(folge.filter((id) => !n.status.has(id)));
+              }
+            : undefined
+        }
+        onGruppe={
+          veraenderbar && thema
+            ? (id, gruppeId) => {
+                if (n.status.has(id) || !themengruppe.has(gruppeId)) return;
+                void pfadSenden(offen, [{ lernziel: id, gruppe: gruppeId }]);
+              }
+            : undefined
+        }
+        onHerausnehmen={
+          // Ticket 304: Ohne Thema gehört das Lernziel der Session. Herausgenommen bliebe es unsichtbar zurück, darum
+          // bietet das Minus dort nur "Ganz löschen".
+          veraenderbar && thema
+            ? (id) => {
+                void pfadSenden(offen.filter((x) => x !== id));
+              }
+            : undefined
+        }
+        onLoeschen={
+          veraenderbar
+            ? (id) => {
+                void ganzLoeschen(id);
+              }
+            : undefined
+        }
+        hinzu={hinzu}
+        onHinzuholen={
+          veraenderbar && thema
+            ? (id) => {
+                void pfadSenden([...offen, id]);
+              }
+            : undefined
+        }
+        onPfeil={(von, nach) => {
+          // Ohne Thema steht der Plan im Netz der Session, ihre Lernziele sind alle, die es zeigt.
+          const stand = thema ? planStand(thema.ziele, thema.plan) : planStand(n.ziele, n.plan);
+          void aendern(stand, () => pfeilSpeichern(pfeilUmschalten(stand, von, nach)));
+        }}
+        // "Daran erkennst du es" bleibt, wie es ist: Der neue Name schickt es mit.
+        onUmbenennen={
+          thema ?? eigen
+            ? (id, wortlaut) => {
+                const z = (thema?.ziele ?? eigen?.ziele ?? []).find((l) => l.id === id);
+                if (!z) return;
+                void lernzielAendern(id, { wortlaut, erkennbarAn: z.erkennbarAn }).then((ergebnis) => {
+                  if (!ergebnis.ok) props.melden(t("fehler.allgemein"));
+                  else props.neuLaden();
+                });
+              }
+            : undefined
+        }
+        onZurueck={zurueck && (() => void zurueck(pfeilSpeichern))}
+      />
+    </section>
+  );
+}
+
+/** Die Lernziel-IDs nach ihrer Stelle im Pfad. */
+function sortiertNachPfad(schritte: Record<string, number | null>): string[] {
+  return Object.entries(schritte)
+    .filter((e): e is [string, number] => e[1] !== null)
+    .sort((a, b) => a[1] - b[1])
+    .map(([id]) => id);
 }
 
 /** Der Plan als Diagramm mit Legende. Zeichnet Pele ihn nicht, steht der Mermaid-Text da (04-oberflaeche.md). */

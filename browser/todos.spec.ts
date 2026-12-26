@@ -21,7 +21,15 @@ test("Todo anlegen, weiterschalten und im Kalender finden", async ({ person: { p
   await seite.getByRole("button", { name: de["todo.neu"] }).click();
   await seite.getByRole("textbox", { name: de["todo.titel"] }).fill("Skript drucken");
   await seite.getByRole("radio", { name: de["todo.prioritaet.hoch"] }).click();
-  await seite.getByLabel(de["todo.faellig"]).fill(inTagen(1));
+  // Ticket 461: Eingeplant nach der Fälligkeit lässt sich nicht speichern.
+  await seite.getByLabel(de["todo.anfang"]).fill(inTagen(2));
+  await seite.getByLabel(de["todo.anfang_uhrzeit"]).fill("15:00");
+  await seite.getByLabel(de["todo.ende_uhrzeit"]).fill("16:00");
+  await seite.getByLabel(de["todo.faellig"], { exact: true }).fill(inTagen(1));
+  await seite.getByRole("button", { name: de["todo.speichern"] }).click();
+  await expect(seite.getByText(de["todo.eingeplant_nach_faellig"])).toBeVisible();
+  if (process.env.TURNED_BILDER_461) await page.screenshot({ path: `${process.env.TURNED_BILDER_461}/formular.png` });
+  await seite.getByLabel(de["todo.anfang"]).fill(inTagen(1));
   await seite.getByRole("button", { name: de["todo.speichern"] }).click();
 
   const liste = seite.getByRole("list", { name: de["leiste.inhalte.todos"] });
@@ -33,7 +41,64 @@ test("Todo anlegen, weiterschalten und im Kalender finden", async ({ person: { p
   await page.getByRole("button", { name: de["kalender.titel"], exact: true }).click();
   const kalender = page.getByRole("dialog", { name: de["kalender.titel"] });
   await kalender.locator(".kalender-tag").filter({ has: page.locator(".kalender-marke.todo") }).click();
-  await expect(kalender.getByText("Skript drucken")).toBeVisible();
+  await expect(kalender.locator(".kalender-liste").getByText("15:00–16:00 Skript drucken")).toBeVisible();
+  if (process.env.TURNED_BILDER_461) await page.screenshot({ path: `${process.env.TURNED_BILDER_461}/kalender.png` });
   await kalender.getByRole("button", { name: new RegExp(`^${de["todo.zustand.in_bearbeitung"]}`) }).click();
   await expect(kalender.getByRole("button", { name: new RegExp(`^${de["todo.zustand.erledigt"]}`) })).toBeVisible();
+});
+
+/** Ticket 286: Bilder der Ränder, nur wenn `TURNED_BILDER_286` gesetzt ist. */
+const BILDER_286 = process.env.TURNED_BILDER_286 ?? "browser/ergebnisse/bilder-286";
+
+test("der linke Rand eines Todos trägt die Farbe seiner Priorität: in der Liste, in der Übersicht und im Kalender (Ticket 286)", async ({
+  person: { page },
+}) => {
+  // Farben aus TaskNotes wie beim Punkt der Priorität (Ticket 108), hier als Literale, unabhängig vom Code.
+  const stufen = [
+    { titel: "Anmeldung abschicken", todoPrioritaet: "hoch", name: "Priorität Hoch", farbe: "rgb(255, 0, 0)" },
+    { titel: "Skript drucken", todoPrioritaet: "normal", name: "Priorität Normal", farbe: "rgb(255, 170, 0)" },
+    { titel: "Ordner beschriften", todoPrioritaet: "niedrig", name: "Priorität Niedrig", farbe: "rgb(0, 170, 0)" },
+    { titel: "Kopierkarte aufladen", todoPrioritaet: "keine", name: "Priorität Keine", farbe: "rgb(204, 204, 204)" },
+  ];
+  const origin = new URL(page.url()).origin;
+  for (const { titel, todoPrioritaet } of stufen) {
+    const antwort = await page.request.post("/api/todos", { headers: { origin }, data: { titel, todoPrioritaet, faellig: inTagen(1) } });
+    expect(antwort.ok()).toBe(true);
+  }
+  await page.reload();
+
+  const uebersicht = page.getByRole("region", { name: de["leiste.inhalte.todos"] });
+  for (const { titel, name, farbe } of stufen) {
+    const zeile = uebersicht.getByRole("listitem").filter({ hasText: titel });
+    await expect(zeile).toHaveCSS("border-left-color", farbe);
+    await expect(zeile).toHaveAttribute("title", name);
+    // Nur der Rand trägt die Farbe, die Zeile ist nicht gefüllt.
+    await expect(zeile).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  }
+  await uebersicht.scrollIntoViewIfNeeded();
+  await uebersicht.screenshot({ path: `${BILDER_286}/uebersicht.png` });
+
+  await page.getByRole("button", { name: de["kalender.titel"], exact: true }).click();
+  const kalender = page.getByRole("dialog", { name: de["kalender.titel"] });
+  await kalender.locator(".kalender-tag").filter({ has: page.locator(".kalender-marke.todo") }).click();
+  for (const { titel, name, farbe } of stufen) {
+    const zeile = kalender.locator(".kalender-todo").filter({ hasText: titel });
+    await expect(zeile).toHaveCSS("border-left-color", farbe);
+    await expect(zeile).toHaveAttribute("title", name);
+  }
+  await kalender.screenshot({ path: `${BILDER_286}/kalender.png` });
+  await page.keyboard.press("Escape");
+  await page.reload();
+
+  const nav = await leisteOeffnen(page);
+  await nav.getByRole("tab", { name: de["leiste.reiter.inhalte"] }).click();
+  await nav.getByRole("button", { name: new RegExp(`^${de["leiste.inhalte.todos"]}`) }).click();
+  const liste = page.getByRole("main").getByRole("list", { name: de["leiste.inhalte.todos"] });
+  for (const { titel, name, farbe } of stufen) {
+    const zeile = liste.getByRole("listitem").filter({ hasText: titel });
+    await expect(zeile).toHaveCSS("border-left-color", farbe);
+    await expect(zeile).toHaveAttribute("title", name);
+    await expect(zeile).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  }
+  await liste.screenshot({ path: `${BILDER_286}/liste.png` });
 });

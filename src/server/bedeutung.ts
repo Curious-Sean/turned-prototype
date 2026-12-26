@@ -2,11 +2,13 @@ import { and, eq } from "drizzle-orm";
 import pg from "pg";
 import { z } from "zod";
 import { alsPerson, type Datenbank } from "./db/client";
-import type { Verbrauchsprotokoll } from "./gateway";
+import { abrechnungErstellen } from "./abrechnung";
+import { KostenlimitErreicht, type Verbrauchsprotokoll } from "./gateway";
 import { kostenBerechnen, type Preis } from "./gateway/katalog";
 import type { Kostenlimit } from "./gateway/kostenlimit";
 import { abschnitt, bildbeschreibung, seite } from "./db/schema";
 import type { EinleseAuftrag } from "./dokumente/warteschlange";
+import { schluesselSchwaerzen } from "./verschluesselung";
 
 // Suche nach Bedeutung über die API von Cohere, Ticket 30 (ADR 0004, Ergänzung vom 11.12.2026). Cohere ist nicht im
 // Gateway der Sprachmodelle und hat einen eigenen Schlüssel, `COHERE_API_KEY` (01-architektur.md, "Modelle").
@@ -59,16 +61,20 @@ export interface Bedeutung {
   neuOrdnen(anfrage: string, texte: string[], wer: Auftraggeber): Promise<number[]>;
   /** Name des Embedding-Modells, steht bei jedem Abschnitt. */
   modell: string;
+  /**
+   * Ob jetzt ein Schlüssel für Cohere eingerichtet ist (Ticket 261). Ohne sucht die Suche nur nach Wortlaut, und der
+   * Upload bettet nichts ein. Der Administrator kann ihn jederzeit eintragen oder löschen. Mit `personId` zählt auch
+   * der eigene Schlüssel dieser Person (Ticket 332).
+   */
+  eingerichtet(personId?: string): Promise<boolean>;
 }
 
-/** Cohere hat nicht oder mit einem Fehler geantwortet. */
-export class CohereFehler extends Error {}
-
 /**
- * Die Person hat ihr Kostenlimit der Woche erreicht, kein Aufruf ging an Cohere. Wie ein Ausfall von Cohere: Die Suche
- * sucht nach Wortlaut, ein Dokument bleibt ohne Abschnitte, bis `embeddingsNachholen` es einbettet.
+ * Cohere hat nicht oder mit einem Fehler geantwortet. Auch wenn die Person ihr Kostenlimit der Woche erreicht hat und
+ * darum kein Aufruf an Cohere ging: Wie bei einem Ausfall sucht die Suche nach Wortlaut, und ein Dokument bleibt ohne
+ * Abschnitte, bis `embeddingsNachholen` es einbettet.
  */
-export class KostenlimitErreicht extends CohereFehler {}
+export class CohereFehler extends Error {}
 
 /** Abgerechnete Tokens, gelesen getrennt von der eigentlichen Antwort. Fehlen sie, bleiben Tokens und Kosten leer. */
 const verbrauchSchema = z.object({
@@ -90,22 +96,32 @@ function normiert(v: number[]): number[] {
 /**
  * Embeddings und Reranker über die API von Cohere. `fetch` ersetzen Tests durch eine Attrappe. Mit `kostenlimit` geht
  * kein Aufruf an Cohere, wenn die Person ihr Limit erreicht hat. `protokoll` schreibt jeden beantworteten Aufruf in
- * `tokenverbrauch`, als Anbieter "cohere" im Modus "turned": Cohere läuft immer über den Schlüssel von turned, auch bei
- * eigenem Schlüssel der Person (01-architektur.md, "Eigener Schlüssel"), und zählt darum zum Kostenlimit.
+ * `tokenverbrauch`, als Anbieter "cohere". Über den Schlüssel von turned im Modus "turned", er zählt zum Kostenlimit.
+ * Seit Ticket 332 (entschieden am 21.12.2026 vom Gründer) kann die Person einen eigenen Cohere-Schlüssel speichern:
+ * Dann laufen ihre Aufrufe darüber, im Modus "eigenerSchluessel" und ohne Kostenlimit, wie bei Jev und Deepgram.
  */
 export function cohereErstellen({
   schluessel,
+  eigenerSchluessel,
   fetch: holen = fetch,
   protokoll,
   kostenlimit,
   jetzt = () => new Date(),
 }: {
-  schluessel: string;
+  /** Der Schlüssel von turned, fest oder bei jedem Aufruf neu gelesen (Ticket 261). null: keiner eingerichtet. */
+  schluessel: string | (() => Promise<string | null>);
+  /**
+   * Ticket 332: der eigene Cohere-Schlüssel der Person oder null. Wirft, wenn einer gespeichert, aber nicht lesbar ist:
+   * Dann läuft der Aufruf nicht still über turned.
+   */
+  eigenerSchluessel?: (personId: string) => Promise<string | null>;
   fetch?: typeof fetch;
   protokoll?: Verbrauchsprotokoll;
   kostenlimit?: Kostenlimit;
   jetzt?: () => Date;
 }): Bedeutung {
+  const schluesselJetzt = typeof schluessel === "string" ? () => Promise.resolve(schluessel) : schluessel;
+  const abrechnung = abrechnungErstellen({ protokoll, kostenlimit, jetzt });
   async function senden(
     pfad: string,
     koerper: { model: string } & Record<string, unknown>,
@@ -114,45 +130,53 @@ export function cohereErstellen({
     zweck: "einbetten" | "suche",
     preis: Preis,
   ): Promise<unknown> {
-    if (kostenlimit && (await kostenlimit.pruefen(wer.personId, jetzt())).erreicht) {
-      throw new KostenlimitErreicht(`Cohere ${pfad}: Kostenlimit der Woche erreicht`);
-    }
-    let antwort: Response;
+    const eigener = eigenerSchluessel
+      ? await eigenerSchluessel(wer.personId).catch((fehler: unknown) => {
+          throw new CohereFehler(`Cohere ${pfad}: eigener Schlüssel nicht lesbar: ${fehler instanceof Error ? fehler.message : String(fehler)}`);
+        })
+      : null;
     try {
-      antwort = await holen(`${COHERE_URL}${pfad}`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${schluessel}`, "content-type": "application/json", accept: "application/json" },
-        body: JSON.stringify(koerper),
-        signal: AbortSignal.timeout(wartenMs),
-      });
-    } catch (fehler) {
-      throw new CohereFehler(`Cohere ${pfad} nicht erreichbar: ${fehler instanceof Error ? fehler.message : String(fehler)}`);
-    }
-    if (!antwort.ok) throw new CohereFehler(`Cohere ${pfad} antwortete ${String(antwort.status)}: ${(await antwort.text()).slice(0, 300)}`);
-    const roh: unknown = await antwort.json();
-    if (protokoll) {
-      const eingabeTokens = verbrauchSchema.parse(roh).meta?.billed_units?.input_tokens ?? null;
-      const tokens = { eingabeTokens, cacheGelesenTokens: null, cacheGeschriebenTokens: null, ausgabeTokens: null };
-      await protokoll(
-        wer.personId,
-        {
-          anbieter: "cohere",
-          modell: koerper.model,
-          zweck,
-          sessionId: wer.sessionId,
-          ...tokens,
-          kostenDollar: eingabeTokens === null ? null : kostenBerechnen(tokens, preis),
-          modus: "turned",
-          zeitpunkt: jetzt(),
+      return await abrechnung.aufrufen(
+        { personId: wer.personId, eigen: eigener !== null },
+        async (): Promise<unknown> => {
+          const zugang = eigener ?? (await schluesselJetzt());
+          if (zugang === null) throw new CohereFehler(`Cohere ${pfad}: kein Schlüssel eingerichtet`);
+          let antwort: Response;
+          try {
+            antwort = await holen(`${COHERE_URL}${pfad}`, {
+              method: "POST",
+              headers: { authorization: `Bearer ${zugang}`, "content-type": "application/json", accept: "application/json" },
+              body: JSON.stringify(koerper),
+              signal: AbortSignal.timeout(wartenMs),
+            });
+          } catch (fehler) {
+            throw new CohereFehler(`Cohere ${pfad} nicht erreichbar: ${schluesselSchwaerzen(fehler instanceof Error ? fehler.message : String(fehler), zugang)}`);
+          }
+          if (!antwort.ok) {
+            throw new CohereFehler(`Cohere ${pfad} antwortete ${String(antwort.status)}: ${schluesselSchwaerzen(await antwort.text(), zugang).slice(0, 300)}`);
+          }
+          return antwort.json();
         },
-        null,
+        (roh) => {
+          const eingabeTokens = verbrauchSchema.parse(roh).meta?.billed_units?.input_tokens ?? null;
+          const tokens = { eingabeTokens, cacheGelesenTokens: null, cacheGeschriebenTokens: null, ausgabeTokens: null };
+          return { anbieter: "cohere", modell: koerper.model, zweck, sessionId: wer.sessionId, ...tokens, kostenDollar: eingabeTokens === null ? null : kostenBerechnen(tokens, preis) };
+        },
       );
+    } catch (fehler) {
+      if (fehler instanceof KostenlimitErreicht) throw new CohereFehler(`Cohere ${pfad}: Kostenlimit der Woche erreicht`);
+      throw fehler;
     }
-    return roh;
   }
 
   return {
     modell: EMBEDDING_MODELL,
+    eingerichtet: async (personId) => {
+      if ((await schluesselJetzt()) !== null) return true;
+      if (personId === undefined || !eigenerSchluessel) return false;
+      // Ein nicht lesbarer eigener Schlüssel zählt mit: Der Aufruf scheitert dann laut, statt still nach Wortlaut zu suchen.
+      return (await eigenerSchluessel(personId).catch(() => "")) !== null;
+    },
     async einbetten(texte, art, wer) {
       const ergebnis: number[][] = [];
       for (let i = 0; i < texte.length; i += TEXTE_PRO_AUFRUF) {
@@ -196,6 +220,34 @@ export function cohereErstellen({
       return [...new Set([...indizes, ...texte.map((_, i) => i)])];
     },
   };
+}
+
+/**
+ * Der Prüfaufruf beim Eintragen des Cohere-Schlüssels (Ticket 261): bettet einen festen Satz ein, keine Daten über
+ * Personen. Er prüft genau das Recht, das die Suche braucht, und steht nicht in `tokenverbrauch`. Wirft mit dem Grund,
+ * wenn Cohere den Schlüssel ablehnt.
+ */
+export async function coherePruefen(schluessel: string, holen: typeof fetch = fetch): Promise<void> {
+  let antwort: Response;
+  try {
+    antwort = await holen(`${COHERE_URL}/v2/embed`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${schluessel}`, "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({
+        model: EMBEDDING_MODELL,
+        input_type: "search_query",
+        texts: ["Prüfaufruf von turned."],
+        embedding_types: ["float"],
+        output_dimension: DIMENSION,
+      }),
+      signal: AbortSignal.timeout(WARTEN_SUCHE_MS),
+    });
+  } catch (fehler) {
+    throw new CohereFehler(`Cohere nicht erreichbar: ${schluesselSchwaerzen(fehler instanceof Error ? fehler.message : String(fehler), schluessel)}`);
+  }
+  if (!antwort.ok) {
+    throw new CohereFehler(`Cohere antwortete mit HTTP ${String(antwort.status)}: ${schluesselSchwaerzen(await antwort.text(), schluessel).slice(0, 300)}`);
+  }
 }
 
 /** Der Text, den Embedding und Reranker von einer Seite sehen: ihr Text, dazu die Bildbeschreibung, wenn es eine gibt. */
@@ -248,7 +300,7 @@ export async function dokumentEinbetten(db: Datenbank, bedeutung: Bedeutung, { d
  */
 export async function embeddingsNachholen(
   { db, bedeutung, verwaltungUrl }: { db: Datenbank; bedeutung: Bedeutung | null; verwaltungUrl: string },
-  { nurZaehlen = false }: { nurZaehlen?: boolean } = {},
+  { nurZaehlen = false, beiJedem }: { nurZaehlen?: boolean; beiJedem?: () => void } = {},
 ): Promise<{ eingebettet: number; offen: number }> {
   const verwaltung = new pg.Client({ connectionString: verwaltungUrl });
   await verwaltung.connect();
@@ -269,6 +321,7 @@ export async function embeddingsNachholen(
     try {
       await dokumentEinbetten(db, bedeutung, auftrag);
       eingebettet++;
+      beiJedem?.();
     } catch (fehler) {
       console.error(`Dokument ${auftrag.dokumentId} nicht eingebettet:`, fehler instanceof Error ? fehler.message : fehler);
     }

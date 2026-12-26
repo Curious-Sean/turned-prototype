@@ -1,8 +1,8 @@
 import type { Page } from "@playwright/test";
-import { dokumentHochgeladenSchema, dokumentSchema, notizBildSchema, notizSchema, papierkorbEintragSchema } from "../src/shared/schemas";
+import { notizBildSchema, notizSchema, papierkorbEintragSchema } from "../src/shared/schemas";
 import { pdfBauen } from "../test/pdf";
 import { pngBauen } from "../test/png";
-import { de, expect, leisteOeffnen, test } from "./fixtures";
+import { de, hochladenBisBereit, expect, leisteOeffnen, test } from "./fixtures";
 
 // Ticket 99: "Löschen" an einer Notiz fragt nach und legt sie in den Papierkorb. Der Papierkorb in der Seitenleiste
 // holt sie zurück. Ein Link auf eine Notiz im Papierkorb zeigt "Im Papierkorb" mit "Wiederherstellen".
@@ -119,17 +119,7 @@ test("ein aus der Notiz gelöschtes Bild steht im Papierkorb, Rückgängig und W
 /** Lädt ein PDF mit drei Seiten unter "Nicht zugeordnet" hoch und wartet, bis es eingelesen ist. */
 async function pdfHochladen(page: Page) {
   const daten = pdfBauen([{ zeilen: ["Herz"] }, { zeilen: ["Niere"] }, { zeilen: ["Lunge"] }]);
-  const upload = await page.request.post("/api/dokumente", {
-    headers: ursprung,
-    multipart: { datei: { name: "skript.pdf", mimeType: "application/pdf", buffer: Buffer.from(daten) }, nichtVertraulich: "true" },
-  });
-  const { id } = dokumentHochgeladenSchema.parse(await upload.json());
-  await expect
-    .poll(async () => dokumentSchema.parse(((await (await page.request.get(`/api/dokumente/${id}`)).json()) as { dokument: unknown }).dokument).status, {
-      timeout: 30_000,
-    })
-    .toBe("bereit");
-  return id;
+  return hochladenBisBereit(page, "/api/dokumente", { name: "skript.pdf", buffer: daten });
 }
 
 test("ein Link auf eine Seite eines Dokuments im Papierkorb holt das Dokument zurück und führt dann auf die Seite", async ({ person: { page } }) => {

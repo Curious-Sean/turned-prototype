@@ -1,6 +1,6 @@
 #!/bin/sh
 # Läuft vor jedem Commit. Bricht eine Prüfung ab, entsteht kein Commit.
-# Eingeschaltet durch `npm install` (Skript "prepare" setzt core.hooksPath auf .githooks).
+# Eingeschaltet durch `npm install` (Skript "prepare" ruft scripts/hooks-einrichten.ts, das core.hooksPath auf .githooks setzt).
 set -e
 if ! command -v npm >/dev/null 2>&1 && [ -x "$HOME/.local/node/bin/npm" ]; then
   PATH="$HOME/.local/node/bin:$PATH"

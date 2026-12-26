@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Lernziel, LernzielAendern, Lernzielplan, Prioritaet, Themenplan, VerlinktVonNachZiel } from "../shared/schemas";
 import {
   lernzieleLaden,
   lernzielAendern,
+  lernzielLoeschen,
   lernzielplanLaden,
   lernzielplanSpeichern,
   lernzielplanZuruecksetzen,
@@ -11,20 +12,26 @@ import {
 import { VerlinktVonAbschnitt } from "./Verlinkt";
 import { KASTEN, lernzielPlan, pfeilUmschalten, planStand, schrittSetzen, type PlanKasten } from "./lernzielplan";
 import { Info } from "./Rahmenfelder";
+import { Netz } from "./Netz";
+import { gruppeSetzen, pfadSetzen } from "./netzgesten";
+import { useRueckgaengig } from "./rueckgaengig";
 import { useT } from "./sprache";
 import { Fehlermeldung } from "./Meldefenster";
 import { Icon } from "./Icon";
+import { LernzieleErgaenzen } from "./LernzieleErgaenzen";
+import { Loeschen } from "./Loeschen";
 
 /** Ein Klick in der Spalte "Wichtig" schaltet zur nächsten Stufe, wie im Mockup: niedrig, normal, hoch, niedrig. */
-const NAECHSTE: Record<Prioritaet, Prioritaet> = { niedrig: "normal", normal: "hoch", hoch: "niedrig" };
+export const NAECHSTE: Record<Prioritaet, Prioritaet> = { niedrig: "normal", normal: "hoch", hoch: "niedrig" };
 
 /**
  * Abschnitt "Lernziele" der Themenseite wie im Mockup (Ticket 35): pro Lernziel Kurznummer, Wortlaut mit "Daran
  * erkennst du es", Stand, Priorität in der Spalte "Wichtig" und der Haken "Kann ich". Der Knopf "Plan" klappt den
  * Plan der Lernziele mit ihren Grundlagen auf. Ticket 85: Der Schalter "Aufgabe" fehlt im Mockup und ist eine Ausnahme
- * davon (00-ueberblick.md, Änderungen am 11.12.2026). Er steht wie "Kann ich" als Häkchen in einer eigenen Spalte. Ticket 224:
- * Der Stift neben dem Wortlaut ändert Wortlaut und "Daran erkennst du es". `geaendert` meldet die Lernziele nach jedem Laden und jeder Änderung,
- * die Themenseite rechnet daraus die Minuten bis alles sitzt.
+ * davon (00-ueberblick.md, Änderungen am 11.12.2026). Ticket 224: Der Stift neben dem Wortlaut ändert Wortlaut und "Daran
+ * erkennst du es". Ticket 245: Dort steht auch der Schalter "Aufgabe"; die Zeile zeigt eine eingestellte Aufgabe nur als
+ * kleines Icon mit Tooltip, ohne eigene Spalte. `geaendert` meldet die Lernziele nach jedem Laden und jeder Änderung,
+ * die Themenseite rechnet daraus die Minuten bis alles sitzt. Ticket 274: Das "+" im Kopf öffnet `LernzieleErgaenzen`.
  */
 export function Lernziele(props: {
   themaId: string;
@@ -42,6 +49,8 @@ export function Lernziele(props: {
   const [planOffen, setPlanOffen] = useState(false);
   // Ticket 224: das Lernziel, dessen Wortlaut die Person gerade ändert.
   const [bearbeitet, setBearbeitet] = useState<string | null>(null);
+  // Ticket 274: das Fenster hinter dem "+", in dem die Person Lernziele ergänzt.
+  const [ergaenzen, setErgaenzen] = useState(false);
   const { geaendert } = props;
 
   useEffect(() => {
@@ -86,21 +95,38 @@ export function Lernziele(props: {
   }
 
   return (
+    <>
     <section className="flaeche" aria-labelledby="lernziele-titel">
       <div className="flaeche-titel">
         <h2 id="lernziele-titel" className="wachsen">
           {t("lernziele.titel")}
         </h2>
+        {ziele && (
+          <button
+            type="button"
+            className="symbol"
+            title={t("lernziele.ergaenzen")}
+            aria-label={t("lernziele.ergaenzen")}
+            onClick={() => {
+              setErgaenzen(true);
+            }}
+          >
+            <Icon name="add" groesse={18} />
+          </button>
+        )}
         {ziele && ziele.length > 0 && (
           <button
             type="button"
             className={`plan-knopf${planOffen ? " an" : ""}`}
+            data-tour="plan"
             title={t("lernziele.plan_titel")}
             aria-expanded={planOffen}
             onClick={() => {
               setPlanOffen(!planOffen);
             }}
           >
+            {/* Ticket 338: dasselbe Plan-Symbol wie in der Session. */}
+            <Icon name="account_tree" groesse={17} />
             {t("lernziele.plan")}
             <Icon name={planOffen ? "expand_less" : "expand_more"} groesse={17} />
           </button>
@@ -108,7 +134,17 @@ export function Lernziele(props: {
       </div>
       {fehler && <Fehlermeldung text={t("fehler.allgemein")} />}
       {ziele?.length === 0 && <p className="klein leise">{t("lernziele.keine")}</p>}
-      {ziele && ziele.length > 0 && planOffen && <Plan themaId={props.themaId} ziele={ziele} melden={props.melden} />}
+      {ziele && ziele.length > 0 && planOffen && (
+        <Plan
+          themaId={props.themaId}
+          ziele={ziele}
+          melden={props.melden}
+          umbenennen={(id, wortlaut) => {
+            const z = ziele.find((l) => l.id === id);
+            if (z) void aendern(id, { wortlaut, erkennbarAn: z.erkennbarAn });
+          }}
+        />
+      )}
       {ziele && ziele.length > 0 && (
         <div className="lernziel-tabelle">
           <div className="lernziel-reihe lernziel-spalten" aria-hidden="true">
@@ -119,7 +155,6 @@ export function Lernziele(props: {
               {t("lernziele.wichtig")}
             </span>
             <span title={t("lernziele.kann_ich_hilfe")}>{t("lernziele.kann_ich")}</span>
-            <span title={t("lernziele.aufgabe_hilfe")}>{t("lernziele.aufgabe")}</span>
           </div>
           <ol className="lernziel-liste">
             {ziele.map((l) => (
@@ -136,12 +171,22 @@ export function Lernziele(props: {
                     fertig={() => {
                       setBearbeitet(null);
                     }}
+                    geloescht={() => {
+                      setBearbeitet(null);
+                      setZiele((alt) => alt?.filter((z) => z.id !== l.id) ?? null);
+                      props.melden?.(t("lernziel.geloescht", { kurz: l.kurznummer }));
+                    }}
                   />
                 ) : (
                   <div className="lernziel-inhalt">
                     <span>
                       {l.wortlaut}
                       <span className="lernziel-marke">{t(`lernziele.denkstufe.${l.denkstufe}`)}</span>
+                      {l.aufgabe && (
+                        <span className="lernziel-aufgabe" role="img" title={t("lernziele.aufgabe_an")} aria-label={t("lernziele.aufgabe_an")}>
+                          <Icon name="edit_note" groesse={15} />
+                        </span>
+                      )}
                       <button
                         type="button"
                         className="lernziel-bearbeiten"
@@ -180,25 +225,31 @@ export function Lernziele(props: {
                   checked={l.stand === "selbst"}
                   onChange={(e) => void aendern(l.id, { selbst: e.target.checked })}
                 />
-                <input
-                  type="checkbox"
-                  className="kann-ich"
-                  title={t("lernziele.aufgabe_hilfe")}
-                  aria-label={t("lernziele.aufgabe")}
-                  checked={l.aufgabe}
-                  onChange={(e) => void aendern(l.id, { aufgabe: e.target.checked })}
-                />
               </li>
             ))}
           </ol>
         </div>
       )}
     </section>
+    {/* Ausserhalb des Abschnitts, damit die Liste des Fensters nicht zu den Lernzielen des Themas zählt. */}
+    {ergaenzen && (
+      <LernzieleErgaenzen
+        themaId={props.themaId}
+        schliessen={() => {
+          setErgaenzen(false);
+        }}
+        gespeichert={(alle) => {
+          setErgaenzen(false);
+          setZiele(alle);
+        }}
+      />
+    )}
+    </>
   );
 }
 
 /**
- * Ticket 224: Wortlaut und "Daran erkennst du es" an Ort und Stelle ändern, mit "Abbrechen" und "Speichern" wie bei einer
+ * Ticket 224: Wortlaut und "Daran erkennst du es" an Ort und Stelle ändern, seit Ticket 245 auch die Aufgabe, mit "Abbrechen" und "Speichern" wie bei einer
  * Karteikarte. Ausnahme vom Mockup, entschieden am 16.12.2026 vom Nutzer. Stand, Versuche, Karten und Plan hängen an
  * der ID des Lernziels und bleiben.
  */
@@ -206,10 +257,45 @@ function WortlautBearbeiten(props: {
   lernziel: Lernziel;
   speichern: (a: LernzielAendern) => Promise<boolean>;
   fertig: () => void;
+  /** Ticket 304: Das Lernziel liegt im Papierkorb. */
+  geloescht: () => void;
+}) {
+  return (
+    <LernzielFelder
+      werte={props.lernziel}
+      speichern={(a) => {
+        void props.speichern(a).then((ok) => {
+          if (ok) props.fertig();
+        });
+      }}
+      abbrechen={props.fertig}
+      loeschen={
+        /* Ticket 304: Löschen steht hinter dem Stift, nicht in jeder Zeile. Es legt das Lernziel in den Papierkorb. */
+        <Loeschen
+          frage="lernziel.loeschen_frage"
+          werte={{ kurz: props.lernziel.kurznummer }}
+          loeschen={() => lernzielLoeschen(props.lernziel.id)}
+          geloescht={props.geloescht}
+        />
+      }
+    />
+  );
+}
+
+/**
+ * Die Felder hinter dem Stift eines Lernziels: Wortlaut, "Daran erkennst du es" und die Aufgabe. Ticket 326: dieselben
+ * Felder für ein Lernziel, das in "Neue Session" ohne Thema noch nicht gespeichert ist.
+ */
+export function LernzielFelder(props: {
+  werte: { wortlaut: string; erkennbarAn: string; aufgabe: boolean };
+  speichern: (werte: { wortlaut: string; erkennbarAn: string; aufgabe: boolean }) => void;
+  abbrechen: () => void;
+  loeschen?: ReactNode;
 }) {
   const t = useT();
-  const [wortlaut, setWortlaut] = useState(props.lernziel.wortlaut);
-  const [erkennbarAn, setErkennbarAn] = useState(props.lernziel.erkennbarAn);
+  const [wortlaut, setWortlaut] = useState(props.werte.wortlaut);
+  const [erkennbarAn, setErkennbarAn] = useState(props.werte.erkennbarAn);
+  const [aufgabe, setAufgabe] = useState(props.werte.aufgabe);
   return (
     <div className="lernziel-inhalt">
       <label className="feld">
@@ -234,8 +320,20 @@ function WortlautBearbeiten(props: {
           }}
         />
       </label>
+      <label className="haken klein" title={t("lernziele.aufgabe_hilfe")}>
+        <input
+          type="checkbox"
+          checked={aufgabe}
+          onChange={(e) => {
+            setAufgabe(e.target.checked);
+          }}
+        />
+        {t("lernziele.aufgabe")}
+        <span className="leise">{t("lernziele.aufgabe_hilfe")}</span>
+      </label>
       <div className="dialog-fuss rechts">
-        <button type="button" className="neben klein-knopf" onClick={props.fertig}>
+        {props.loeschen}
+        <button type="button" className="neben klein-knopf" onClick={props.abbrechen}>
           {t("karten.abbrechen")}
         </button>
         <button
@@ -243,9 +341,7 @@ function WortlautBearbeiten(props: {
           className="haupt klein-knopf"
           disabled={wortlaut.trim() === ""}
           onClick={() => {
-            void props.speichern({ wortlaut, erkennbarAn }).then((ok) => {
-              if (ok) props.fertig();
-            });
+            props.speichern({ wortlaut, erkennbarAn, aufgabe });
           }}
         >
           {t("karten.speichern")}
@@ -256,27 +352,26 @@ function WortlautBearbeiten(props: {
 }
 
 /** Ein Ziehen von einem Kasten aus: Lage des Zeigers in der Fläche und das Lernziel darunter. */
-interface Ziehen {
-  von: string;
-  x: number;
-  y: number;
-  ueber: string | null;
-}
-
 /**
- * Plan der Lernziele wie im Mockup: Kästen mit Schritt, Name und Stand, Pfeile von der Grundlage zum Lernziel, das
- * darauf aufbaut. Ticket 168: Die Person bearbeitet ihn. Einen Kasten auf einen anderen ziehen setzt einen Pfeil, einen
- * Pfeil antippen entfernt ihn, die Zahl ändert den Schritt. Ohne Schritt liegt ein Lernziel in der Zwischenablage. Ein
- * Pfeil zu einem früheren Schritt ist rot gestrichelt. Ticket 218: Es ist der gemeinsame Plan von Person und Turny, Turny
- * plant neue Sessions danach. "Vorschlag von Turny" setzt auf Turnys letzten eigenen Vorschlag zurück.
+ * Plan der Lernziele. Ticket 300: als Netz wie im Prototyp `work/prototyp-plan/netz.html`, siehe `Netz.tsx`. Ticket 168:
+ * Die Person bearbeitet ihn. Einen Kasten auf einen anderen ziehen setzt einen Pfeil, einen Pfeil antippen entfernt ihn,
+ * die Zahl ändert den Schritt. Ohne Schritt liegt ein Lernziel in der Zwischenablage. Ticket 218: Es ist der gemeinsame
+ * Plan von Person und Turny, Turny plant neue Sessions danach. "Vorschlag von Turny" setzt auf Turnys letzten eigenen
+ * Vorschlag zurück.
  */
-function Plan(props: { themaId: string; ziele: Lernziel[]; melden?: ((text: string, stoerung?: boolean) => void) | undefined }) {
+function Plan(props: {
+  themaId: string;
+  ziele: Lernziel[];
+  melden?: ((text: string, stoerung?: boolean) => void) | undefined;
+  /** Ticket 301: Doppelklick im Netz ändert den Namen eines Lernziels. */
+  umbenennen: (id: string, wortlaut: string) => void;
+}) {
   const t = useT();
   const { themaId, ziele, melden } = props;
   // `undefined` bis geladen, `null` wenn das Laden scheiterte: Dann zeigt die Seite den Plan aus den Grundlagen.
   const [geladen, setGeladen] = useState<Themenplan | null | undefined>(undefined);
-  const [ziehen, setZiehen] = useState<Ziehen | null>(null);
-  const flaeche = useRef<HTMLDivElement>(null);
+  // Ticket 301: die Stände vor den letzten Änderungen am Plan, für den Pfeil zurück. Nur in dieser Ansicht.
+  const { aendern, zurueck } = useRueckgaengig<Lernzielplan>();
 
   useEffect(() => {
     let aktuell = true;
@@ -293,7 +388,9 @@ function Plan(props: { themaId: string; ziele: Lernziel[]; melden?: ((text: stri
   const plan = lernzielPlan(ziele, geladen, geladen ? !geladen.wieVorschlag : false);
   const stand = planStand(ziele, geladen);
 
-  async function speichern(neu: Lernzielplan) {
+  const speichern = (neu: Lernzielplan) => aendern(stand, () => senden(neu));
+
+  async function senden(neu: Lernzielplan): Promise<boolean> {
     const vorher = geladen ?? null;
     // Bis der Server antwortet, zeigt der Knopf "Vorschlag von Turny" den Stand von vorher.
     setGeladen({ ...neu, wieVorschlag: vorher?.wieVorschlag ?? true });
@@ -303,52 +400,23 @@ function Plan(props: { themaId: string; ziele: Lernziel[]; melden?: ((text: stri
       setGeladen(vorher);
       melden?.(t("fehler.allgemein"));
     }
+    return ergebnis.ok;
   }
 
-  async function zuruecksetzen() {
-    setZiehen(null);
+  async function zuruecksetzen(): Promise<boolean> {
     const ergebnis = await lernzielplanZuruecksetzen(themaId);
     if (ergebnis.ok) setGeladen(ergebnis.wert);
     else melden?.(t("fehler.allgemein"));
+    return ergebnis.ok;
   }
 
-  /** Wie im Mockup: Der Pfeil folgt dem Zeiger, losgelassen auf einem anderen Kasten setzt oder entfernt er den Pfeil. */
-  function ziehenBeginnen(von: string) {
-    return (e: ReactPointerEvent) => {
-      e.preventDefault();
-      const lage = (ev: { clientX: number; clientY: number }): Ziehen => {
-        const r = flaeche.current?.getBoundingClientRect();
-        const kasten = document.elementFromPoint(ev.clientX, ev.clientY)?.closest("[data-lz]")?.getAttribute("data-lz");
-        return { von, x: ev.clientX - (r?.left ?? 0), y: ev.clientY - (r?.top ?? 0), ueber: kasten && kasten !== von ? kasten : null };
-      };
-      setZiehen(lage(e));
-      const bewegen = (ev: PointerEvent) => {
-        setZiehen(lage(ev));
-      };
-      const loslassen = (ev: PointerEvent) => {
-        window.removeEventListener("pointermove", bewegen);
-        window.removeEventListener("pointerup", loslassen);
-        window.removeEventListener("pointercancel", loslassen);
-        const ende = lage(ev);
-        setZiehen(null);
-        if (ende.ueber) void speichern(pfeilUmschalten(stand, von, ende.ueber));
-      };
-      window.addEventListener("pointermove", bewegen);
-      window.addEventListener("pointerup", loslassen);
-      window.addEventListener("pointercancel", loslassen);
-    };
-  }
-
-  const lage = new Map(plan.kaesten.map((k) => [k.id, k]));
-  const kurz = new Map(ziele.map((z) => [z.id, z.kurznummer]));
-  const { breite: B, hoehe: H, spalte: GX } = KASTEN;
-  const ROT = "#D9480F";
-
+  const { breite: B, hoehe: H } = KASTEN;
+  // Ohne Schritt liegt ein Lernziel in der Zwischenablage unter dem Netz, nicht darin.
+  const inAblage = new Set(plan.zwischenablage.map((k) => k.id));
+  const imNetz = ziele.filter((z) => !inAblage.has(z.id));
   function schritt(k: PlanKasten, titel: string) {
     return (
-      <span className="lernziel-schritt" title={titel} onPointerDown={(e) => {
-          e.stopPropagation();
-        }}>
+      <span className="lernziel-schritt" title={titel}>
         {k.nr === null ? "–" : String(k.nr)}
         <select
           aria-label={titel}
@@ -370,126 +438,27 @@ function Plan(props: { themaId: string; ziele: Lernziel[]; melden?: ((text: stri
     );
   }
 
-  function name(k: PlanKasten, titel: string) {
-    return (
-      <span className="lernziel-kasten-name">
-        {schritt(k, titel)}
-        <span aria-hidden="true">·</span>
-        <span>{k.name}</span>
-      </span>
-    );
-  }
-
-  const vonKasten = ziehen ? lage.get(ziehen.von) : undefined;
   return (
     <div className="lernziel-plan">
       <div className="lernziel-plan-kopf">
         <span>
-          {ziehen ? t("lernziele.plan_loslassen", { kurz: kurz.get(ziehen.von) ?? "" }) : t("lernziele.plan_hinweis")}{" "}
-          <Info text={t("lernziele.plan_titel")} />
+          {t("lernziele.plan_hinweis")} <Info text={t("lernziele.plan_titel")} />
         </span>
         {plan.bearbeitet && (
-          <button type="button" onClick={() => void zuruecksetzen()}>
+          <button type="button" onClick={() => void aendern(stand, zuruecksetzen)}>
             {t("lernziele.plan_zuruecksetzen")}
           </button>
         )}
       </div>
-      <div className="lernziel-plan-rollen">
-        <div
-          ref={flaeche}
-          className="lernziel-plan-flaeche"
-          role="group"
-          aria-label={t("lernziele.plan")}
-          style={{ width: plan.breite, height: plan.hoehe }}
-        >
-          <svg width={plan.breite} height={plan.hoehe}>
-            <defs>
-              <marker id="lernziel-pfeil" viewBox="0 0 10 10" refX={9} refY={5} markerWidth={7} markerHeight={7} orient="auto">
-                <path d="M0 0 L10 5 L0 10 z" fill="#8A8475" />
-              </marker>
-              <marker id="lernziel-pfeil-zurueck" viewBox="0 0 10 10" refX={9} refY={5} markerWidth={7} markerHeight={7} orient="auto">
-                <path d="M0 0 L10 5 L0 10 z" fill={ROT} />
-              </marker>
-              <marker id="lernziel-pfeil-ziehen" viewBox="0 0 10 10" refX={8} refY={5} markerWidth={6} markerHeight={6} orient="auto">
-                <path d="M0 0 L10 5 L0 10 z" fill="#00A676" />
-              </marker>
-            </defs>
-            {plan.pfeile.map(({ von, nach, rueckwaerts }) => {
-              const a = lage.get(von);
-              const b = lage.get(nach);
-              if (!a || !b) return null;
-              const ya = a.y + H / 2;
-              const yb = b.y + H / 2;
-              const d =
-                b.x > a.x
-                  ? `M${String(a.x + B)} ${String(ya)} C ${String(a.x + B + GX / 2)} ${String(ya)}, ${String(b.x - GX / 2)} ${String(yb)}, ${String(b.x)} ${String(yb)}`
-                  : `M${String(a.x)} ${String(ya)} C ${String(a.x - 22)} ${String(ya)}, ${String(b.x - 22)} ${String(yb)}, ${String(b.x)} ${String(yb)}`;
-              const titel = [
-                `${a.kurznummer} → ${b.kurznummer}`,
-                ...(rueckwaerts ? [t("lernziele.plan_rueckwaerts")] : []),
-                t("lernziele.plan_entfernen"),
-              ].join(" · ");
-              const entfernen = () => void speichern(pfeilUmschalten(stand, von, nach));
-              return (
-                <g
-                  key={`${von}-${nach}`}
-                  className="lernziel-pfeil"
-                  role="button"
-                  tabIndex={0}
-                  aria-label={titel}
-                  onClick={entfernen}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      entfernen();
-                    }
-                  }}
-                >
-                  <title>{titel}</title>
-                  <path d={d} stroke="transparent" strokeWidth={14} fill="none" />
-                  <path
-                    d={d}
-                    stroke={rueckwaerts ? ROT : "#8A8475"}
-                    strokeWidth={1.5}
-                    fill="none"
-                    strokeDasharray={rueckwaerts ? "5 4" : undefined}
-                    markerEnd={rueckwaerts ? "url(#lernziel-pfeil-zurueck)" : "url(#lernziel-pfeil)"}
-                  />
-                </g>
-              );
-            })}
-            {ziehen && vonKasten && (
-              <path
-                d={(() => {
-                  const x1 = vonKasten.x + B;
-                  const y1 = vonKasten.y + H / 2;
-                  const m = (x1 + ziehen.x) / 2;
-                  return `M${String(x1)} ${String(y1)} C ${String(m)} ${String(y1)}, ${String(m)} ${String(ziehen.y)}, ${String(ziehen.x)} ${String(ziehen.y)}`;
-                })()}
-                stroke="#00A676"
-                strokeWidth={2}
-                fill="none"
-                strokeDasharray={ziehen.ueber ? undefined : "5 4"}
-                markerEnd="url(#lernziel-pfeil-ziehen)"
-              />
-            )}
-          </svg>
-          {plan.kaesten.map((k) => (
-            <div
-              key={k.id}
-              data-lz={k.id}
-              className={`lernziel-kasten ziehbar ${k.status}${ziehen?.von === k.id ? " zieht" : ""}${ziehen?.ueber === k.id ? " ziel" : ""}`}
-              title={`${k.kurznummer} · ${k.wortlaut}\n${t("lernziele.plan_ziehen")}`}
-              style={{ left: k.x, top: k.y, width: B, height: H }}
-              onPointerDown={ziehenBeginnen(k.id)}
-            >
-              <span className="lernziel-kasten-griff" aria-hidden="true" />
-              {name(k, t("lernziele.plan_schritt"))}
-              <span className="lernziel-kasten-unter">{`${k.kurznummer} · ${t(`plan.status.${k.status}`)}`}</span>
-            </div>
-          ))}
-        </div>
-      </div>
+      <Netz
+        ziele={imNetz}
+        plan={stand}
+        onPfeil={(von, nach) => void speichern(pfeilUmschalten(stand, von, nach))}
+        onPfad={(folge) => void speichern(pfadSetzen(stand, folge))}
+        onGruppe={(id, gruppe) => void speichern(gruppeSetzen(stand, id, gruppe))}
+        onUmbenennen={props.umbenennen}
+        onZurueck={zurueck && (() => void zurueck(senden))}
+      />
       {plan.zwischenablage.length > 0 && (
         <div className="lernziel-ablage" role="group" aria-label={t("lernziele.plan_zwischenablage")}>
           <span className="lernziel-ablage-titel" aria-hidden="true">
@@ -498,7 +467,11 @@ function Plan(props: { themaId: string; ziele: Lernziel[]; melden?: ((text: stri
           <div className="lernziel-ablage-liste">
             {plan.zwischenablage.map((k) => (
               <div key={k.id} className="lernziel-kasten" title={`${k.kurznummer} · ${k.wortlaut}`} style={{ width: B, height: H }}>
-                {name(k, t("lernziele.plan_schritt_waehlen"))}
+                <span className="lernziel-kasten-name">
+                  {schritt(k, t("lernziele.plan_schritt_waehlen"))}
+                  <span aria-hidden="true">·</span>
+                  <span>{k.name}</span>
+                </span>
                 <span className="lernziel-kasten-unter">{`${k.kurznummer} · ${t("lernziele.plan_ohne_schritt")}`}</span>
               </div>
             ))}

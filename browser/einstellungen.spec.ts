@@ -1,48 +1,123 @@
-import type { Page } from "@playwright/test";
+import { administratorMachen } from "../src/server/konto";
+import type { Locator, Page } from "@playwright/test";
 import { ichSchema } from "../src/shared/schemas";
 import { de, expect, leisteOeffnen, test } from "./fixtures";
 
-// Ticket 40: das Fenster "Einstellungen" aus dem Fuss der Seitenleiste, wie im Mockup (04-oberflaeche.md, "Einstellungen").
+// Ticket 40: "Einstellungen" aus dem Fuss der Seitenleiste. Ticket 283: im Vollbild, links das Menü der Bereiche,
+// rechts der gewählte Bereich (04-oberflaeche.md, "Einstellungen").
 
-async function oeffnen(page: Page) {
+type Bereich =
+  | "einstellungen.konto"
+  | "einstellungen.bereich_lernen"
+  | "einstellungen.bereich_schluessel"
+  | "einstellungen.bereich_darstellung"
+  | "einstellungen.bereich_daten"
+  | "hilfe.titel";
+
+async function oeffnen(page: Page, bereich?: Bereich) {
   const nav = await leisteOeffnen(page);
   await nav.getByRole("button", { name: de["einstellungen.titel"] }).click();
   const fenster = page.getByRole("dialog", { name: de["einstellungen.titel"] });
   await expect(fenster).toBeVisible();
+  if (bereich) await waehlen(fenster, bereich);
   return fenster;
 }
+
+async function waehlen(fenster: Locator, bereich: Bereich) {
+  await fenster.getByRole("navigation").getByRole("button", { name: de[bereich], exact: true }).click();
+  await expect(fenster.getByRole("heading", { name: de[bereich], exact: true })).toBeVisible();
+}
+
+const BILDER = process.env.TURNED_BILDER_283 ?? "browser/ergebnisse/bilder-283";
+
+// Ticket 433: Jeder Bereich im Menü trägt ein eigenes Icon vor dem Namen, bündig, nur als Schmuck.
+test("jeder Bereich im Menü links hat ein eigenes Icon, die Namen stehen bündig (Ticket 433)", async ({ person: { page } }) => {
+  const fenster = await oeffnen(page);
+  const knoepfe = fenster.getByRole("navigation").getByRole("button");
+  const anzahl = await knoepfe.count();
+  expect(anzahl).toBe(6);
+  const pfade: string[] = [];
+  const textStart: number[] = [];
+  for (let i = 0; i < anzahl; i++) {
+    const knopf = knoepfe.nth(i);
+    const icon = knopf.locator("svg.icon");
+    await expect(icon).toHaveCount(1);
+    await expect(icon).toHaveAttribute("aria-hidden", "true");
+    pfade.push((await icon.locator("path").getAttribute("d")) ?? "");
+    textStart.push((await knopf.locator("span").boundingBox())?.x ?? -1);
+  }
+  expect(new Set(pfade).size).toBe(anzahl);
+  expect(new Set(textStart.map((x) => Math.round(x))).size).toBe(1);
+  if (process.env.TURNED_BILD_433) await page.screenshot({ path: process.env.TURNED_BILD_433 });
+});
+
+test("das Menü links zeigt sechs Bereiche, rechts steht immer genau der gewählte (Ticket 283)", async ({ person: { page } }) => {
+  const fenster = await oeffnen(page);
+  const menue = fenster.getByRole("navigation").getByRole("button");
+  await expect(menue).toHaveText(["Konto", "Lernen", "Modelle und Schlüssel", "Darstellung und Sprache", "Daten", "Hilfe"]);
+  // Vollbild: Das Fenster füllt die ganze Ansicht.
+  const viewport = page.viewportSize();
+  expect(await fenster.boundingBox()).toEqual({ x: 0, y: 0, width: viewport?.width, height: viewport?.height });
+
+  // Je Bereich eine Einstellung, die nur dort steht.
+  const nur: [Bereich, Locator, string][] = [
+    ["einstellungen.konto", fenster.getByRole("button", { name: de["start.abmelden"], exact: true }), "konto"],
+    ["einstellungen.bereich_lernen", fenster.getByRole("switch", { name: de["einstellungen.countdown"] }), "lernen"],
+    ["einstellungen.bereich_schluessel", fenster.getByRole("group", { name: de["modelle.weg.titel"] }), "schluessel"],
+    ["einstellungen.bereich_darstellung", fenster.getByRole("group", { name: de["einstellungen.sprache"] }), "darstellung"],
+    ["einstellungen.bereich_daten", fenster.getByRole("button", { name: de["einstellungen.loeschen"] }), "daten"],
+    ["hilfe.titel", fenster.getByRole("button", { name: de["hilfe.faq"] }), "hilfe"],
+  ];
+  for (const [bereich, , bild] of nur) {
+    await waehlen(fenster, bereich);
+    await expect(fenster.getByRole("navigation").getByRole("button", { name: de[bereich], exact: true })).toHaveAttribute("aria-current", "page");
+    for (const [anderer, einstellung] of nur) await expect(einstellung).toHaveCount(anderer === bereich ? 1 : 0);
+    await page.screenshot({ path: `${BILDER}/${bild}.png` });
+  }
+
+  await page.setViewportSize({ width: 420, height: 800 });
+  await waehlen(fenster, "einstellungen.bereich_lernen");
+  await expect(fenster.getByRole("switch", { name: de["einstellungen.countdown"] })).toBeVisible();
+  await page.screenshot({ path: `${BILDER}/schmal-lernen.png` });
+});
 
 async function ich(page: Page) {
   return ichSchema.parse(await (await page.request.get("/api/ich")).json());
 }
 
 test("Schalter und Zahlen speichern sofort und gelten nach dem Neuladen", async ({ person: { page } }) => {
-  const fenster = await oeffnen(page);
+  const fenster = await oeffnen(page, "einstellungen.bereich_lernen");
   const countdown = fenster.getByRole("switch", { name: de["einstellungen.countdown"] });
   await expect(countdown).toHaveAttribute("aria-checked", "false");
   await countdown.click();
   await fenster.getByRole("spinbutton", { name: de["einstellungen.zeitlimite"] }).fill("45");
-  await fenster.getByRole("switch", { name: de["einstellungen.xp"] }).click();
   await fenster.getByRole("spinbutton", { name: de["einstellungen.erscheint_nach"] }).fill("12");
   // Ticket 154: Standard aus.
   const alleThemen = fenster.getByRole("switch", { name: de["einstellungen.karteikarten_alle_themen"] });
   await expect(alleThemen).toHaveAttribute("aria-checked", "false");
   await alleThemen.click();
+  // Ticket 419: Standard an.
+  const zahlen = fenster.getByRole("switch", { name: de["einstellungen.zahlen"] });
+  await expect(zahlen).toHaveAttribute("aria-checked", "true");
+  await zahlen.click();
+  await waehlen(fenster, "einstellungen.bereich_darstellung");
+  await fenster.getByRole("switch", { name: de["einstellungen.xp"] }).click();
 
   await expect.poll(async () => {
     const i = await ich(page);
-    return [i.countdown, i.countdownSekunden, i.xpAnzeigen, i.zwischenfrageSekunden, i.karteikartenAlleThemen];
-  }).toEqual([true, 45, false, 12, true]);
+    return [i.countdown, i.countdownSekunden, i.xpAnzeigen, i.zwischenfrageSekunden, i.karteikartenAlleThemen, i.zahlenImZusammenhang];
+  }).toEqual([true, 45, false, 12, true, false]);
 
   await page.reload();
-  const wieder = await oeffnen(page);
+  const wieder = await oeffnen(page, "einstellungen.bereich_lernen");
   await expect(wieder.getByRole("switch", { name: de["einstellungen.countdown"] })).toHaveAttribute("aria-checked", "true");
   await expect(wieder.getByRole("spinbutton", { name: de["einstellungen.zeitlimite"] })).toHaveValue("45");
+  await expect(wieder.getByRole("switch", { name: de["einstellungen.zahlen"] })).toHaveAttribute("aria-checked", "false");
 });
 
 test("Turnys Art: Häkchen und eigener Text speichern und gelten nach dem Neuladen", async ({ person: { page } }) => {
   // Ticket 90, 04-oberflaeche.md, "Einstellungen". Fehlt im Mockup.
-  const fenster = await oeffnen(page);
+  const fenster = await oeffnen(page, "einstellungen.bereich_lernen");
   await expect(fenster.getByLabel(de["einstellungen.art_hilfe"])).toBeVisible();
   await fenster.getByRole("checkbox", { name: de["einstellungen.art_ermutigend"] }).check();
   const text = fenster.getByRole("textbox", { name: de["einstellungen.art_eigener_text"] });
@@ -55,15 +130,40 @@ test("Turnys Art: Häkchen und eigener Text speichern und gelten nach dem Neulad
   }).toEqual([false, true, "Sprich mich mit Du an."]);
 
   await page.reload();
-  const wieder = await oeffnen(page);
+  const wieder = await oeffnen(page, "einstellungen.bereich_lernen");
   await expect(wieder.getByRole("checkbox", { name: de["einstellungen.art_ermutigend"] })).toBeChecked();
   await expect(wieder.getByRole("checkbox", { name: de["einstellungen.art_begeistert"] })).not.toBeChecked();
   await expect(wieder.getByRole("textbox", { name: de["einstellungen.art_eigener_text"] })).toHaveValue("Sprich mich mit Du an.");
 });
 
+test("Websites für Leitlinien & Behörden: eintragen, ändern, entfernen (Ticket 305)", async ({ person: { page } }) => {
+  const fenster = await oeffnen(page, "einstellungen.bereich_lernen");
+  await expect(fenster.getByText(de["einstellungen.bereich_evidenz"], { exact: true })).toBeVisible();
+  const neu = fenster.getByRole("textbox", { name: de["einstellungen.leitlinien_neu"] });
+  await neu.fill("https://www.AWMF.org/leitlinien");
+  await neu.press("Enter");
+  await neu.fill("bag.admin.ch");
+  await neu.press("Enter");
+  await neu.fill("localhost");
+  await neu.press("Enter");
+  await expect(fenster.getByRole("alert")).toContainText("localhost");
+  await expect(neu).toHaveValue("localhost");
+  await expect.poll(async () => (await ich(page)).leitlinienWebsites).toEqual(["awmf.org", "bag.admin.ch"]);
+
+  const website = (w: string) => de["einstellungen.leitlinien_website"].replace("{website}", w);
+  const awmf = fenster.getByRole("textbox", { name: website("awmf.org") });
+  await awmf.fill("nice.org.uk");
+  await awmf.blur();
+  await fenster.getByRole("button", { name: de["einstellungen.leitlinien_entfernen"].replace("{website}", "bag.admin.ch") }).click();
+  await expect.poll(async () => (await ich(page)).leitlinienWebsites).toEqual(["nice.org.uk"]);
+
+  await page.reload();
+  const wieder = await oeffnen(page, "einstellungen.bereich_lernen");
+  await expect(wieder.getByRole("textbox", { name: website("nice.org.uk") })).toHaveValue("nice.org.uk");
+});
+
 test("Daten herunterladen liefert das ZIP", async ({ person: { page } }) => {
-  const fenster = await oeffnen(page);
-  await fenster.getByRole("button", { name: de["einstellungen.konto"] }).click();
+  const fenster = await oeffnen(page, "einstellungen.bereich_daten");
   const download = page.waitForEvent("download");
   await fenster.getByRole("link", { name: de["einstellungen.herunterladen"] }).click();
   expect((await download).suggestedFilename()).toMatch(/^turned-daten-\d{4}-\d{2}-\d{2}\.zip$/);
@@ -71,8 +171,7 @@ test("Daten herunterladen liefert das ZIP", async ({ person: { page } }) => {
 
 // Ticket 165: Die Rückfrage weist auf den Export hin und verlangt das Passwort (04-oberflaeche.md, "Einstellungen").
 async function loeschenFragen(page: Page) {
-  const fenster = await oeffnen(page);
-  await fenster.getByRole("button", { name: de["einstellungen.konto"] }).click();
+  const fenster = await oeffnen(page, "einstellungen.bereich_daten");
   await fenster.getByRole("button", { name: de["einstellungen.loeschen"] }).click();
   const rueckfrage = fenster.getByRole("group", { name: de["einstellungen.loeschen"] });
   await expect(rueckfrage.getByText(de["einstellungen.loeschen_frage"])).toBeVisible();
@@ -103,4 +202,50 @@ test("Konto löschen fragt nach, löscht erst mit dem richtigen Passwort und zei
   await rueckfrage.getByRole("button", { name: de["einstellungen.loeschen_bestaetigen"] }).click();
   await expect(page.getByRole("heading", { name: de["login.titel"] })).toBeVisible();
   expect((await page.request.get("/api/ich")).status()).toBe(401);
+});
+
+test("Abmelden steht im Konto und führt zum Login, auch nach dem Neuladen (Ticket 248)", async ({ person: { page, benutzername } }) => {
+  await expect(page.getByRole("banner")).not.toContainText(benutzername);
+  const fenster = await oeffnen(page);
+  await fenster.getByRole("button", { name: de["einstellungen.konto"], exact: true }).click();
+  await fenster.getByRole("button", { name: de["start.abmelden"], exact: true }).click();
+
+  await expect(page.getByLabel(de["login.passwort"])).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel(de["login.passwort"])).toBeVisible();
+  expect((await page.request.get("/api/ich")).status()).toBe(401);
+});
+
+// Ticket 466: Claude Code als Modellzugang, mit der nachgestellten CLI aus browser/umgebung.ts.
+test("der Administrator schaltet Claude Code ein und wieder aus (Ticket 466)", async ({ auth, person: { benutzername, page } }) => {
+  await administratorMachen(auth, benutzername);
+  await page.reload();
+  const fenster = await oeffnen(page, "einstellungen.bereich_schluessel");
+  const bereich = fenster.getByRole("form", { name: de["claudecode.titel"] });
+  await expect(bereich.getByRole("status")).toHaveText(de["claudecode.stand.bereit"].replace("{version}", "2.1.352"));
+  if (process.env.TURNED_BILD_466) await page.screenshot({ path: `${process.env.TURNED_BILD_466}-aus.png` });
+
+  await bereich.getByRole("button", { name: de["claudecode.einschalten"] }).click();
+
+  await expect(bereich.getByRole("status")).toContainText(de["claudecode.an"]);
+  if (process.env.TURNED_BILD_466) await page.screenshot({ path: `${process.env.TURNED_BILD_466}-an.png` });
+  await bereich.getByRole("button", { name: de["claudecode.ausschalten"] }).click();
+  await expect(bereich.getByRole("button", { name: de["claudecode.einschalten"] })).toBeVisible();
+});
+
+test("Was dir guttut: anlegen, ändern, löschen, höchstens vier (Ticket 205)", async ({ person: { page } }) => {
+  await oeffnen(page, "einstellungen.bereich_lernen");
+  const neu = page.getByRole("textbox", { name: de["guttun.ressourcen_neu"] });
+  for (const e of ["Spaziergang", "Tee", "Musik", "Dehnen"]) {
+    await neu.fill(e);
+    await neu.press("Enter");
+  }
+  await expect(neu).toHaveCount(0);
+  await expect(page.getByText(de["guttun.voll"])).toBeVisible();
+  await page.getByRole("button", { name: de["guttun.loeschen"].replace("{eintrag}", "Musik") }).click();
+  const tee = page.getByRole("textbox", { name: de["guttun.eintrag"].replace("{eintrag}", "Tee") });
+  await tee.fill("Grüntee");
+  await tee.press("Enter");
+  await expect(neu).toBeVisible();
+  await expect.poll(async () => ((await (await page.request.get("/api/ich")).json()) as { ressourcen: string[] }).ressourcen).toEqual(["Spaziergang", "Grüntee", "Dehnen"]);
 });

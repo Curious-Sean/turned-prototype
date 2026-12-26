@@ -1,27 +1,29 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Fehlermeldung, fehlercodeAus } from "./Meldefenster";
 import type { KarteAendern, Karteikarte, Lernziel } from "../shared/schemas";
-import { ankiExportPfad, karteAendern, karteLoeschen, kartenErstellen, kartenLaden, lernzieleLaden } from "./api";
-import { useT } from "./sprache";
+import { ankiExportPfad, karteAendern, karteLoeschen, eigeneKarteAnlegen, kartenErstellen, kartenLaden, lernzieleLaden, themenLaden } from "./api";
+import { useSprache, useT } from "./sprache";
 import { Icon } from "./Icon";
+import { DialogHintergrund } from "./DialogHintergrund";
 
 /**
  * Abschnitt "Karten" der Themenseite (Ticket 25), wie der Reiter "Karten" im Mockup: Frage, Lernziel und Fälligkeit
  * je Karte, dazu "?", Booster, Bearbeiten, Sperren und Löschen. Neue Karten sind gesperrt (Ticket 127). Löschen fragt
- * wie "Konto löschen" im Mockup in einer Zeile nach. "Karten erstellen" öffnet den Dialog, in dem Turny zu jedem
- * gewählten Lernziel eine Karte schreibt. "Export nach Anki" lädt alle Karten des Themas als Textdatei.
+ * wie "Konto löschen" im Mockup in einer Zeile nach. "Karten erstellen" steht im Kopf der Themenseite (Ticket 249)
+ * und hier nur, solange das Thema keine Karte hat. "Export nach Anki" lädt alle Karten des Themas als Textdatei.
  */
 export function Karteikarten(props: {
   themaId: string;
   melden: (text: string, stoerung?: boolean) => void;
   /** Ticket 167: der Umschalter "Karten | Sessions" der Themenseite, rechts im Titel. */
   umschalter?: ReactNode;
+  /** Ticket 249: öffnet den Dialog "Karten erstellen" der Themenseite. */
+  erstellen: () => void;
 }) {
   const t = useT();
   const [karten, setKarten] = useState<Karteikarte[] | null>(null);
   // Ticket 72: der Fehlercode des gescheiterten Ladens, für den Knopf "Melden". null: kein Fehler.
   const [fehler, setFehler] = useState<string | null>(null);
-  const [dialogOffen, setDialogOffen] = useState(false);
 
   useEffect(() => {
     let aktuell = true;
@@ -62,21 +64,9 @@ export function Karteikarten(props: {
           {t("karten.titel")}
         </h2>
         {karten && karten.length > 0 && (
-          <>
-            <a className="link" href={ankiExportPfad(props.themaId)} download>
-              {t("karten.anki")}
-            </a>
-            <button
-              type="button"
-              className="neben klein-knopf"
-              onClick={() => {
-                setDialogOffen(true);
-              }}
-            >
-              <Icon name="style" groesse={17} />
-              {t("karten.erstellen")}
-            </button>
-          </>
+          <a className="link" href={ankiExportPfad(props.themaId)} download>
+            {t("karten.anki")}
+          </a>
         )}
         {props.umschalter}
       </div>
@@ -84,13 +74,7 @@ export function Karteikarten(props: {
       {karten?.length === 0 && (
         <div className="karten-leer">
           <span>{t("karten.keine")}</span>
-          <button
-            type="button"
-            className="haupt dunkel-haupt"
-            onClick={() => {
-              setDialogOffen(true);
-            }}
-          >
+          <button type="button" className="haupt" onClick={props.erstellen}>
             {t("karten.erstellen")}
           </button>
         </div>
@@ -102,28 +86,15 @@ export function Karteikarten(props: {
           ))}
         </ul>
       )}
-      {dialogOffen && (
-        <KartenErstellen
-          themaId={props.themaId}
-          schliessen={() => {
-            setDialogOffen(false);
-          }}
-          erstellt={(neu) => {
-            setKarten((liste) => [...(liste ?? []), ...neu]);
-            setDialogOffen(false);
-            props.melden(t("karten.erstellt", { anzahl: String(neu.length) }));
-          }}
-        />
-      )}
     </section>
   );
 }
 
-/** Die Fälligkeit als Datum, oder "jetzt fällig". */
-export function faelligText(iso: string, t: ReturnType<typeof useT>): string {
+/** Die Fälligkeit als Datum in der Sprache der Oberfläche, oder "jetzt fällig". */
+export function faelligText(iso: string, t: ReturnType<typeof useT>, sprache: string): string {
   const datum = new Date(iso);
   if (datum.getTime() <= Date.now()) return t("karten.faellig_jetzt");
-  return t("karten.faellig_am", { datum: datum.toLocaleDateString("de-CH") });
+  return t("karten.faellig_am", { datum: new Intl.DateTimeFormat(sprache, { dateStyle: "medium" }).format(datum) });
 }
 
 /**
@@ -187,6 +158,7 @@ export function KarteBearbeiten(props: {
 
 function KarteZeile(props: { karte: Karteikarte; aendern: (a: KarteAendern) => Promise<boolean>; loeschen: () => void }) {
   const t = useT();
+  const { sprache } = useSprache();
   const k = props.karte;
   const [bearbeiten, setBearbeiten] = useState(false);
   const [rueckfrage, setRueckfrage] = useState(false);
@@ -210,7 +182,7 @@ function KarteZeile(props: { karte: Karteikarte; aendern: (a: KarteAendern) => P
       <div className="karte-text">
         <span>{k.frage}</span>
         <span className="klein leise">
-          {k.kurznummer} · {faelligText(k.faellig, t)}
+          {k.kurznummer} · {faelligText(k.faellig, t, sprache)}
           {k.gesperrt && ` · ${t("karten.gesperrt")}`}
         </span>
       </div>
@@ -290,12 +262,27 @@ function KarteZeile(props: { karte: Karteikarte; aendern: (a: KarteAendern) => P
   );
 }
 
-/** Dialog "Karten erstellen" wie im Mockup. Alle Lernziele sind zu Beginn gewählt. */
-function KartenErstellen(props: { themaId: string; schliessen: () => void; erstellt: (neu: Karteikarte[]) => void }) {
+/**
+ * Dialog "Karten erstellen" wie im Mockup: Turny schreibt zu jedem gewählten Lernziel eine Karte. Alle sind zu Beginn
+ * gewählt. Ticket 490: Mit "Selbst schreiben" schreibt die Person eine Karte zu einem Lernziel, das auch neu sein kann.
+ */
+export function KartenErstellen(props: {
+  themaId: string;
+  schliessen: () => void;
+  erstellt: (neu: Karteikarte[]) => void;
+  /** Ticket 314: Vom Plus bei "Wiederholen" aus wählt die Person das Thema im Dialog. */
+  themaWahl?: { themen: { id: string; name: string }[]; setzen: (id: string) => void };
+}) {
   const t = useT();
   const [ziele, setZiele] = useState<Lernziel[] | null>(null);
   const [gewaehlt, setGewaehlt] = useState<ReadonlySet<string>>(new Set());
   const [wunsch, setWunsch] = useState("");
+  const [selbst, setSelbst] = useState(false);
+  const [frage, setFrage] = useState("");
+  const [antwort, setAntwort] = useState("");
+  /** Das Lernziel der eigenen Karte: seine Id, "neu" oder null vor der Wahl. */
+  const [ziel, setZiel] = useState<string | null>(null);
+  const [neuesZiel, setNeuesZiel] = useState("");
   const [laeuft, setLaeuft] = useState(false);
   const [fehler, setFehler] = useState<string | null>(null);
   const [ladefehler, setLadefehler] = useState(false);
@@ -307,6 +294,7 @@ function KartenErstellen(props: { themaId: string; schliessen: () => void; erste
       if (!aktuell) return;
       if (ergebnis.ok) {
         setZiele(ergebnis.wert);
+        setZiel(ergebnis.wert.length === 0 ? "neu" : null);
         setGewaehlt(new Set(ergebnis.wert.map((l) => l.id)));
       } else setLadefehler(true);
     });
@@ -330,8 +318,19 @@ function KartenErstellen(props: { themaId: string; schliessen: () => void; erste
     else setFehler(t("karten.turny_fehler"));
   }
 
+  const selbstFertig = frage.trim() !== "" && antwort.trim() !== "" && ziel !== null && (ziel !== "neu" || neuesZiel.trim() !== "");
+  async function selbstSpeichern() {
+    if (ziel === null) return;
+    setLaeuft(true);
+    setFehler(null);
+    const ergebnis = await eigeneKarteAnlegen(props.themaId, { frage, antwort, lernziel: ziel === "neu" ? { neu: neuesZiel } : { id: ziel } });
+    setLaeuft(false);
+    if (ergebnis.ok) props.erstellt([ergebnis.wert]);
+    else setFehler(t("fehler.allgemein"));
+  }
+
   return (
-    <div className="dialog-hintergrund">
+    <DialogHintergrund>
       <div className="dialog schmal" role="dialog" aria-modal="true" aria-labelledby="karten-erstellen-titel">
         <div className="dialog-kopf">
           <h3 id="karten-erstellen-titel">{t("karten.erstellen")}</h3>
@@ -339,53 +338,210 @@ function KartenErstellen(props: { themaId: string; schliessen: () => void; erste
             <Icon name="close" groesse={18} />
           </button>
         </div>
-        <span className="klein">{t("karten.erklaerung")}</span>
+        <div className="wieder-art karten-wer" role="group" aria-label={t("karten.wer")}>
+          {([false, true] as const).map((s) => (
+            <button
+              key={String(s)}
+              type="button"
+              className={s === selbst ? "an" : undefined}
+              aria-pressed={s === selbst}
+              onClick={() => {
+                setSelbst(s);
+                setFehler(null);
+              }}
+            >
+              {t(s ? "karten.wer.selbst" : "karten.wer.turny")}
+            </button>
+          ))}
+        </div>
+        {props.themaWahl && (
+          <label className="feld">
+            {t("karten.thema")}
+            <select
+              value={props.themaId}
+              onChange={(e) => {
+                props.themaWahl?.setzen(e.target.value);
+              }}
+            >
+              {props.themaWahl.themen.map((th) => (
+                <option key={th.id} value={th.id}>
+                  {th.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         {ladefehler && <Fehlermeldung text={t("fehler.allgemein")} />}
-        {ziele?.length === 0 && <p className="hinweis">{t("karten.ohne_lernziele")}</p>}
-        {ziele && ziele.length > 0 && (
-          <div className="karten-ziele">
-            {ziele.map((l) => (
-              <label key={l.id} className="karten-ziel">
+        {selbst ? (
+          <>
+            <label className="feld">
+              {t("karten.frage")}
+              <textarea
+                rows={2}
+                maxLength={1000}
+                value={frage}
+                onChange={(e) => {
+                  setFrage(e.target.value);
+                }}
+              />
+            </label>
+            <label className="feld">
+              {t("karten.antwort")}
+              <textarea
+                rows={3}
+                maxLength={2000}
+                value={antwort}
+                onChange={(e) => {
+                  setAntwort(e.target.value);
+                }}
+              />
+            </label>
+            {ziele && ziele.length > 0 && (
+              <div className="feld">
+                <span id="karten-zum-lernziel">{t("karten.zum_lernziel")}</span>
+                <div className="karten-ziele" role="radiogroup" aria-labelledby="karten-zum-lernziel">
+                  <label className="karten-ziel">
+                    <input
+                      type="radio"
+                      name="karten-ziel"
+                      checked={ziel === "neu"}
+                      onChange={() => {
+                        setZiel("neu");
+                      }}
+                    />
+                    <span className="wachsen">{t("karten.neues_lernziel")}</span>
+                  </label>
+                  {ziele.map((l) => (
+                    <label key={l.id} className="karten-ziel">
+                      <input
+                        type="radio"
+                        name="karten-ziel"
+                        checked={ziel === l.id}
+                        onChange={() => {
+                          setZiel(l.id);
+                        }}
+                      />
+                      <span className="lernziel-nr">{l.kurznummer}</span>
+                      <span className="wachsen">{l.wortlaut}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
+            {ziel === "neu" && (
+              <label className="feld">
+                {`${t("karten.neues_lernziel")}: ${t("karten.neues_lernziel_feld")}`}
                 <input
-                  type="checkbox"
-                  checked={gewaehlt.has(l.id)}
+                  value={neuesZiel}
+                  maxLength={300}
+                  placeholder={t("karten.neues_lernziel_platzhalter")}
                   onChange={(e) => {
-                    const neu = new Set(gewaehlt);
-                    if (e.target.checked) neu.add(l.id);
-                    else neu.delete(l.id);
-                    setGewaehlt(neu);
+                    setNeuesZiel(e.target.value);
                   }}
                 />
-                <span className="lernziel-nr">{l.kurznummer}</span>
-                <span className="wachsen">{l.wortlaut}</span>
               </label>
-            ))}
-          </div>
+            )}
+          </>
+        ) : (
+          <>
+            <span className="klein">{t("karten.erklaerung")}</span>
+            {ziele?.length === 0 && <p className="hinweis">{t("karten.ohne_lernziele")}</p>}
+            {ziele && ziele.length > 0 && (
+              <div className="karten-ziele">
+                {ziele.map((l) => (
+                  <label key={l.id} className="karten-ziel">
+                    <input
+                      type="checkbox"
+                      checked={gewaehlt.has(l.id)}
+                      onChange={(e) => {
+                        const neu = new Set(gewaehlt);
+                        if (e.target.checked) neu.add(l.id);
+                        else neu.delete(l.id);
+                        setGewaehlt(neu);
+                      }}
+                    />
+                    <span className="lernziel-nr">{l.kurznummer}</span>
+                    <span className="wachsen">{l.wortlaut}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+            <div className="karten-grundlage">
+              <span className="feldname">{t("karten.grundlage")}</span>
+              <span className="klein leise">{t("karten.grundlage_themen")}</span>
+            </div>
+            <label className="feld">
+              {t("karten.wunsch")}
+              <input
+                value={wunsch}
+                placeholder={t("karten.wunsch_platzhalter")}
+                onChange={(e) => {
+                  setWunsch(e.target.value);
+                }}
+              />
+            </label>
+          </>
         )}
-        <div className="karten-grundlage">
-          <span className="feldname">{t("karten.grundlage")}</span>
-          <span className="klein leise">{t("karten.grundlage_themen")}</span>
-        </div>
-        <label className="feld">
-          {t("karten.wunsch")}
-          <input
-            value={wunsch}
-            placeholder={t("karten.wunsch_platzhalter")}
-            onChange={(e) => {
-              setWunsch(e.target.value);
-            }}
-          />
-        </label>
         {fehler && <Fehlermeldung text={fehler} meldbar={fehler === t("karten.turny_fehler")} />}
         <div className="dialog-fuss rechts">
           <button type="button" className="neben" onClick={props.schliessen}>
             {t("karten.abbrechen")}
           </button>
-          <button type="button" className="haupt" disabled={gewaehlt.size === 0 || laeuft} onClick={() => void erstellen()}>
-            {laeuft ? t("karten.schreibt") : t("karten.erstellen_anzahl", { anzahl: String(gewaehlt.size) })}
-          </button>
+          {selbst ? (
+            <button type="button" className="haupt" disabled={!selbstFertig || laeuft} onClick={() => void selbstSpeichern()}>
+              {t("karten.selbst_speichern")}
+            </button>
+          ) : (
+            <button type="button" className="haupt" disabled={gewaehlt.size === 0 || laeuft} onClick={() => void erstellen()}>
+              {laeuft ? t("karten.schreibt") : t("karten.erstellen_anzahl", { anzahl: String(gewaehlt.size) })}
+            </button>
+          )}
         </div>
       </div>
-    </div>
+    </DialogHintergrund>
+  );
+}
+
+/**
+ * Ticket 314: "Neue Karteikarte" aus dem Plus bei "Wiederholen". Karten gehören zu einem Thema, darum wählt die Person es
+ * oben im Dialog, vorgewählt ist das erste. Ohne Thema sagt der Dialog, dass zuerst ein Thema nötig ist.
+ */
+export function KartenErstellenOhneThema(props: { schliessen: () => void; erstellt: (neu: Karteikarte[]) => void }) {
+  const t = useT();
+  const [themen, setThemen] = useState<{ id: string; name: string }[] | null>(null);
+  const [themaId, setThemaId] = useState<string | null>(null);
+  const [fehler, setFehler] = useState(false);
+  useEffect(() => {
+    let aktuell = true;
+    void themenLaden().then((ergebnis) => {
+      if (!aktuell) return;
+      if (!ergebnis.ok) {
+        setFehler(true);
+        return;
+      }
+      const liste = ergebnis.wert.themen.map((th) => ({ id: th.id, name: th.name }));
+      setThemen(liste);
+      setThemaId(liste[0]?.id ?? null);
+    });
+    return () => {
+      aktuell = false;
+    };
+  }, []);
+  if (themen && themaId) {
+    return <KartenErstellen key={themaId} themaId={themaId} schliessen={props.schliessen} erstellt={props.erstellt} themaWahl={{ themen, setzen: setThemaId }} />;
+  }
+  if (!themen && !fehler) return null;
+  return (
+    <DialogHintergrund>
+      <div className="dialog schmal" role="dialog" aria-modal="true" aria-labelledby="karten-erstellen-titel">
+        <div className="dialog-kopf">
+          <h3 id="karten-erstellen-titel">{t("karten.erstellen")}</h3>
+          <button type="button" className="symbol" onClick={props.schliessen} aria-label={t("karten.schliessen")}>
+            <Icon name="close" groesse={18} />
+          </button>
+        </div>
+        {fehler ? <Fehlermeldung text={t("fehler.allgemein")} /> : <p className="hinweis">{t("karten.ohne_thema")}</p>}
+      </div>
+    </DialogHintergrund>
   );
 }

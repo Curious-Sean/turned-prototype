@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "vitest";
 import { verbrauchLesen } from "../src/server/gateway";
+import { ZEICHEN_GANZ } from "../src/server/material";
 import { REGELN_FUER_ALLE } from "../src/server/turny";
 import {
   fehlerSchema,
@@ -7,6 +8,7 @@ import {
   lernzielSchema,
   lernzielVorschlagListeSchema,
   themaSchema,
+  themenplanSchema,
 } from "../src/shared/schemas";
 import { pdfBauen, type TestSeite } from "./pdf";
 import { hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
@@ -84,11 +86,11 @@ describe("Turny schlägt Lernziele vor", () => {
     await u.anfrage(`/api/themen/${themaId}/lernziele/vorschlag`, { cookie, body: {} });
 
     const anfrage = JSON.stringify(u.api.anfragen[0]);
-    expect(anfrage).toContain(JSON.stringify(`<material>\nDokument: skript.txt\n\n[S. 1]\n${SKRIPT.daten}\n</material>`).slice(1, -1));
+    expect(anfrage).toContain(JSON.stringify(`<material>\nDokument D1: skript.txt\n\n[S. 1]\n${SKRIPT.daten}\n</material>`).slice(1, -1));
     expect(anfrage).toContain("Thema: Herzinsuffizienz");
     expect(anfrage).toContain("Zweck: vor allem für eine Prüfung");
     expect(anfrage).toContain("Weglassen: Kinderkardiologie");
-    // Bis 30 Seiten steht das Material ganz im Auftrag, die Werkzeuge sind gesperrt (Ticket 55).
+    // Unter der Grenze steht das Material ganz im Auftrag, die Werkzeuge sind gesperrt (Ticket 55).
     expect(u.api.anfragen[0]).toMatchObject({ tool_choice: { type: "none" } });
     const verbrauch = await verbrauchLesen(u.db, await personVon(u, cookie));
     expect(verbrauch.map((v) => v.zweck)).toEqual(["lernziele"]);
@@ -113,7 +115,7 @@ describe("Turny schlägt Lernziele vor", () => {
     expect(regelnRosa?.startsWith(`${REGELN_FUER_ALLE}\n\n`)).toBe(true);
     expect(regelnRosa).toContain("Schlage 3 bis 12 Lernziele vor");
     expect(regelnRosa).toContain(
-      '{"lernziele":[{"wortlaut":"...","denkstufe":"understand","erkennbarAn":"...","fundstelle":"S. 3","grundlagen":[1]}]}',
+      '{"lernziele":[{"wortlaut":"...","denkstufe":"understand","erkennbarAn":"...","fundstelle":"D1 S. 3","grundlagen":[1],"gruppe":"..."}]}',
     );
     expect(regelnRosa).toContain("Fertig ist der Vorschlag");
     expect(rahmenRosa).toContain("Weglassen: Kinderkardiologie");
@@ -157,6 +159,24 @@ describe("Turny schlägt Lernziele vor", () => {
     expect(JSON.stringify((u.api.anfragen[0] as { messages: unknown }).messages)).not.toContain("<material>");
   });
 
+  test("zwei Dokumente: die Fundstelle verliert ihr Kürzel und nennt die Stelle ihres Dokuments, Ticket 196", async () => {
+    u = await umgebungErstellen(["lernziele-zwei-dokumente.sse"]);
+    const cookie = await personAnmelden(u, "petra");
+    const themaId = await themaAnlegen(u, cookie, "Herzinsuffizienz");
+    await hochladen(u, cookie, themaId, SKRIPT);
+    await hochladen(u, cookie, themaId, { name: "digitalis.txt", daten: "Digoxin hemmt die Na-K-ATPase." });
+
+    const antwort = await u.anfrage(`/api/themen/${themaId}/lernziele/vorschlag`, { cookie, body: {} });
+
+    expect(JSON.stringify(u.api.anfragen[0])).toContain("Dokument D2: digitalis.txt");
+    const vorschlag = lernzielVorschlagListeSchema.parse(await antwort.json());
+    expect(vorschlag.map((l) => [l.fundstelle, l.dokument])).toEqual([
+      ["S. 1", 0],
+      ["S. 1", 1],
+      [null, undefined],
+    ]);
+  });
+
   test("solange ein Dokument eingelesen wird, wartet der Vorschlag und ruft Turny nicht", async () => {
     u = await umgebungErstellen();
     const cookie = await personAnmelden(u, "olga");
@@ -185,13 +205,22 @@ describe("Turny schlägt Lernziele vor", () => {
   });
 });
 
-/** Ein Skript mit 80 Seiten in drei Teilen. Digoxin steht nur auf Seite 33, Amiodaron nur auf Seite 78. */
-const ACHTZIG: TestSeite[] = Array.from({ length: 80 }, (_, i): TestSeite => {
-  const nr = i + 1;
-  if (nr === 33) return { zeilen: ["Digitalis", "Digoxin hemmt die Na-K-ATPase."] };
-  if (nr === 78) return { zeilen: ["Antiarrhythmika", "Amiodaron verlängert das Aktionspotential."] };
-  return { zeilen: [`Kapitel ${String(nr)}`, `Kreislauf und Herz, Abschnitt ${String(nr)}.`] };
-});
+/** 20 Zeilen zu je 100 Zeichen: 78 solche Seiten haben zusammen mehr als `ZEICHEN_GANZ` Zeichen. */
+const ZEILEN = Array.from({ length: 20 }, () => "Kreislauf und Herz. ".repeat(5).trim());
+
+/**
+ * Ein Skript mit 80 Seiten in drei Teilen. `dicht`: zusammen mehr als `ZEICHEN_GANZ` Zeichen, sonst kurze Seiten wie
+ * Folien. Digoxin steht nur auf Seite 33, Amiodaron nur auf Seite 78.
+ */
+function achtzig(dicht: boolean): TestSeite[] {
+  return Array.from({ length: 80 }, (_, i): TestSeite => {
+    const nr = i + 1;
+    if (nr === 33) return { zeilen: ["Digitalis", "Digoxin hemmt die Na-K-ATPase."] };
+    if (nr === 78) return { zeilen: ["Antiarrhythmika", "Amiodaron verlängert das Aktionspotential."] };
+    return { zeilen: [`Kapitel ${String(nr)}`, ...(dicht ? ZEILEN : [`Kreislauf und Herz, Abschnitt ${String(nr)}.`])] };
+  });
+}
+const ACHTZIG = achtzig(true);
 const ACHTZIG_GLIEDERUNG = [
   { titel: "Grundlagen", seite: 1 },
   { titel: "Digitalis", seite: 31 },
@@ -210,7 +239,64 @@ function werkzeugergebnisse(anfrage: unknown): string[] {
   );
 }
 
-describe("Über 30 Seiten holt Turny die Seiten für den Vorschlag selbst, Ticket 55", () => {
+describe("Turny schlägt weitere Lernziele vor, Ticket 274", () => {
+  const VORHANDEN = {
+    wortlaut: "Die Ursachen der Herzinsuffizienz nennen.",
+    denkstufe: "remember",
+    erkennbarAn: "Du zählst drei Ursachen auf.",
+    grundlagen: [],
+  };
+
+  test("Turny sieht die vorhandenen Lernziele, und ein Vorschlag mit dem Wortlaut eines vorhandenen erscheint nicht", async () => {
+    u = await umgebungErstellen(["lernziele-vorschlag.sse"]);
+    const cookie = await personAnmelden(u, "wanda");
+    const themaId = await themaAnlegen(u, cookie, "Herzinsuffizienz");
+    await hochladen(u, cookie, themaId, SKRIPT);
+    await u.anfrage(`/api/themen/${themaId}/lernziele`, { cookie, body: { lernziele: [VORHANDEN] } });
+
+    const antwort = await u.anfrage(`/api/themen/${themaId}/lernziele/vorschlag`, { cookie, body: {} });
+
+    expect(antwort.status).toBe(200);
+    const vorschlag = lernzielVorschlagListeSchema.parse(await antwort.json());
+    // Die Aufnahme nennt das vorhandene Lernziel an erster Stelle. Die Grundlagen zählen danach unter den übrigen.
+    expect(vorschlag.map((v) => [v.wortlaut, v.grundlagen])).toEqual([
+      ["erklären, warum ACE-Hemmer bei Herzinsuffizienz helfen", []],
+      ["für einen Fall die passende Therapie wählen", [0]],
+    ]);
+    const anfrage = JSON.stringify(u.api.anfragen[0]);
+    expect(anfrage).toContain("<vorhandene_lernziele>\\n- Die Ursachen der Herzinsuffizienz nennen.\\n</vorhandene_lernziele>");
+  });
+
+  test("findet Turny nichts Weiteres, ist der Vorschlag leer und kein Fehler", async () => {
+    u = await umgebungErstellen(["lernziele-keine-weiteren.sse"]);
+    const cookie = await personAnmelden(u, "willi");
+    const themaId = await themaAnlegen(u, cookie, "Herzinsuffizienz");
+    await hochladen(u, cookie, themaId, SKRIPT);
+    await u.anfrage(`/api/themen/${themaId}/lernziele`, { cookie, body: { lernziele: [VORHANDEN] } });
+
+    const antwort = await u.anfrage(`/api/themen/${themaId}/lernziele/vorschlag`, { cookie, body: {} });
+
+    expect(antwort.status).toBe(200);
+    expect(await antwort.json()).toEqual([]);
+  });
+});
+
+describe(`Bis ${String(ZEICHEN_GANZ)} Zeichen steht das Material für den Vorschlag ganz im Auftrag, Ticket 409`, () => {
+  test("80 Folien mit wenig Text: alle Seiten im Auftrag, die Werkzeuge gesperrt", async () => {
+    u = await umgebungErstellen(["lernziele-vorschlag.sse"]);
+    const cookie = await personAnmelden(u, "frieda");
+    const themaId = await themaAnlegen(u, cookie, "Herzinsuffizienz");
+    await hochladen(u, cookie, themaId, { name: "folien.pdf", daten: pdfBauen(achtzig(false), ACHTZIG_GLIEDERUNG) });
+
+    await u.anfrage(`/api/themen/${themaId}/lernziele/vorschlag`, { cookie, body: {} });
+
+    const auftrag = JSON.stringify(u.api.anfragen[0]);
+    expect(auftrag).toContain("[S. 78]\\nAntiarrhythmika\\nAmiodaron verlängert das Aktionspotential.");
+    expect(u.api.anfragen[0]).toMatchObject({ tool_choice: { type: "none" } });
+  });
+});
+
+describe(`Über ${String(ZEICHEN_GANZ)} Zeichen holt Turny die Seiten für den Vorschlag selbst, Ticket 55`, () => {
   test("80 Seiten: Inhaltsverzeichnis statt Seiten, Lernziele nach Seite 30 belegen gelesene Seiten", async () => {
     u = await umgebungErstellen(["lernziele-seiten-lesen.sse", "lernziele-nach-lesen.sse"]);
     const cookie = await personAnmelden(u, "vera");
@@ -499,8 +585,33 @@ describe("Plan der Lernziele bearbeiten, Tickets 168 und 218", () => {
   /** Turnys Vorschlag für DREI: die Reihenfolge aus den Grundlagen. */
   function vorschlag(ids: string[]) {
     const [a = "", b = "", c = ""] = ids;
-    return { schritte: { [a]: 1, [b]: 2, [c]: 3 }, pfeile: [{ von: a, nach: b }, { von: b, nach: c }], wieVorschlag: true };
+    return { schritte: { [a]: 1, [b]: 2, [c]: 3 }, pfeile: [{ von: a, nach: b }, { von: b, nach: c }], gruppen: [], wieVorschlag: true };
   }
+
+  // Ticket 298: Turny bildet beim Vorschlag die Lernzielgruppen, getrennt vom Pfad. Die Person ordnet sie auf der
+  // Themenseite um, "Vorschlag von Turny" stellt Turnys Gruppen wieder her.
+  test("Turny bildet Lernzielgruppen, die Person ändert sie, \"Vorschlag von Turny\" stellt sie wieder her", async () => {
+    u = await umgebungErstellen();
+    const cookie = await personAnmelden(u, "selma");
+    const themaId = await themaAnlegen(u, cookie);
+    const mitGruppe = DREI.map((l, i) => ({ ...l, gruppe: i < 2 ? "Krankheit verstehen" : "Anwenden" }));
+    const antwort = await u.anfrage(`/api/themen/${themaId}/lernziele`, { cookie, body: { lernziele: mitGruppe } });
+    const [a = "", b = "", c = ""] = lernzielListeSchema.parse(await antwort.json()).map((l) => l.id);
+
+    const turny = themenplanSchema.parse(await planLesen(u, cookie, themaId));
+    expect(turny.gruppen.map((g) => [g.name, g.lernziele])).toEqual([
+      ["Krankheit verstehen", [a, b]],
+      ["Anwenden", [c]],
+    ]);
+
+    const [erste] = turny.gruppen;
+    const plan = { schritte: turny.schritte, pfeile: turny.pfeile, gruppen: [{ id: erste?.id ?? "", name: "Alles", lernziele: [c, a] }] };
+    expect((await u.anfrage(`/api/themen/${themaId}/lernzielplan`, { methode: "PUT", cookie, body: plan })).status).toBe(200);
+    expect(await planLesen(u, cookie, themaId)).toEqual({ ...plan, wieVorschlag: false });
+
+    await u.anfrage(`/api/themen/${themaId}/lernzielplan`, { methode: "DELETE", cookie });
+    expect(await planLesen(u, cookie, themaId)).toEqual(turny);
+  });
 
   test("die Person speichert Schritte und Pfeile, \"Vorschlag von Turny\" setzt auf Turnys Vorschlag zurück", async () => {
     u = await umgebungErstellen();
@@ -509,7 +620,7 @@ describe("Plan der Lernziele bearbeiten, Tickets 168 und 218", () => {
     const [a = "", b = "", c = ""] = ids;
     expect(await planLesen(u, cookie, themaId)).toEqual(vorschlag(ids));
 
-    const plan = { schritte: { [a]: 2, [b]: 1, [c]: null }, pfeile: [{ von: b, nach: a }] };
+    const plan = { schritte: { [a]: 2, [b]: 1, [c]: null }, pfeile: [{ von: b, nach: a }], gruppen: [] };
     const gespeichert = await u.anfrage(`/api/themen/${themaId}/lernzielplan`, { methode: "PUT", cookie, body: plan });
 
     expect(gespeichert.status).toBe(200);

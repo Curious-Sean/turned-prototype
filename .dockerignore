@@ -1,0 +1,16 @@
+# Was nicht ins Image gehört: Geheimnisse, Daten von Personen, Datenbanken und alles, was der Bau neu erzeugt.
+.env
+.env.*
+daten/
+.db/
+.git/
+.git-alt/
+.sandcastle/
+node_modules/
+dist/
+coverage/
+.pruefcache/
+test-results/
+browser/ergebnisse/
+playwright-report/
+*.log

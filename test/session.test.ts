@@ -221,7 +221,7 @@ describe("Session starten", () => {
     const cookie = await personAnmelden(u, "lena");
     const themaId = await themaAnlegen(u, cookie);
     const [l1] = await lernzieleAnlegen(u, cookie, themaId);
-    const skript = { name: "skript.pdf", daten: pdfBauen(Array.from({ length: 101 }, () => ({ zeilen: ["Herz"] }))) };
+    const skript = { name: "skript.pdf", daten: pdfBauen(Array.from({ length: 101 }, () => ({ zeilen: ["Herz und Kreislauf, Text der Seite"] }))) };
     const a = dokumentSchema.parse(await (await hochladen(u, cookie, themaId, skript)).json());
     const b = dokumentSchema.parse(await (await hochladen(u, cookie, themaId, skript)).json());
 
@@ -238,7 +238,7 @@ describe("Session starten", () => {
     const cookie = await personAnmelden(u, "bereich");
     const themaId = await themaAnlegen(u, cookie);
     const [l1] = await lernzieleAnlegen(u, cookie, themaId);
-    const ganz = pdfBauen(Array.from({ length: 300 }, () => ({ zeilen: ["Herz"] })));
+    const ganz = pdfBauen(Array.from({ length: 300 }, () => ({ zeilen: ["Herz und Kreislauf, Text der Seite"] })));
     const bereich = { name: "skript.pdf", daten: await pdfSchneiden(ganz, { von: 101, bis: 200 }) };
     const felder = { ersteSeite: "101", bildseiten: "[]" };
     const a = dokumentSchema.parse(await (await hochladen(u, cookie, themaId, bereich, true, felder)).json());
@@ -250,11 +250,11 @@ describe("Session starten", () => {
 });
 
 describe("Plan", () => {
-  /** Lena wählt nur L2. L1 ist Grundlage von L2 und sitzt noch nicht. */
-  async function sessionMitL2(umgebung: Umgebung, cookie: string) {
+  /** Lena wählt nur L2, mit `auchL1` auch L1. L1 ist Grundlage von L2 und sitzt noch nicht. */
+  async function sessionMitL2(umgebung: Umgebung, cookie: string, auchL1 = false) {
     const themaId = await themaAnlegen(umgebung, cookie, "Herzinsuffizienz");
     const [l1, l2, l3] = await lernzieleAnlegen(umgebung, cookie, themaId);
-    const antwort = await starten(umgebung, cookie, { themaId, lernzielIds: [l2?.id ?? ""] });
+    const antwort = await starten(umgebung, cookie, { themaId, lernzielIds: [...(auchL1 ? [l1?.id ?? ""] : []), l2?.id ?? ""] });
     return { themaId, l1, l2, l3, session: sessionSchema.parse(await antwort.json()) };
   }
 
@@ -269,7 +269,8 @@ describe("Plan", () => {
     const { plan } = sessionSchema.parse(await antwort.json());
     expect(plan?.map((s) => [s.nr, s.name, s.status, s.voraussetzungen])).toEqual([
       [1, "Der Kreislauf", "laeuft", []],
-      [2, "Vorlast und Nachlast", "offen", [1]],
+      // Ticket 299: Die Voraussetzungen folgen den Pfeilen des Themas. L4 baut auf keinem Lernziel auf.
+      [2, "Vorlast und Nachlast", "offen", []],
       [3, "Wie ACE-Hemmer wirken", "offen", [1, 2]],
     ]);
     expect(plan?.map((s) => s.lernziele.map((l) => [l.kurznummer, l.grundlage]))).toEqual([
@@ -344,8 +345,8 @@ describe("Plan", () => {
 
     expect(antwort.status).toBe(201);
     expect(sessionSchema.parse(await antwort.json()).plan).toEqual([
-      { nr: 1, name: "Die Erregungsleitung", status: "laeuft", voraussetzungen: [], lernziele: [] },
-      { nr: 2, name: "Wellen und Zacken", status: "offen", voraussetzungen: [1], lernziele: [] },
+      { nr: 1, name: "Die Erregungsleitung", status: "laeuft", voraussetzungen: [], gruppe: null, lernziele: [] },
+      { nr: 2, name: "Wellen und Zacken", status: "offen", voraussetzungen: [1], gruppe: null, lernziele: [] },
     ]);
     expect(JSON.stringify(u.api.anfragen[0])).toContain("Schwerpunkt: wie ein EKG entsteht");
   });
@@ -354,7 +355,7 @@ describe("Plan", () => {
   test("die Reihenfolge, die die Person im Plan der Themenseite setzt, gilt in der nächsten Session", async () => {
     u = await umgebungErstellen(["plan.sse"]);
     const cookie = await personAnmelden(u, "lena");
-    const { themaId, l1, l2, l3, session } = await sessionMitL2(u, cookie);
+    const { themaId, l1, l2, l3, session } = await sessionMitL2(u, cookie, true);
     const [a, b, c] = [l1?.id ?? "", l2?.id ?? "", l3?.id ?? ""];
     // Lena will L2 zuerst und L1 danach, ohne Pfeile.
     await u.anfrage(`/api/themen/${themaId}/lernzielplan`, {
@@ -409,17 +410,65 @@ describe("Plan", () => {
     const lernziele = lernzielListeSchema.parse(await (await u.anfrage(`/api/themen/${themaId}/lernziele`, { cookie })).json());
     const l4 = lernziele.find((l) => l.kurznummer === "L4")?.id ?? "";
     const pfad = `/api/themen/${themaId}/lernzielplan`;
+    // Ticket 298: Turnys Schritte werden die Lernzielgruppen der Lernziele, die noch keine haben. L3 plant Turny nicht ein.
+    const id: unknown = expect.any(String);
+    const gruppen = [
+      { id, name: "Der Kreislauf", lernziele: [a] },
+      { id, name: "Vorlast und Nachlast", lernziele: [l4] },
+      { id, name: "Wie ACE-Hemmer wirken", lernziele: [b] },
+    ];
     expect(await (await u.anfrage(pfad, { cookie })).json()).toEqual({
       schritte: { [a]: 1, [c]: 2, [l4]: 3, [b]: 4 },
       pfeile: [...pfeile, { von: l4, nach: b }],
+      gruppen,
       wieVorschlag: false,
     });
     // "Vorschlag von Turny" gibt Turnys letzten Vorschlag: mit der neuen Grundlage, ohne Lenas Reihenfolge.
     expect(await (await u.anfrage(pfad, { methode: "DELETE", cookie })).json()).toEqual({
       schritte: { [a]: 1, [l4]: 2, [b]: 3, [c]: 4 },
       pfeile: [...pfeile, { von: l4, nach: b }],
+      gruppen,
       wieVorschlag: true,
     });
+  });
+
+  // Ticket 299: Die Session übernimmt Lernzielgruppen, Pfad und Pfeile des Themas. Eine Gruppe, die der Pfad teilt, kommt
+  // in zwei Stücken mit demselben Namen und derselben Gruppe.
+  test("die Session übernimmt Lernzielgruppen und Pfad des Themas, eine geteilte Gruppe kommt in Stücken", async () => {
+    const mitL3 = { datei: "plan.sse", ersetzen: { von: String.raw`\"lernziele\":[\"L2\"]`, durch: String.raw`\"lernziele\":[\"L2\",\"L3\"]` } };
+    u = await umgebungErstellen([mitL3]);
+    const cookie = await personAnmelden(u, "lena");
+    const themaId = await themaAnlegen(u, cookie, "Herzinsuffizienz");
+    const [l1, l2, l3] = await lernzieleAnlegen(u, cookie, themaId);
+    const [a, b, c] = [l1?.id ?? "", l2?.id ?? "", l3?.id ?? ""];
+    const [herz, therapie] = [crypto.randomUUID(), crypto.randomUUID()];
+    // Lena legt L1 und L2 in eine Gruppe und zieht L3 dazwischen.
+    await u.anfrage(`/api/themen/${themaId}/lernzielplan`, {
+      methode: "PUT",
+      cookie,
+      body: {
+        schritte: { [a]: 1, [c]: 2, [b]: 3 },
+        pfeile: [{ von: a, nach: b }],
+        gruppen: [
+          { id: herz, name: "Herz und Hemmer", lernziele: [a, b] },
+          { id: therapie, name: "Therapie", lernziele: [c] },
+        ],
+      },
+    });
+    const { id } = sessionSchema.parse(await (await starten(u, cookie, { themaId, lernzielIds: [b, c] })).json());
+
+    const antwort = await u.anfrage(`/api/sessions/${id}/plan`, { cookie, methode: "POST" });
+
+    expect(antwort.status).toBe(201);
+    const { plan } = sessionSchema.parse(await antwort.json());
+    // Turnys neue Grundlage L4 steht vor L2 in Turnys Gruppe "Vorlast und Nachlast". Die Voraussetzungen folgen den Pfeilen.
+    expect(plan?.map((s) => [s.nr, s.name, s.lernziele.map((l) => l.kurznummer), s.voraussetzungen])).toEqual([
+      [1, "Herz und Hemmer", ["L1"], []],
+      [2, "Therapie", ["L3"], []],
+      [3, "Vorlast und Nachlast", ["L4"], []],
+      [4, "Herz und Hemmer", ["L2"], [1, 3]],
+    ]);
+    expect(plan?.map((s) => s.gruppe)).toEqual([herz, therapie, expect.any(String), herz]);
   });
 
   test("für die Session einer anderen Person plant niemand", async () => {

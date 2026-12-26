@@ -6,6 +6,7 @@ import { skizzeBildAdresse, skizzeLaden, skizzenLaden } from "./api";
 import { Skizzeneditor, type Vorlage } from "./Skizzeneditor";
 import { useT } from "./sprache";
 import { Icon } from "./Icon";
+import { DialogHintergrund } from "./DialogHintergrund";
 
 /**
  * Block "Skizze" in der eigenen Notiz (Ticket 102). Der Block nennt nur die ID der Skizze, Szene und PNG liegen in der
@@ -74,7 +75,7 @@ export function Skizzenwahl(props: { gewaehlt: (skizzeId: string) => void; abbre
   const inhalt = neu ? (
     <Skizzeneditor vorlage={null} ablage={{ unterSkizzen: true }} knopf="skizze.speichern" gesendet={props.gewaehlt} abbrechen={props.abbrechen} />
   ) : (
-    <div className="dialog-hintergrund">
+    <DialogHintergrund>
       <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="skizzenwahl-titel">
         <div className="dialog-kopf">
           <h3 id="skizzenwahl-titel">{t("skizze.einfuegen")}</h3>
@@ -117,7 +118,7 @@ export function Skizzenwahl(props: { gewaehlt: (skizzeId: string) => void; abbre
           )}
         </section>
       </div>
-    </div>
+    </DialogHintergrund>
   );
   return createPortal(inhalt, document.body);
 }

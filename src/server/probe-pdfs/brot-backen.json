@@ -1,0 +1,105 @@
+{
+ "seiten": [
+  {
+   "nr": 1,
+   "zeitmarke": null,
+   "zeitmarken": [],
+   "text": "Brot backen\nBaking bread\nAuszug aus / Excerpt from: The Sourdough Framework, Hendrik Kleinwächter\nDeutsch\nAuszug, Buchseiten 120 bis 124, Titelseite ergänzt von Turned. Die Seiten des Buchs\nsind unverändert.\nDas ganze Buch: https://github.com/hendricius/the-sourdough-framework\nLizenz: CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/. Auch dieser\nAuszug samt Titelseite steht unter dieser Lizenz.\nDer Autor hat mit Turned nichts zu tun und unterstützt Turned nicht.\nEnglish\nExcerpt, book pages 120 to 124, title page added by Turned. The pages of the book\nare unchanged.\nThe whole book: https://github.com/hendricius/the-sourdough-framework\nLicence: CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/. This\nexcerpt, including the title page, is under the same licence.\nThe author is not affiliated with Turned and does not endorse it.",
+   "zeichen": 749,
+   "bilder": 0,
+   "bildlastig": false,
+   "meldegruende": []
+  },
+  {
+   "nr": 2,
+   "zeitmarke": null,
+   "zeitmarken": [],
+   "text": "10Baking\nBaking refers to the part of the process where you are loading your dough into\nthe oven.1 Baking is typically done after your dough has gone through the bulk\nfermentation and proofing stage. This chapter will review what happens to\nyour dough during baking, as well as several techniques used to improve the\nfinal result.\n10.1 The process of baking\nOnce temperature starts to rise, the dough will go through several stages as summarized\nin Table 10.1. As the dough heats up, the water and acids in your dough start to\nevaporate. When baking a gluten based dough, the bubbles in your dough start to\nexpand. The dough starts to vertically rise, this is called oven spring. Your bread\nstarts to build a crust of gel-like consistency, the crust is still extensible and can be\nstretched.\nAt around 60 °C (140 °F) the microbes in your dough start to die. There are rumors\nthat until this happens the microbes produce a lot of CO2, resulting in the dough’s\nexpansion. However, this temperature is reached quickly. Furthermore, stress makes\nthe microbes enter sporulation mode in order to focus on spreading genetics. More\nresearch should be done here to validate or invalidate this claim.\nAt 75 °C (167 °F) the surface of your dough turns into a gel. It holds together nicely\nbut is still extensible. This gel is essential for oven spring as it retains the gas inside\nyour dough.\nAt around 100 °C (212 °F) the water starts to evaporate out of your dough. If this\nweren’t the case, your dough would taste soggy and doughy. The higher hydration\n1While some breads like flatbreads could also be baked on the stove. This chapter focuses on the home\noven.\n120",
+   "zeichen": 1367,
+   "bilder": 0,
+   "bildlastig": false,
+   "meldegruende": []
+  },
+  {
+   "nr": 3,
+   "zeitmarke": null,
+   "zeitmarken": [],
+   "text": "10 Baking\n°C / °F Stage Description\n60 / 140 Sterilization The temperature is too hot for your microor-\nganisms and they die.\n75 / 167 Gel building A gel builds on the surface persisting your\ndough’s structure. It is still extensible and\ncan spring in the oven.\n100 / 212 Water evaporation Water begins to evaporate and inflates your\ndough’s alveoli.\n105–120 / 221–248 Maillard reaction Once the surface has dried out, the Mail-\nlard reaction starts to deform starches and\nproteins. The dough starts browning.\n118 / 244 Acetic acid evaporation The vinegary tasting acid boils. Some of\nit has already left with the steam, mostly\nfrom the crust. Sourness decreases.\n170 / 338 Caramelization Remaining sugars begin to caramelize giv-\ning your bread a distinct flavor.\nTable 10.1: The different stages that your dough undergoes during the baking process.\nyour dough has, the more water your bread still contains after the bake, changing its\nconsistency. As a result the crumb is going to taste a bit more moist.\nAnother often undervalued step is the evaporation of acids. Acetic acid boils at 118 °C\n(244 °F), but it does not wait for that temperature. It is volatile and leaves your dough\ntogether with the water vapor, mostly from the drying crust. Lactic acid on the other\nhand barely evaporates. The boiling point of 122 °C (252 °F) that you sometimes read\nfor lactic acid is measured under a strong vacuum [45]. When wine labs separate acids\nwith steam, the steam carries over at least 99.5 % of the acetic acid, but no more than\n0.5 % of the lactic acid [34]. Measurements of baked sourdough bread also show less\nacid in the crust than in the crumb [58]. This is crucial to understand and it opens\nthe door to many interesting ways to influence your final bread’s taste. The longer\nyou bake the bread, the more water evaporates and the more acetic acid leaves with it,\nwhile the milder lactic acid stays behind. The longer you bake, the less sour your bread\nis going to be. By controlling baking time you can influence which sourness level you\nwould like to achieve.\nIt would be a very interesting experiment to measure the acids in the crust and in the\ncrumb after different baking times. How much acetic acid is left after a short bake?\nWhat if you were to just completely get rid of the acetic acid? How would the taste\nchange?\nAs the temperature increases further the crust thickens. The Maillard reaction kicks\nin, deforming proteins and starches. The outside of your dough starts to become\n121",
+   "zeichen": 2063,
+   "bilder": 0,
+   "bildlastig": false,
+   "meldegruende": []
+  },
+  {
+   "nr": 4,
+   "zeitmarke": null,
+   "zeitmarken": [],
+   "text": "10 Baking\n2 4 6 8 10 12 14 16 18 20 22 24 26 28 30 32 34\n20\n40\n60\n80\n100\nDuration (minutes)\nTemperature (° C)\nSurface temperature\nIce cube\nPreheated\nNon-preheated\nPreheated bottom\nSpritzing\nFigure 10.1: This chart shows how surface temperatures change using different steaming meth-\nods. In this case I used a Dutch oven and an apple as dough replacement. All\nthe apples were coming from the fridge. The temperature was measured using a\nbarbecue thermometer. The more steam, the faster the apple’s surface temperature\nincreases.\nbrowner and crisper. This process begins as soon as the surface has dried out and\npasses around 105 °C to 120 °C (221 °F to 248 °F), and it speeds up the hotter the crust\ngets [49].\nOnce the temperature increases even more to around 170 °C (338 °F), the caramelization\nprocess begins, the remaining sugars and the microbes which did not convert yet start\nto brown and darken. You can keep baking for as long as you like to achieve the crust\ncolor that you like.2\nThe best method to know that your dough is done is to take the temperature of your\ndough, you can use a barbecue thermometer to measure it. Once the core temperature\nis at around 92 °C (197 °F), you can stop the baking process. This is typically not done\nthough as the crust hasn’t been built yet.3\nOnce your dough has finished baking, it is ready to eat: your dough has turned into a\n2This really depends a lot on your personal preference. Some people prefer a darker crust, others\nprefer a more pale crust. It’s better to build less crust than too much. You can always just heat your\nbread in the oven one more time to continue building a darker crust.\n3The thermometer is especially important when using a large loaf pan. It is sometimes very hard to\njudge from the outside if the dough is done. I failed many times and ended up having a semi baked\ndough.\n122",
+   "zeichen": 1514,
+   "bilder": 0,
+   "bildlastig": false,
+   "meldegruende": []
+  },
+  {
+   "nr": 5,
+   "zeitmarke": null,
+   "zeitmarken": [],
+   "text": "10 Baking\nbread. At this point, your bread is sterile as the temperature was too hot for for the\nmicroorganisms to survive.4\n10.2 The role of steam\nSteam is essential when baking as it helps to counter premature crust building. During\nthe first stage of the bake, the dough increases in size as the water in your dough\nevaporates and pushes the whole dough upwards.\nNormally, under high heat a crust would form. Just like if you were to bake vegetables\nin your home oven, at some point they become darker and crisper. This is the same\nthing that happens with your dough, and you want to delay this process as long as\npossible until your dough no longer expands. Expansion stops when most of the\nmicrobes have died and the evaporating water no longer stays inside the alveoli.\nThe stronger the gluten network, the more gas can be retained during the baking process.\nThis gluten network at some point loses its ability to contain gas as the temperature\nheats up. The dough stops increasing in size. The steam plays an important role as it\ncondenses and evaporates on top of your dough. The surface temperature is rapidly\nincreasing to around 75 °C (167 °F). At this temperature the gel starts to build, and\nis still extensible and allows expansion. Without the steam, the dough would never\nenter the gel stage, but instead directly go to the Maillard reaction zone. You want your\ndough to stay in this gel stage as long as possible to achieve maximum expansion.5\nWhen not steaming enough, you will notice that the scoring incisions do not properly\nopen up during the bake. They stay closed as the dough is unable to push through\nthe crust. Another common sign, as you can see in Figure 10.3 is that you have larger\npockets of air towards the crust of your dough. As the dough increases vertically,\nexpansion is halted by the crust. The pockets of air converge into larger pockets\nas the pressure increases. This can also happen when you are baking at too high a\ntemperature.\nThe more you steam, the softer your dough’s crust is. You will never enter the Maillard\nand caramelization stage. This is the reason why the source of steam is removed for\nthe second stage of the bake. No more expansion can happen and you can focus on\nbuilding a crust. If you would like a soft crust, you can steam your dough all the way.\n4I wonder though if a starter culture could be grown again from a slice of bread. Under heat stress the\nmicroorganisms begin sporulating. Maybe some of the spores survive the baking process and could\nbe reactivated later? If this works, you could use any store bought sourdough bread as a source for a\nnew starter.\n5You can remove your dough from the oven after 5 minutes to see the gel. You will notice that it holds\nthe dough’s structure and it has a very interesting consistency.\n123",
+   "zeichen": 2298,
+   "bilder": 0,
+   "bildlastig": false,
+   "meldegruende": []
+  },
+  {
+   "nr": 6,
+   "zeitmarke": null,
+   "zeitmarken": [],
+   "text": "10 Baking\nFigure 10.2: The second stage of the bake is done without steam to build a thicker, darker crust.\n10.3 Building up steam\n10.3.1 Dutch ovens\nDutch ovens are an ideal way to bake with a lot of steam. They are not fully sealed.\nRegardless though, as water evaporates from your dough, it will create a steamy\nenvironment allowing your dough to rise. It makes baking in a home oven very easy.\nWhen using a Dutch oven, make sure to preheat it properly, this way your dough will\nnot stick to it. You can also use additional semolina flour or parchment paper. Another\ngood trick is to spritz your dough with a bit of water. To create more steam, you could\nalso place a small ice cube next to your main dough.\nI have been using a Dutch oven myself for a long time. They have issues though. They\nare relatively heavy. It is dangerous to operate hot cast iron ovens. Especially when\nworking with steam, you have to be very careful. Furthermore, they are expensive to\nbuy. If your Dutch oven is made out of cast iron you have to season it from time to\ntime. This takes time.\n124",
+   "zeichen": 875,
+   "bilder": 0,
+   "bildlastig": false,
+   "meldegruende": [
+    "vector-text"
+   ]
+  }
+ ],
+ "inhaltsverzeichnis": [
+  {
+   "titel": "Baking",
+   "seite": 2,
+   "ebene": 1
+  },
+  {
+   "titel": "The process of baking",
+   "seite": 2,
+   "ebene": 2
+  },
+  {
+   "titel": "The role of steam",
+   "seite": 5,
+   "ebene": 2
+  },
+  {
+   "titel": "Building up steam",
+   "seite": 6,
+   "ebene": 2
+  },
+  {
+   "titel": "Dutch ovens",
+   "seite": 6,
+   "ebene": 3
+  }
+ ],
+ "bilder": [
+  {
+   "nr": 4,
+   "art": "beschreibung",
+   "text": "Figure 10.1, line chart \"Surface temperature\". X axis: duration in minutes, 2 to 34. Y axis: temperature in °C, 20 to 100. Five curves, values read from the chart:\n- Ice cube (red): rises fastest, about 50 °C at 2 min, about 71 °C at 4 min, about 91 °C at 12 min, about 99 °C at 20 min.\n- Spritzing (pink): about 40 °C at 4 min, about 74 °C at 10 min, about 94 °C at 16 min, about 99 °C at 20 min.\n- Preheated (black): almost the same as spritzing, about 74 °C at 10 min, flat at about 85 °C from 13 min, ends at 15 min.\n- Preheated bottom (yellow): about 47 °C at 10 min, about 71 °C at 16 min, about 90 °C at 20 min, about 99 °C at 23 min.\n- Non-preheated (blue): slowest, about 26 °C at 10 min, about 57 °C at 20 min, ends at about 75 °C at 26 min."
+  },
+  {
+   "nr": 6,
+   "art": "beschreibung",
+   "text": "Figure 10.2, schematic front view of an oven in the second stage of the bake. Labels: \"Heating element\" at the top and at the bottom (red lines), \"Breads\" (two scored loaves side by side), \"Baking stone\" (hatched slab on a rack under the loaves). No source of steam is drawn."
+  }
+ ]
+}

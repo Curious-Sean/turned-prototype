@@ -60,6 +60,8 @@ export async function rlsPruefen(adminUrl: string, verbindungen: Verbindungen): 
     await aufbauPruefen(admin, tabellen, probleme);
     await definerPruefen(admin, probleme);
     const [a, b] = await testdatenAnlegen(verbindungen);
+    // Ticket 466: Schreiben darf hier nur ein Administrator, die zwei Personen sind keine. Darum legt der Verwalter die Zeilen an.
+    await admin.query("INSERT INTO claude_code_zugang (person_id, modell_gut, modell_guenstig) VALUES ($1, 'opus', 'haiku'), ($2, 'opus', 'haiku')", [a, b]);
     await verhaltenPruefen(admin, verbindungen.app, tabellen, a, b, probleme);
     await administratorPruefen(admin, verbindungen.app, a, probleme);
     await meldungPruefen(admin, verbindungen.app, a, probleme);
@@ -181,9 +183,9 @@ async function personTabellen(admin: pg.Client): Promise<PersonTabelle[]> {
  * `modellwahl`: die Wahl des Administrators (Ticket 50). `anbieterschluessel`: die Schlüssel von turned, verschlüsselt
  * (Ticket 70). Wer dort schreibt, prüft `administratorPruefen`.
  * `meldung`: Meldungen aus dem Feedback-Fenster, mit Absicht ohne Bezug zur Person (Ticket 72). Wer sie liest, prüft
- * `meldungPruefen`.
+ * `meldungPruefen`. `meldung_anhang`: die Datei zu einer Meldung (Ticket 357), ebenso ohne Bezug zur Person.
  */
-const OHNE_PERSONENBEZUG = ["modellkatalog", "modellwahl", "anbieterschluessel", "meldung"];
+const OHNE_PERSONENBEZUG = ["modellkatalog", "modellwahl", "anbieterschluessel", "meldung", "meldung_anhang"];
 
 async function aufbauPruefen(admin: pg.Client, tabellen: PersonTabelle[], probleme: string[]): Promise<void> {
   for (const t of tabellen) {
@@ -242,14 +244,13 @@ async function testdatenAnlegen(verbindungen: Verbindungen): Promise<[string, st
     vertrauteUrspruenge: [],
   });
   const auth = anmeldung.auth;
-  // Turny und das günstige Modell antworten aus Aufnahmen, nicht über die echte API. Pro Person erst Turny, dann die
+  // Turny und das günstige Modell antworten aus Aufnahmen, nicht über die echte API. Pro Person erst die
   // Beschreibung der Seite mit eigenem Bild beim Upload, dann der Plan der Session, zuletzt drei Turns im ersten Schritt bis
   // zur Lernzielfrage. Sie fällt hier zweimal durch die Prüfung, weil ihre Fundstellen nicht zum Material passen. Danach
   // die Bitte um einen Hinweis, bewertet und mit Hinweis beantwortet, zuletzt überspringt die Person die Frage, und die nächste
   // Lernzielfrage fällt wieder zweimal durch. Danach eine Nebenfrage mit Turnys Rückfrage,
   // danach Karteikarten, zuletzt zweimal die Mitschrift (Ticket 28).
   const proPerson = [
-    "hallo.sse",
     "bildseite-beschreibung.sse",
     "plan.sse",
     "schritt-vermutung.sse",
@@ -301,6 +302,12 @@ async function testdatenAnlegen(verbindungen: Verbindungen): Promise<[string, st
     fundstellen: null,
     bedeutung,
     wochenkosten: kostenlimit.woche,
+    // Ticket 393: Jeder iCal-Link antwortet ohne Netz mit einem Kalender mit einem Termin heute. Der Server übernimmt nur
+    // Termine aus einem Fenster um heute.
+    kalenderAbruf: () =>
+      Promise.resolve(
+        `BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:Extern\r\nDTSTART;VALUE=DATE:${new Date().toISOString().slice(0, 10).replaceAll("-", "")}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`,
+      ),
     // Ticket 51: Der Prüfaufruf beim Speichern geht hier an keinen Anbieter, er lässt jeden Schlüssel zu.
     eigenerSchluessel: eigenerSchluesselErstellen({
       db,
@@ -312,7 +319,8 @@ async function testdatenAnlegen(verbindungen: Verbindungen): Promise<[string, st
     dienstschluessel: dienstschluesselErstellen({
       db,
       geheimnis: randomBytes(32).toString("hex"),
-      angeboten: { typesafe: true, deepgram: true },
+      angeboten: { typesafe: true, deepgram: true, tavily: true, mistral: true, cohere: true },
+      vorgabe: () => Promise.resolve(true),
       pruefaufruf: () => Promise.resolve(),
     }),
   });
@@ -339,14 +347,6 @@ async function testdatenAnlegen(verbindungen: Verbindungen): Promise<[string, st
         }),
       });
       if (erster.status !== 204) throw new Error(`Testdaten: erster Login gab ${String(erster.status)}`);
-      const turny = await app.request(`${ursprung}/api/turny`, {
-        method: "POST",
-        headers: { ...kopf, cookie },
-        body: JSON.stringify({ text: "Hallo" }),
-      });
-      // Den Stream ganz lesen: Turnys Antwort ist erst danach gespeichert.
-      const stream = await turny.text();
-      if (!stream.includes("event: fertig")) throw new Error(`Testdaten: Turny antwortete nicht (${String(turny.status)})`);
       const neuesThema = await app.request(`${ursprung}/api/themen`, {
         method: "POST",
         headers: { ...kopf, cookie },
@@ -419,14 +419,14 @@ async function testdatenAnlegen(verbindungen: Verbindungen): Promise<[string, st
       // Einschätzung, Vermutung und Wiedergabe im ersten Schritt: Sie füllen Material und Nachrichten der Session,
       // schritt.einschaetzung, versuch und bewertungspunkt.
       for (const eingabe of [
-        { text: "Grob", sicherheit: 50 },
+        { text: "Weiss nicht", sicherheit: null },
         { text: "Vermutung", sicherheit: 30 },
         { text: "Wiedergabe", sicherheit: 70 },
       ]) {
         const schrittTurn = await app.request(`${ursprung}/api/sessions/${sessionId}/turny`, {
           method: "POST",
           headers: { ...kopf, cookie },
-          body: JSON.stringify({ ...eingabe, neuFuerMich: eingabe.text === "Grob" }),
+          body: JSON.stringify(eingabe),
         });
         if (!(await schrittTurn.text()).includes("event: fertig")) {
           throw new Error(`Testdaten: Turn im Schritt gab ${String(schrittTurn.status)}`);
@@ -478,14 +478,13 @@ async function testdatenAnlegen(verbindungen: Verbindungen): Promise<[string, st
         body: JSON.stringify({ unklar: true }),
       });
       if (markiertKarte.status !== 200) throw new Error(`Testdaten: Karte markieren gab ${String(markiertKarte.status)}`);
-      // Ticket 28: Turnys Erklärung kommt in die Mitschrift, wird rückgängig gemacht und kommt nochmals hinein. Danach
+      // Ticket 28: Turnys Erklärung kommt in die Mitschrift, geht mit Zurück wieder heraus und kommt nochmals hinein. Danach
       // sperrt die Person die Mitschrift und ändert sie als Markdown: füllt mitschrift, ihre Notiz und aenderung
       // samt Updates, und mitschrift_automatisch an person.
       const gespraech = z
         .object({ nachrichten: z.array(z.object({ id: z.uuid(), rolle: z.string(), text: z.string() })) })
         .parse(await (await app.request(`${ursprung}/api/sessions/${sessionId}/gespraech`, { headers: { cookie } })).json());
       const erklaerung = gespraech.nachrichten.find((n) => n.rolle === "turny" && n.text.includes("Nachlast"));
-      const mitschriftAntwort = z.object({ bloecke: z.array(z.object({ aenderungId: z.uuid().nullable() })) });
       const eintragen = async () => {
         const eintrag = await app.request(`${ursprung}/api/sessions/${sessionId}/mitschrift/eintraege`, {
           method: "POST",
@@ -493,14 +492,10 @@ async function testdatenAnlegen(verbindungen: Verbindungen): Promise<[string, st
           body: JSON.stringify({ nachrichtId: erklaerung?.id }),
         });
         if (eintrag.status !== 200) throw new Error(`Testdaten: In die Mitschrift gab ${String(eintrag.status)}`);
-        return mitschriftAntwort.parse(await eintrag.json());
       };
-      const eingetragen = await eintragen();
-      const zurueck = await app.request(
-        `${ursprung}/api/sessions/${sessionId}/mitschrift/aenderungen/${eingetragen.bloecke[0]?.aenderungId ?? ""}/rueckgaengig`,
-        { method: "POST", headers: { ...kopf, cookie } },
-      );
-      if (zurueck.status !== 200) throw new Error(`Testdaten: Rückgängig gab ${String(zurueck.status)}`);
+      await eintragen();
+      const zurueck = await app.request(`${ursprung}/api/sessions/${sessionId}/mitschrift/zurueck`, { method: "POST", headers: { ...kopf, cookie } });
+      if (zurueck.status !== 200) throw new Error(`Testdaten: Zurück in der Mitschrift gab ${String(zurueck.status)}`);
       await eintragen();
       const gesperrt = await app.request(`${ursprung}/api/sessions/${sessionId}/mitschrift`, {
         method: "PATCH",
@@ -635,6 +630,12 @@ async function testdatenAnlegen(verbindungen: Verbindungen): Promise<[string, st
         body: JSON.stringify({ titel: "Todo", faellig: "2099-12-31", uhrzeit: "09:00" }),
       });
       if (todo.status !== 201) throw new Error(`Testdaten: Todo anlegen gab ${String(todo.status)}`);
+      const platz = await app.request(`${ursprung}/api/leiste/reihenfolge`, {
+        method: "PUT",
+        headers: { cookie, origin: ursprung, "content-type": "application/json" },
+        body: JSON.stringify({ ids: [randomUUID()] }),
+      });
+      if (platz.status !== 204) throw new Error(`Testdaten: Reihenfolge setzen gab ${String(platz.status)}`);
       const hintergrund = await app.request(`${ursprung}/api/ich`, {
         method: "PATCH",
         headers: { ...kopf, cookie },
@@ -646,6 +647,30 @@ async function testdatenAnlegen(verbindungen: Verbindungen): Promise<[string, st
       await alsPerson(db, personId, (tx) => tx.insert(attrappeKlick).values({ personId, attrappe: "suche_bedeutung" }));
       const aktiv = await app.request(`${ursprung}/api/aktivitaet`, { method: "POST", headers: { origin: ursprung, cookie } });
       if (aktiv.status !== 204) throw new Error(`Testdaten: aktive Minute gab ${String(aktiv.status)}`);
+      // Ticket 307: eine fertige Socke.
+      const socke = await app.request(`${ursprung}/api/strickstueck`, { method: "POST", headers: { origin: ursprung, cookie } });
+      if (socke.status !== 204) throw new Error(`Testdaten: Socke gab ${String(socke.status)}`);
+      // Ticket 385: ein Dreh am Glücksrad, er gibt die Socke aus.
+      const dreh = await app.request(`${ursprung}/api/gluecksrad`, {
+        method: "POST",
+        headers: { ...kopf, cookie },
+        body: JSON.stringify({ ansicht: "heute", felder: ["Feld A", "Feld B"] }),
+      });
+      if (dreh.status !== 200) throw new Error(`Testdaten: Dreh gab ${String(dreh.status)}`);
+      // Ticket 393: ein externer Kalender mit einem übernommenen Termin.
+      const kalender = await app.request(`${ursprung}/api/kalender-extern`, {
+        method: "POST",
+        headers: { ...kopf, cookie },
+        body: JSON.stringify({ link: `https://kalender.example/${benutzername}.ics` }),
+      });
+      if (kalender.status !== 201) throw new Error(`Testdaten: externer Kalender gab ${String(kalender.status)}`);
+      // Ticket 484: eine eigene Vorlage für die Übersicht. Der Name ist je Person anders: Ein Login ohne RLS sähe ihn sonst als vergeben.
+      const vorlage = await app.request(`${ursprung}/api/vorlagen`, {
+        method: "POST",
+        headers: { ...kopf, cookie },
+        body: JSON.stringify({ name: benutzername.slice(0, 30), werte: { fokus: null, tiefe: "standard", zeit: 30, eintraege: 10, folge: "faellig" } }),
+      });
+      if (vorlage.status !== 201) throw new Error(`Testdaten: Vorlage anlegen gab ${String(vorlage.status)}`);
       // Ticket 38: ein Vorbild.
       const vorbild = await app.request(`${ursprung}/api/vorbilder`, {
         method: "POST",
@@ -662,6 +687,28 @@ async function testdatenAnlegen(verbindungen: Verbindungen): Promise<[string, st
         body: JSON.stringify({ zielXp: 100, ende: "2099-12-31" }),
       });
       if (challenge.status !== 201) throw new Error(`Testdaten: Challenge gab ${String(challenge.status)}`);
+      // Ticket 42: ein eigenes E-Learning mit Passwort, aus dem Thema mit einem Lernziel und dem Dokument.
+      const eLearning = await app.request(`${ursprung}/api/e-learnings`, {
+        method: "POST",
+        headers: { ...kopf, cookie },
+        body: JSON.stringify({ titel: "E-Learning", themaId, lernziele: [grundlage?.id], dokumente: [dokumentId], rechte: true, passwort: "geheim" }),
+      });
+      if (eLearning.status !== 201) throw new Error(`Testdaten: E-Learning gab ${String(eLearning.status)}`);
+      // Ticket 155: Das Öffnen legt eine Kopie mit ihrer Herkunft an. Ohne Dokument: Sein Einlesen verbrauchte im
+      // Hintergrund die aufgezeichneten Antworten des Modells, die der Plan des nächsten Kontos braucht.
+      const ohneDokument = await app.request(`${ursprung}/api/e-learnings`, {
+        method: "POST",
+        headers: { ...kopf, cookie },
+        body: JSON.stringify({ titel: "E-Learning ohne Dokument", themaId, lernziele: [grundlage?.id], passwort: "geheim" }),
+      });
+      if (ohneDokument.status !== 201) throw new Error(`Testdaten: E-Learning ohne Dokument gab ${String(ohneDokument.status)}`);
+      const { token } = z.object({ token: z.string() }).parse(await ohneDokument.json());
+      const geoeffnet = await app.request(`${ursprung}/api/e-learnings/oeffnen`, {
+        method: "POST",
+        headers: { ...kopf, cookie },
+        body: JSON.stringify({ token, passwort: "geheim" }),
+      });
+      if (geoeffnet.status !== 201) throw new Error(`Testdaten: E-Learning öffnen gab ${String(geoeffnet.status)}`);
       // Ticket 51: ein eigener API-Schlüssel.
       const schluessel = await app.request(`${ursprung}/api/modellzugang`, {
         method: "PUT",
@@ -874,6 +921,11 @@ async function administratorPruefen(admin: pg.Client, appUrl: string, a: string,
       else if (r.zeilen > 0) probleme.push(`anbieterschluessel: Person ohne Rolle Administrator ${was} einen Schlüssel`);
     }
 
+    const claudeCode = await alsApp(a, "INSERT INTO claude_code_zugang (person_id, modell_gut, modell_guenstig) VALUES (aktuelle_person(), 'opus', 'haiku')");
+    if (!("fehler" in claudeCode) || !istRechtefehler(claudeCode.fehler)) {
+      probleme.push("claude_code_zugang: Person ohne Rolle Administrator schaltet Claude Code ein");
+    }
+
     await admin.query("UPDATE person SET administrator = true WHERE id = $1", [a]);
     try {
       const alsAdministrator = await alsApp(a, einfuegen);
@@ -891,24 +943,29 @@ async function administratorPruefen(admin: pg.Client, appUrl: string, a: string,
 }
 
 /**
- * Ticket 72: Jede Person schreibt eine Meldung, nur der Administrator liest sie, niemand ändert oder löscht sie, auch
+ * Ticket 72: Jede Person schreibt eine Meldung, nur der Administrator liest sie, niemand ändert sie, löschen darf nur der Administrator (Ticket 367), auch
  * wenn der Webserver einen Fehler hat. Person A hat keine Rolle. Die Prüfung gibt ihr die Rolle kurz als Superuser.
  */
 async function meldungPruefen(admin: pg.Client, appUrl: string, a: string, probleme: string[]): Promise<void> {
-  const [t] = await zeilen(
-    admin,
-    z.object({ rlsan: z.boolean(), rlserzwungen: z.boolean(), aendern: z.boolean(), loeschen: z.boolean() }),
-    `SELECT c.relrowsecurity AS rlsan, c.relforcerowsecurity AS rlserzwungen,
-            has_table_privilege($1, c.oid, 'UPDATE') AS aendern, has_table_privilege($1, c.oid, 'DELETE') AS loeschen
-     FROM pg_class c WHERE c.oid = 'meldung'::regclass`,
-    [ROLLE.app],
-  );
-  if (!t?.rlsan) probleme.push("meldung: Row-Level Security ist nicht eingeschaltet");
-  if (!t?.rlserzwungen) probleme.push("meldung: Row-Level Security ist nicht erzwungen (FORCE fehlt)");
-  if (t?.aendern) probleme.push(`meldung: ${ROLLE.app} darf Meldungen ändern`);
-  if (t?.loeschen) probleme.push(`meldung: ${ROLLE.app} darf Meldungen löschen`);
+  // Ticket 357: Für den Anhang einer Meldung gilt dasselbe.
+  for (const tabelle of ["meldung", "meldung_anhang"]) {
+    const [t] = await zeilen(
+      admin,
+      z.object({ rlsan: z.boolean(), rlserzwungen: z.boolean(), aendern: z.boolean(), loeschen: z.boolean() }),
+      `SELECT c.relrowsecurity AS rlsan, c.relforcerowsecurity AS rlserzwungen,
+              has_table_privilege($1, c.oid, 'UPDATE') AS aendern, has_table_privilege($1, c.oid, 'DELETE') AS loeschen
+       FROM pg_class c WHERE c.oid = $2::regclass`,
+      [ROLLE.app, tabelle],
+    );
+    if (!t?.rlsan) probleme.push(`${tabelle}: Row-Level Security ist nicht eingeschaltet`);
+    if (!t?.rlserzwungen) probleme.push(`${tabelle}: Row-Level Security ist nicht erzwungen (FORCE fehlt)`);
+    if (t?.aendern) probleme.push(`${tabelle}: ${ROLLE.app} darf Meldungen ändern`);
+    // Ticket 367: Nur `meldung` hat DELETE, und nur der Administrator löscht über die Policy. Anhänge gehen per Fremdschlüssel mit.
+    if (t?.loeschen && tabelle === "meldung_anhang") probleme.push(`${tabelle}: ${ROLLE.app} darf Anhänge löschen`);
+  }
 
   await admin.query("INSERT INTO meldung (ort, freitext, haekchen_fassung) VALUES ('feedback', 'rls-pruefung', 'rls')");
+  await admin.query("INSERT INTO meldung_anhang (meldung_id, art, groesse, daten) SELECT id, 'text/plain', 1, '\\x41' FROM meldung WHERE haekchen_fassung = 'rls'");
   const app = new pg.Client({ connectionString: appUrl });
   await app.connect();
   try {
@@ -934,9 +991,16 @@ async function meldungPruefen(admin: pg.Client, appUrl: string, a: string, probl
     else if (!istRechtefehler(ohne.fehler)) probleme.push(`meldung: Schreiben ohne Person scheiterte nicht an der Row-Level Security (${String(ohne.fehler)})`);
     const liest = await alsApp(a, lesen);
     if (!("zeilen" in liest) || liest.zeilen > 0) probleme.push("meldung: Person ohne Rolle Administrator liest Meldungen");
+    const anhangLiest = await alsApp(a, "SELECT 1 FROM meldung_anhang");
+    if (!("zeilen" in anhangLiest) || anhangLiest.zeilen > 0) probleme.push("meldung_anhang: Person ohne Rolle Administrator liest Anhänge");
+
+    const loeschtPerson = await alsApp(a, "DELETE FROM meldung");
+    if (!("zeilen" in loeschtPerson) || loeschtPerson.zeilen > 0) probleme.push("meldung: Person ohne Rolle Administrator löscht Meldungen");
 
     await admin.query("UPDATE person SET administrator = true WHERE id = $1", [a]);
     try {
+      const loeschtAdministrator = await alsApp(a, "DELETE FROM meldung");
+      if (!("zeilen" in loeschtAdministrator) || loeschtAdministrator.zeilen === 0) probleme.push("meldung: Der Administrator löscht keine Meldung");
       const alsAdministrator = await alsApp(a, lesen);
       if (!("zeilen" in alsAdministrator) || alsAdministrator.zeilen === 0) probleme.push("meldung: Der Administrator liest keine Meldung");
     } finally {

@@ -12,18 +12,23 @@ export async function* sseLesen(body: ReadableStream<Uint8Array>): AsyncGenerato
   const leser = body.getReader();
   const decoder = new TextDecoder();
   let puffer = "";
-  for (;;) {
-    const { value, done } = await leser.read();
-    if (done) return;
-    puffer += decoder.decode(value, { stream: true }).replaceAll("\r\n", "\n");
-    let ende = puffer.indexOf("\n\n");
-    while (ende !== -1) {
-      const block = puffer.slice(0, ende);
-      puffer = puffer.slice(ende + 2);
-      const ereignis = blockLesen(block);
-      if (ereignis) yield ereignis;
-      ende = puffer.indexOf("\n\n");
+  try {
+    for (;;) {
+      const { value, done } = await leser.read();
+      if (done) return;
+      puffer += decoder.decode(value, { stream: true }).replaceAll("\r\n", "\n");
+      let ende = puffer.indexOf("\n\n");
+      while (ende !== -1) {
+        const block = puffer.slice(0, ende);
+        puffer = puffer.slice(ende + 2);
+        const ereignis = blockLesen(block);
+        if (ereignis) yield ereignis;
+        ende = puffer.indexOf("\n\n");
+      }
     }
+  } finally {
+    // Ticket 379: Wer vorzeitig aufhört zu lesen, schliesst die Verbindung. So erfährt der Server vom Abbruch.
+    await leser.cancel().catch(() => undefined);
   }
 }
 

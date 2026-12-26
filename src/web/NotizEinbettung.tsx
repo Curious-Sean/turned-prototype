@@ -86,6 +86,7 @@ function NotizEingebettet(props: { notizId: string; ueberschriftId: string }) {
           {geloescht || t("notiz.unbenannt")} · {t("link.im_papierkorb")}{" "}
           <button
             type="button"
+            className="link"
             onClick={() => {
               void wiederherstellen(props.notizId);
             }}
@@ -146,9 +147,15 @@ function SeiteEingebettet(props: { dokumentId: string; seite: number }) {
     const ziel = flaeche.current;
     if (!gibtEs || !ziel) return;
     const breite = Math.min(SEITE_BREITE, ziel.parentElement?.clientWidth ?? SEITE_BREITE);
-    seiteZeichnen(ziel, dokumentDatei(props.dokumentId), imPdf, breite).catch(() => {
-      setKaputt(true);
+    // Ticket 398: React ruft den Effekt in der Entwicklung zweimal auf. Das Aufräumen bricht das erste Zeichnen ab, sonst
+    // wirft PDF.js beim zweiten, und die Seite zeigt "Ziel nicht gefunden".
+    const abbruch = new AbortController();
+    seiteZeichnen(ziel, dokumentDatei(props.dokumentId), imPdf, breite, abbruch.signal).catch(() => {
+      if (!abbruch.signal.aborted) setKaputt(true);
     });
+    return () => {
+      abbruch.abort();
+    };
   }, [gibtEs, props.dokumentId, imPdf]);
 
   if (andere === null) return <div className="einbettung hinweis" contentEditable={false}>{t("notiz.laedt")}</div>;
@@ -225,6 +232,7 @@ function MitschriftEingebettet(props: { mitschriftId: string; ueberschriftId: st
           {wurzel && (
             <button
               type="button"
+              className="link"
               onClick={() => {
                 void andereWiederherstellen(wurzel.art, wurzel.id);
               }}
@@ -294,6 +302,7 @@ function DiagrammEingebettet(props: { diagrammId: string }) {
           {geloescht.titel || t("diagramm.unbenannt")} · {t("link.im_papierkorb")}{" "}
           <button
             type="button"
+            className="link"
             onClick={() => {
               void andereWiederherstellen("diagramm", props.diagrammId);
             }}

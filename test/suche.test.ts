@@ -102,6 +102,36 @@ describe("BM25 und Teilwörter", () => {
   });
 });
 
+describe("Freitext und Wortfolgen in Anführungszeichen (Ticket 323)", () => {
+  test("eine Wortfolge in Anführungszeichen lässt nur Seiten zu, auf denen sie Zeichen für Zeichen steht (Ticket 363)", async () => {
+    const cookie = await personAnmelden(u, "ines");
+    const themaId = await themaAnlegen(u, cookie);
+    const id = await pdfHochladen(cookie, themaId, "herz.pdf", [
+      { zeilen: ["Herzinsuffizienz Einteilung nach NYHA II"] },
+      { zeilen: ["Herzinsuffizienz Einteilung nach NYHA III mit Dyspnoe in Ruhe"] },
+      { zeilen: ["Herzinsuffizienz Einteilung nach NYHA IIIb"] },
+    ]);
+
+    expect((await suchen(cookie, "Herzinsuffizienz")).map((t) => t.seite).sort()).toEqual([1, 2, 3]);
+    // Auch mitten im Wort: "NYHA III" steckt in "NYHA IIIb".
+    expect((await suchen(cookie, 'Herzinsuffizienz "NYHA III"')).map((t) => t.seite).sort()).toEqual([2, 3]);
+    // Gross- und Kleinschreibung zählt.
+    expect(await suchen(cookie, 'Herzinsuffizienz "nyha iii"')).toEqual([]);
+    // Das Leerzeichen am Ende zählt mit.
+    const treffer = await suchen(cookie, 'Herzinsuffizienz "NYHA III "');
+    expect(treffer.map((t) => [t.dokumentId, t.seite])).toEqual([[id, 2]]);
+    expect(treffer[0]?.ausschnitt.treffer).toBe("NYHA III ");
+  });
+
+  test("ein ganzer Satz findet die Seite über seine tragenden Wörter", async () => {
+    const cookie = await personAnmelden(u, "jonas");
+    const themaId = await themaAnlegen(u, cookie);
+    const id = await pdfHochladen(cookie, themaId, "niere.pdf", [{ zeilen: ["Die Henle-Schleife konzentriert den Harn"] }, { zeilen: ["Leber"] }]);
+
+    expect((await suchen(cookie, "Ich möchte lernen, wie die Henle-Schleife funktioniert")).map((t) => [t.dokumentId, t.seite])).toEqual([[id, 1]]);
+  });
+});
+
 describe("Nur Material der Person", () => {
   test("die Suche findet nichts im Material einer anderen Person, ihr Dokument als Bereich gibt 404", async () => {
     const max = await personAnmelden(u, "max");

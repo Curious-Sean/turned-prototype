@@ -1,0 +1,232 @@
+import { execFileSync } from "node:child_process";
+import { createReadStream, existsSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { extname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { expect, test, type FrameLocator, type Page } from "@playwright/test";
+import { de as deBuch } from "../src/shared/woerterbuch/de";
+import { en as enBuch } from "../src/shared/woerterbuch/en";
+import { TEXTE } from "../src/schaufenster/texte";
+import antwortenDe from "../src/schaufenster/antworten.de.json" with { type: "json" };
+import antwortenEn from "../src/schaufenster/antworten.en.json" with { type: "json" };
+
+// Ticket 497: das gebaute Schaufenster, per Doppelklick und von einem Webserver, der nur Dateien ausliefert. Bei jedem
+// Weg zählt mit, ob eine Anfrage den Ordner verlässt.
+
+/** Bilder für den Nutzer, nur wenn `TURNED_BILDER_497` gesetzt ist, mit der Breite aus `TURNED_BREITE_497`. */
+const BILDER = process.env.TURNED_BILDER_497;
+const BREITE = Number(process.env.TURNED_BREITE_497 ?? "1280");
+const ORDNER = resolve("dist/schaufenster");
+const ARTEN: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".jpg": "image/jpeg", ".mp3": "audio/mpeg", ".woff2": "font/woff2" };
+
+let server: Server;
+let webserver = "";
+test.describe.configure({ mode: "serial" });
+// Ein englischer Browser: Ohne Wahl steht trotzdem Deutsch da.
+test.use({ locale: "en-US", viewport: { width: BREITE, height: BREITE < 600 ? 844 : 800 } });
+
+test.beforeAll(async () => {
+  test.setTimeout(120_000);
+  execFileSync(process.execPath, ["--import", "tsx", "scripts/schaufenster/bauen.ts"], { stdio: "pipe" });
+  server = createServer((anfrage, antwort) => {
+    const pfad = join(ORDNER, decodeURIComponent(new URL(anfrage.url ?? "/", "http://x").pathname));
+    if (!extname(pfad) || !existsSync(pfad)) {
+      antwort.writeHead(404).end();
+      return;
+    }
+    antwort.setHeader("content-type", ARTEN[extname(pfad)] ?? "application/octet-stream");
+    createReadStream(pfad).pipe(antwort);
+  });
+  await new Promise<void>((fertig) => server.listen(0, "127.0.0.1", fertig));
+  webserver = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}/`;
+});
+test.afterAll(() => {
+  server.close();
+});
+
+/** Sammelt, was nicht aus dem Ordner kommt, und jede Anfrage, die etwas mitschickt. */
+function mithoeren(page: Page, basis: string): string[] {
+  const fremd: string[] = [];
+  page.on("request", (r) => {
+    if (/^(data|blob):/.test(r.url())) return;
+    if (!r.url().startsWith(basis) || r.method() !== "GET" || r.url().includes("/api/")) fremd.push(`${r.method()} ${r.url()}`);
+  });
+  page.on("websocket", (w) => fremd.push(w.url()));
+  page.on("pageerror", (f) => fremd.push(f.message));
+  page.on("console", (m) => {
+    if (m.type() === "error") fremd.push(m.text());
+  });
+  return fremd;
+}
+
+async function demoDurchspielen(page: Page, app: FrameLocator, sprache: "de" | "en", bilder: boolean) {
+  const buch = sprache === "de" ? deBuch : enBuch;
+  const eigen = TEXTE[sprache];
+  const antworten: Record<string, string | undefined> = sprache === "de" ? antwortenDe : antwortenEn;
+  let bild = 0;
+  const knipsen = async (name: string) => {
+    bild += 1;
+    if (!BILDER || !bilder) return;
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: `${BILDER}/${String(BREITE)}-${String(bild).padStart(2, "0")}-${name}.png` });
+  };
+  const demo = app.getByRole("dialog", { name: buch["demo.titel"] });
+  const station = async (id: string) => {
+    await expect(demo).toContainText(buch[`demo.${id}.titel` as keyof typeof buch], { timeout: 30_000 });
+    await knipsen(id);
+  };
+  await knipsen("begruessung");
+  await app.getByRole("button", { name: buch["begruessung.starten"] }).click();
+  await station("start");
+  await app.getByRole("button", { name: buch["kopf.neu"] }).click();
+  await station("neuesThema");
+  await app.getByRole("menuitem", { name: buch["kopf.neu.thema"] }).click();
+  await station("thema");
+  const thema = app.getByRole("dialog", { name: buch["neues_thema.titel"] });
+  await thema.getByRole("textbox", { name: buch["neues_thema.name"] }).fill(buch["probe.thema"]);
+  await thema.getByRole("button", { name: buch["neues_thema.weiter"] }).click();
+  await station("rahmen");
+  await thema.getByRole("button", { name: buch["neues_thema.weiter"] }).click();
+  await station("material");
+  await expect(demo.locator(".demo-warten")).toBeHidden();
+  await expect(thema).toContainText(eigen.keineDateien);
+  await expect(thema.getByRole("checkbox", { name: buch["probe.waehlen"] })).toBeChecked();
+  await thema.getByRole("button", { name: buch["neues_thema.weiter"] }).click();
+  await station("lernziele");
+  await expect(thema.locator("input[type=checkbox]").first()).toBeVisible();
+  await thema.getByRole("button", { name: buch["neues_thema.anlegen"] }).click();
+  await station("session");
+  await app.locator('[data-tour="neue-session"]').click();
+  const session = app.getByRole("dialog", { name: buch["neue_session.titel"] });
+  await station("sessionWeiter");
+  await session.getByRole("button", { name: buch["neue_session.weiter"] }).click();
+  await station("plan");
+  await session.getByRole("button", { name: buch["neue_session.plan_erstellen"] }).click();
+  await station("ablenkung");
+  await app.getByRole("dialog", { name: buch["ablenkung.titel"] }).getByRole("button", { name: buch["ablenkung.trotzdem"] }).click();
+  await station("antwort");
+
+  const form = app.locator(".zug-form:has(.sicher-regler)");
+  const feld = form.getByRole("textbox", { name: buch["schritt.eingabe"] });
+  // Bis hier rief die Demo nichts ab, was der Nachbau nicht kennt.
+  await expect(app.locator(".schaufenster-meldung")).toHaveCount(0);
+  // Ticket 527: Nebenfrage, Kontext und "Session anpassen" gehören nicht zur Demo und reagieren nicht.
+  const kontext = app.locator(".schritt .zug-knoepfe-aussen button").last();
+  // Am Handy rollt die Demo die Seite noch. `force` wartet nicht darauf, also erst warten, bis der Knopf stillsteht.
+  await expect(async () => {
+    const vorher = JSON.stringify(await kontext.boundingBox());
+    await page.waitForTimeout(400);
+    expect(JSON.stringify(await kontext.boundingBox())).toBe(vorher);
+  }).toPass();
+  await kontext.click({ force: true });
+  await expect(kontext).not.toHaveAttribute("aria-expanded", "true");
+  await expect(app.locator(".schaufenster-meldung")).toHaveText(eigen.nichtVerfuegbar);
+  await app.locator(".schaufenster-meldung").evaluate((m) => { m.remove(); });
+  // Ticket 527: genau zwei Antworten, zuerst "Weiss nicht", dann die halb richtige, die fest im Feld steht.
+  await expect(feld).toHaveValue("");
+  await form.getByRole("button", { name: buch["schritt.weiss_nicht"] }).click();
+  await station("naechste");
+  await expect(feld).toHaveValue(antworten.w ?? "", { timeout: 30_000 });
+  await expect(feld).toHaveAttribute("readonly", "");
+  await form.getByRole("slider", { name: buch["schritt.sicherheit"] }).fill("70");
+  await knipsen("zweite-antwort");
+  await form.getByRole("button", { name: buch["schritt.senden"] }).click();
+  await station("beleg");
+  await app.locator(".schritt button.beleg:not([disabled])").last().click();
+  await station("ausschnitt");
+  // Ist Turny fertig, zeichnet die App die Nachricht neu, ein offener Beleg geht dabei zu. Dann zeigt die Station wieder
+  // auf den Beleg.
+  // Hat der Klick schon gewirkt, klickt der Test nicht nochmals: Die Demo ist dann weiter und meldet "nicht verfügbar".
+  const pdfReiter = app.locator(".schritt-reiter > [role=tab]:nth-of-type(2)");
+  await expect(async () => {
+    if ((await pdfReiter.getAttribute("aria-selected", { timeout: 1000 })) === "true") return;
+    if ((await app.locator(".beleg-ausschnitt").count()) === 0) await app.locator(".schritt button.beleg:not([disabled])").last().click();
+    // Solange der Ausschnitt lädt, steht "…" da. Ein Klick dann öffnet das PDF ohne Stelle.
+    await expect(app.locator(".beleg-ausschnitt").first()).not.toHaveText("…", { timeout: 3000 });
+    await app.locator(".beleg-ausschnitt").first().click({ timeout: 5000 });
+    await expect(pdfReiter).toHaveAttribute("aria-selected", "true", { timeout: 5000 });
+  }).toPass({ timeout: 45_000 });
+  await expect(app.locator("canvas").first()).toBeVisible({ timeout: 20_000 });
+  // Die Aufnahme nennt eine Seite, der Viewer springt dorthin.
+  await expect(app.getByText(/(S|p)\. 3 \/ 4/)).toBeVisible();
+  if (BILDER) await page.waitForTimeout(700);
+  await knipsen("pdf");
+  await station("pomodoro");
+  await app.getByRole("button", { name: buch["pomodoro.oeffnen"] }).click();
+  const fenster = app.getByRole("dialog", { name: buch["pomodoro.titel"] });
+  await station("abschliessen");
+  await fenster.getByRole("button", { name: buch["abschluss.abschliessen"], exact: true }).click();
+  await station("bestaetigen");
+  await fenster.getByRole("dialog", { name: buch["abschluss.frage"] }).getByRole("button", { name: buch["abschluss.abschliessen"], exact: true }).click();
+  // Ticket 515: Nach "Abschliessen" geht es gleich zur Übersicht, ohne letzte Frage, Nacherzählung und Reibungsfrage.
+  await station("wiederholen");
+  await expect(app.locator(".start-spalten")).toBeVisible();
+  await expect(app.locator(".pomodoro-fenster")).toHaveCount(0);
+  await demo.getByRole("button", { name: buch["demo.weiter"] }).click();
+  // Ticket 529: Die Person öffnet die Seitenleiste selbst, nach "Ordner" geht sie wieder zu.
+  await station("leiste");
+  await app.getByRole("button", { name: buch["kopf.menue"], exact: true }).click();
+  for (const id of ["ordner", "termine"]) {
+    await expect(app.locator(".leiste")).toHaveCount(id === "ordner" ? 1 : 0);
+    await station(id);
+    await demo.getByRole("button", { name: buch[id === "termine" ? "demo.fertig" : "demo.weiter"] }).click();
+  }
+  await expect(demo).toHaveCount(0);
+  // Auf dem ganzen Weg kam kein Hinweis, etwa "nicht verfügbar".
+  await expect(app.locator(".schaufenster-meldung")).toHaveCount(0);
+  await knipsen("uebersicht");
+  // Ticket 527: Nach der Demo bewegt sich die Person frei. Eine Ansicht bleibt offen, bis sie zurückgeht.
+  for (const [name, oeffner] of [
+    ["thema", app.locator(".themenkarte")],
+    ["streak", app.locator(".streak-knopf")],
+    ["gemeinsam", app.getByRole("button", { name: buch["gemeinsam.oeffnen"] })],
+  ] as const) {
+    await oeffner.click();
+    await expect(app.locator(".start-spalten")).toHaveCount(0);
+    await page.waitForTimeout(1200);
+    await expect(app.locator(".start-spalten")).toHaveCount(0);
+    await knipsen(name);
+    await app.locator(".kopf .marke").click();
+    await expect(app.locator(".start-spalten")).toBeVisible();
+  }
+  await expect(app.locator(".schaufenster-meldung")).toHaveCount(0);
+  await app.getByRole("button", { name: buch["kopf.menue"], exact: true }).click();
+  const zeile = app.locator(".leiste .zeile", { hasText: eigen.ordner }).first();
+  await zeile.hover();
+  await knipsen("leiste");
+}
+
+for (const [wo, sprache] of [
+  ["per Doppelklick", "de"],
+  ["vom Webserver", "en"],
+] as const) {
+  test(`Die Demo läuft ${wo} bis zum Schluss, ohne eine Anfrage nach aussen (${sprache})`, async ({ page }) => {
+    test.setTimeout(150_000);
+    const basis = wo === "vom Webserver" ? webserver : `${pathToFileURL(ORDNER).href}/`;
+    const fremd = mithoeren(page, basis);
+    await page.goto(`${basis}schaufenster.html`);
+    await expect(page.locator("#hinweis")).toContainText("Simulation");
+    if (sprache === "en") await page.getByRole("button", { name: "EN", exact: true }).click();
+    await demoDurchspielen(page, page.frameLocator("#app"), sprache, sprache === "de");
+    expect(fremd).toEqual([]);
+  });
+}
+
+test("Die Landingpage steht ohne Wahl deutsch da, die Wahl gilt auch im Schaufenster", async ({ page }) => {
+  const fremd = mithoeren(page, webserver);
+  // Ticket 532: Der Text steht schon im Quelltext, bevor ein Skript läuft, und wechselt mit der Sprache.
+  const quelltext = await (await page.request.get(`${webserver}index.html`)).text();
+  expect(quelltext).toContain("<h1>Turned: Der KI-Tutor, der fragt statt antwortet</h1>");
+  expect(quelltext).toContain("Turned ist eine Lernplattform im Browser");
+  await page.goto(`${webserver}index.html`);
+  await expect(page.locator("html")).toHaveAttribute("lang", "de");
+  await page.getByRole("button", { name: "EN", exact: true }).click();
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await expect(page.locator("#textfassung h1")).toHaveText("Turned: The AI tutor that asks instead of answering");
+  await page.goto(`${webserver}schaufenster.html`);
+  await expect(page.locator("#hinweis")).toContainText("simulation");
+  await page.locator("#zurueck").click();
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  expect(fremd).toEqual([]);
+});

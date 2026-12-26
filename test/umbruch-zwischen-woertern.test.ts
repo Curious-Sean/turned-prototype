@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { dokumentInhaltSchema, dokumentSchema, type DokumentInhalt } from "../src/shared/schemas";
-import { SEITENREGELN } from "../src/server/dokumente/seitenumbruch";
+import { SEITENREGELN } from "../src/shared/seitenumbruch";
 import { zeilenTeilen } from "../src/shared/zeilenumbruch";
 import { hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
 

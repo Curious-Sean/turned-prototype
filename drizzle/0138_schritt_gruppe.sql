@@ -1,0 +1,1 @@
+ALTER TABLE "schritt" ADD COLUMN "gruppe_id" uuid;

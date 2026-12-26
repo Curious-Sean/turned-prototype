@@ -1,8 +1,21 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import type { Kontext, KontextAendern } from "../shared/schemas";
 import { kontextAendern, kontextLaden } from "./api";
+import type { EvidenzVorgabe } from "./ExterneEvidenz";
 import { useT } from "./sprache";
 import { Icon } from "./Icon";
+
+/**
+ * Ticket 425 (vorher 323): Ein kleines "i" am Suchfeld, wie man sucht. Überfahren zeigt den Text als `title`, Tastaturfokus
+ * über CSS. Auf der Übersicht und in der Suche im Vollbild gleich. `id` verbindet es über `aria-describedby` mit dem Feld.
+ */
+export function SuchHinweis(props: { id: string; text: "suche.hinweis" | "lernsuche.hinweis" }) {
+  const t = useT();
+  const text = t(props.text);
+  return (
+    <span id={props.id} className="info hilfe such-info" title={text} aria-label={text} role="img" tabIndex={0} />
+  );
+}
 
 /** So lange wartet die Suche nach dem letzten Tastendruck, bevor sie den Server fragt. Startwert ohne Evidenz. */
 export const SUCHE_WARTET_MS = 250;
@@ -14,11 +27,30 @@ export const SUCHE_WARTET_MS = 250;
 export interface ZurSession {
   sessionId: string;
   geaendert: (k: Kontext) => void;
+  /** Ticket 303: Mit Vorgabe geht "Externe Evidenz suchen" aufgeklappt und ausgefüllt auf. */
+  evidenz?: EvidenzVorgabe;
+}
+
+/** Ticket 483: ein Stück Material für ein E-Learning. Bei einer Mitschrift ist `id` die Id ihrer Session. */
+export interface ELearningMaterial {
+  art: "dokument" | "notiz" | "mitschrift";
+  id: string;
+  titel: string;
 }
 
 /**
- * Öffnet die Seitenleiste mit einer Anfrage im Suchfeld und ihren Treffern. Start stellt die Funktion bereit, der
- * Reiter "Alle Dokumente" der Suchleiste im Viewer ruft sie auf (Ticket 124). Mit `zurSession` öffnet die Suche im
+ * Ticket 483: Die Suche öffnet aus "Aus der Suche" im Assistenten zum E-Learning im Vollbild, wie `elPick` im Mockup.
+ * Dort trägt jeder Treffer, der Material sein kann, einen Knopf zum Hinzufügen und Entfernen. `geaendert` bekommt nach
+ * jedem Klick die ganze Auswahl.
+ */
+export interface ZumELearning {
+  gewaehlt: ELearningMaterial[];
+  geaendert: (liste: ELearningMaterial[]) => void;
+}
+
+/**
+ * Öffnet die Seitenleiste mit einer Anfrage im Suchfeld und ihren Treffern. Start stellt die Funktion bereit. Der
+ * Reiter "Alle Dokumente" im Viewer nutzt sie seit Ticket 396 nicht mehr, er zeigt seine Treffer selbst. Mit `zurSession` öffnet die Suche im
  * Vollbild für diese Session, so ruft "Dokument hinzufügen" sie auf (Ticket 200).
  */
 export const LeistensucheKontext = createContext<((anfrage: string, zurSession?: ZurSession) => void) | null>(null);

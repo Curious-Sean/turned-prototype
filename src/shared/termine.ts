@@ -1,4 +1,5 @@
 import type { Termin, TerminArt } from "./schemas";
+import { TODO_PRIORITAETEN } from "./todos";
 import type { Schluessel } from "./woerterbuch";
 
 /** Name jeder Terminart im Wörterbuch. */
@@ -6,6 +7,7 @@ export const TERMINART_TEXT: Record<TerminArt, Schluessel> = {
   pruefung: "termin.art.pruefung",
   abgabe: "termin.art.abgabe",
   lerntermin: "termin.art.lerntermin",
+  meilenstein: "termin.art.meilenstein",
   uebrige: "termin.art.uebrige",
 };
 
@@ -39,24 +41,38 @@ function imUeberblick(t: Termin): boolean {
   return t.art !== "uebrige";
 }
 
-/** Frühester zuerst. Am selben Tag stehen ganztägige Termine vor denen mit Uhrzeit. */
+/**
+ * Frühester zuerst. Am selben Tag stehen ganztägige Termine vor denen mit Uhrzeit. Ticket 389: Zur selben Zeit ordnet die
+ * Priorität, hoch zuerst; sie ordnet nur die Anzeige.
+ */
 function frueher(a: Termin, b: Termin): number {
-  return a.datum.localeCompare(b.datum) || (a.uhrzeit ?? "").localeCompare(b.uhrzeit ?? "");
+  const rang = (t: Termin) => TODO_PRIORITAETEN.indexOf(t.prioritaet);
+  return a.datum.localeCompare(b.datum) || (a.uhrzeit ?? "").localeCompare(b.uhrzeit ?? "") || rang(a) - rang(b);
 }
 
-/** Für "Heute": die Termine aller Themen von heute bis in `TAGE_VORAUS - 1` Tagen, ohne übrige, frühester zuerst. */
+/** Ticket 389: der letzte Tag des Termins, bei einer Spanne ihr Ende. */
+export function letzterTag(t: Pick<Termin, "datum" | "endeDatum">): string {
+  return t.endeDatum ?? t.datum;
+}
+
+/** Ticket 389: Tag, ab dem `abstandText` zählt. Eine Spanne, die schon läuft, zählt ab heute. */
+export function abstandAb(t: Termin, heute: string): string {
+  return t.datum < heute ? heute : t.datum;
+}
+
+/**
+ * Für "Heute": die Termine aller Themen und ohne Thema von heute bis in `TAGE_VORAUS - 1` Tagen, ohne übrige, frühester
+ * zuerst. Ticket 389: dazu Spannen, die schon begonnen haben und noch laufen.
+ */
 export function naechsteTermine(termine: Termin[], heute: string): Termin[] {
   return termine
-    .filter((t) => {
-      const tage = tageBis(t.datum, heute);
-      return imUeberblick(t) && tage >= 0 && tage < TAGE_VORAUS;
-    })
+    .filter((t) => imUeberblick(t) && tageBis(letzterTag(t), heute) >= 0 && tageBis(t.datum, heute) < TAGE_VORAUS)
     .sort(frueher);
 }
 
 /** Für die Themenseite: die Termine des Themas ab heute, ohne übrige, frühester zuerst. */
 export function kommendeTermine(termine: Termin[], themaId: string, heute: string): Termin[] {
-  return termine.filter((t) => t.themaId === themaId && imUeberblick(t) && tageBis(t.datum, heute) >= 0).sort(frueher);
+  return termine.filter((t) => t.themaId === themaId && imUeberblick(t) && tageBis(letzterTag(t), heute) >= 0).sort(frueher);
 }
 
 /** Übersetzt einen Schlüssel des Wörterbuchs, wie `useT` in der Oberfläche. */

@@ -201,6 +201,20 @@ describe("Werkzeuge Suche und Seiten lesen", () => {
     await expect(u.gateway.antworten(auftrag, nichts)).rejects.toThrow(/tool choice was none/);
     expect(u.api.anfragen).toHaveLength(1);
   });
+
+  test("sucht das Modell in jeder Runde, antwortet es nach der vierten ohne Werkzeuge, Ticket 460", async () => {
+    // Bis Ticket 460 brach das Gateway nach vier Runden mit Werkzeugen ab, und die Person verlor die Antwort.
+    const suche = "werkzeug-suche.sse";
+    u = await umgebungErstellen([suche, suche, suche, suche, "nach-suche.sse"]);
+    const auftrag = await auftragFuer("vera", { werkzeuge });
+
+    const text = await u.gateway.antworten(auftrag, nichts);
+
+    expect(text).toBe("Digoxin steht im Skript auf Seite 33.");
+    expect(u.api.anfragen).toHaveLength(5);
+    expect(werkzeugeIn(u.api.anfragen[4]).wahl).toEqual({ type: "none" });
+    expect(await verbrauchLesen(u.db, auftrag.personId)).toHaveLength(5);
+  });
 });
 
 /** Die Anfrage ohne Cache-Marken. */
@@ -296,12 +310,14 @@ describe("Antworten mit fester Form", () => {
 
   test("kann das Modell sie laut Katalog nicht, steht das Schema nur im Text, wie bisher", async () => {
     u = await umgebungErstellen(["form-falsch.sse", "form-richtig.sse"], undefined, { katalog: { strukturiert: () => false } });
-    const auftrag = await auftragFuer("sami");
+    const auftrag = await auftragFuer("sami", { form: '{"frage":"...","lernzielId":"L1"}' });
 
     await u.gateway.geformt(auftrag, frageSchema);
 
     expect(u.api.anfragen[0]).not.toHaveProperty("output_config");
     expect(u.api.anfragen[0]).not.toHaveProperty("output_format");
+    // Ticket 530: Die Form steht nur auf diesem Weg in den Regeln.
+    expect(JSON.stringify(u.api.anfragen[0])).toContain("Antworte nur mit JSON ohne Codeblock");
   });
 
   test("kann das Modell keine strukturierte Ausgabe, aber Werkzeuge, holt das Gateway die Form über ein Werkzeug", async () => {
@@ -310,9 +326,10 @@ describe("Antworten mit fester Form", () => {
     u = await umgebungErstellen(["form-werkzeug.sse"], undefined, {
       katalog: { strukturiert: () => false, werkzeuge: () => true },
     });
-    const auftrag = await auftragFuer("theo");
+    const auftrag = await auftragFuer("theo", { form: '{"frage":"...","lernzielId":"L1"}' });
 
     expect(await u.gateway.geformt(auftrag, frageSchema)).toEqual({ frage: "Was ist die Vorlast?", lernzielId: "L1" });
+    expect(JSON.stringify(u.api.anfragen[0])).not.toContain("Antworte nur mit JSON");
     expect(u.api.anfragen[0]).toMatchObject({
       // Bei erzwungenem Werkzeug schickt das AI SDK an Anthropic nur dieses eine, ohne Suche und Seiten lesen.
       tools: [{ name: "antwort_abgeben", input_schema: { type: "object", required: ["frage", "lernzielId"] } }],
@@ -340,6 +357,50 @@ describe("Antworten mit fester Form", () => {
     expect(gelesen).toEqual(["D1 33-34"]);
     const namen = (u.api.anfragen[0] as { tools: { name: string }[] }).tools.map((t) => t.name);
     expect(namen).toEqual(["suche", "seiten_lesen", "antwort_abgeben"]);
+  });
+
+  test("mit Werkzeugen im Auftrag nimmt das Gateway das Formwerkzeug auch bei strukturierter Ausgabe, Ticket 330", async () => {
+    // Im strukturierten Modus schrieb nemotron-3.5-super-vl:free am 21.12.2026 sofort JSON und las keine Seite:
+    // "Turny schlägt weitere vor" kam über der Zeichengrenze leer zurück.
+    u = await umgebungErstellen(["werkzeug-seiten.sse", "form-werkzeug.sse"], undefined, {
+      katalog: { strukturiert: () => true, werkzeuge: () => true },
+    });
+    const gelesen: string[] = [];
+    const auftrag = await auftragFuer("ute", {
+      werkzeuge: {
+        suche: () => Promise.resolve({ text: "keine Treffer", schritt: { art: "suche", anfrage: "", treffer: 0 } }),
+        seitenLesen: ({ dokument, von, bis }) => {
+          gelesen.push(`${dokument} ${String(von)}-${String(bis)}`);
+          return Promise.resolve({ text: "[D1 S. 33]\nZ1 Digoxin", schritt: { art: "seiten", dokument, von, bis } });
+        },
+      },
+    });
+
+    expect(await u.gateway.geformt(auftrag, frageSchema)).toEqual({ frage: "Was ist die Vorlast?", lernzielId: "L1" });
+    expect(gelesen).toEqual(["D1 33-34"]);
+    expect(u.api.anfragen[0]).not.toHaveProperty("output_config");
+    const namen = (u.api.anfragen[0] as { tools: { name: string }[] }).tools.map((t) => t.name);
+    expect(namen).toEqual(["suche", "seiten_lesen", "antwort_abgeben"]);
+  });
+
+  test("liest das Modell in jeder Runde Seiten, gibt es nach der vierten die Form ab, Ticket 460", async () => {
+    const seiten = "werkzeug-seiten.sse";
+    u = await umgebungErstellen([seiten, seiten, seiten, seiten, "form-werkzeug.sse"], undefined, {
+      katalog: { strukturiert: () => false, werkzeuge: () => true },
+    });
+    const auftrag = await auftragFuer("wanda", {
+      werkzeuge: {
+        suche: () => Promise.resolve({ text: "keine Treffer", schritt: { art: "suche", anfrage: "", treffer: 0 } }),
+        seitenLesen: ({ dokument, von, bis }) =>
+          Promise.resolve({ text: "[D1 S. 33]\nZ1 Digoxin", schritt: { art: "seiten", dokument, von, bis } }),
+      },
+    });
+
+    expect(await u.gateway.geformt(auftrag, frageSchema)).toEqual({ frage: "Was ist die Vorlast?", lernzielId: "L1" });
+    expect(u.api.anfragen).toHaveLength(5);
+    // Bei erzwungenem Werkzeug schickt das AI SDK an Anthropic nur dieses eine, ohne Suche und Seiten lesen.
+    const namen = (u.api.anfragen[4] as { tools: { name: string }[] }).tools.map((t) => t.name);
+    expect(namen).toEqual(["antwort_abgeben"]);
   });
 
   test("fallen die Argumente des Werkzeugs durch die zod-Prüfung, geht der Fehler als Ergebnis des Aufrufs zurück", async () => {

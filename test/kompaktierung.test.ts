@@ -149,7 +149,7 @@ describe("Grenze von 170 000 Tokens", () => {
   });
 });
 
-/** Die Werkzeuge einer Session über 30 Seiten. Die Tests rufen sie nie auf. */
+/** Die Werkzeuge einer Session über der Zeichengrenze. Die Tests rufen sie nie auf. */
 const werkzeuge: Werkzeuge = {
   suche: () => Promise.resolve({ text: "", schritt: { art: "suche", anfrage: "", treffer: 0 } }),
   seitenLesen: () => Promise.resolve({ text: "", schritt: { art: "seiten", dokument: "D1", von: 1, bis: 1 } }),
@@ -193,7 +193,7 @@ describe("Was die Kompaktierung mit dem älteren Verlauf macht", () => {
     expect(JSON.stringify(u.api.anfragen[0])).not.toContain("Treffertext");
   });
 
-  test("ohne Werkzeuge, also bis 30 Seiten, bleibt das Material ganz: Turny könnte es nicht zurückholen", async () => {
+  test("ohne Werkzeuge, also unter der Zeichengrenze, bleibt das Material ganz: Turny könnte es nicht zurückholen", async () => {
     u = await umgebungErstellen(["zusammenfassung.sse", "hallo.sse"]);
     const k = kompaktierbar(170_000);
     const material = `Dokument D1: Skript.pdf\n\n[D1 S. 1]\nZ1 ${lang(5_000)}`;

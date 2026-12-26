@@ -6,6 +6,8 @@ import { useT } from "./sprache";
 import { Fehlermeldung } from "./Meldefenster";
 import { VersatzKontext } from "./seitenversatz";
 import { Icon } from "./Icon";
+import { AnstreichKontext, Anstreichknoepfe, DokumentnameKontext } from "./Anstreichen";
+import { useEscape } from "./escape";
 
 /**
  * Markierungen und Notizen im PDF (04-oberflaeche.md, PDF-Viewer). Die Person markiert Text, im kleinen Menü wählt
@@ -121,6 +123,10 @@ export function Markierungsmenue() {
   const viewport = usePdf((s) => s.viewportRef);
   const { getSelectionAsync, clearSelection } = usePdfSelection();
   const { anlegen } = useContext(MarkierungenKontext);
+  // Ticket 263: In einer Session stehen unter den Farben "Zitieren" und "In die Mitschrift".
+  const inSession = useContext(AnstreichKontext) !== null;
+  const dokumentname = useContext(DokumentnameKontext);
+  const [nr, setNr] = useState(0);
   const [auswahl, setAuswahl] = useState<Auswahl | null>(null);
   const [notizOffen, setNotizOffen] = useState(false);
   const [notiz, setNotiz] = useState("");
@@ -151,6 +157,7 @@ export function Markierungsmenue() {
               x: ort.left,
               y: ort.bottom + 8,
             });
+            setNr((n) => n + 1);
             setNotizOffen(false);
             setNotiz("");
             setFehler(false);
@@ -167,13 +174,14 @@ export function Markierungsmenue() {
     };
   }, [viewport, getSelectionAsync]);
 
-  if (!auswahl) return null;
-  const { seite } = auswahl;
-
   function schliessen() {
     setAuswahl(null);
     clearSelection();
   }
+  useEscape(auswahl !== null, schliessen);
+
+  if (!auswahl) return null;
+  const { seite } = auswahl;
 
   async function speichern(mitFarbe: MarkierungFarbe) {
     if (!auswahl || seite === null) return;
@@ -182,47 +190,57 @@ export function Markierungsmenue() {
     else setFehler(true);
   }
 
+  const farben = seite !== null && (
+    <div className="markierungsmenue-zeile">
+      {markierungFarbeSchema.options.map((f) => (
+        <button
+          key={f}
+          type="button"
+          className={`farbwahl ${f}`}
+          title={t(`markierung.farbe.${f}`)}
+          aria-label={t(`markierung.farbe.${f}`)}
+          aria-pressed={notizOffen ? f === farbe : undefined}
+          onClick={() => {
+            if (notizOffen) setFarbe(f);
+            else void speichern(f);
+          }}
+        />
+      ))}
+      {!notizOffen && (
+        <button
+          type="button"
+          className="neben klein-knopf"
+          onClick={() => {
+            setNotizOffen(true);
+          }}
+        >
+          {t("markierung.notiz")}
+        </button>
+      )}
+    </div>
+  );
+
   return (
     <div
-      className="markierungsmenue"
+      className={inSession ? "markierungsmenue anstreichleiste" : "markierungsmenue"}
       role="toolbar"
       aria-label={t("markierung.menue")}
-      style={{ left: `${String(auswahl.x)}px`, top: `${String(auswahl.y)}px` }}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") schliessen();
-      }}
+      style={{ left: `${String(Math.max(8, Math.min(auswahl.x, window.innerWidth - (inSession ? 358 : 0))))}px`, top: `${String(auswahl.y)}px` }}
     >
-      {seite === null ? (
-        <span className="klein">{t("markierung.eine_seite")}</span>
+      {seite === null && <span className="klein">{t("markierung.eine_seite")}</span>}
+      {notizOffen ? (
+        farben
       ) : (
+        <Anstreichknoepfe
+          key={nr}
+          text={auswahl.text.trim()}
+          quelle={{ art: "dokument", ...(dokumentname === null ? {} : { name: dokumentname }), ...(seite === null ? {} : { seite }) }}
+          davor={farben || undefined}
+          fertig={schliessen}
+        />
+      )}
+      {seite !== null && (
         <>
-          <div className="markierungsmenue-zeile">
-            {markierungFarbeSchema.options.map((f) => (
-              <button
-                key={f}
-                type="button"
-                className={`farbwahl ${f}`}
-                title={t(`markierung.farbe.${f}`)}
-                aria-label={t(`markierung.farbe.${f}`)}
-                aria-pressed={notizOffen ? f === farbe : undefined}
-                onClick={() => {
-                  if (notizOffen) setFarbe(f);
-                  else void speichern(f);
-                }}
-              />
-            ))}
-            {!notizOffen && (
-              <button
-                type="button"
-                className="neben klein-knopf"
-                onClick={() => {
-                  setNotizOffen(true);
-                }}
-              >
-                {t("markierung.notiz")}
-              </button>
-            )}
-          </div>
           {notizOffen && (
             <>
               <textarea

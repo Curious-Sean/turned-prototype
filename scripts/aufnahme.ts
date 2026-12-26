@@ -29,6 +29,8 @@ export interface Wiedergabe {
   roh: string[];
   /** Kopfzeilen jeder Anfrage, etwa der Schlüssel des Anbieters (Ticket 51). */
   kopfzeilen: Headers[];
+  /** Ticket 379: das Abbruchsignal jeder Anfrage, in der Reihenfolge der Anfragen. Ohne Signal `undefined`. */
+  signale: (AbortSignal | undefined)[];
 }
 
 /** Beantwortet die n-te Anfrage mit der n-ten Aufnahme. Eine Anfrage zu viel scheitert. */
@@ -36,12 +38,15 @@ export function wiedergabe(aufnahmen: (string | Aufnahme)[]): Wiedergabe {
   const anfragen: unknown[] = [];
   const roh: string[] = [];
   const kopfzeilen: Headers[] = [];
+  const signale: (AbortSignal | undefined)[] = [];
   const offen = aufnahmen.map((a) => (typeof a === "string" ? { datei: a } : a));
   return {
     anfragen,
     roh,
     kopfzeilen,
+    signale,
     fetch: (_eingabe, init) => {
+      signale.push(init?.signal ?? undefined);
       kopfzeilen.push(new Headers(init?.headers));
       const body = typeof init?.body === "string" ? init.body : "null";
       roh.push(body);
@@ -53,13 +58,13 @@ export function wiedergabe(aufnahmen: (string | Aufnahme)[]): Wiedergabe {
         return Promise.resolve(new Response(fehler, { status: aufnahme.status, headers: { "content-type": "application/json" } }));
       }
       return Promise.resolve(
-        new Response(ereignisStrom(aufnahme), { status: 200, headers: { "content-type": "text/event-stream" } }),
+        new Response(ereignisStrom(aufnahme, init?.signal ?? undefined), { status: 200, headers: { "content-type": "text/event-stream" } }),
       );
     },
   };
 }
 
-function ereignisStrom(aufnahme: Aufnahme): ReadableStream<Uint8Array> {
+function ereignisStrom(aufnahme: Aufnahme, signal?: AbortSignal): ReadableStream<Uint8Array> {
   const text = readFileSync(ORDNER + aufnahme.datei, "utf8");
   const ereignisse = (aufnahme.ersetzen ? text.replaceAll(aufnahme.ersetzen.von, aufnahme.ersetzen.durch) : text)
     .split(/\n\n+/)
@@ -67,11 +72,22 @@ function ereignisStrom(aufnahme: Aufnahme): ReadableStream<Uint8Array> {
     .map((e) => new TextEncoder().encode(`${e}\n\n`));
   return new ReadableStream({
     async start(steuerung) {
+      // Ticket 379: Wie bei der echten API endet der Strom mit einem Abbruchfehler, sobald die Anfrage abgebrochen wird.
+      const abgebrochen = new Promise<"abbruch">((aufloesen) => {
+        if (signal?.aborted) aufloesen("abbruch");
+        signal?.addEventListener("abort", () => {
+          aufloesen("abbruch");
+        });
+      });
       for (const [i, ereignis] of ereignisse.entries()) {
-        if (aufnahme.halt && i === aufnahme.halt.nachEreignissen) await aufnahme.halt.weiter;
+        if (aufnahme.halt && i === aufnahme.halt.nachEreignissen) {
+          if ((await Promise.race([aufnahme.halt.weiter, abgebrochen])) === "abbruch") break;
+        }
+        if (signal?.aborted) break;
         steuerung.enqueue(ereignis);
       }
-      steuerung.close();
+      if (signal?.aborted) steuerung.error(new DOMException("This operation was aborted", "AbortError"));
+      else steuerung.close();
     },
   });
 }

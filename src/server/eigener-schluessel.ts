@@ -34,18 +34,21 @@ export type EigenerZugang = Omit<ModellZugang, "fetch">;
  */
 export type Pruefaufruf = (zugang: EigenerZugang) => Promise<void>;
 
+/** Der Modellzugang ohne die Wahl der Verwaltung, die ergänzt `modellzugangRouten` (Ticket 332). */
+export type ZugangOhneStandard = Omit<Modellzugang, "standard" | "claudeCode">;
+
 export interface EigenerSchluessel {
   /** Ob SCHLUESSEL_GEHEIMNIS gesetzt ist. Sonst bietet die Oberfläche den eigenen Schlüssel nicht an. */
   verfuegbar: boolean;
   /** Stand und Auswahllisten für die Einstellungen der Person. */
-  lesen: (personId: string) => Promise<Modellzugang>;
+  lesen: (personId: string) => Promise<ZugangOhneStandard>;
   /**
    * Prüft die Wahl, ruft den Anbieter einmal kurz mit Schlüssel und Modell auf und speichert erst dann, verschlüsselt.
    * Wirft `SchluesselAbgelehnt`, ohne etwas zu ändern.
    */
-  speichern: (personId: string, wahl: ModellzugangSpeichern) => Promise<Modellzugang>;
+  speichern: (personId: string, wahl: ModellzugangSpeichern) => Promise<ZugangOhneStandard>;
   /** Löscht den Schlüssel. Danach gilt "Modell von turned". Geht auch ohne Geheimnis. */
-  loeschen: (personId: string) => Promise<Modellzugang>;
+  loeschen: (personId: string) => Promise<ZugangOhneStandard>;
   /**
    * Der Zugang der Person für `art`, oder `null` im Modus "Modell von turned". Ohne günstiges Modell gilt das gute.
    * Wirft `OhneGeheimnis`, wenn ein Schlüssel gespeichert ist, aber das Geheimnis fehlt oder nicht passt: Turny wechselt
@@ -110,6 +113,7 @@ export function eigenerSchluesselErstellen({
         name: m.name,
         eingabe: m.preis?.eingabe ?? null,
         ausgabe: m.preis?.ausgabe ?? null,
+        bilder: m.bilder,
       })),
     }));
 
@@ -123,7 +127,7 @@ export function eigenerSchluesselErstellen({
     return entschluesseln(schluessel, personId, gespeichert);
   }
 
-  async function lesen(personId: string): Promise<Modellzugang> {
+  async function lesen(personId: string): Promise<ZugangOhneStandard> {
     const z = await zeile(personId);
     let stand: ModellzugangStand = { modus: "turned" };
     if (z) {
@@ -195,15 +199,18 @@ export function eigenerSchluesselErstellen({
 }
 
 /**
- * Der Zugang für das Gateway: mit eigenem Schlüssel der der Person, sonst `turned`, die Wahl des Administrators
+ * Der Zugang für das Gateway: Claude Code, wenn die Person es eingeschaltet hat (Ticket 466), mit eigenem Schlüssel der der Person, sonst `turned`, die Wahl des Administrators
  * (ADR 0007). Das Gateway fragt vor jedem Aufruf.
  */
 export function zugangNachModus(
   eigener: Pick<EigenerSchluessel, "zugang">,
   art: Modellart,
   turned: () => Promise<EigenerZugang>,
+  claudeCode?: { zugang: (personId: string, art: Modellart) => Promise<EigenerZugang | null> },
 ): (personId: string) => Promise<EigenerZugang & { modus: Modus }> {
   return async (personId) => {
+    const cli = await claudeCode?.zugang(personId, art);
+    if (cli) return { ...cli, modus: "claudeCode" };
     const eigen = await eigener.zugang(personId, art);
     return eigen ? { ...eigen, modus: "eigenerSchluessel" } : { ...(await turned()), modus: "turned" };
   };

@@ -136,7 +136,7 @@ export async function kontextLesen(tx: AppDb, sessionId: string): Promise<Kontex
     planAn: zeile.planAn,
     dokumente: dokumente
       .filter((d) => !d.entfernt)
-      .map(({ kurz, id, dateiname, art, an, hinzugefuegt }) => ({ kurz, id, dateiname, art, an, hinzugefuegt })),
+      .map(({ kurz, id, dateiname, art, webadresse, an, hinzugefuegt }) => ({ kurz, id, dateiname, art, webadresse, an, hinzugefuegt })),
     notizen: await tx
       .select({ id: notiz.id, titel: notiz.titel, an: sessionNotiz.an })
       .from(sessionNotiz)

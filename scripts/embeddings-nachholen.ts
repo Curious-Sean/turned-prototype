@@ -6,21 +6,24 @@ import { mitDatenbank } from "./db/dev-datenbank";
 import { datenbankVerbinden } from "../src/server/db/client";
 import { migrieren } from "../src/server/db/migrieren";
 import { rollenFreischalten } from "../src/server/db/rollen";
-import { cohereErstellen, embeddingsNachholen } from "../src/server/bedeutung";
+import { cohereErstellen, coherePruefen, embeddingsNachholen } from "../src/server/bedeutung";
 import { kostenlimitAusDatenbank, verbrauchInDatenbank } from "../src/server/gateway";
-import { cohereSchluessel, konfigurationLesen } from "../src/server/konfiguration";
+import { diensteVonTurnedErstellen } from "../src/server/dienste-von-turned";
+import { konfigurationLesen } from "../src/server/konfiguration";
 
 const k = konfigurationLesen();
-const schluessel = cohereSchluessel(process.env);
-if (schluessel === null) {
-  console.error("COHERE_API_KEY fehlt. Trag den Schlüssel von Cohere in .env ein, dann starte das Skript erneut.");
-  process.exit(1);
-}
 await mitDatenbank(k.DATABASE_URL, async () => {
   await migrieren(k.DATABASE_URL);
   const verbindungen = await rollenFreischalten(k.DATABASE_URL, k.BETTER_AUTH_SECRET);
   const db = datenbankVerbinden(verbindungen.app);
   try {
+    // Wie der Server: COHERE_API_KEY, sonst der Schlüssel von der Seite "Modelle" (Ticket 261).
+    const schluessel = await diensteVonTurnedErstellen({ db, umgebung: process.env, pruefen: (_, s) => coherePruefen(s) }).schluessel("cohere");
+    if (schluessel === null) {
+      console.error("Kein Cohere-Schlüssel. Trag ihn auf der Seite Modelle ein oder als COHERE_API_KEY in .env, dann starte das Skript erneut.");
+      process.exitCode = 1;
+      return;
+    }
     const { eingebettet, offen } = await embeddingsNachholen({
       db,
       bedeutung: cohereErstellen({

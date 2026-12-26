@@ -11,9 +11,9 @@ function lernziel(kurznummer: string, grundlage = false) {
 }
 
 const PLAN: PlanSchritt[] = [
-  { nr: 1, name: "Was eine Herzinsuffizienz ist", status: "laeuft", voraussetzungen: [], lernziele: [lernziel("L4", true)] },
-  { nr: 2, name: "Ursachen", status: "offen", voraussetzungen: [1], lernziele: [lernziel("L1"), lernziel("L2")] },
-  { nr: 3, name: "ACE-Hemmer", status: "offen", voraussetzungen: [1, 2], lernziele: [lernziel("L3")] },
+  { nr: 1, name: "Was eine Herzinsuffizienz ist", status: "laeuft", voraussetzungen: [], gruppe: null, lernziele: [lernziel("L4", true)] },
+  { nr: 2, name: "Ursachen", status: "offen", voraussetzungen: [1], gruppe: null, lernziele: [lernziel("L1"), lernziel("L2")] },
+  { nr: 3, name: "ACE-Hemmer", status: "offen", voraussetzungen: [1, 2], gruppe: null, lernziele: [lernziel("L3")] },
 ];
 
 /** Text im SVG, wie der Browser ihn zeigt. */
@@ -58,7 +58,7 @@ describe("Plan als Diagramm", () => {
 
   test("Anführungszeichen und spitze Klammern im Namen erscheinen wörtlich", () => {
     const ergebnis = planZeichnen(
-      [{ nr: 1, name: 'Der "Frank-Starling" <Mechanismus>', status: "offen", voraussetzungen: [], lernziele: [] }],
+      [{ nr: 1, name: 'Der "Frank-Starling" <Mechanismus>', status: "offen", voraussetzungen: [], gruppe: null, lernziele: [] }],
       "de",
     );
     if (ergebnis.art !== "svg") throw new Error(ergebnis.quelltext);

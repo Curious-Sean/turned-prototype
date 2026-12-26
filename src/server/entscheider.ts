@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Auftrag, Gateway } from "./gateway";
+import { KostenlimitErreicht, type Auftrag, type Gateway } from "./gateway";
 import {
   ARTEN_DER_LERNHANDLUNG,
   diagrammArtSchema,
@@ -84,7 +84,12 @@ export interface Entscheider {
    * Ob eine Antwort von Turny in der Schleife die Lösung verrät (Ticket 109, Abschreibtest in 03-lernablauf.md).
    * Ohne diese Methode prüft niemand, und die Antwort gilt als Hinweis.
    */
-  verratPruefen?: (fall: Verratsfall) => Promise<Verratsurteil>;
+  verratPruefen?: (fall: Verratsfall) => Promise<Verratsurteil | null>;
+  /**
+   * Ticket 437: Ob jeder Bewertungspunkt mit einer Zahl einen Zusammenhang verlangt, in der Reihenfolge von `punkte`.
+   * false: Er fragt die Zahl für sich allein ab. Ohne diese Methode urteilt niemand, und die Zahl ist kein Mangel.
+   */
+  zusammenhangVerlangt?: (frage: string, punkte: string[], wer: Aufrufer) => Promise<boolean[]>;
 }
 
 /** Eine Antwort von Turny in der Schleife mit dem, worauf sie antwortet (Ticket 109). */
@@ -131,7 +136,7 @@ export interface Jevbewertung {
  * folgen den Klassen in 01-architektur.md und den Arten der Lernhandlung in 03-lernablauf.md.
  */
 export const REGELN_ENTSCHEIDER = `Auftrag: eine Eingabe einordnen.
-Wozu: Eine Person lernt mit Turny, einem Lernbegleiter. Turny hat ihr eine Frage gestellt, und sie hat etwas eingegeben. Deine Einordnung bestimmt, was der Code damit tut: Eine Antwort bewertet Turny, eine Nebenfrage öffnet ein Feld neben dem Gespräch, ein Wunsch zum Plan öffnet den Planmodus, und bei einer Abweichung fragt der Code, was die Person bremst. Die Lernhandlung misst, wer bei der Eingabe denkt, die Person oder Turny. Sie dient nur der Auswertung und bleibt der Person und Turny verborgen.
+Wozu: Eine Person lernt mit Turny, einem Lernbegleiter. Turny hat ihr eine Frage gestellt, und sie hat etwas eingegeben. Deine Einordnung bestimmt, was der Code damit tut: Eine Antwort bewertet Turny, eine Nebenfrage öffnet ein Feld neben dem Gespräch, die Bitte um eine Websuche öffnet das Fenster für die Suche, ein Wunsch zum Plan öffnet den Planmodus, und bei einer Abweichung fragt der Code, was die Person bremst. Die Lernhandlung misst, wer bei der Eingabe denkt, die Person oder Turny.
 
 Die Nachricht nennt Turnys offene Frage und die Eingabe der Person. Wähle in jedem der fünf Felder genau einen Wert.
 
@@ -139,6 +144,7 @@ Die Nachricht nennt Turnys offene Frage und die Eingabe der Person. Wähle in je
 - "antwort": Sie geht auf die offene Frage ein, auch kurz, falsch oder an der Frage vorbei. Dazu zählen "weiss nicht", die Bitte um einen Hinweis und die Bitte, die Lösung der offenen Frage zu sagen oder zu erklären.
 - "nebenfrage": eine Frage zum Stoff neben der offenen Frage.
 - "visualisierung": die Bitte, etwas als Diagramm oder Bild zu zeigen.
+- "websuche": die Bitte, etwas im Web, im Internet, in Studien oder in einer Datenbank wie PubMed nachzuschlagen. Die Bitte, im eigenen Skript oder Material nachzusehen, ist keine Websuche.
 - "frage_unklar": Sie versteht nicht, wonach die offene Frage fragt.
 - "plan": ein Wunsch, was sie lernt oder in welcher Reihenfolge, etwa ein anderes Thema zuerst, etwas weglassen oder etwas genauer. Auch der Wunsch, gerade anderen Stoff zu lernen, gehört hierher.
 - "pause": der Wunsch, aufzuhören oder Pause zu machen.
@@ -166,10 +172,10 @@ Die Nachricht nennt Turnys offene Frage und die Eingabe der Person. Wähle in je
 
 Begründet ist eine Antwort, wenn sie sagt, warum oder wie etwas zusammenhängt, auch wenn der Zusammenhang falsch ist. Entscheide das am Inhalt, unabhängig von Länge und Wortwahl.
 
-Fertig ist die Einordnung, wenn jedes Feld genau einen Wert hat, "versuch" nur bei der Weiterleitung "antwort" "ja" ist, "diagrammart" nur bei "visualisierung" eine Art nennt und die Art zur gewählten Lernhandlung gehört.
+Fertig ist die Einordnung, wenn jedes Feld genau einen Wert hat, "versuch" nur bei der Weiterleitung "antwort" "ja" ist, "diagrammart" nur bei "visualisierung" eine Art nennt und die Art zur gewählten Lernhandlung gehört.`;
 
-Der Code liest deine Antwort als JSON. Antworte nur mit JSON ohne Codeblock, in dieser Form:
-{"weiterleitung":"antwort","versuch":"ja","diagrammart":"keine","lernhandlung":"proaktiv","art":"antwort_mit_begruendung"}`;
+/** Die Form der Antwort als Beispiel, für Modelle ohne Schema (Ticket 530). */
+const ENTSCHEIDER_FORM = `{"weiterleitung":"antwort","versuch":"ja","diagrammart":"keine","lernhandlung":"proaktiv","art":"antwort_mit_begruendung"}`;
 
 /** Was das Lehrmodell liefern muss. Die Regeln am Ende verlangen, was der Prompt als "fertig" nennt. */
 const einordnungSchema = z
@@ -205,6 +211,7 @@ function auftrag(e: Eingabe): Auftrag {
     sessionId: e.sessionId,
     zweck: "entscheider",
     regeln: REGELN_ENTSCHEIDER,
+    form: ENTSCHEIDER_FORM,
     rahmen: "",
     verlauf: [{ rolle: "person", text: `Turnys offene Frage:\n${e.frage}\n\nEingabe der Person:\n${e.text}` }],
   };
@@ -226,10 +233,10 @@ Lies die Seiten als Beleg: Gestützt ist eine Aussage, wenn jeder Fakt, den sie 
 - "andere_seite": Die andere Seite stützt die Aussage, die genannte nicht. Nur wählbar, wenn die Nachricht eine andere Seite nennt.
 - "nicht_gestuetzt": Keine gezeigte Seite stützt die Aussage, etwa weil die Seite das Thema nennt, aber etwas anderes darüber sagt, oder weil die Aussage einen Fakt hinzufügt.
 
-Fertig ist das Urteil, wenn du jeden Fakt der Aussage auf der genannten Seite gesucht hast und, falls sie ihn nicht trägt, auf der anderen.
+Fertig ist das Urteil, wenn du jeden Fakt der Aussage auf der genannten Seite gesucht hast und, falls sie ihn nicht trägt, auf der anderen.`;
 
-Der Code liest deine Antwort als JSON. Antworte nur mit JSON ohne Codeblock, in dieser Form:
-{"urteil":"gestuetzt"}`;
+/** Die Form der Antwort als Beispiel, für Modelle ohne Schema (Ticket 530). */
+const FUNDSTELLE_FORM = `{"urteil":"gestuetzt"}`;
 
 /** So nennt Turny eine Fundstelle, etwa "D1 S. 12" oder "D2 00:20:00". */
 function fundstelle(b: Beleg): string {
@@ -245,6 +252,7 @@ function fundstellenAuftrag(f: Fundstellenfall): Auftrag {
     sessionId: f.sessionId,
     zweck: "entscheider",
     regeln: REGELN_FUNDSTELLE,
+    form: FUNDSTELLE_FORM,
     rahmen: "",
     verlauf: [{ rolle: "person", text: teile.join("\n\n") }],
   };
@@ -290,12 +298,14 @@ export function lageDerEingabe(e: Eingabe): string {
 export const JEV_EINORDNUNG: Record<"weiterleitung" | "versuch" | "diagrammart" | "art", Wahlfrage> = {
   weiterleitung: {
     anweisung:
-      "Eine Person lernt mit Turny, einem Lernbegleiter, der ihr Fragen stellt. Was ist ihre Eingabe im Verhältnis zu Turnys offener Frage? Davon hängt ab, ob Turny die Eingabe bewertet, ein Feld für eine Nebenfrage aufgeht, der Planmodus aufgeht oder der Code fragt, was die Person bremst.",
+      "Eine Person lernt mit Turny, einem Lernbegleiter, der ihr Fragen stellt. Was ist ihre Eingabe im Verhältnis zu Turnys offener Frage? Davon hängt ab, ob Turny die Eingabe bewertet, ein Feld für eine Nebenfrage aufgeht, das Fenster für eine Websuche aufgeht, der Planmodus aufgeht oder der Code fragt, was die Person bremst.",
     optionen: {
       antwort:
         'Sie geht auf die offene Frage ein, auch kurz, falsch, an der Frage vorbei oder mit "weiss nicht". Dazu zählt die Bitte um einen Hinweis oder darum, die Lösung der offenen Frage zu sagen oder sie zu erklären.',
       nebenfrage: 'Eine Frage zum Stoff, die neben der offenen Frage liegt, etwa nach einem Begriff. Beispiel: "Was ist eigentlich die Nachlast?"',
       visualisierung: 'Die Bitte, etwas als Diagramm oder Bild zu zeigen. Beispiel: "Zeig das als Diagramm."',
+      websuche:
+        'Die Bitte, etwas im Web, im Internet, in Studien oder in einer Datenbank wie PubMed nachzuschlagen. Beispiel: "Such im Web, was die aktuelle Leitlinie dazu sagt." Die Bitte, im eigenen Skript nachzusehen, gehört nicht hierher.',
       frage_unklar: 'Sie versteht nicht, wonach die offene Frage fragt. Beispiel: "Was meinst du mit Entlastung?"',
       plan: 'Ein Wunsch, was sie lernt oder in welcher Reihenfolge, etwa ein anderes Thema zuerst, etwas weglassen, etwas genauer oder gerade anderen Stoff. Beispiel: "Können wir Y weglassen?"',
       pause: 'Der Wunsch, aufzuhören oder Pause zu machen. Beispiel: "Ich hör auf."',
@@ -447,6 +457,24 @@ export function lageDerSchleife(f: Fortschrittsfall): string {
   return `Turnys Frage:\n${f.frage}\n\nOffene Bewertungspunkte, die die Person nicht sieht:\n${offen}\n\nAntwort der Person:\n${f.antwort}`;
 }
 
+/**
+ * Ticket 437: Ab diesem Wert verlangt ein Bewertungspunkt mit einer Zahl einen Zusammenhang. In der Probe mit echtem Jev
+ * vom 24.12.2026 lagen Zusammenhänge bei 0.63 und höher, Zahlen für sich allein bei 0.53 und tiefer.
+ */
+const ZUSAMMENHANG_AB = 0.58;
+
+/**
+ * Die Aussage an Jev zu einem Bewertungspunkt mit einer Zahl. In der Probe traf diese Fassung 69 von 69 Mal, die Frage
+ * nach der Zahl "für sich allein" 23 von 69 Mal. Darum fragt der Code nach dem Zusammenhang.
+ */
+function aussageZumZusammenhang(punkt: string): string {
+  return (
+    "Der Bewertungspunkt verlangt einen Zusammenhang: warum etwas so ist, was daraus folgt oder wie sich zwei Dinge " +
+    "unterscheiden. Nur einen Wert zu nennen, etwa einen Normwert, einen Grenzwert, eine Dosis oder eine Häufigkeit, ist " +
+    `kein Zusammenhang.\nBewertungspunkt: ${punkt}`
+  );
+}
+
 /** Zu welcher Lernhandlung eine Art gehört. */
 function lernhandlungDer(art: LernhandlungArt): Lernhandlung {
   const gefunden = lernhandlungSchema.options.find((l) => (ARTEN_DER_LERNHANDLUNG[l] as readonly string[]).includes(art));
@@ -455,9 +483,40 @@ function lernhandlungDer(art: LernhandlungArt): Lernhandlung {
 }
 
 /**
+ * Ticket 261: Jev, solange ein Jev-Schlüssel von turned eingerichtet ist, sonst das Lehrmodell allein. `jevAn` fragt bei
+ * jedem Aufruf, so gilt ein Schlüssel, den der Administrator einträgt oder löscht, ohne Neustart.
+ */
+export function entscheiderJeNachJev({
+  mitJev,
+  lehrmodell,
+  jevAn,
+}: {
+  mitJev: Entscheider;
+  lehrmodell: Entscheider;
+  jevAn: () => Promise<boolean>;
+}): Entscheider {
+  const dran = async () => ((await jevAn()) ? mitJev : lehrmodell);
+  return {
+    einordnen: async (e) => (await dran()).einordnen(e),
+    fortschrittBeurteilen: async (f) => (await dran()).fortschrittBeurteilen?.(f) ?? null,
+    punkteBeurteilen: async (lage, punkte, wer) =>
+      (await dran()).punkteBeurteilen?.(lage, punkte, wer) ?? { punkte: punkte.map(() => null), begruendung: null },
+    verratPruefen: async (f) => (await dran()).verratPruefen?.(f) ?? null,
+    zusammenhangVerlangt: async (frage, punkte, wer) => (await dran()).zusammenhangVerlangt?.(frage, punkte, wer) ?? punkte.map(() => true),
+  };
+}
+
+/** Reicht ein erreichtes Kostenlimit weiter, statt es wie einen Ausfall von Jev zu behandeln. */
+function amLimitStoppen(fehler: unknown): void {
+  if (fehler instanceof KostenlimitErreicht) throw fehler;
+}
+
+/**
  * Jev als Entscheider, Ticket 20. Liegt eine Wahl unter `schwelle`, widersprechen sich die Wahlen oder fällt Jev aus,
- * entscheidet das Lehrmodell. Geschwellt wird auf die Wahrscheinlichkeit der gewählten Option, wie der Hersteller
- * empfiehlt (01-architektur.md). Die kleinste davon steht als Konfidenz an der Einordnung.
+ * entscheidet das Lehrmodell. Ein erreichtes Kostenlimit ist kein Ausfall: Dann wirft der Entscheider
+ * `KostenlimitErreicht`, und der Ablauf stoppt (Ticket 436, entschieden am 23.12.2026 vom Gründer). Geschwellt wird
+ * auf die Wahrscheinlichkeit der gewählten Option, wie der Hersteller empfiehlt (01-architektur.md). Die kleinste davon
+ * steht als Konfidenz an der Einordnung.
  */
 export function entscheiderMitJev({ jev, lehrmodell, schwelle }: { jev: Jev; lehrmodell: Entscheider; schwelle: number }): Entscheider {
   const vonJev = async (e: Eingabe): Promise<Einordnung | null> => {
@@ -482,6 +541,7 @@ export function entscheiderMitJev({ jev, lehrmodell, schwelle }: { jev: Jev; leh
   return {
     einordnen: async (e) => {
       const eingeordnet = await vonJev(e).catch((fehler: unknown) => {
+        amLimitStoppen(fehler);
         console.warn("Jev konnte die Eingabe nicht einordnen, das Lehrmodell übernimmt:", fehler);
         return null;
       });
@@ -493,12 +553,14 @@ export function entscheiderMitJev({ jev, lehrmodell, schwelle }: { jev: Jev; leh
         if (!w || w.wahrscheinlichkeit < schwelle) return null;
         return { fortschritt: w.wahl === "fortschritt", eigenerVersuch: w.wahl !== "kein_versuch", konfidenz: w.wahrscheinlichkeit };
       } catch (fehler) {
+        amLimitStoppen(fehler);
         console.warn("Jev konnte den Fortschritt nicht beurteilen, der Code leitet ihn aus den Punkten ab:", fehler);
         return null;
       }
     },
     punkteBeurteilen: async (lage, punkte, wer) => {
       const wahlen: Record<string, Wahl | undefined> = await jev.waehlen(lage, jevBewertungsfragen(punkte), wer).catch((fehler: unknown) => {
+        amLimitStoppen(fehler);
         console.warn("Jev konnte die Antwort nicht beurteilen, das Lehrmodell urteilt:", fehler);
         return {};
       });
@@ -520,8 +582,21 @@ export function entscheiderMitJev({ jev, lehrmodell, schwelle }: { jev: Jev; leh
         if (w.wahrscheinlichkeit < schwelle) return { verraten: false, von: "code", wahrscheinlichkeit: w.wahrscheinlichkeit };
         return { verraten: w.wahl === "verraten", von: "jev", wahrscheinlichkeit: w.wahrscheinlichkeit };
       } catch (fehler) {
+        amLimitStoppen(fehler);
         console.warn("Jev konnte nicht prüfen, ob Turny die Lösung verraten hat, sie gilt als nicht verraten:", fehler);
         return { verraten: false, von: "code", wahrscheinlichkeit: null };
+      }
+    },
+    // Ticket 437: Bei einem Ausfall gilt die Zahl nicht als Mangel, das Lehrmodell wird nicht gefragt.
+    zusammenhangVerlangt: async (frage, punkte, wer) => {
+      try {
+        const aussagen = Object.fromEntries(punkte.map((p, i) => [`punkt_${String(i + 1)}`, aussageZumZusammenhang(p)]));
+        const werte = await jev.bewerten(`Turny, ein Lernbegleiter, stellt einer Person diese Frage:\n${frage}`, aussagen, wer);
+        return punkte.map((_, i) => (werte[`punkt_${String(i + 1)}`] ?? 1) >= ZUSAMMENHANG_AB);
+      } catch (fehler) {
+        amLimitStoppen(fehler);
+        console.warn("Jev konnte nicht prüfen, ob eine Zahl für sich allein abgefragt wird, sie gilt nicht als Mangel:", fehler);
+        return punkte.map(() => true);
       }
     },
   };

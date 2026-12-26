@@ -37,6 +37,14 @@ async function notizen(cookie: string) {
 }
 
 describe("Löschen legt in den Papierkorb", () => {
+  test("eine gelöschte Notiz liefert ihren Text für die Suche mit (Ticket 361)", async () => {
+    const cookie = await personAnmelden(u, "text_suche");
+    const id = await notizAnlegen(cookie, "Niere");
+    await u.anfrage(`/api/notizen/${id}`, { cookie, methode: "PATCH", body: { inhalt: [{ id: "a", type: "paragraph", props: {}, content: [{ type: "text", text: "Henle-Schleife", styles: {} }], children: [] }] } });
+    await u.anfrage(`/api/notizen/${id}`, { cookie, methode: "DELETE" });
+    expect((await papierkorb(cookie))[0]?.text).toContain("Henle-Schleife");
+  });
+
   test("eine gelöschte Notiz verschwindet aus den Notizen und liegt im Papierkorb", async () => {
     const cookie = await personAnmelden(u, "mara");
     const bleibt = await notizAnlegen(cookie, "Herzzyklus");
@@ -47,7 +55,7 @@ describe("Löschen legt in den Papierkorb", () => {
     expect(geloescht.status).toBe(204);
     expect((await notizen(cookie)).map((n) => n.id)).toEqual([bleibt]);
     expect((await u.anfrage(`/api/notizen/${weg}`, { cookie })).status).toBe(404);
-    expect(await papierkorb(cookie)).toEqual([{ art: "notiz", id: weg, titel: "Niere", geloeschtAm: expect.any(String) as string }]);
+    expect(await papierkorb(cookie)).toEqual([{ art: "notiz", id: weg, titel: "Niere", text: expect.any(String) as string, geloeschtAm: expect.any(String) as string }]);
   });
 
   test("eine andere Person löscht die Notiz nicht und sieht nichts im Papierkorb", async () => {
@@ -232,7 +240,7 @@ describe("Bilder aus dem Text einer Notiz", () => {
 
     await n.speichern([bildBlock(bleibt, "b")]);
 
-    expect(await papierkorb(cookie)).toEqual([{ art: "bild", id: bildId(weg), titel: "Herzklappen", geloeschtAm: expect.any(String) as string }]);
+    expect(await papierkorb(cookie)).toEqual([{ art: "bild", id: bildId(weg), titel: "Herzklappen", text: "", geloeschtAm: expect.any(String) as string }]);
     expect((await u.anfrage(weg, { cookie })).status).toBe(200);
   });
 

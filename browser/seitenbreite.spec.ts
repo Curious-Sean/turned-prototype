@@ -16,7 +16,6 @@ async function sessionOeffnen(page: Page) {
 
 test("Ziehen am Griff macht den rechten Bereich breiter und schmaler, beide Seiten bleiben lesbar", async ({ person: { page } }) => {
   const { seite, griff } = await sessionOeffnen(page);
-  await expect(griff).toHaveAttribute("title", de["schritt.breite_ziehen"]);
   const gespraech = page.getByRole("region", { name: de["schritt.gespraech"] });
   const vorher = await breite(seite);
 
@@ -70,4 +69,69 @@ test("mit den Pfeiltasten ändert der Griff die Breite", async ({ person: { page
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("ArrowRight");
   await expect.poll(() => breite(seite)).toBe(vorher - 20);
+});
+
+// Ticket 485: Man fährt in der Session dauernd über die Grenze. Dabei darf weder die Linie noch der Mauszeiger wechseln.
+test("der Griff erscheint erst nach kurzem Verweilen, beim Ziehen und mit der Tastatur sofort", async ({ person: { page } }) => {
+  const { seite, griff } = await sessionOeffnen(page);
+  const linie = griff.locator("span");
+  const kasten = await griff.boundingBox();
+  if (!kasten) throw new Error("Griff ohne Kasten");
+  const x = kasten.x + kasten.width / 2;
+  const y = kasten.y + kasten.height / 2;
+  // Die Uhr steht still, damit ein langsamer Prüflauf aus dem Darüberfahren kein Verweilen macht.
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 60_000);
+
+  // Nur darübergefahren: Es erscheint nichts, auch nicht verspätet.
+  await page.mouse.move(x, y);
+  await page.clock.runFor(40);
+  await expect(griff).not.toHaveCSS("cursor", "col-resize");
+  await expect(linie).toHaveCSS("opacity", "0");
+  await page.mouse.move(x - 200, y);
+  await page.clock.runFor(1000);
+  await expect(linie).toHaveCSS("opacity", "0");
+
+  // Verweilt: Linie und Mauszeiger kommen zusammen, deutlich vor den 0,2 Sekunden, die dem Gründer zu lang waren.
+  await page.mouse.move(x, y);
+  await page.clock.runFor(100);
+  await expect(griff).toHaveCSS("cursor", "col-resize");
+  await expect(linie).toHaveCSS("opacity", "1");
+  await page.mouse.move(x - 200, y);
+  await expect(griff).not.toHaveCSS("cursor", "col-resize");
+  await expect(linie).toHaveCSS("opacity", "0");
+
+  // Ziehen ohne Wartezeit. Die Linie bleibt, auch wenn die Maus dem Griff an der Grenze davonläuft.
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await expect(linie).toHaveCSS("opacity", "1");
+  await page.mouse.move(1399, y, { steps: 5 });
+  expect(await breite(seite)).toBe(240);
+  await expect(linie).toHaveCSS("opacity", "1");
+  await page.mouse.up();
+  await expect(linie).toHaveCSS("opacity", "0");
+
+  await page.keyboard.press("Tab");
+  await griff.focus();
+  await expect(linie).toHaveCSS("opacity", "1");
+});
+
+// Ticket 526: Unter 760 px Breite bliebe dem Gespräch neben dem rechten Bereich zu wenig Platz.
+test("am Handy steht der rechte Bereich unter dem Gespräch, ab 760 px daneben", async ({ person: { page } }) => {
+  const { seite, griff } = await sessionOeffnen(page);
+  const gespraech = page.getByRole("region", { name: de["schritt.gespraech"] });
+  const lage = async () => {
+    const [g, s] = [await gespraech.boundingBox(), await seite.boundingBox()];
+    if (!g || !s) throw new Error("Bereich ohne Kasten");
+    return s.y >= g.y + g.height ? "darunter" : "daneben";
+  };
+  await page.setViewportSize({ width: 760, height: 844 });
+  await expect(griff).toBeVisible();
+  expect(await lage()).toBe("daneben");
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(griff).toBeHidden();
+  expect(await lage()).toBe("darunter");
+  expect(await breite(gespraech)).toBeGreaterThanOrEqual(300);
+  expect(await breite(seite)).toBeGreaterThanOrEqual(330);
 });

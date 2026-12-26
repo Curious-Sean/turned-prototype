@@ -2,7 +2,7 @@ import type { Aufnahme } from "../scripts/aufnahme";
 import { afterEach, describe, expect, test } from "vitest";
 import { verbrauchInDatenbank, verbrauchLesen } from "../src/server/gateway";
 import { konzepteLesen } from "../src/server/konzept";
-import { ueberspringenLesen, versucheLesen } from "../src/server/versuch";
+import { versucheLesen } from "../src/server/versuch";
 import {
   gespraechSchema,
   lernzielListeSchema,
@@ -12,6 +12,7 @@ import {
   type Gespraech,
   type SchrittEingabe,
   type TurnyEreignis,
+  type Zitat,
 } from "../src/shared/schemas";
 import { pngBauen } from "./png";
 import {
@@ -22,10 +23,11 @@ import {
   skizzeAnlegen,
   skizzeFormular,
   themaAnlegen,
+  turnyEreignisse,
   umgebungErstellen,
-  type Umgebung,
+  type Umgebung, ueberspringenLesen,
 } from "./umgebung";
-import { entscheiderMitJev, entscheiderMitLehrmodell, type Einordnung } from "../src/server/entscheider";
+import { entscheiderFest, entscheiderMitJev, entscheiderMitLehrmodell, type Einordnung } from "../src/server/entscheider";
 import { jevErstellen } from "../src/server/jev";
 
 // Ein Schritt mit Erklärung, Ticket 13. Siehe 03-lernablauf.md, "Ablauf pro Schritt", und 01-architektur.md,
@@ -41,10 +43,10 @@ const SKRIPT = { name: "skript.txt", daten: "ACE-Hemmer senken die Nachlast." };
 const FOLIEN = { name: "folien.md", daten: "Gegen einen tieferen Druck pumpt das Herz mit weniger Kraft." };
 
 /** Lena startet eine Session zu L1 mit zwei Dokumenten, Turny plant sie mit plan.sse. */
-async function sessionMitPlan(umgebung: Umgebung, cookie: string) {
+async function sessionMitPlan(umgebung: Umgebung, cookie: string, folien = FOLIEN) {
   const themaId = await themaAnlegen(umgebung, cookie, "Herzinsuffizienz");
   const dokumentIds: string[] = [];
-  for (const datei of [SKRIPT, FOLIEN]) {
+  for (const datei of [SKRIPT, folien]) {
     const antwort = await hochladen(umgebung, cookie, themaId, datei);
     dokumentIds.push(((await antwort.json()) as { id: string }).id);
   }
@@ -104,11 +106,11 @@ describe("Ablauf pro Schritt", () => {
     expect(anfang.nachrichten).toEqual([]);
     expect(anfang.offen).toEqual({
       art: "einschaetzung",
-      text: "Wie gut kannst du „Der Kreislauf“ schon? Welche Unterthemen sitzen besser, welche schlechter?",
+      text: "Schreibe alles auf, was du über „Der Kreislauf“ weisst und wo du dich unsicher fühlst.",
     });
     expect(anfang.dokumente).toEqual([
-      { kurz: "D1", id: dokumentIds[0], dateiname: "skript.txt", art: "text" },
-      { kurz: "D2", id: dokumentIds[1], dateiname: "folien.md", art: "text" },
+      { kurz: "D1", id: dokumentIds[0], dateiname: "skript.txt", art: "text", webadresse: null },
+      { kurz: "D2", id: dokumentIds[1], dateiname: "folien.md", art: "text", webadresse: null },
     ]);
     expect(u.api.anfragen).toHaveLength(1);
 
@@ -153,26 +155,15 @@ describe("Ablauf pro Schritt", () => {
     expect(ende.nachrichten.at(-1)?.text).toContain("ACE-Hemmer senken die Nachlast. [D1 S. 1]");
   });
 
-  test("Neu für mich springt zur Vermutung", async () => {
+  test("Weiss nicht auf die Einstiegsfrage führt zur Vermutung", async () => {
     u = await umgebungErstellen(["plan.sse", "schritt-vermutung.sse"]);
     const cookie = await personAnmelden(u, "lena");
     const { id } = await sessionMitPlan(u, cookie);
 
-    await antworten(u, cookie, id, { text: "Neu für mich", sicherheit: null, neuFuerMich: true });
+    await antworten(u, cookie, id, { text: "Weiss nicht", sicherheit: null });
 
     expect(anfrage(u, 1)).toContain("Vorgabe: Bitte um eine Vermutung");
     expect((await gespraech(u, cookie, id)).offen?.art).toBe("vermutung");
-  });
-
-  test("das Gespräch der Session bleibt aus dem allgemeinen Gespräch mit Turny heraus", async () => {
-    u = await umgebungErstellen(["plan.sse", "schritt-probe-1.sse"]);
-    const cookie = await personAnmelden(u, "lena");
-    const { id } = await sessionMitPlan(u, cookie);
-    await antworten(u, cookie, id, { text: "Den Kreislauf grob.", sicherheit: 50 });
-
-    const verlauf = await u.anfrage("/api/turny/verlauf", { cookie });
-
-    expect(await verlauf.json()).toEqual([]);
   });
 
   test("die Session einer anderen Person bleibt unsichtbar", async () => {
@@ -222,9 +213,9 @@ describe("Stabiler Anfang im Cache", () => {
   });
 });
 
-/** Bis zur Lernzielfrage: Neu für mich, Vermutung, Erklärung, Wiedergabe. Turny stellt dann die Frage aus `frage`. */
+/** Bis zur Lernzielfrage: Weiss nicht, Vermutung, Erklärung, Wiedergabe. Turny stellt dann die Frage aus `frage`. */
 async function bisZurFrage(umgebung: Umgebung, cookie: string, id: string): Promise<TurnyEreignis[]> {
-  await antworten(umgebung, cookie, id, { text: "Neu für mich", sicherheit: null, neuFuerMich: true });
+  await antworten(umgebung, cookie, id, { text: "Weiss nicht", sicherheit: null });
   await antworten(umgebung, cookie, id, { text: "Weil es weniger drücken muss?", sicherheit: 30 });
   return antworten(umgebung, cookie, id, { text: "Das Herz pumpt gegen weniger Druck.", sicherheit: 70 });
 }
@@ -263,13 +254,14 @@ describe("Frage stellen und beantworten", () => {
       maengel: [],
     });
     expect(frage?.punkte).toEqual([
-      { nr: 1, wortlaut: "ACE-Hemmer senken die Nachlast", dokumentId: dokumentIds[0], seite: 1, zeitmarke: null, pruefergebnis: "gestuetzt", urteil: null, aussage: null, ursache: null, urteilVon: null, urteilWahrscheinlichkeit: null, konzeptId: expect.any(String) as string },
+      { nr: 1, wortlaut: "ACE-Hemmer senken die Nachlast", dokumentId: dokumentIds[0], seite: 1, zeitmarke: null, weitereBelege: [], pruefergebnis: "gestuetzt", urteil: null, aussage: null, ursache: null, urteilVon: null, urteilWahrscheinlichkeit: null, konzeptId: expect.any(String) as string },
       {
         nr: 2,
         wortlaut: "Gegen tieferen Druck pumpt das Herz mit weniger Kraft",
         dokumentId: dokumentIds[1],
         seite: 1,
         zeitmarke: null,
+        weitereBelege: [],
         pruefergebnis: "gestuetzt",
         urteil: null,
         aussage: null,
@@ -306,7 +298,7 @@ describe("Frage stellen und beantworten", () => {
     expect(frage?.antwortzeitMs).toBeGreaterThanOrEqual(0);
     // Die Sicherheit geht mit der Antwort an Turny. L1 ist das einzige Lernziel von Schritt 1, der Schritt endet (Ticket 95).
     expect(anfrage(u, 5)).toContain("<messwerte>\\nSicherheit: 70 %\\n");
-    expect(anfrage(u, 5)).toContain("Vorgabe: Schritt 1 ist erledigt.");
+    expect(anfrage(u, 5)).toContain("Vorgabe: Lernzielgruppe 1 ist erledigt.");
     // Turny sieht seine Bewertungspunkte im Verlauf.
     expect(anfrage(u, 5)).toContain("Gegen tieferen Druck");
   });
@@ -356,6 +348,64 @@ describe("Frage stellen und beantworten", () => {
     expect(frage).toMatchObject({ anlaeufe: 2, lernziel: null });
     expect(frage?.maengel.map((m) => m.art)).toEqual(["lernziel_unbekannt", "fundstelle_unbekannt"]);
     expect(frage?.punkte.map((p) => p.pruefergebnis)).toEqual(["nicht_gestuetzt"]);
+  });
+});
+
+describe("Einstellung \"Zahlen nur im Zusammenhang abfragen\", Ticket 419", () => {
+  const KALIUM = "Kalium: 3,5 bis 5,0 mmol/l";
+  const FOLIEN_MIT_KALIUM = { ...FOLIEN, daten: `${FOLIEN.daten} ${KALIUM}.` };
+  const FRAGE_NACH_ZAHL: Aufnahme = {
+    datei: "schritt-frage.sse",
+    ersetzen: {
+      von: String.raw`{\"wortlaut\":\"Gegen tieferen Druck pumpt das Herz mit weniger Kraft\",\"konzept\":\"Nachlast\",\"fundstelle\":\"[D2 S. 1]\"}`,
+      durch: String.raw`{\"wortlaut\":\"${KALIUM}\",\"konzept\":\"Kalium\",\"fundstelle\":\"[D2 S. 1]\"}`,
+    },
+  };
+
+  /** Eine Umgebung, in der Jev jede Zahl für allein abgefragt hält. `anJev` hält fest, welche Punkte er sah. */
+  async function mitFrageNachZahl(aufnahmen: (string | Aufnahme)[]) {
+    const anJev: string[] = [];
+    const umgebung = await umgebungErstellen(["plan.sse", "schritt-vermutung.sse", "schritt-erklaerung.sse", ...aufnahmen], undefined, {
+      entscheider: () => ({
+        ...entscheiderFest(ANTWORT_MIT_BEGRUENDUNG),
+        zusammenhangVerlangt: (_frage, punkte) => {
+          anJev.push(...punkte);
+          return Promise.resolve(punkte.map(() => false));
+        },
+      }),
+    });
+    return { umgebung, anJev };
+  }
+
+  test("eingeschaltet, wie am Anfang: Turny kennt die Regeln, eine Zahl für sich allein führt zu einer neuen Frage", async () => {
+    const { umgebung, anJev } = await mitFrageNachZahl([FRAGE_NACH_ZAHL, "schritt-frage.sse"]);
+    u = umgebung;
+    const cookie = await personAnmelden(u, "lena");
+    const { id } = await sessionMitPlan(u, cookie, FOLIEN_MIT_KALIUM);
+
+    await bisZurFrage(u, cookie, id);
+
+    expect(anfrage(u, 3)).toContain("Für sich allein fragst du nur eine Zahl ab, die im Rahmen unter Exakt-Werte steht.");
+    expect(anJev).toEqual([KALIUM]);
+    expect(anfrage(u, 4)).toContain("Bewertungspunkt 2 fragt die Zahl 3,5 bis 5,0 für sich allein ab");
+  });
+
+  test("ausgeschaltet: Turny kennt die Regeln nicht, der Punkt besteht die Prüfung ohne Aufruf an Jev", async () => {
+    const { umgebung, anJev } = await mitFrageNachZahl([FRAGE_NACH_ZAHL]);
+    u = umgebung;
+    const cookie = await personAnmelden(u, "lena");
+    await u.anfrage("/api/ich", { cookie, methode: "PATCH", body: { zahlenImZusammenhang: false } });
+    const { id } = await sessionMitPlan(u, cookie, FOLIEN_MIT_KALIUM);
+
+    await bisZurFrage(u, cookie, id);
+
+    expect(anfrage(u, 3)).toContain("Lernzielfrage: Die Frage verlangt eine Aussage");
+    expect(anfrage(u, 3)).not.toContain("Für sich allein fragst du");
+    expect(anfrage(u, 3)).not.toContain('unter \\"Zahlen\\"');
+    expect(anJev).toEqual([]);
+    const [, frage] = await versucheLesen(u.db, await personVon(u, cookie), id);
+    expect(frage).toMatchObject({ anlaeufe: 1, maengel: [] });
+    expect(frage?.punkte[1]?.wortlaut).toBe(KALIUM);
   });
 });
 
@@ -447,7 +497,7 @@ describe("Anstehendes Lernziel, Ticket 92", () => {
     await antworten(u, cookie, id, { text: "Die Nachlast sinkt, das Herz pumpt mit weniger Kraft.", sicherheit: 90 });
 
     // Seit Ticket 95 endet der Schritt, statt dass Vermutung und Erklärung im selben Schritt weiterlaufen.
-    expect(anfrage(u, 5)).toContain("Vorgabe: Schritt 1 ist erledigt.");
+    expect(anfrage(u, 5)).toContain("Vorgabe: Lernzielgruppe 1 ist erledigt.");
     expect(anfrage(u, 5)).not.toContain("Lernzielfrage zu");
     expect((await gespraech(u, cookie, id)).offen?.art).toBe("einschaetzung");
     const versuche = await versucheLesen(u.db, await personVon(u, cookie), id);
@@ -488,13 +538,13 @@ describe("Schrittwechsel, Ticket 95", () => {
 
     expect(await planStatus(u, cookie, id)).toEqual(["erledigt", "laeuft"]);
     const sitzung = sitzungVon(u, 5);
-    expect(sitzung).toContain("Aktueller Schritt: 2. Wie ACE-Hemmer wirken");
+    expect(sitzung).toContain("Aktuelle Lernzielgruppe: 2. Wie ACE-Hemmer wirken");
     expect(sitzung).toContain("1. Der Kreislauf (erledigt): L1");
     expect(sitzung).toContain("2. Wie ACE-Hemmer wirken (läuft): L2");
-    expect(sitzung).toContain("Vorgabe: Schritt 1 ist erledigt.");
+    expect(sitzung).toContain("Vorgabe: Lernzielgruppe 1 ist erledigt.");
     expect(sitzung).toContain("L2 (understand, Priorität normal): erklären, wie ACE-Hemmer wirken");
     expect(sitzung).not.toContain("Vermutung");
-    const einschaetzung = "Wie gut kannst du „Wie ACE-Hemmer wirken“ schon? Welche Unterthemen sitzen besser, welche schlechter?";
+    const einschaetzung = "Schreibe alles auf, was du über „Wie ACE-Hemmer wirken“ weisst und wo du dich unsicher fühlst.";
     const g = await gespraech(u, cookie, id);
     expect(g.offen).toEqual({ art: "einschaetzung", text: einschaetzung });
     expect(g.nachrichten.at(-1)?.text).toContain("Damit ist der Kreislauf geschafft.");
@@ -522,14 +572,14 @@ describe("Schrittwechsel, Ticket 95", () => {
 
     // Schritt 2 beginnt mit der Einschätzung, wie Schritt 1.
     await bisZurFrage(u, cookie, id);
-    expect(sitzungVon(u, 6)).toContain("Einschätzung der Person: Neu für mich");
+    expect(sitzungVon(u, 6)).toContain("Antwort auf die Einstiegsfrage: Weiss nicht");
     expect(sitzungVon(u, 8)).toContain("Vorgabe: Stelle eine Lernzielfrage zu L2: erklären, wie ACE-Hemmer wirken.");
     await antworten(u, cookie, id, { text: RICHTIG, sicherheit: 90 });
 
     expect(await planStatus(u, cookie, id)).toEqual(["erledigt", "erledigt"]);
     const sitzung = sitzungVon(u, 10);
-    expect(sitzung).toContain("Vorgabe: Schritt 2 ist erledigt. Damit sind alle Schritte des Plans erledigt.");
-    expect(sitzung).toContain("Aktueller Schritt: keiner, alle Schritte sind erledigt.");
+    expect(sitzung).toContain("Vorgabe: Lernzielgruppe 2 ist erledigt. Damit sind alle Lernzielgruppen des Plans erledigt.");
+    expect(sitzung).toContain("Aktuelle Lernzielgruppe: keine, alle Lernzielgruppen sind erledigt.");
     expect(sitzung).not.toContain("Vermutung");
     const g = await gespraech(u, cookie, id);
     expect(g.offen).toBeNull();
@@ -605,7 +655,7 @@ describe("Kann ich hakt Schritte im Plan ab, Ticket 173", () => {
     await bisZurFrage(u, cookie, id);
     await antworten(u, cookie, id, { text: RICHTIG, sicherheit: 90 });
     expect(await planStatus(u, cookie, id)).toEqual(["erledigt", "erledigt"]);
-    expect(sitzungVon(u, 5)).toContain("Vorgabe: Schritt 1 ist erledigt. Damit sind alle Schritte des Plans erledigt.");
+    expect(sitzungVon(u, 5)).toContain("Vorgabe: Lernzielgruppe 1 ist erledigt. Damit sind alle Lernzielgruppen des Plans erledigt.");
   });
 
   test("Kriterium 1: ist der laufende Schritt abgehakt, beginnt sofort der nächste mit der Einschätzung", async () => {
@@ -615,10 +665,10 @@ describe("Kann ich hakt Schritte im Plan ab, Ticket 173", () => {
 
     await kannIch(u, cookie, l[0], true);
     expect(await planStatus(u, cookie, id)).toEqual(["erledigt", "laeuft"]);
-    expect((await gespraech(u, cookie, id)).offen?.text).toContain("Wie gut kannst du „Wie ACE-Hemmer wirken“ schon?");
+    expect((await gespraech(u, cookie, id)).offen?.text).toContain("Schreibe alles auf, was du über „Wie ACE-Hemmer wirken“ weisst und wo du dich unsicher fühlst.");
 
-    await antworten(u, cookie, id, { text: "Neu für mich", sicherheit: null, neuFuerMich: true });
-    expect(sitzungVon(u, 1)).toContain("Aktueller Schritt: 2. Wie ACE-Hemmer wirken");
+    await antworten(u, cookie, id, { text: "Weiss nicht", sicherheit: null });
+    expect(sitzungVon(u, 1)).toContain("Aktuelle Lernzielgruppe: 2. Wie ACE-Hemmer wirken");
   });
 
   test("Kriterium 1: ist der letzte laufende Schritt abgehakt, folgt die Nacherzählung", async () => {
@@ -713,7 +763,7 @@ describe("Frage zum Zusammenhang, Ticket 94", () => {
     const ereignisse = await zusammenhangStellen(u, cookie, id);
 
     expect(ereignisse.at(-1)).toMatchObject({ art: "fertig" });
-    expect(anfrage(u, 1)).toContain("Vorgabe: Frage zum Zusammenhang der Schritte.");
+    expect(anfrage(u, 1)).toContain("Vorgabe: Frage zum Zusammenhang der Lernzielgruppen.");
     for (const wortlaut of ["den Kreislauf beschreiben", "erklären, wie ACE-Hemmer wirken", "Vorlast und Nachlast unterscheiden"]) {
       expect(anfrage(u, 1)).toContain(wortlaut);
     }
@@ -728,10 +778,10 @@ describe("Frage zum Zusammenhang, Ticket 94", () => {
 
     // Richtig beantwortet: Turny leitet zum ersten Schritt über, die Einschätzung stellt der Code.
     await antworten(u, cookie, id, { text: "Der Kreislauf erzeugt die Nachlast, ACE-Hemmer senken sie.", sicherheit: 70 });
-    expect(anfrage(u, 3)).toContain("Vorgabe: Die Frage zum Zusammenhang ist beendet. Überleitung zu Schritt 1. Der Kreislauf.");
+    expect(anfrage(u, 3)).toContain("Vorgabe: Die Frage zum Zusammenhang ist beendet. Überleitung zu Lernzielgruppe 1. Der Kreislauf.");
     expect((await gespraech(u, cookie, id)).offen).toEqual({
       art: "einschaetzung",
-      text: "Wie gut kannst du „Der Kreislauf“ schon? Welche Unterthemen sitzen besser, welche schlechter?",
+      text: "Schreibe alles auf, was du über „Der Kreislauf“ weisst und wo du dich unsicher fühlst.",
     });
     const zusammenhang = bisZurLetztenMarke(u, 1);
     const ueberleitung = bisZurLetztenMarke(u, 3);
@@ -761,7 +811,7 @@ describe("Frage zum Zusammenhang, Ticket 94", () => {
     expect((await gespraech(u, cookie, id)).offen?.art).toBe("schleife");
 
     await antworten(u, cookie, id, { text: "Gegen weniger Druck pumpt das Herz mit weniger Kraft.", sicherheit: 90 });
-    expect(anfrage(u, 5)).toContain("Vorgabe: Die Frage zum Zusammenhang ist beendet. Überleitung zu Schritt 1.");
+    expect(anfrage(u, 5)).toContain("Vorgabe: Die Frage zum Zusammenhang ist beendet. Überleitung zu Lernzielgruppe 1.");
     expect((await gespraech(u, cookie, id)).offen?.art).toBe("einschaetzung");
     const versuche = await versucheLesen(u.db, await personVon(u, cookie), id);
     expect(versuche.map((v) => [v.art, v.lernziel, v.ergebnis])).toEqual([
@@ -782,8 +832,80 @@ describe("Frage zum Zusammenhang, Ticket 94", () => {
     expect(antwort.status).toBe(200);
     await alleEreignisse(antwort);
 
-    expect(anfrage(u, 2)).toContain("Vorgabe: Die Frage zum Zusammenhang ist beendet. Überleitung zu Schritt 1.");
+    expect(anfrage(u, 2)).toContain("Vorgabe: Die Frage zum Zusammenhang ist beendet. Überleitung zu Lernzielgruppe 1.");
     expect((await gespraech(u, cookie, id)).offen?.art).toBe("einschaetzung");
+  });
+});
+
+describe("Abruf während der Planerstellung, Ticket 356", () => {
+  test("die vorgemerkte Antwort gilt der Frage zum Zusammenhang mit festem Wortlaut und läuft durch Bewertung und Schleife", async () => {
+    u = await umgebungErstellen(["plan.sse", "zusammenhang-vorgemerkt.sse", "bewertung-teilweise.sse", "schritt-schleife-eingrenzen.sse"]);
+    const cookie = await personAnmelden(u, "lena");
+    const { id } = await sessionMitPlan(u, cookie);
+
+    const antwort = await u.anfrage(`/api/sessions/${id}/zusammenhang`, { cookie, body: { vorgemerkt: true } });
+    expect(antwort.status).toBe(200);
+    await alleEreignisse(antwort);
+
+    const frage =
+      "Während ich den Plan baue: Was weisst du noch über „Herzinsuffizienz“? Schreib, sprich oder skizziere alles was dir einfällt und wie es zusammenhängt.";
+    expect(anfrage(u, 1)).toContain(frage);
+    const danach = await gespraech(u, cookie, id);
+    expect(danach.zusammenhangFaellig).toBeUndefined();
+    expect(danach.offen).toEqual({ art: "lernzielfrage", text: frage, eigenschaften: ["big_picture"] });
+
+    await antworten(u, cookie, id, { text: "ACE-Hemmer senken die Nachlast.", sicherheit: 70 });
+    expect(anfrage(u, 3)).toContain("Vorgabe: Free-Recall-Schleife.");
+    expect((await gespraech(u, cookie, id)).offen?.art).toBe("schleife");
+    const versuche = await versucheLesen(u.db, await personVon(u, cookie), id);
+    expect(versuche.map((v) => [v.art, v.lernziel, v.ergebnis])).toEqual([
+      ["lernzielfrage", null, "teilweise"],
+      ["schleife", null, null],
+    ]);
+  });
+});
+
+describe("Abruf ohne Thema, Ticket 408", () => {
+  /** Eine Session ohne Thema mit zwei Lernzielen und den Dateien, bis Turny die Frage zum Zusammenhang gestellt hat. */
+  async function frageOhneThema(dateien: { name: string; daten: string }[]) {
+    u = await umgebungErstellen(["plan.sse", "zusammenhang-vorgemerkt.sse"]);
+    const cookie = await personAnmelden(u, "lena");
+    const dokumentIds: string[] = [];
+    for (const datei of dateien) dokumentIds.push(((await (await hochladen(u, cookie, null, datei)).json()) as { id: string }).id);
+    const ziel = (wortlaut: string) => ({ wortlaut, denkstufe: "understand", erkennbarAn: "", grundlagen: [] });
+    const gestartet = await u.anfrage("/api/sessions", {
+      cookie,
+      body: { themaId: null, schwerpunkt: "", dokumentIds, neueLernziele: [ziel("Klappenfehler einteilen"), ziel("eine Aortenstenose erkennen")] },
+    });
+    const { id } = sessionSchema.parse(await gestartet.json());
+    expect((await u.anfrage(`/api/sessions/${id}/plan`, { cookie, methode: "POST" })).status).toBe(201);
+    await alleEreignisse(await u.anfrage(`/api/sessions/${id}/zusammenhang`, { cookie, body: { vorgemerkt: true } }));
+    return { cookie, id };
+  }
+
+  test("mit einem Dokument nennt die Frage dessen Titel und kein Lernziel", async () => {
+    await frageOhneThema([{ name: "Herzklappen.pdf.txt", daten: "Klappen" }]);
+
+    expect(anfrage(u as Umgebung, 1)).toContain("Was weisst du noch über „Herzklappen.pdf“?");
+    expect(anfrage(u as Umgebung, 1)).not.toContain("Klappenfehler einteilen bis");
+  });
+
+  test("mit drei Dokumenten nennt die Frage das erste und \"und 2 weitere Dokumente\"", async () => {
+    await frageOhneThema([
+      { name: "erstes.txt", daten: "a" },
+      { name: "zweites.txt", daten: "b" },
+      { name: "drittes.txt", daten: "c" },
+    ]);
+
+    expect(anfrage(u as Umgebung, 1)).toContain("Was weisst du noch über „erstes und 2 weitere Dokumente“?");
+  });
+
+  test("ohne Material steht der feste Wortlaut", async () => {
+    await frageOhneThema([]);
+
+    expect(anfrage(u as Umgebung, 1)).toContain(
+      "Während ich den Plan baue: Was weisst du noch über das Thema dieser Lernsession? Schreib, sprich oder skizziere alles was dir einfällt und wie es zusammenhängt.",
+    );
   });
 });
 
@@ -1102,7 +1224,7 @@ describe("Hinweise und Free-Recall-Schleife", () => {
     // Richtig nach zwei Hinweisen: Stand mit Hinweis, 6 minus 2 XP. Erst jetzt erscheint der Kasten, einer für die Frage.
     await antworten(u, cookie, id, { text: "Er senkt die Nachlast, das Herz pumpt mit weniger Kraft.", sicherheit: 50 });
     // L1 ist abgeschlossen, Schritt 1 endet (Ticket 95).
-    expect(anfrage(u, 9)).toContain("Vorgabe: Schritt 1 ist erledigt.");
+    expect(anfrage(u, 9)).toContain("Vorgabe: Lernzielgruppe 1 ist erledigt.");
     const versuche = await versucheLesen(u.db, personId, id);
     expect(versuche.at(-1)).toMatchObject({ art: "schleife", ergebnis: "richtig", stand: "hinted", xp: 4, ursprungId: frage?.id });
     expect(versuche.slice(1).map((v) => v.abgeschlossen)).toEqual([true, true, true]);
@@ -1167,7 +1289,7 @@ describe("Hinweise und Free-Recall-Schleife", () => {
 
     // Die Wiedergabe wird nicht bewertet. L1 ist mit dem zweiten Ausgang abgeschlossen, danach endet Schritt 1 (Ticket 95).
     await antworten(u, cookie, id, { text: "ACE-Hemmer senken die Nachlast, das Herz braucht weniger Kraft.", sicherheit: 70 });
-    expect(anfrage(u, 10)).toContain("Vorgabe: Schritt 1 ist erledigt.");
+    expect(anfrage(u, 10)).toContain("Vorgabe: Lernzielgruppe 1 ist erledigt.");
     stand = await gespraech(u, cookie, id);
     expect(stand.offen?.art).toBe("einschaetzung");
     expect(await versucheLesen(u.db, personId, id)).toHaveLength(versuche.length);
@@ -1372,8 +1494,11 @@ describe("Hinweise und Free-Recall-Schleife", () => {
     expect(anfrage(u, 7)).toContain("Vorgabe: Free-Recall-Schleife.");
     // Rückmeldung und Hinweis folgen dem Abschreibtest (03-lernablauf.md, "Hinweise"): wo etwas fehlt, nie was.
     expect(anfrage(u, 7)).toContain("Abschreibtest: Rückmeldung, Hinweis und Frage sagen, wo etwas fehlt, nie was dort hingehört.");
-    expect(anfrage(u, 7)).toContain('Bei \\"kein Fortschritt\\" hat die Person nichts Falsches gesagt');
+    expect(anfrage(u, 7)).toContain('\\"kein Fortschritt\\": Die Person hat nichts Falsches gesagt');
     expect(anfrage(u, 7)).not.toContain("als Thema");
+    // Ticket 530: <sitzung> trägt nur die Regeln der laufenden Vorgabe.
+    expect(anfrage(u, 7)).toContain("Hinweise: Ein Hinweis nennt, was die Person schon gesagt hat");
+    expect(anfrage(u, 7)).not.toContain("Lege die ganze Aufgabe vorab im Tag <aufgabe>");
     const schleife = (await versucheLesen(u.db, personId, id)).at(-2);
     expect(schleife).toMatchObject({ art: "schleife", ergebnis: "teilweise", stand: "hinted" });
     expect(schleife?.punkte.map((p) => [p.urteil, p.ursache])).toEqual([["fehlt", null]]);
@@ -1619,7 +1744,7 @@ describe("Überspringen, Ticket 23", () => {
     expect((await alleEreignisse(antwort)).at(-1)?.art).toBe("fertig");
 
     const person = await personVon(u, cookie);
-    expect(await ueberspringenLesen(u.db, person, id)).toEqual([
+    expect(await ueberspringenLesen(u, person, id)).toEqual([
       expect.objectContaining({ art: "lernzielfrage", gruende: ["unklar", "kann_ich_schon"], anderer: "Zu viele Begriffe" }),
     ]);
     expect(anfrage(u, 4)).toContain("Übersprungen. Gründe: Frage ist unklar, Kann ich schon. Anderer Grund: Zu viele Begriffe");
@@ -1715,7 +1840,8 @@ describe("Plan nach einer Fehlvorstellung", () => {
     expect(plan?.map((s) => [s.nr, s.name, s.status, s.voraussetzungen])).toEqual([
       [1, "Der Kreislauf", "laeuft", []],
       [2, "Vorlast und Nachlast", "offen", []],
-      [3, "Wie ACE-Hemmer wirken", "offen", [2]],
+      // Ticket 299: Die Voraussetzungen folgen den Pfeilen des Themas, L2 baut auf L1 und L4 auf.
+      [3, "Wie ACE-Hemmer wirken", "offen", [1, 2]],
     ]);
   });
 });
@@ -1848,6 +1974,174 @@ describe("Nebenfrage über „Turny fragen“ (Ticket 120)", () => {
   });
 });
 
+describe("Nebenfrage ohne Antwort auf Turnys Rückfrage (Ticket 475)", () => {
+  test("schreibt die Person im Lerngespräch weiter, beginnt die nächste Eingabe eine neue Nebenfrage", async () => {
+    const umgebung = await umgebungErstellen([
+      "plan.sse",
+      "schritt-vermutung.sse",
+      "schritt-erklaerung.sse",
+      "schritt-frage.sse",
+      "nebenfrage-rueckfrage.sse",
+      "bewertung-richtig.sse",
+      "schritt-nach-frage.sse",
+      "nebenfrage-rueckfrage.sse",
+    ]);
+    u = umgebung;
+    const cookie = await personAnmelden(u, "lena");
+    const { id } = await sessionMitPlan(u, cookie);
+    await bisZurFrage(u, cookie, id);
+    const fragen = async (text: string) => {
+      const antwort = await umgebung.anfrage(`/api/sessions/${id}/nebenfragen`, { cookie, body: { text } });
+      expect(antwort.status).toBe(200);
+      await alleEreignisse(antwort);
+    };
+
+    await fragen("Was ist die Nachlast?");
+    await antworten(u, cookie, id, { text: RICHTIG, sicherheit: 90 });
+    await fragen("Und was ist die Vorlast?");
+
+    const { nebenfragen } = await gespraech(u, cookie, id);
+    expect(nebenfragen?.map((n) => [n.frage, n.gedanke])).toEqual([
+      ["Was ist die Nachlast?", null],
+      ["Und was ist die Vorlast?", null],
+    ]);
+  });
+});
+
+describe("Abbrechen (Ticket 379)", () => {
+  /** Hält Turnys Antwort nach dem ersten Textstück an, liest bis dorthin und bricht dann ab, wie die Person mit dem Viereck. */
+  async function abbrechenNachErstemStueck(umgebung: Umgebung, cookie: string, pfad: string, body: unknown) {
+    const abbruch = new AbortController();
+    const antwort = await umgebung.anfrage(pfad, { cookie, body, signal: abbruch.signal });
+    expect(antwort.status).toBe(200);
+    const gesehen: TurnyEreignis[] = [];
+    for await (const e of turnyEreignisse(antwort)) {
+      gesehen.push(e);
+      if (e.art === "stueck") break;
+    }
+    abbruch.abort();
+    return gesehen;
+  }
+
+  async function warten<T>(lesen: () => Promise<T>, bis: (wert: T) => boolean): Promise<T> {
+    for (let i = 0; i < 100; i++) {
+      const wert = await lesen();
+      if (bis(wert)) return wert;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    throw new Error("Zustand nicht erreicht");
+  }
+
+  test("in der Nebenfrage: Das Modell wird abgebrochen, Turnys Text bis hierher und die Frage bleiben stehen", async () => {
+    u = await umgebungErstellen([
+      "plan.sse",
+      "schritt-vermutung.sse",
+      "schritt-erklaerung.sse",
+      "schritt-frage.sse",
+      { datei: "nebenfrage-lang.sse", halt: { nachEreignissen: 3, weiter: new Promise(() => {}) } },
+    ]);
+    const cookie = await personAnmelden(u, "lena");
+    const { id } = await sessionMitPlan(u, cookie);
+    await bisZurFrage(u, cookie, id);
+
+    const gesehen = await abbrechenNachErstemStueck(u, cookie, `/api/sessions/${id}/nebenfragen`, { text: "Was ist eigentlich die Nachlast?" });
+
+    expect(gesehen.at(-1)).toEqual({ art: "stueck", text: "Die Nachlast ist" });
+    const danach = await warten(
+      () => gespraech(u as Umgebung, cookie, id),
+      (g) => g.nebenfragen?.[0]?.rueckfrage != null,
+    );
+    expect(danach.nebenfragen?.map(({ frage, rueckfrage }) => ({ frage, rueckfrage }))).toEqual([
+      { frage: "Was ist eigentlich die Nachlast?", rueckfrage: "Die Nachlast ist" },
+    ]);
+    expect(u.api.signale.at(-1)?.aborted).toBe(true);
+  });
+
+  const HALTEN = { nachEreignissen: 3, weiter: new Promise<never>(() => {}) };
+  const FRAGEN = ["plan.sse", "schritt-vermutung.sse", "schritt-erklaerung.sse", "schritt-frage.sse"];
+
+  test("im Lerngespräch: Die Nachricht der Person und Turnys Text bis hierher bleiben, auch nach dem Neuladen", async () => {
+    u = await umgebungErstellen([...FRAGEN, "bewertung-richtig.sse", { datei: "nebenfrage-lang.sse", halt: HALTEN }]);
+    const cookie = await personAnmelden(u, "lena");
+    const { id } = await sessionMitPlan(u, cookie);
+    await bisZurFrage(u, cookie, id);
+
+    await abbrechenNachErstemStueck(u, cookie, `/api/sessions/${id}/turny`, { text: "Weniger Nachlast.", sicherheit: 70 });
+
+    const danach = await warten(
+      () => gespraech(u as Umgebung, cookie, id),
+      (g) => g.nachrichten.some((n) => n.text.includes("Die Nachlast ist")),
+    );
+    expect(danach.nachrichten.slice(-2).map(({ rolle, text }) => ({ rolle, text }))).toEqual([
+      { rolle: "person", text: "Weniger Nachlast." },
+      { rolle: "turny", text: "Die Nachlast ist" },
+    ]);
+    expect(u.api.signale.at(-1)?.aborted).toBe(true);
+  });
+
+  test("bricht die Person Turnys Bewertung ab, entsteht für diesen Versuch keine Bewertung und Turny antwortet nicht", async () => {
+    u = await umgebungErstellen([...FRAGEN, { datei: "bewertung-richtig.sse", halt: { nachEreignissen: 2, weiter: new Promise<never>(() => {}) } }]);
+    const cookie = await personAnmelden(u, "lena");
+    const { id } = await sessionMitPlan(u, cookie);
+    await bisZurFrage(u, cookie, id);
+
+    const abbruch = new AbortController();
+    const antwort = await u.anfrage(`/api/sessions/${id}/turny`, { cookie, body: { text: "Weniger Nachlast.", sicherheit: 70 }, signal: abbruch.signal });
+    await warten(
+      () => Promise.resolve((u as Umgebung).api.anfragen.length),
+      (n) => n === 5,
+    );
+    abbruch.abort();
+    await antwort.body?.cancel();
+
+    await warten(
+      () => Promise.resolve((u as Umgebung).api.signale.at(-1)?.aborted),
+      (aborted) => aborted === true,
+    );
+    await new Promise((r) => setTimeout(r, 200));
+    const danach = await gespraech(u, cookie, id);
+    expect(danach.bewertungen).toEqual([]);
+    expect(danach.nachrichten.at(-1)).toMatchObject({ rolle: "person", text: "Weniger Nachlast." });
+    expect(u.api.anfragen).toHaveLength(5);
+  });
+});
+
+describe("Zitate (Ticket 263)", () => {
+  const AUS_PDF: Zitat = { text: "ACE-Hemmer\nsenken die Nachlast.", quelle: { art: "dokument", name: "skript.pdf", seite: 3 } };
+  const AUS_NOTIZ: Zitat = { text: "Druck im Gefäss", quelle: { art: "notiz", name: "Kreislauf" } };
+
+  test("Turny liest das Zitat mit seiner Quelle vor der Nachricht, im Gespräch steht es bei ihr", async () => {
+    u = await umgebungErstellen(["plan.sse", "schritt-vermutung.sse", "schritt-erklaerung.sse"]);
+    const cookie = await personAnmelden(u, "lena");
+    const { id } = await sessionMitPlan(u, cookie);
+    await antworten(u, cookie, id, { text: "Weiss nicht", sicherheit: null });
+
+    await antworten(u, cookie, id, { text: "Darum weniger Druck?", sicherheit: 30, zitate: [AUS_PDF] });
+
+    expect(anfrage(u, 2)).toContain(
+      'Die Person zitiert aus dem Dokument \\"skript.pdf\\", Seite 3:\\n> ACE-Hemmer\\n> senken die Nachlast.\\n\\nDazu schreibt die Person:\\nDarum weniger Druck?',
+    );
+    const { nachrichten } = await gespraech(u, cookie, id);
+    expect(nachrichten.find((n) => n.text === "Darum weniger Druck?")?.zitate).toEqual([AUS_PDF]);
+    expect(nachrichten.filter((n) => n.rolle === "turny").every((n) => n.zitate === undefined)).toBe(true);
+  });
+
+  test("in der Nebenfrage bleiben die Zitate bei der Frage und beim Gedanken, mit denen sie kamen", async () => {
+    u = await umgebungErstellen(["plan.sse", "schritt-vermutung.sse", "schritt-erklaerung.sse", "schritt-frage.sse", "nebenfrage-rueckfrage.sse", "nebenfrage-antwort.sse"]);
+    const cookie = await personAnmelden(u, "lena");
+    const { id } = await sessionMitPlan(u, cookie);
+    await bisZurFrage(u, cookie, id);
+    for (const [text, zitat] of [["Was heisst das?", AUS_PDF], ["Etwas mit Druck?", AUS_NOTIZ]] as const) {
+      const antwort = await u.anfrage(`/api/sessions/${id}/nebenfragen`, { cookie, body: { text, zitate: [zitat] } });
+      expect(antwort.status).toBe(200);
+      await alleEreignisse(antwort);
+    }
+
+    expect(anfrage(u, 5)).toContain('Die Person zitiert aus der Notiz \\"Kreislauf\\":\\n> Druck im Gefäss');
+    expect((await gespraech(u, cookie, id)).nebenfragen).toMatchObject([{ zitate: [AUS_PDF], gedankeZitate: [AUS_NOTIZ] }]);
+  });
+});
+
 describe("Diagramm über „Visualisieren als …“ (Ticket 120)", () => {
   test("Turny zeichnet die gewählte Art als Mermaid im Hauptchat, ohne Entscheider und Bewertung, die Frage bleibt offen", async () => {
     u = await umgebungErstellen(
@@ -1880,6 +2174,30 @@ describe("Diagramm über „Visualisieren als …“ (Ticket 120)", () => {
     expect(danach.bewertungen).toEqual([]);
   });
 
+  // Ticket 374: Im Feld der Nebenfrage erklärt Turny als Diagramm. Das Diagramm steht in der Karte der Nebenfrage,
+  // ohne Rückfrage, und das Gespräch bleibt unverändert.
+  test("in der Nebenfrage zeichnet Turny das Diagramm ohne Rückfrage, der Hauptchat bleibt unverändert", async () => {
+    u = await umgebungErstellen(["plan.sse", "schritt-vermutung.sse", "schritt-erklaerung.sse", "schritt-frage.sse", "schritt-diagramm.sse"]);
+    const cookie = await personAnmelden(u, "lena");
+    const { id } = await sessionMitPlan(u, cookie);
+    await bisZurFrage(u, cookie, id);
+    const vorher = await gespraech(u, cookie, id);
+
+    const antwort = await u.anfrage(`/api/sessions/${id}/nebenfragen`, {
+      cookie,
+      body: { text: "Visualisiere als Ablauf: Der Kreislauf", diagramm: { art: "ablauf", worueber: "" } },
+    });
+
+    expect(antwort.status).toBe(200);
+    expect((await alleEreignisse(antwort)).at(-1)).toMatchObject({ art: "fertig" });
+    expect(anfrage(u, 4)).toContain("die Bitte um ein Diagramm der Art Ablauf, Mermaid flowchart");
+    const danach = await gespraech(u, cookie, id);
+    expect(danach.nachrichten).toEqual(vorher.nachrichten);
+    expect(danach.offen).toEqual(vorher.offen);
+    expect(danach.nebenfragen).toMatchObject([{ frage: "Visualisiere als Ablauf: Der Kreislauf", rueckfrage: null, gedanke: null }]);
+    expect(danach.nebenfragen?.[0]?.antwort).toContain("```mermaid\nflowchart TD");
+  });
+
   test("eine unbekannte Art lehnt der Server ab", async () => {
     u = await umgebungErstellen(["plan.sse"]);
     const cookie = await personAnmelden(u, "lena");
@@ -1900,7 +2218,7 @@ describe("Skizze als Antwort, Ticket 24", () => {
     u = await umgebungErstellen(["plan.sse", "schritt-vermutung.sse", "schritt-erklaerung.sse", "schritt-frage.sse"]);
     const cookie = await personAnmelden(u, "lena");
     const { id } = await sessionMitPlan(u, cookie);
-    await antworten(u, cookie, id, { text: "Neu für mich", sicherheit: null, neuFuerMich: true });
+    await antworten(u, cookie, id, { text: "Weiss nicht", sicherheit: null });
     const skizzeId = await skizzeAnlegen(u, cookie, BILD);
 
     await antworten(u, cookie, id, { text: "Skizze", sicherheit: 30, skizzeId });
@@ -1911,7 +2229,7 @@ describe("Skizze als Antwort, Ticket 24", () => {
     expect(anfrage(u, 3)).toContain(BILD_BASE64);
     const eigene = (await gespraech(u, cookie, id)).nachrichten.filter((n) => n.rolle === "person");
     expect(eigene.map((n) => [n.text, n.skizzeId ?? null])).toEqual([
-      ["Neu für mich", null],
+      ["Weiss nicht", null],
       ["Skizze", skizzeId],
       ["Das Herz pumpt gegen weniger Druck.", null],
     ]);
@@ -1953,13 +2271,13 @@ describe("Skizze als Antwort, Ticket 24", () => {
     const cookie = await personAnmelden(u, "lena");
     const fremd = await skizzeAnlegen(u, await personAnmelden(u, "tom"), BILD);
     const { id } = await sessionMitPlan(u, cookie);
-    await antworten(u, cookie, id, { text: "Neu für mich", sicherheit: null, neuFuerMich: true });
+    await antworten(u, cookie, id, { text: "Weiss nicht", sicherheit: null });
 
     const abgelehnt = await u.anfrage(`/api/sessions/${id}/turny`, { cookie, body: { text: "Skizze", sicherheit: 30, skizzeId: fremd } });
     await antworten(u, cookie, id, { text: "Skizze", sicherheit: 30, skizzeId: await skizzeAnlegen(u, cookie, BILD) });
 
     expect(abgelehnt.status).toBe(400);
-    expect(eingeordnet).toEqual(["Neu für mich"]);
+    expect(eingeordnet).toEqual(["Weiss nicht"]);
     expect(u.api.anfragen).toHaveLength(3);
   });
 
@@ -2005,6 +2323,121 @@ describe("Skizze als Antwort, Ticket 24", () => {
 
     expect([mitNotizskizze.status, nochmal.status]).toEqual([400, 400]);
     expect(u.api.anfragen).toHaveLength(vorher + 1);
+  });
+});
+
+describe("Eingefügtes Bild, Ticket 264", () => {
+  const BILD = pngBauen(30, 12);
+  const BILD_BASE64 = Buffer.from(BILD).toString("base64");
+
+  test("ein Bild mit eigenem Text ordnet der Entscheider ein und es steht auch an einer Eingabe neben der Frage", async () => {
+    const GRUSS = "Schau mal, hallo!";
+    u = await umgebungErstellen(["plan.sse", "schritt-vermutung.sse", "schritt-nebenfrage.sse"], undefined, {
+      entscheider: () => ({
+        einordnen: (e) =>
+          Promise.resolve(
+            e.text === GRUSS
+              ? { ...ANTWORT_MIT_BEGRUENDUNG, weiterleitung: "sonstiges", lernhandlung: "kein_lernanliegen", art: "gruss" }
+              : ANTWORT_MIT_BEGRUENDUNG,
+          ),
+      }),
+    });
+    const cookie = await personAnmelden(u, "lena");
+    const { id } = await sessionMitPlan(u, cookie);
+    await antworten(u, cookie, id, { text: "Weiss nicht", sicherheit: null });
+    const skizzeId = await skizzeAnlegen(u, cookie, BILD);
+
+    await antworten(u, cookie, id, { text: GRUSS, sicherheit: null, skizzeId, eingefuegt: true });
+
+    expect(anfrage(u, 2)).toContain("Vorgabe: Eingabe neben der Frage");
+    expect(anfrage(u, 2)).toContain(BILD_BASE64);
+    expect((await gespraech(u, cookie, id)).nachrichten.find((n) => n.text === GRUSS)?.skizzeId).toBe(skizzeId);
+  });
+
+  test("in der Nebenfrage liest Turny das Bild der Frage und das des Gedankens, beide bleiben an ihr", async () => {
+    u = await umgebungErstellen(["plan.sse", "schritt-vermutung.sse", "nebenfrage-rueckfrage.sse", "nebenfrage-antwort.sse"]);
+    const cookie = await personAnmelden(u, "lena");
+    const { id } = await sessionMitPlan(u, cookie);
+    await antworten(u, cookie, id, { text: "Weiss nicht", sicherheit: null });
+    const ZWEITES = pngBauen(31, 13);
+    const erste = await skizzeAnlegen(u, cookie, BILD);
+    const zweite = await skizzeAnlegen(u, cookie, ZWEITES);
+    for (const [text, skizzeId] of [["Was zeigt das?", erste], ["Eine Kurve?", zweite]] as const) {
+      const antwort = await u.anfrage(`/api/sessions/${id}/nebenfragen`, { cookie, body: { text, skizzeId } });
+      expect(antwort.status).toBe(200);
+      await alleEreignisse(antwort);
+    }
+    const nochmal = await u.anfrage(`/api/sessions/${id}/nebenfragen`, { cookie, body: { text: "Und nochmals?", skizzeId: erste } });
+
+    expect(anfrage(u, 2)).toContain(BILD_BASE64);
+    expect(anfrage(u, 3)).toContain(BILD_BASE64);
+    expect(anfrage(u, 3)).toContain(Buffer.from(ZWEITES).toString("base64"));
+    expect((await gespraech(u, cookie, id)).nebenfragen).toMatchObject([{ skizzeId: erste, gedankeSkizzeId: zweite }]);
+    expect(nochmal.status).toBe(400);
+  });
+
+  test("mehrere Bilder in einer Nachricht liest Turny alle, sie bleiben an ihr und gelten nur einmal (Ticket 278)", async () => {
+    u = await umgebungErstellen(["plan.sse", "schritt-vermutung.sse", "schritt-nebenfrage.sse", "nebenfrage-rueckfrage.sse"]);
+    const cookie = await personAnmelden(u, "lena");
+    const { id } = await sessionMitPlan(u, cookie);
+    await antworten(u, cookie, id, { text: "Weiss nicht", sicherheit: null });
+    const pngs = [BILD, pngBauen(31, 13), pngBauen(32, 14)];
+    const umgebung = u;
+    const [erste, zweite, dritte] = await Promise.all(pngs.map((png) => skizzeAnlegen(umgebung, cookie, png)));
+    if (!erste || !zweite || !dritte) throw new Error("Skizzen fehlen");
+
+    await antworten(u, cookie, id, { text: "Was zeigen die drei?", sicherheit: null, skizzeId: erste, eingefuegt: true, weitereSkizzen: [zweite, dritte] });
+    const nochmal = await u.anfrage(`/api/sessions/${id}/turny`, { cookie, body: { text: "Und so?", sicherheit: null, skizzeId: await skizzeAnlegen(u, cookie, BILD), weitereSkizzen: [dritte] } });
+    const ohneErstes = await u.anfrage(`/api/sessions/${id}/turny`, { cookie, body: { text: "Und so?", sicherheit: null, weitereSkizzen: [await skizzeAnlegen(u, cookie, BILD)] } });
+    const neben = [await skizzeAnlegen(u, cookie, pngs[1] ?? BILD), await skizzeAnlegen(u, cookie, pngs[2] ?? BILD)] as const;
+    await alleEreignisse(await u.anfrage(`/api/sessions/${id}/nebenfragen`, { cookie, body: { text: "Und diese zwei?", skizzeId: neben[0], weitereSkizzen: [neben[1]] } }));
+
+    for (const png of pngs) expect(anfrage(u, 2)).toContain(Buffer.from(png).toString("base64"));
+    expect(anfrage(u, 3).split(Buffer.from(pngs[2] ?? BILD).toString("base64"))).toHaveLength(3);
+    const stand = await gespraech(u, cookie, id);
+    expect(stand.nachrichten.find((n) => n.text === "Was zeigen die drei?")).toMatchObject({ skizzeId: erste, weitereSkizzen: [zweite, dritte] });
+    expect(stand.nebenfragen).toMatchObject([{ skizzeId: neben[0], weitereSkizzen: [neben[1]] }]);
+    expect([nochmal.status, ohneErstes.status]).toEqual([400, 400]);
+  });
+
+  test("lehnt der Anbieter die Bilder ab, erfährt die Person den Grund, und die Bilder lösen sich von der Nachricht (Ticket 278)", async () => {
+    u = await umgebungErstellen(["plan.sse", "schritt-vermutung.sse", { datei: "bilder-abgelehnt.json", status: 400 }, "schritt-nebenfrage.sse"]);
+    const cookie = await personAnmelden(u, "lena");
+    const { id } = await sessionMitPlan(u, cookie);
+    await antworten(u, cookie, id, { text: "Weiss nicht", sicherheit: null });
+    const bilder = { skizzeId: await skizzeAnlegen(u, cookie, BILD), weitereSkizzen: [await skizzeAnlegen(u, cookie, pngBauen(31, 13))] };
+
+    const abgelehnt = await antworten(u, cookie, id, { text: "Was zeigen die zwei?", sicherheit: null, eingefuegt: true, ...bilder });
+    const danach = (await gespraech(u, cookie, id)).nachrichten.find((n) => n.text === "Was zeigen die zwei?");
+    const weiter = await antworten(u, cookie, id, { text: "Dann ohne Bild: Was ist das?", sicherheit: null });
+
+    expect(abgelehnt.at(-1)).toMatchObject({ art: "fehler", code: "bilder_abgelehnt" });
+    expect([danach?.skizzeId, danach?.weitereSkizzen]).toEqual([undefined, undefined]);
+    expect(weiter.at(-1)?.art).toBe("fertig");
+    expect(anfrage(u, 3)).not.toContain(BILD_BASE64);
+  });
+
+  test("liest das Modell keine Bilder, lehnt der Server neue ab, und frühere stehen als Hinweis im Verlauf", async () => {
+    let liestBilder = true;
+    u = await umgebungErstellen(["plan.sse", "schritt-vermutung.sse", "schritt-erklaerung.sse"], undefined, {
+      katalog: { bilder: () => liestBilder },
+    });
+    const cookie = await personAnmelden(u, "lena");
+    const { id } = await sessionMitPlan(u, cookie);
+    await antworten(u, cookie, id, { text: "Skizze", sicherheit: null, skizzeId: await skizzeAnlegen(u, cookie, BILD) });
+    expect((await gespraech(u, cookie, id)).ohneBilder).toBeUndefined();
+    liestBilder = false;
+    const skizzeId = await skizzeAnlegen(u, cookie, BILD);
+
+    for (const weg of ["turny", "nebenfragen"]) {
+      const abgelehnt = await u.anfrage(`/api/sessions/${id}/${weg}`, { cookie, body: { text: "Bild", sicherheit: null, skizzeId } });
+      expect([abgelehnt.status, await abgelehnt.json()]).toMatchObject([409, { code: "modell_ohne_bilder" }]);
+    }
+    await antworten(u, cookie, id, { text: "Das Herz pumpt gegen weniger Druck.", sicherheit: 70 });
+
+    expect(anfrage(u, 2)).not.toContain(BILD_BASE64);
+    expect(anfrage(u, 2)).toContain("[Hier steht ein Bild der Person. Du kannst es nicht sehen.]");
+    expect((await gespraech(u, cookie, id)).ohneBilder).toBe(true);
   });
 });
 
@@ -2155,7 +2588,7 @@ describe("Aufgabe pro Lernziel (Ticket 85)", () => {
     // Erst nach der dritten Etappe ist L1 erledigt. Den Stand bestimmt die schwächste Etappe: die zweite, mit Hinweis.
     expect((await lernziele()).find((l) => l.kurznummer === "L1")?.stand).toBe("open");
     await antworten(u, cookie, id, { text: "Das Herz pumpt dauerhaft mit weniger Kraft, weil die Nachlast sinkt.", sicherheit: 90 });
-    expect(anfrage(u, 11)).toContain("Vorgabe: Schritt 1 ist erledigt.");
+    expect(anfrage(u, 11)).toContain("Vorgabe: Lernzielgruppe 1 ist erledigt.");
     expect((await lernziele()).find((l) => l.kurznummer === "L1")?.stand).toBe("hinted");
     const versuche = await versucheLesen(u.db, personId, id);
     expect(versuche.filter((v) => v.art === "aufgabe").map((v) => [v.aufgabe?.etappe, v.stand])).toEqual([

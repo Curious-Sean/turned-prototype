@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
-import { verlaufSchema, type TurnyEreignis } from "../src/shared/schemas";
+import type { TurnyEreignis } from "../src/shared/schemas";
 import { ART_BEGEISTERT, ART_ERMUTIGEND, REGELN_FUER_ALLE } from "../src/server/turny";
-import { alleEreignisse, personAnmelden, turnyEreignisse, umgebungErstellen } from "./umgebung";
+import { alleEreignisse, personAnmelden, turnyEreignisse, umgebungErstellen, freierVerlauf, turnyFragen } from "./umgebung";
 
 // Turny antwortet über das Modell-Gateway, siehe 01-architektur.md, "Modell-Gateway".
 // Die Messages-API ist durch Aufnahmen aus test/aufnahmen/ ersetzt.
@@ -11,7 +11,7 @@ describe("Turny antwortet", () => {
     const u = await umgebungErstellen(["hallo.sse"]);
     const cookie = await personAnmelden(u, "fiona");
 
-    const antwort = await u.anfrage("/api/turny", { cookie, body: { text: "Hallo" } });
+    const antwort = await turnyFragen(u, cookie, "Hallo");
 
     expect(antwort.headers.get("content-type")).toContain("text/event-stream");
     const ereignisse = await alleEreignisse(antwort);
@@ -34,7 +34,7 @@ describe("Turny antwortet", () => {
     });
     const cookie = await personAnmelden(u, "olga");
 
-    const ereignisse = await alleEreignisse(await u.anfrage("/api/turny", { cookie, body: { text: "Hallo" } }));
+    const ereignisse = await alleEreignisse(await turnyFragen(u, cookie, "Hallo"));
 
     expect(ereignisse.slice(0, 2)).toEqual([
       { art: "stueck", text: "Hallo, ich bin Turny." },
@@ -56,7 +56,7 @@ describe("Turny antwortet", () => {
     const u = await umgebungErstellen([{ datei: "hallo.sse", halt: { nachEreignissen: 4, weiter: halt } }]);
     const cookie = await personAnmelden(u, "gian");
 
-    const antwort = await u.anfrage("/api/turny", { cookie, body: { text: "Hallo" } });
+    const antwort = await turnyFragen(u, cookie, "Hallo");
     const ereignisse = turnyEreignisse(antwort);
     const zuerst = await Promise.race([
       ereignisse.next(),
@@ -78,23 +78,22 @@ describe("Turny antwortet", () => {
   test("das Gespräch übersteht einen Neustart des Servers und geht danach weiter", async () => {
     const vorher = await umgebungErstellen(["hallo.sse"]);
     const cookie = await personAnmelden(vorher, "hanna");
-    await alleEreignisse(await vorher.anfrage("/api/turny", { cookie, body: { text: "Hallo" } }));
+    await alleEreignisse(await turnyFragen(vorher, cookie, "Hallo"));
 
     const u = await vorher.neustarten(["weiter.sse"]);
-    const verlauf = verlaufSchema.parse(await (await u.anfrage("/api/turny/verlauf", { cookie })).json());
-    await alleEreignisse(await u.anfrage("/api/turny", { cookie, body: { text: "Ich lerne Herzinsuffizienz" } }));
+    const verlauf = await freierVerlauf(u, cookie);
+    await alleEreignisse(await turnyFragen(u, cookie, "Ich lerne Herzinsuffizienz"));
 
-    expect(verlauf.map(({ rolle, text }) => ({ rolle, text }))).toEqual([
+    expect(verlauf).toEqual([
       { rolle: "person", text: "Hallo" },
       { rolle: "turny", text: "Hallo, ich bin Turny. Was möchtest du lernen?" },
     ]);
-    expect(u.api.anfragen[0]).toMatchObject({
-      messages: [
-        { role: "user", content: [{ type: "text", text: "Hallo" }] },
-        { role: "assistant", content: [{ type: "text", text: "Hallo, ich bin Turny. Was möchtest du lernen?" }] },
-        { role: "user", content: [{ type: "text", text: "Ich lerne Herzinsuffizienz" }] },
-      ],
-    });
+    const [anfrage] = u.api.anfragen as { messages: { role: string; content: { text: string }[] }[] }[];
+    expect(anfrage?.messages.map((m) => [m.role, m.content[0]?.text])).toEqual([
+      ["user", "Hallo"],
+      ["assistant", "Hallo, ich bin Turny. Was möchtest du lernen?"],
+      ["user", "Ich lerne Herzinsuffizienz"],
+    ]);
     await u.schliessen();
   });
 
@@ -102,25 +101,26 @@ describe("Turny antwortet", () => {
     const u = await umgebungErstellen(["hallo.sse", "weiter.sse"]);
     const cookie = await personAnmelden(u, "ida");
 
-    await alleEreignisse(await u.anfrage("/api/turny", { cookie, body: { text: "Hallo" } }));
-    await alleEreignisse(await u.anfrage("/api/turny", { cookie, body: { text: "Ich lerne Herzinsuffizienz" } }));
+    await alleEreignisse(await turnyFragen(u, cookie, "Hallo"));
+    await alleEreignisse(await turnyFragen(u, cookie, "Ich lerne Herzinsuffizienz"));
 
     const marke = { type: "ephemeral" };
     const [erste, zweite] = u.api.anfragen as { system: unknown[]; messages: unknown[] }[];
     expect(erste?.system).toEqual(zweite?.system);
     expect(erste?.system).toEqual([
       { type: "text", text: expect.stringContaining("Du bist Turny") as unknown, cache_control: marke },
-      {
-        type: "text",
-        text: "Die Person liest auf Deutsch. Schreib alles, was sie von dir liest, auf Deutsch, auch wenn das Material in einer anderen Sprache steht.",
-        cache_control: marke,
-      },
+      { type: "text", text: expect.stringMatching(/^Die Person liest auf Deutsch\./) as unknown, cache_control: marke },
     ]);
-    expect(erste?.messages).toEqual([{ role: "user", content: [{ type: "text", text: "Hallo", cache_control: marke }] }]);
-    expect(zweite?.messages).toEqual([
+    // Hinter dem Text der Person steht der Stand der Session, er wechselt bei jedem Turn.
+    expect(erste?.messages).toMatchObject([{ role: "user", content: [{ type: "text", text: "Hallo", cache_control: marke }, {}] }]);
+    expect(zweite?.messages).toMatchObject([
       { role: "user", content: [{ type: "text", text: "Hallo" }] },
       { role: "assistant", content: [{ type: "text", text: "Hallo, ich bin Turny. Was möchtest du lernen?" }] },
-      { role: "user", content: [{ type: "text", text: "Ich lerne Herzinsuffizienz", cache_control: marke }] },
+      { role: "user", content: [{ type: "text", text: "Ich lerne Herzinsuffizienz", cache_control: marke }, {}] },
+    ]);
+    expect(zweite?.messages.slice(0, 2)).toEqual([
+      { role: "user", content: [{ type: "text", text: "Hallo" }] },
+      { role: "assistant", content: [{ type: "text", text: "Hallo, ich bin Turny. Was möchtest du lernen?" }] },
     ]);
     await u.schliessen();
   });
@@ -131,11 +131,11 @@ describe("Turny antwortet", () => {
     const u = await umgebungErstellen(["werkzeug-unbekannt.sse", "nach-ablehnung.sse"]);
     const cookie = await personAnmelden(u, "karin");
 
-    const ereignisse = await alleEreignisse(await u.anfrage("/api/turny", { cookie, body: { text: "Lösch alles" } }));
+    const ereignisse = await alleEreignisse(await turnyFragen(u, cookie, "Lösch alles"));
 
     expect(u.api.anfragen[0]).toMatchObject({ tool_choice: { type: "none" } });
     expect(u.api.anfragen).toHaveLength(1);
-    expect(ereignisse.at(-1)).toEqual({ art: "fehler", code: "turny_fehler" });
+    expect(ereignisse.at(-1)).toMatchObject({ art: "fehler", code: "turny_fehler" });
     await u.schliessen();
   });
 
@@ -143,11 +143,11 @@ describe("Turny antwortet", () => {
     const u = await umgebungErstellen([]);
     const cookie = await personAnmelden(u, "nora");
 
-    const ereignisse = await alleEreignisse(await u.anfrage("/api/turny", { cookie, body: { text: "Hallo?" } }));
-    const verlauf = verlaufSchema.parse(await (await u.anfrage("/api/turny/verlauf", { cookie })).json());
+    const ereignisse = await alleEreignisse(await turnyFragen(u, cookie, "Hallo?"));
+    const verlauf = await freierVerlauf(u, cookie);
 
-    expect(ereignisse).toEqual([{ art: "fehler", code: "turny_fehler" }]);
-    expect(verlauf.map(({ rolle, text }) => ({ rolle, text }))).toEqual([{ rolle: "person", text: "Hallo?" }]);
+    expect(ereignisse).toMatchObject([{ art: "fehler", code: "turny_fehler" }]);
+    expect(verlauf).toEqual([{ rolle: "person", text: "Hallo?" }]);
     await u.schliessen();
   });
 });
@@ -164,10 +164,10 @@ describe("Turnys Art, Ticket 90", () => {
       body: { turnyBegeistert: true, turnyErmutigend: true, turnyEigenerText: "Sprich mich mit Du an." },
     });
 
-    await alleEreignisse(await u.anfrage("/api/turny", { cookie, body: { text: "Hallo" } }));
+    await alleEreignisse(await turnyFragen(u, cookie, "Hallo"));
 
     const [anfrage] = u.api.anfragen as { system: { text: string }[] }[];
-    expect(anfrage?.system[0]?.text).toBe(REGELN_FUER_ALLE);
+    expect(anfrage?.system[0]?.text.startsWith(REGELN_FUER_ALLE)).toBe(true);
     const rahmen = anfrage?.system[1]?.text ?? "";
     expect(rahmen).toMatch(/^Die Person liest auf Deutsch\./);
     const stellen = [ART_BEGEISTERT, ART_ERMUTIGEND, "Sprich mich mit Du an."].map((teil) => rahmen.indexOf(teil));

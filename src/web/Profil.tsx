@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { LERNZEITZIEL_GRENZEN, type Freund, type Lernzeitziel, type OffeneEinladung, type Profil, type ThemaKurz } from "../shared/schemas";
 import type { Schluessel } from "../shared/woerterbuch";
 import { blockieren, einladungAnlegen, einladungenLaden, einladungWiderrufen, freundeLaden, lernzeitzielAendern } from "./api";
@@ -7,6 +7,9 @@ import { useEinstellungen } from "./Einstellungen";
 import { Turny } from "./Turny";
 import { Vorbilder } from "./Vorbilder";
 import { Icon } from "./Icon";
+import { gedaechtnisLesen, gedaechtnisSchreiben, passendeSaetze, satzWaehlen, type Satz } from "./turny-satz";
+import { SockenSymbol } from "./TurnyFigur";
+import { DialogHintergrund } from "./DialogHintergrund";
 
 // Ticket 38: Streak, Heatmap, Lernzeitziel und XP wie die Ansicht "Streak" im Mockup. Die Zahlen rechnet der Server
 // (GET /api/profil), hier steht nur die Anzeige.
@@ -56,14 +59,36 @@ function heute(profil: Profil): string {
   return profil.heatmap.findLast((h) => h.minuten !== null)?.tag ?? profil.heatmap[0]?.tag ?? "";
 }
 
-/** Oben auf der Übersicht: Flamme, Streak und alle XP. Öffnet die Ansicht "Streak". */
+/**
+ * Ticket 348, entschieden am 21.12.2026 vom Gründer: Turnys Satz hängt vom Streak ab, "1 Tage" kommt nicht vor.
+ * Ticket 354: Je Stufe gibt es mehrere Sätze, dazu Sätze zu Themen, Prüfungen und Meilensteinen, siehe turny-satz.ts.
+ */
+function useTurnySatz(profil: Profil | null): Satz | null {
+  const wahl = useMemo(
+    () => (profil ? satzWaehlen(passendeSaetze(profil), heute(profil), gedaechtnisLesen()) : null),
+    [profil],
+  );
+  useEffect(() => {
+    if (wahl) gedaechtnisSchreiben(wahl.gedaechtnis);
+  }, [wahl]);
+  return wahl?.satz ?? null;
+}
+
+/** Oben auf der Übersicht: Flamme, Streak und alle XP. Öffnet die Ansicht "Streak". Ticket 269: ohne Streak nur die XP. */
 export function StreakKnopf(props: { profil: Profil | null; oeffnen: () => void }) {
   const t = useT();
   const { sprache } = useSprache();
+  const { streakAnzeigen } = useEinstellungen();
+  const name = t(streakAnzeigen ? "profil.oeffnen" : "profil.oeffnen_ohne_streak");
   return (
-    <button type="button" className="streak-knopf" onClick={props.oeffnen} title={t("profil.oeffnen")} aria-label={t("profil.oeffnen")}>
-      <Icon name="local_fire_department-fill" groesse={36} className="flamme" />
-      <span className="zahl">{props.profil ? String(props.profil.streak) : "–"}</span>
+    <button type="button" className="streak-knopf" onClick={props.oeffnen} title={name} aria-label={name}>
+      {streakAnzeigen && (
+        <>
+          <Icon name="local_fire_department-fill" groesse={24} className="flamme" />
+          <span className="zahl">{props.profil ? String(props.profil.streak) : "–"}</span>
+          <span className="streak-einheit">{t(props.profil?.streak === 1 ? "profil.streak_einheit_eins" : "profil.streak_einheit")}</span>
+        </>
+      )}
       <span className="zahl xp">{props.profil ? zahl(sprache, props.profil.xpGesamt) : "–"}</span>
       <span className="xp-einheit">{t("profil.xp_einheit")}</span>
     </button>
@@ -90,9 +115,14 @@ export function Profilseite(props: {
     void freundeNeuLaden();
   }, [freundeNeuLaden]);
   const [zielOffen, setZielOffen] = useState(false);
-  // Ticket 227: Ist das Stricken aus, fehlt auch die Zahl der fertigen Stücke. Gezählt bleibt sie.
-  const { stricken } = useEinstellungen();
+  // Ticket 348: Die Gesamtzahl der fertigen Socken steht nicht mehr neben Turny. Ticket 353, entschieden am 21.12.2026
+  // vom Gründer: Sie steht als Sockensymbol mit Zahl rechts neben dem Streak. Ticket 465, entschieden am 24.12.2026 vom
+  // Gründer: immer, auch wenn die Heatmap Minuten zeigt.
+  // Ticket 385: Die Zahl zeigt die Socken im Besitz, die Heatmap weiter alle gestrickten.
+  const { streakAnzeigen, stricken } = useEinstellungen();
+  const [heatmapArt, setHeatmapArt] = useState<"minuten" | "socken">("minuten");
   const { profil } = props;
+  const satz = useTurnySatz(profil);
   if (!profil) return <main className="streak-seite" />;
   const n = String(profil.streak);
   return (
@@ -101,12 +131,27 @@ export function Profilseite(props: {
         <button type="button" className="symbol zurueck-kasten" onClick={props.zurueck} title={t("profil.zurueck")} aria-label={t("profil.zurueck")}>
           <Icon name="arrow_back" groesse={20} />
         </button>
-        <Icon name="local_fire_department-fill" groesse={36} className="flamme" />
-        <span className="streak-tage">{t("profil.tage", { n })}</span>
+        {streakAnzeigen && (
+          <>
+            <Icon name="local_fire_department-fill" groesse={24} className="flamme" />
+            <span className="streak-tage">{profil.streak === 1 ? t("profil.tag_eins") : t("profil.tage", { n })}</span>
+          </>
+        )}
+        {stricken && (
+          <span className="streak-socken" title={t("profil.socken_gesamt", { n: String(profil.sockenImBesitz) })}>
+            <SockenSymbol hoehe={30} />
+            <span className="streak-tage" aria-hidden="true">
+              {String(profil.sockenImBesitz)}
+            </span>
+            <span className="nur-vorlesen">{t("profil.socken_gesamt", { n: String(profil.sockenImBesitz) })}</span>
+          </span>
+        )}
         <span className="luecke" />
-        <Turny hoehe={44} />
-        <span className="streak-blase">{t("profil.turny", { n })}</span>
-        {stricken && <span className="klein leise">{t("profil.strickstuecke", { n: String(profil.strickstuecke) })}</span>}
+        {/* Ticket 348: Turny und Blase stehen oben bündig, so sitzt der Zipfel auf Höhe von Turnys Mund. */}
+        <span className="streak-turny">
+          <Turny hoehe={44} />
+          {streakAnzeigen && satz && <span className="streak-blase">{t(satz.schluessel, satz.werte)}</span>}
+        </span>
       </div>
       {verlauf === "du" ? (
         <XpVerlauf profil={profil} schliessen={() => { setVerlauf(null); }} />
@@ -125,7 +170,7 @@ export function Profilseite(props: {
       ) : (
         <>
           <section className="streak-karte streak-oben">
-            <Heatmap profil={profil} />
+            <Heatmap profil={profil} art={heatmapArt} setArt={setHeatmapArt} />
             <Ziel profil={profil} setzen={() => { setZielOffen(true); }} />
           </section>
           <Freunde profil={profil} freunde={freunde} oeffnen={setVerlauf} melden={props.melden} />
@@ -151,22 +196,44 @@ export function Profilseite(props: {
 /** Farbe eines Tages nach aktiven Minuten, Stufen wie im Mockup. */
 function farbe(minuten: number | null): string {
   if (minuten === null) return "transparent";
-  if (minuten === 0) return "#E4DFD3";
-  if (minuten < 20) return "#BFE0CF";
+  if (minuten === 0) return "var(--linie)";
+  if (minuten < 20) return "var(--gruen-rand)";
   if (minuten < 40) return "#6CC9A3";
-  return "#00A676";
+  return "var(--gruen-hell)";
 }
 
-function Heatmap(props: { profil: Profil }) {
+/** Ticket 307: Farbe eines Tages nach fertigen Socken, in denselben Stufen wie die Minuten. */
+function sockenFarbe(n: number | null): string {
+  if (n === null) return "transparent";
+  if (n === 0) return "var(--linie)";
+  if (n === 1) return "var(--gruen-rand)";
+  if (n === 2) return "#6CC9A3";
+  return "var(--gruen-hell)";
+}
+
+/**
+ * Ticket 307, entschieden am 21.12.2026 vom Gründer: Mit "Turny strickt Socken" (Ticket 469) schaltet die Person die Heatmap zwischen
+ * aktiven Minuten und fertigen Socken pro Tag um. Ohne die Einstellung zeigt sie nur Minuten.
+ */
+function Heatmap(props: { profil: Profil; art: "minuten" | "socken"; setArt: (art: "minuten" | "socken") => void }) {
   const t = useT();
+  const { stricken } = useEinstellungen();
+  const { art, setArt } = props;
+  const socken = stricken && art === "socken";
   const [gezeigt, setGezeigt] = useState<number | null>(null);
   const tage = props.profil.heatmap;
   const bisHeute = tage.filter((h) => h.minuten !== null);
   const summe = bisHeute.reduce((a, h) => a + (h.minuten ?? 0), 0);
+  const sockenSumme = props.profil.sockenTage.reduce<number>((a, n) => a + (n ?? 0), 0);
   const heuteTag = heute(props.profil);
   const text = (i: number) => {
     const h = tage[i];
     if (!h || h.minuten === null) return "";
+    if (socken) {
+      const n = props.profil.sockenTage[i] ?? 0;
+      const tag = tagKurz(t, h.tag);
+      return n === 0 ? t("profil.tag_keine_socke", { tag }) : n === 1 ? t("profil.tag_socke", { tag }) : t("profil.tag_socken", { tag, n: String(n) });
+    }
     return h.minuten > 0
       ? t("profil.tag_gelernt", { tag: tagKurz(t, h.tag), minuten: String(h.minuten) })
       : t("profil.tag_nicht", { tag: tagKurz(t, h.tag) });
@@ -183,21 +250,46 @@ function Heatmap(props: { profil: Profil }) {
           <span />
           <span>{t("profil.wochentag.0")}</span>
         </div>
-        <ul className="heatmap-raster" aria-label={t("profil.heatmap")}>
-          {tage.map((h, i) => (
-            <li
-              key={h.tag}
-              aria-label={text(i) || undefined}
-              className={h.tag === heuteTag ? "heute" : undefined}
-              style={{ background: farbe(h.minuten) }}
-              onMouseEnter={() => { setGezeigt(i); }}
-              onClick={() => { setGezeigt(i); }}
-            />
-          ))}
-        </ul>
+        {/* Ticket 353: Der Umschalter steht über dem Raster, seine linke Kante bündig mit dessen linker Kante. */}
+        <div className="heatmap-rechts">
+          {stricken && (
+            <div className="wahl heatmap-wahl" role="radiogroup" aria-label={t("profil.ansicht")}>
+              {(["minuten", "socken"] as const).map((w) => (
+                <button
+                  key={w}
+                  type="button"
+                  role="radio"
+                  aria-checked={art === w}
+                  className={art === w ? "an" : undefined}
+                  onClick={() => {
+                    setArt(w);
+                  }}
+                >
+                  {t(w === "minuten" ? "profil.ansicht_minuten" : "profil.ansicht_socken")}
+                </button>
+              ))}
+            </div>
+          )}
+          <ul className="heatmap-raster" aria-label={t(socken ? "profil.heatmap_socken" : "profil.heatmap")}>
+            {tage.map((h, i) => (
+              <li
+                key={h.tag}
+                aria-label={text(i) || undefined}
+                className={h.tag === heuteTag ? "heute" : undefined}
+                style={{ background: socken ? sockenFarbe(props.profil.sockenTage[i] ?? null) : farbe(h.minuten) }}
+                onMouseEnter={() => { setGezeigt(i); }}
+                onClick={() => { setGezeigt(i); }}
+              />
+            ))}
+          </ul>
+        </div>
       </div>
       <span className="klein leise">
-        {gezeigt !== null && text(gezeigt) ? text(gezeigt) : t("profil.durchschnitt", { minuten: String(Math.round(summe / Math.max(bisHeute.length, 1))) })}
+        {gezeigt !== null && text(gezeigt)
+          ? text(gezeigt)
+          : socken
+            ? t("profil.socken_summe", { n: String(sockenSumme) })
+            : t("profil.durchschnitt", { minuten: String(Math.round(summe / Math.max(bisHeute.length, 1))) })}
       </span>
     </div>
   );
@@ -239,6 +331,7 @@ function xpWoche(profil: Profil): number {
 function Freunde(props: { profil: Profil; freunde: Freund[]; oeffnen: (wer: "du" | Freund) => void; melden: (text: string, stoerung?: boolean) => void }) {
   const t = useT();
   const { sprache } = useSprache();
+  const { streakAnzeigen } = useEinstellungen();
   const p = props.profil;
   const erreicht = zielProzent(p) >= 100;
   const letzter = heute(p);
@@ -269,10 +362,12 @@ function Freunde(props: { profil: Profil; freunde: Freund[]; oeffnen: (wer: "du"
                 {erreicht ? t("profil.ziel_erreicht") : t("profil.ziel_nicht_erreicht")}
               </span>
             </span>
-            <span className="freund-streak" title={t("profil.streak")}>
-              <Icon name="local_fire_department-fill" groesse={16} className="flamme" />
-              {String(p.streak)}
-            </span>
+            {streakAnzeigen && (
+              <span className="freund-streak" title={t("profil.streak")}>
+                <Icon name="local_fire_department-fill" groesse={16} className="flamme" />
+                {String(p.streak)}
+              </span>
+            )}
             <span className="freund-xp">{t("profil.xp", { xp: zahl(sprache, eigeneXp) })}</span>
             <span className="mini-balken" aria-hidden="true">
               {balken(p.xpTage)}
@@ -513,7 +608,7 @@ function ZielFenster(props: {
   }
 
   return (
-    <div className="dialog-hintergrund" onClick={props.schliessen}>
+    <DialogHintergrund onClick={props.schliessen}>
       <div
         className="dialog ziel-fenster"
         role="dialog"
@@ -594,6 +689,6 @@ function ZielFenster(props: {
           {t("profil.ziel_speichern")}
         </button>
       </div>
-    </div>
+    </DialogHintergrund>
   );
 }

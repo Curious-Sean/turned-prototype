@@ -2,8 +2,8 @@ import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { AppDb } from "./db/client";
 import { schritt, schrittLernziel, session } from "./db/schema";
-import { grundlagenAnlegen, neueGrundlageSchema, reihenfolgeZeile, type Lage } from "./plan";
-import { turnyOrdnet } from "./themenplan";
+import { grundlagenAnlegen, mitLernzielen, neueGrundlageSchema, pfeilKurzSchema, pfeileAusKurz, pfeilMaengel, reihenfolgeZeile, turnySetztSessionPfeile, type Lage } from "./plan";
+import { gruppenAusSchritten, turnyOrdnet, turnySetztPfeile } from "./themenplan";
 import { anstehendesLernziel } from "./steuerung";
 import type { Versuch } from "./versuch";
 import type { PlanSchritt } from "../shared/schemas";
@@ -14,23 +14,23 @@ import type { PlanSchritt } from "../shared/schemas";
 // ausgelassene Schritte bleiben, wie sie sind. Vorbild ist der Modus "Outline" im Mastery Path von DeepTutor.
 
 /**
- * Die Regeln für den Planmodus. Stehen in den Regeln des Schritts, damit Werkzeuge, `tool_choice` und der Anfang der
- * Anfrage im Planmodus gleich bleiben und der Cache gilt (01-architektur.md, "Caching"). Den Modus selbst nennt die
- * Vorgabe in <sitzung>.
+ * Die Regeln für den Planmodus. Stehen mit der Vorgabe in <sitzung>, damit Werkzeuge, `tool_choice` und der Anfang der
+ * Anfrage im Planmodus gleich bleiben und der Cache gilt (01-architektur.md, "Caching").
  */
-export const PLANMODUS_REGELN = `Planmodus:
-Die Vorgabe "Planmodus" heisst: Die Person bespricht ihren Plan mit dir, etwa "zuerst X, Y weglassen, Z genauer". Die offene Frage ruht, bis sie mit "Weiter lernen" zurückkehrt. Du stellst keine Lernfragen und bewertest nichts.
-- Ist ihr Wunsch klar, ändere den Plan danach: Schritte, Reihenfolge und Grundlagen. Sag in ein bis zwei Sätzen, was sich ändert, und schreib den ganzen neuen Plan ans Ende deiner Antwort in den Tag <plan>. Die Person sieht ihn sofort oben als Graph.
+export const PLANMODUS_REGELN = `Die Person bespricht ihren Plan mit dir, etwa "zuerst X, Y weglassen, Z genauer". Die offene Frage ruht, bis sie mit "Weiter lernen" zurückkehrt. Deine ganze Antwort dreht sich ausschliesslich um den Plan.
+- Ist ihr Wunsch klar, ändere den Plan danach: Lernzielgruppen, Reihenfolge, Grundlagen und Pfeile zwischen Lernzielen. Sag in ein bis zwei Sätzen, was sich ändert, und schreib den ganzen neuen Plan ans Ende deiner Antwort in den Tag <plan>. Die Person sieht ihn sofort oben als Graph.
 - Ist er unklar, frag in einem Satz nach, was sie meint, ohne Tag <plan>.
 Die Vorgabe nennt die Reihenfolge im Plan des Themas, den die Person mit dir teilt. Halte sie ein, ausser die Person wünscht etwas anderes. Deine neue Reihenfolge gilt danach auch im Plan des Themas.
+Ein Pfeil zwischen Lernzielen zeigt, was worauf aufbaut: Ein Pfeil von L3 zu L5 heisst, L5 baut auf L3 auf. Die Vorgabe nennt die bisherigen Pfeile. Bittet die Person um eine Verbindung, etwa "Verbinde L3 mit L5", setzt du den Pfeil unter "pfeileSetzen". Soll eine Verbindung weg, nennst du sie unter "pfeileEntfernen". Ohne Lernziele bleiben beide Felder leer.
 Im Tag <plan> steht JSON ohne Codeblock, in dieser Form:
-<plan>{"neueGrundlagen":[{"kurz":"G1","wortlaut":"...","denkstufe":"understand","erkennbarAn":"...","fuer":["L2"]}],"schritte":[{"schritt":2,"name":"...","lernziele":["G1","L2"],"voraussetzungen":[1]}]}</plan>
-- "schritte": jeder Schritt, der noch offen ist oder läuft, in der neuen Reihenfolge. Erledigte und ausgelassene Schritte bleiben vorn und hinten, wie sie sind, und stehen nicht darin.
-- "schritt": die Nummer des bisherigen Schritts, den du behältst, umbenennst oder verschiebst. Ein neuer Schritt hat kein Feld "schritt". Ein bisheriger Schritt, den du nicht nennst, fällt weg. Seine Lernziele, die in keinem anderen Schritt stehen, gelten als ausgelassen und kommen beim Wiederholen. Fällt der laufende Schritt weg, beginnt der erste Schritt deiner Liste.
-- "name": worum es im Schritt geht, höchstens 6 Wörter.
-- "lernziele": die Kurznummern, die der Schritt trägt. Jede steht in höchstens einem Schritt. Mit Thema trägt jeder Schritt mindestens eine, ohne Thema keine. Kurznummern erledigter und ausgelassener Schritte nimmst du nicht auf.
-- "neueGrundlagen": was ein Lernziel voraussetzt, das kein Lernziel des Themas abdeckt, wie beim Plan: "kurz" als G1, G2 und so weiter, "wortlaut", "denkstufe", "erkennbarAn" und unter "fuer" die Kurznummern, die es voraussetzen. Jede neue Grundlage steht in einem Schritt.
-- "voraussetzungen": die Nummern früherer Schritte im neuen Plan, auf denen der Schritt aufbaut. Die Vorgabe nennt, ab welcher Nummer deine Schritte zählen.`;
+<plan>{"neueGrundlagen":[{"kurz":"G1","wortlaut":"...","denkstufe":"understand","erkennbarAn":"...","fuer":["L2"]}],"pfeileSetzen":[{"von":"L3","nach":"L5"}],"pfeileEntfernen":[],"schritte":[{"schritt":2,"name":"...","lernziele":["G1","L2"],"voraussetzungen":[1]}]}</plan>
+- "schritte": jede Lernzielgruppe, die noch offen ist oder läuft, in der neuen Reihenfolge. Erledigte und ausgelassene Lernzielgruppen bleiben vorn und hinten, wie sie sind, und stehen nicht darin.
+- "schritt": die Nummer der bisherigen Lernzielgruppe, die du behältst, umbenennst oder verschiebst. Eine neue Lernzielgruppe hat kein Feld "schritt". Eine bisherige Lernzielgruppe, die du nicht nennst, fällt weg. Ihre Lernziele, die in keiner anderen Lernzielgruppe stehen, gelten als ausgelassen und kommen beim Wiederholen. Fällt die laufende Lernzielgruppe weg, beginnt die erste Lernzielgruppe deiner Liste.
+- "name": worum es in der Lernzielgruppe geht, höchstens 6 Wörter.
+- "lernziele": die Kurznummern, die die Lernzielgruppe trägt. Jede steht in höchstens einer Lernzielgruppe. Hat die Session Lernziele, ihres Themas oder eigene, trägt jede Lernzielgruppe mindestens eine, sonst keine. Kurznummern erledigter und ausgelassener Lernzielgruppen nimmst du nicht auf.
+- "neueGrundlagen": was ein Lernziel voraussetzt, das kein Lernziel des Themas abdeckt, wie beim Plan: "kurz" als G1, G2 und so weiter, "wortlaut", "denkstufe", "erkennbarAn" und unter "fuer" die Kurznummern, die es voraussetzen. Jede neue Grundlage steht in einer Lernzielgruppe.
+- "voraussetzungen": die Nummern früherer Lernzielgruppen im neuen Plan, auf denen die Lernzielgruppe aufbaut. Die Vorgabe nennt, ab welcher Nummer deine Lernzielgruppen zählen.
+Ende: deine Antwort zum Plan, nach einer Änderung mit dem Tag <plan>, ohne Tag <frage>.`;
 
 /** Der Tag mit Turnys geändertem Plan. */
 const PLAN_TAG = /<plan>([\s\S]*?)<\/plan>/;
@@ -38,10 +38,21 @@ const PLAN_TAG = /<plan>([\s\S]*?)<\/plan>/;
 /** Die Vorgabe in <sitzung> im Planmodus. Die Schritte von Turnys Liste zählen hinter den erledigten. */
 export function planmodusVorgabe(lage: Lage): string {
   const erledigt = (lage.session.plan ?? []).filter((p) => p.status === "erledigt").length;
-  const zeilen = [`Vorgabe: Planmodus. Deine Schritte im Tag <plan> zählen ab Nummer ${String(erledigt + 1)}.`];
+  const zeilen = [`Vorgabe: Planmodus. Deine Lernzielgruppen im Tag <plan> zählen ab Nummer ${String(erledigt + 1)}.`];
   // Ticket 218: Was die Person seit dem Start der Session im Plan des Themas geändert hat, gilt, sobald sie hier den Plan ändert.
-  if (lage.themenplan) zeilen.push(reihenfolgeZeile(lage));
+  if (lage.themenplan) zeilen.push(reihenfolgeZeile(lage), pfeileZeile(lage));
+  else if (mitLernzielen(lage)) zeilen.push(pfeileZeile(lage));
   return zeilen.join("\n");
+}
+
+/** Ticket 378: die Pfeile im Plan des Themas als Kurznummern, damit Turny sie setzen und entfernen kann. Ohne Thema die im Plan der Session (Ticket 381). */
+function pfeileZeile(lage: Lage): string {
+  const kurznummerVon = new Map(lage.lernziele.filter((l) => !l.ausKontextEntfernt).map((l) => [l.id, l.kurznummer]));
+  const pfeile = (lage.themenplan?.pfeile ?? lage.sessionPfeile).flatMap((p) => {
+    const [von, nach] = [kurznummerVon.get(p.von), kurznummerVon.get(p.nach)];
+    return von !== undefined && nach !== undefined ? [`${von} zu ${nach}`] : [];
+  });
+  return `Pfeile im Plan ${lage.themenplan ? "des Themas" : "der Session"}: ${pfeile.length === 0 ? "(keine)" : pfeile.join(", ")}`;
 }
 
 /** Ein Schritt in Turnys geändertem Plan. */
@@ -55,17 +66,19 @@ const geaenderterSchrittSchema = z.object({
 /**
  * Was Turny im Tag <plan> liefern muss, geprüft an der Lage: Bisherige Schritte nennt er nur, wenn sie offen sind oder
  * laufen, jeden höchstens einmal. Jede Kurznummer ist bekannt, steht in höchstens einem Schritt und in keinem erledigten
- * oder ausgelassenen. Mit Thema trägt jeder Schritt ein Lernziel, ohne Thema keiner.
+ * oder ausgelassenen. Mit Lernzielen, des Themas oder der Session (Ticket 293), trägt jeder Schritt eines, sonst keiner.
  */
 function planAenderungSchema(lage: Lage) {
   const plan = lage.session.plan ?? [];
-  const mitThema = lage.thema !== null;
+  const mitZielen = mitLernzielen(lage);
   const beweglich = new Set(plan.filter((p) => p.status === "offen" || p.status === "laeuft").map((p) => p.nr));
   const fest = new Set(plan.filter((p) => !beweglich.has(p.nr)).flatMap((p) => p.lernziele.map((l) => l.kurznummer)));
   const bekannt = new Set(lage.lernziele.filter((l) => !l.ausKontextEntfernt).map((l) => l.kurznummer));
   return z
     .object({
-      neueGrundlagen: z.array(neueGrundlageSchema).max(mitThema ? 10 : 0).default([]),
+      neueGrundlagen: z.array(neueGrundlageSchema).max(mitZielen ? 10 : 0).default([]),
+      pfeileSetzen: z.array(pfeilKurzSchema).max(mitZielen ? 60 : 0).default([]),
+      pfeileEntfernen: z.array(pfeilKurzSchema).max(mitZielen ? 60 : 0).default([]),
       schritte: z.array(geaenderterSchrittSchema).min(1).max(20),
     })
     .superRefine((a, ctx) => {
@@ -75,20 +88,21 @@ function planAenderungSchema(lage: Lage) {
       const neu = new Set(a.neueGrundlagen.map((g) => g.kurz));
       const imPlan = a.schritte.flatMap((s) => s.lernziele);
       const genannt = a.schritte.flatMap((s) => (s.schritt === undefined ? [] : [s.schritt]));
-      for (const nr of genannt) if (!beweglich.has(nr)) fehler(`Schritt ${String(nr)} ist kein offener oder laufender Schritt.`);
-      for (const nr of new Set(genannt)) if (genannt.filter((x) => x === nr).length > 1) fehler(`Schritt ${String(nr)} steht mehrmals im Plan.`);
+      for (const nr of genannt) if (!beweglich.has(nr)) fehler(`Lernzielgruppe ${String(nr)} ist keine offene oder laufende Lernzielgruppe.`);
+      for (const nr of new Set(genannt)) if (genannt.filter((x) => x === nr).length > 1) fehler(`Lernzielgruppe ${String(nr)} steht mehrmals im Plan.`);
       for (const k of imPlan) {
-        if (fest.has(k)) fehler(`${k} gehört zu einem erledigten oder ausgelassenen Schritt.`);
+        if (fest.has(k)) fehler(`${k} gehört zu einer erledigten oder ausgelassenen Lernzielgruppe.`);
         else if (!bekannt.has(k) && !neu.has(k)) fehler(`${k} ist weder ein Lernziel des Themas noch eine neue Grundlage.`);
       }
-      for (const k of new Set(imPlan)) if (imPlan.filter((x) => x === k).length > 1) fehler(`${k} steht in mehr als einem Schritt.`);
+      for (const k of new Set(imPlan)) if (imPlan.filter((x) => x === k).length > 1) fehler(`${k} steht in mehr als einer Lernzielgruppe.`);
       for (const k of neu) if (!imPlan.includes(k)) fehler(`${k} fehlt im Plan.`);
-      if (mitThema) {
+      for (const m of pfeilMaengel([...a.pfeileSetzen, ...a.pfeileEntfernen], new Set([...bekannt, ...neu]))) fehler(m);
+      if (mitZielen) {
         a.schritte.forEach((s, i) => {
-          if (s.lernziele.length === 0) fehler(`Schritt ${String(i + 1)} deiner Liste trägt kein Lernziel.`);
+          if (s.lernziele.length === 0) fehler(`Lernzielgruppe ${String(i + 1)} deiner Liste trägt kein Lernziel.`);
         });
       } else if (imPlan.length > 0) {
-        fehler("Ohne Thema tragen die Schritte keine Lernziele.");
+        fehler("Ohne Lernziele tragen die Lernzielgruppen keine Lernziele.");
       }
     });
 }
@@ -128,15 +142,21 @@ function ohneSchritt(p: PlanSchritt, imPlan: Set<string>, versuche: Versuch[]): 
  */
 export async function planAendern(
   tx: AppDb,
-  ort: { personId: string; sessionId: string },
+  ort: { personId: string; sessionId: string; stand: number },
   antwort: string,
   lageLesen: () => Promise<Lage | null>,
   versuche: Versuch[],
-): Promise<"geaendert" | "nicht_im_planmodus" | "ungueltig"> {
+): Promise<"geaendert" | "nicht_im_planmodus" | "ungueltig" | "veraltet"> {
   const { personId, sessionId } = ort;
   // Sperrt die Session: "Weiter lernen" wartet, bis die Änderung gespeichert ist, oder die Änderung kommt zu spät.
-  const [s] = await tx.select({ planmodus: session.planmodus }).from(session).where(eq(session.id, sessionId)).for("update");
+  const [s] = await tx
+    .select({ planmodus: session.planmodus, planStand: session.planStand })
+    .from(session)
+    .where(eq(session.id, sessionId))
+    .for("update");
   if (!s?.planmodus) return "nicht_im_planmodus";
+  // Ticket 223: Hat die Person den Plan von Hand geändert, während Turny schrieb, gilt ihre Änderung.
+  if (s.planStand !== ort.stand) return "veraltet";
   const lage = await lageLesen();
   const gelesen = lage && planAenderungLesen(antwort, lage);
   if (!lage || !gelesen || !("plan" in gelesen)) return "ungueltig";
@@ -212,12 +232,26 @@ export async function planAendern(
       );
     const lernzielIds = x.lernziele.map((k) => idVon.get(k) ?? "").filter((l) => l !== "");
     if (lernzielIds.length > 0) {
-      await tx.insert(schrittLernziel).values(lernzielIds.map((lernzielId) => ({ personId, schrittId: id, lernzielId })));
+      await tx.insert(schrittLernziel).values(lernzielIds.map((lernzielId, stelle) => ({ personId, schrittId: id, lernzielId, stelle })));
     }
   }
   // Ticket 218: Turnys neue Reihenfolge gilt auch im gemeinsamen Plan des Themas.
   const reihenfolge = aenderung.schritte.flatMap((x) => x.lernziele.map((k) => idVon.get(k) ?? "")).filter((l) => l !== "");
-  if (lage.thema) await turnyOrdnet(tx, personId, lage.thema.id, reihenfolge);
+  if (lage.thema) {
+    await turnyOrdnet(tx, personId, lage.thema.id, reihenfolge);
+    await gruppenAusSchritten(tx, personId, lage.thema.id, aenderung.schritte, idVon);
+    // Ticket 378: Turnys Pfeile gelten im Plan des Themas, den auch das Netz der Session zeigt.
+    await turnySetztPfeile(
+      tx,
+      personId,
+      lage.thema.id,
+      pfeileAusKurz(aenderung.pfeileSetzen, idVon),
+      pfeileAusKurz(aenderung.pfeileEntfernen, idVon),
+    );
+  } else {
+    // Ticket 381: Ohne Thema gelten Turnys Pfeile im Plan der Session.
+    await turnySetztSessionPfeile(tx, sessionId, pfeileAusKurz(aenderung.pfeileSetzen, idVon), pfeileAusKurz(aenderung.pfeileEntfernen, idVon));
+  }
   // Lernziele, die Turny in seine Liste nahm, gehören nur noch dorthin, auch wenn ein weggefallener Schritt sie trug.
   const verschoben = [...imPlan].map((k) => idVon.get(k) ?? "").filter((l) => l !== "");
   const behaltenIds = [...vorn, ...hinten].map((p) => idVonNr.get(p.nr) ?? "");
@@ -226,5 +260,6 @@ export async function planAendern(
       .delete(schrittLernziel)
       .where(and(inArray(schrittLernziel.schrittId, behaltenIds), inArray(schrittLernziel.lernzielId, verschoben)));
   }
+  await tx.update(session).set({ planStand: s.planStand + 1 }).where(eq(session.id, sessionId));
   return "geaendert";
 }

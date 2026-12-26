@@ -179,11 +179,6 @@ export function zwischenfrageZiele(abstand: AbfrageAbstand, lernziele: readonly 
   return abfragbar(lernziele, versuche).filter((k) => k !== offen && !schon.has(k) && !zwischen.has(k));
 }
 
-/** Das erste Lernziel aus `zwischenfrageZiele`, null: keines. */
-export function zwischenfrageZiel(abstand: AbfrageAbstand, lernziele: readonly AbfrageLernziel[], versuche: readonly AbfrageVersuch[], offen: string | null): string | null {
-  return zwischenfrageZiele(abstand, lernziele, versuche, offen)[0] ?? null;
-}
-
 /** Wie die Lernzielfrage zum Lernziel ausging: ihre Frage und ob die Person sie ohne Hilfe sofort richtig hatte. */
 export function lernzielfrageDavor(kurznummer: string, versuche: readonly AbfrageVersuch[]): { frage: string; ohneHilfe: boolean } | null {
   const start = zuletzt(versuche, (v) => ZUM_LERNZIEL.includes(v.art) && v.lernziel === kurznummer);

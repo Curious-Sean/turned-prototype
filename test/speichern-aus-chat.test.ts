@@ -48,7 +48,7 @@ async function bisZurErklaerung() {
     expect(antwort.status).toBe(200);
     await alleEreignisse(antwort);
   };
-  await antworten({ text: "Neu für mich", sicherheit: null, neuFuerMich: true });
+  await antworten({ text: "Weiss nicht", sicherheit: null });
   await antworten({ text: "Weil es weniger drücken muss?", sicherheit: 30 });
   const gespraech = gespraechSchema.parse(await (await umgebung.anfrage(`/api/sessions/${session.id}/gespraech`, { cookie })).json());
   const erklaerung = gespraech.nachrichten.findLast((n) => n.rolle === "turny");

@@ -45,12 +45,13 @@ const PLAN_EIN_SCHRITT_ZWEI_ZIELE: Aufnahme = {
   ersetzen: { von: '[\\"L2\\"]', durch: '[\\"L1\\",\\"L2\\"]' },
 };
 
-/** Der Plan aus plan.sse mit L1 und L2 im ersten Schritt. Die Grundlage G1 bleibt im zweiten, der dritte Schritt fällt weg. */
+/** Der Plan aus plan.sse mit L1 und L2 im ersten Schritt. Die Grundlage G1 bleibt im zweiten, der dritte Schritt fällt weg.
+ * Ticket 299: G1 ohne Pfeil zu L2, sonst stünde sie im Pfad des Themas vor L2. */
 const PLAN_ZWEI_ZIELE_ZUERST: Aufnahme = {
   datei: "plan.sse",
   ersetzen: {
-    von: '\\"lernziele\\":[\\"L1\\"],\\"voraussetzungen\\":[]},{\\"name\\":\\"Vorlast und Nachlast\\",\\"lernziele\\":[\\"G1\\"],\\"voraussetzungen\\":[1]},{\\"name\\":\\"Wie ACE-Hemmer wirken\\",\\"lernziele\\":[\\"L2\\"],\\"voraussetzungen\\":[1,2]}',
-    durch: '\\"lernziele\\":[\\"L1\\",\\"L2\\"],\\"voraussetzungen\\":[]},{\\"name\\":\\"Vorlast und Nachlast\\",\\"lernziele\\":[\\"G1\\"],\\"voraussetzungen\\":[1]}',
+    von: '\\"fuer\\":[\\"L2\\"]}],\\"schritte\\":[{\\"name\\":\\"Der Kreislauf\\",\\"lernziele\\":[\\"L1\\"],\\"voraussetzungen\\":[]},{\\"name\\":\\"Vorlast und Nachlast\\",\\"lernziele\\":[\\"G1\\"],\\"voraussetzungen\\":[1]},{\\"name\\":\\"Wie ACE-Hemmer wirken\\",\\"lernziele\\":[\\"L2\\"],\\"voraussetzungen\\":[1,2]}',
+    durch: '\\"fuer\\":[]}],\\"schritte\\":[{\\"name\\":\\"Der Kreislauf\\",\\"lernziele\\":[\\"L1\\",\\"L2\\"],\\"voraussetzungen\\":[]},{\\"name\\":\\"Vorlast und Nachlast\\",\\"lernziele\\":[\\"G1\\"],\\"voraussetzungen\\":[1]}',
   },
 };
 
@@ -88,9 +89,9 @@ async function antworten(umgebung: Umgebung, cookie: string, id: string, eingabe
   return alleEreignisse(antwort);
 }
 
-/** Neu für mich, Vermutung, Wiedergabe: danach stellt Turny eine Lernzielfrage. */
+/** Weiss nicht, Vermutung, Wiedergabe: danach stellt Turny eine Lernzielfrage. */
 async function bisZurFrage(umgebung: Umgebung, cookie: string, id: string) {
-  await antworten(umgebung, cookie, id, { text: "Neu für mich", sicherheit: null, neuFuerMich: true });
+  await antworten(umgebung, cookie, id, { text: "Weiss nicht", sicherheit: null });
   await antworten(umgebung, cookie, id, { text: "Weil es weniger drücken muss?", sicherheit: 30 });
   await antworten(umgebung, cookie, id, { text: "Das Herz pumpt gegen weniger Druck.", sicherheit: 70 });
 }
@@ -207,9 +208,9 @@ describe("Untergrenzen pro Session", () => {
     await bisZurFrage(u, cookie, id);
     await bisZurZweitenFrage(u, cookie, id);
 
-    expect(anfrage(u, 3)).toContain("Sie fragt, wie die Teile des Schritts zusammenhängen oder sich unterscheiden");
+    expect(anfrage(u, 3)).toContain("Sie fragt, wie die Teile der Lernzielgruppe zusammenhängen oder sich unterscheiden");
     expect(anfrage(u, 7)).toContain(
-      "Untergrenze: Diese Lernzielfrage trägt die Eigenschaft integrativ oder transfer, denn der Schritt ist der letzte des Plans.",
+      "Untergrenze: Diese Lernzielfrage trägt die Eigenschaft integrativ oder transfer, denn die Lernzielgruppe ist die letzte des Plans.",
     );
     expect(anfrage(u, 8)).toContain("Die Vorgabe verlangte eine Frage mit der Eigenschaft integrativ oder transfer.");
     const [, , , zweite] = await versucheLesen(u.db, await personVon(u, cookie), id);
@@ -293,7 +294,7 @@ describe("Anpassen während der Session", () => {
     u = await umgebungErstellen([PLAN_EIN_SCHRITT, "schritt-vermutung.sse", "schritt-erklaerung.sse", "schritt-frage.sse"]);
     const cookie = await personAnmelden(u, "lena");
     const id = await session(u, cookie, [{ wortlaut: "den Kreislauf beschreiben", denkstufe: "remember" }]);
-    await antworten(u, cookie, id, { text: "Neu für mich", sicherheit: null, neuFuerMich: true });
+    await antworten(u, cookie, id, { text: "Weiss nicht", sicherheit: null });
     await antworten(u, cookie, id, { text: "Weil es weniger drücken muss?", sicherheit: 30 });
 
     const antwort = await u.anfrage(`/api/sessions/${id}/einstellungen`, { cookie, methode: "PATCH", body: NEU });
@@ -311,7 +312,7 @@ describe("Anpassen während der Session", () => {
     u = await umgebungErstellen([PLAN_EIN_SCHRITT, "schritt-vermutung.sse", "schritt-erklaerung.sse"]);
     const cookie = await personAnmelden(u, "lena");
     const id = await session(u, cookie, [{ wortlaut: "den Kreislauf beschreiben", denkstufe: "remember" }]);
-    await antworten(u, cookie, id, { text: "Neu für mich", sicherheit: null, neuFuerMich: true });
+    await antworten(u, cookie, id, { text: "Weiss nicht", sicherheit: null });
     expect(anfrage(u, 1)).toContain("- Materialtreue: strikt");
 
     const antwort = await u.anfrage(`/api/sessions/${id}/einstellungen`, { cookie, methode: "PATCH", body: { ...NEU, materialtreue: "normal" } });

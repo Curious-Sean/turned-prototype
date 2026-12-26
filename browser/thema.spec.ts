@@ -55,3 +55,15 @@ test("Rahmen auf der Themenseite speichert beim Verlassen des Felds", async ({ p
   await page.getByRole("button", { name: de["rahmen.titel"], exact: true }).click();
   await expect(page.getByRole("textbox", { name: de["rahmen.setting"] })).toHaveValue("schriftliche Prüfung");
 });
+
+// Ticket 515, entschieden am 26.12.2026 vom Gründer: Ohne Demo zeigt "Neues Thema" keine Beispiel-PDFs.
+test("Neues Thema zeigt ohne Demo keine Beispiel-PDFs", async ({ person: { page } }) => {
+  await page.getByRole("button", { name: de["kopf.neu"] }).click();
+  await page.getByRole("menuitem", { name: de["kopf.neu.thema"] }).click();
+  const dialog = page.getByRole("dialog", { name: de["neues_thema.titel"] });
+  await dialog.getByRole("textbox", { name: de["neues_thema.name"] }).fill("Pharmakologie");
+  await dialog.getByRole("button", { name: de["neues_thema.weiter"] }).click();
+  await dialog.getByRole("button", { name: de["neues_thema.weiter"] }).click();
+  await expect(dialog.getByRole("button", { name: de["neues_thema.weiter"] })).toBeVisible();
+  await expect(dialog.getByText(de["probe.waehlen"])).toHaveCount(0);
+});

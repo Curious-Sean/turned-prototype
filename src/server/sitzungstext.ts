@@ -1,11 +1,12 @@
 import type { Lage } from "./plan";
 import { FOKUS_TEXT, TIEFE_TEXT, VORWISSEN_TEXT } from "./plan";
+import { vorgabeRegeln, type Vorgabe } from "./schrittregeln";
 import { lernzieleImSchritt } from "./steuerung";
 import type { Versuch } from "./versuch";
 import type { PlanSchritt } from "../shared/schemas";
 
 // Der Block <sitzung>, den der Code Turny hinter dem Verlauf mitgibt (01-architektur.md, "Was der Code dem Modell
-// mitgibt"): Einstellungen, Plan, Schritt, Lernziele, Einschätzung und Vorgabe.
+// mitgibt"): Einstellungen, Plan, Schritt, Lernziele, Einschätzung, Vorgabe und die Regeln zu ihr (Ticket 530).
 
 /**
  * Zustand der Session für <sitzung>: Einstellungen, Plan, aktueller Schritt, Lernziele, Einschätzung und Vorgabe. Steht
@@ -16,8 +17,9 @@ export function sitzungText(
   aktuell: PlanSchritt | null,
   lernziele: Lernziel[],
   einschaetzung: string | null,
-  vorgabeZeile: string,
+  vorgabe: Vorgabe,
   steuerzeilen: string[],
+  seitenJeLernziel?: ReadonlyMap<string, string[]>,
 ): string {
   const s = lage.session;
   const plan = (s.plan ?? []).map(
@@ -28,26 +30,30 @@ export function sitzungText(
     `Vorwissen: ${VORWISSEN_TEXT[s.vorwissen]}. Fokus: ${FOKUS_TEXT[s.fokus]}. Tiefe: ${TIEFE_TEXT[s.tiefe]}.`,
     "Plan:",
     ...plan,
-    aktuell ? `Aktueller Schritt: ${String(aktuell.nr)}. ${aktuell.name}` : "Aktueller Schritt: keiner, alle Schritte sind erledigt.",
-    ...lernzieleZeilen(lernziele),
-    `Einschätzung der Person: ${einschaetzung ?? "(noch keine)"}`,
-    vorgabeZeile,
+    aktuell ? `Aktuelle Lernzielgruppe: ${String(aktuell.nr)}. ${aktuell.name}` : "Aktuelle Lernzielgruppe: keine, alle Lernzielgruppen sind erledigt.",
+    ...lernzieleZeilen(lernziele, seitenJeLernziel),
+    `Antwort auf die Einstiegsfrage: ${einschaetzung ?? "(noch keine)"}`,
+    vorgabe.zeile,
     ...steuerzeilen,
+    ...vorgabeRegeln(vorgabe.art, lage.zahlenImZusammenhang),
   ].join("\n");
 }
 
 /** Ein Lernziel der Session, wie `lageLesen` es liefert. */
 export type Lernziel = Lage["lernziele"][number];
 
-/** Die Lernziele für <sitzung>: Kurznummer, Denkstufe, Priorität, Wortlaut und woran man es erkennt. */
-function lernzieleZeilen(lernziele: Lernziel[]): string[] {
+/**
+ * Die Lernziele für <sitzung>: Kurznummer, Denkstufe, Priorität, Wortlaut und woran man es erkennt. Ticket 400: dahinter
+ * die Seiten, die der Code für das Lernziel in den Verlauf geholt hat, wenn `seiten` welche nennt.
+ */
+function lernzieleZeilen(lernziele: Lernziel[], seiten?: ReadonlyMap<string, string[]>): string[] {
   if (lernziele.length === 0) return [];
   return [
     "Lernziele:",
-    ...lernziele.map(
-      (l) =>
-        `${l.kurznummer} (${l.denkstufe}, Priorität ${l.prioritaet}): ${l.wortlaut}${l.erkennbarAn === "" ? "" : ` Erkennbar an: ${l.erkennbarAn}`}`,
-    ),
+    ...lernziele.map((l) => {
+      const marken = seiten?.get(l.kurznummer) ?? [];
+      return `${l.kurznummer} (${l.denkstufe}, Priorität ${l.prioritaet}): ${l.wortlaut}${l.erkennbarAn === "" ? "" : ` Erkennbar an: ${l.erkennbarAn}`}${marken.length === 0 ? "" : ` Seiten: ${marken.join(", ")}`}`;
+    }),
   ];
 }
 

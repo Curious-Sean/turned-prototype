@@ -2,6 +2,7 @@ import { naechsteEtappe, type NaechsteEtappe } from "./aufgabe";
 import { abfrageZiel, lernzielfrageDavor, lernzieleDesPlans, type AbfrageVersuch } from "./abfrage";
 import type { Pruefgrundlage } from "./fragepruefung";
 import type { Lage } from "./plan";
+import type { Vorgabe, VorgabeArt } from "./schrittregeln";
 import {
   abfrageVorgabe,
   lernzieleDesSchritts,
@@ -13,11 +14,37 @@ import {
 } from "./sitzungstext";
 import { anstehendesLernziel, gestellteFragen, steuern, ueberblickOffen } from "./steuerung";
 import { ARTEN_MIT_PUNKTEN, type NachBewertung, type Versuch } from "./versuch";
-import type { FrageArt, PlanSchritt, UeberspringGrund } from "../shared/schemas";
+import { plangruppen } from "../shared/plangruppen";
+import type { FrageArt, PlanSchritt, UeberspringGrund, Sicherheit } from "../shared/schemas";
 
 // Der nächste Zug im Schritt (03-lernablauf.md, "Ablauf pro Schritt"). Der Code ist die Zustandsmaschine: Er bestimmt
 // nach jeder Eingabe, welche Art von Frage folgt, ob der Schritt wechselt und welche Vorgabe Turny bekommt. Turny
 // schreibt nur den Wortlaut. Die Regel steht nur hier. Sie liest und schreibt nichts und ruft kein Modell.
+
+/**
+ * Ticket 299: Liegt die Einschätzung einer Lernzielgruppe so viele Lernziele im Pfad zurück, beginnt ihr nächstes Stück
+ * mit einer neuen. Entschieden am 21.12.2026 vom Nutzer, die Zählung "Lernziele dazwischen" ist eine Annahme von Claude.
+ */
+const EINSCHAETZUNG_HAELT = 5;
+
+/**
+ * Ticket 299: die Nummer des Stücks, dessen Einschätzung für das Stück `nr` gilt. Gleich `nr`: Das Stück beginnt mit
+ * eigener Einschätzung. Das ist das erste Stück jeder Lernzielgruppe und jedes, vor dem seit dem Stück mit der
+ * Einschätzung `EINSCHAETZUNG_HAELT` oder mehr Lernziele im Pfad lagen. Ein Stück ohne Gruppe ist eine Gruppe für sich.
+ */
+export function einschaetzungAus(plan: readonly PlanSchritt[], nr: number): number {
+  const letzte = new Map<string, { nr: number; ende: number }>();
+  let stelle = 0;
+  for (const s of [...plan].sort((a, b) => a.nr - b.nr)) {
+    const gruppe = s.gruppe ?? `stueck-${String(s.nr)}`;
+    const davor = letzte.get(gruppe);
+    const bezug = davor && stelle - davor.ende < EINSCHAETZUNG_HAELT ? davor.nr : s.nr;
+    if (bezug === s.nr) letzte.set(gruppe, { nr: s.nr, ende: stelle + s.lernziele.length });
+    if (s.nr === nr) return bezug;
+    stelle += s.lernziele.length;
+  }
+  return nr;
+}
 
 /** So viele Probefragen stellt Turny, wenn die Person Vorwissen nennt. "Wenige kurze Fragen", 03-lernablauf.md. */
 const PROBE_FRAGEN = 2;
@@ -31,10 +58,10 @@ const PROBE_FRAGEN = 2;
  * Vermutung, die Wiedergabe wird nicht bewertet. Ticket 86: Ob statt der Vermutung eine Abfrage kommt, entscheidet
  * `abfrageZiel`. Nach einer Abfragefrage folgt die nächste oder die Vermutung, ohne Schleife.
  */
-function naechsteArt(offen: FrageArt, probenGestellt: number, neuFuerMich: boolean): FrageArt {
+function naechsteArt(offen: FrageArt, probenGestellt: number, weissNicht: boolean): FrageArt {
   switch (offen) {
     case "einschaetzung":
-      return neuFuerMich ? "vermutung" : "probe";
+      return weissNicht ? "vermutung" : "probe";
     case "probe":
       return probenGestellt < PROBE_FRAGEN ? "probe" : "vermutung";
     case "vermutung":
@@ -54,7 +81,7 @@ function naechsteArt(offen: FrageArt, probenGestellt: number, neuFuerMich: boole
  * Ticket 23: Die Art der nächsten Frage, wenn die Person die offene Frage `offen` überspringt. Eine übersprungene
  * Lernzielfrage, Schleife oder ein zweiter Ausgang: Turny fragt das Lernziel neu, bei "Gerade zu schwer" einen
  * Denkschritt zurück mit der Vermutung (03-lernablauf.md, "Überspringen"). Sonst geht es weiter wie nach einer Antwort,
- * nach einer übersprungenen Einschätzung wie bei "Neu für mich".
+ * nach einer übersprungenen Einschätzung wie bei "Weiss nicht".
  */
 function artNachUeberspringen(offen: FrageArt, probenGestellt: number, gruende: UeberspringGrund[]): FrageArt {
   // Ticket 86: Eine übersprungene Abfragefrage kam vor. Es geht weiter wie nach einer Antwort.
@@ -73,10 +100,15 @@ interface Schleifenlage {
 }
 
 /**
- * Die Zeile "Vorgabe:" in <sitzung>: welche Frage Turny jetzt stellt. `anstehend`: das Lernziel einer Lernzielfrage,
+ * Die Vorgabe in <sitzung>: welche Frage Turny jetzt stellt, und welche Regeln dazu gehören. `anstehend`: das Lernziel einer Lernzielfrage,
  * null in einem Schritt ohne Lernziele.
  */
-function vorgabe(art: FrageArt, probeNr: number, lage: Schleifenlage | null = null, anstehend: Anstehend | null = null): string {
+function vorgabe(art: FrageArt, probeNr: number, lage: Schleifenlage | null = null, anstehend: Anstehend | null = null): Vorgabe {
+  const regeln: VorgabeArt = art === "schleife" && lage?.zuEng?.length ? "zu_eng" : art;
+  return { art: regeln, zeile: vorgabeZeile(art, probeNr, lage, anstehend) };
+}
+
+function vorgabeZeile(art: FrageArt, probeNr: number, lage: Schleifenlage | null, anstehend: Anstehend | null): string {
   switch (art) {
     case "probe":
       return `Vorgabe: Stelle Probefrage ${String(probeNr)} von ${String(PROBE_FRAGEN)}.`;
@@ -85,7 +117,7 @@ function vorgabe(art: FrageArt, probeNr: number, lage: Schleifenlage | null = nu
     case "erklaerung":
       return "Vorgabe: Erkläre einen Denkschritt und bitte die Person, ihn wiederzugeben oder den nächsten abzuleiten.";
     case "einschaetzung":
-      return "Vorgabe: Frage nach der Einschätzung.";
+      return "Vorgabe: Einstiegsfrage.";
     case "lernzielfrage":
       return anstehend
         ? `Vorgabe: Stelle eine Lernzielfrage zu ${anstehend.kurznummer}: ${anstehend.wortlaut}.`
@@ -103,8 +135,9 @@ function vorgabe(art: FrageArt, probeNr: number, lage: Schleifenlage | null = nu
 }
 
 /** Ticket 85: Die Vorgabe vor der nächsten Etappe. Die Etappe setzt der Code unter Turnys Antwort. */
-function etappenVorgabe(e: NaechsteEtappe): string {
-  return `Vorgabe: Nächste Etappe der Aufgabe. Gib nur die Rückmeldung zur Antwort, ohne Frage und ohne die Lösung. Der Code setzt die Lösung der Etappe ${String(e.nr - 1)} und Etappe ${String(e.nr)} von ${String(e.von)} darunter.`;
+function etappenVorgabe(e: NaechsteEtappe): Vorgabe {
+  const zeile = `Vorgabe: Nächste Etappe der Aufgabe. Gib nur die Rückmeldung zur Antwort, ohne Frage und ohne die Lösung. Der Code setzt die Lösung der Etappe ${String(e.nr - 1)} und Etappe ${String(e.nr)} von ${String(e.von)} darunter.`;
+  return { art: "etappe", zeile };
 }
 
 /** Die Art nach einer bewerteten Antwort, mit Kategorie und offenen Punkten. */
@@ -130,6 +163,11 @@ export interface Wechsel {
   erledigt: PlanSchritt;
   naechster: PlanSchritt | null;
   ausgelassen: boolean;
+  /**
+   * Ticket 299: die Einschätzung, die für den nächsten Schritt schon gilt, aus einem früheren Stück seiner Lernzielgruppe.
+   * Dann beginnt er mit der Vermutung. null: Er beginnt mit der Einschätzung.
+   */
+  einschaetzung?: string | null;
 }
 
 /**
@@ -137,7 +175,13 @@ export interface Wechsel {
  * Vermutung oder Lernzielfrage käme. Dann beginnt der nächste offene Schritt des Plans mit der Einschätzung, nach dem
  * letzten keiner. Ein Schritt ohne Lernziele endet so nie.
  */
-function schrittwechsel(lage: Lage, aktuell: PlanSchritt, art: FrageArt, versuche: Versuch[]): Wechsel | null {
+function schrittwechsel(
+  lage: Lage,
+  aktuell: PlanSchritt,
+  art: FrageArt,
+  versuche: Versuch[],
+  einschaetzungen: ReadonlyMap<number, string | null>,
+): Wechsel | null {
   if (art !== "vermutung" && art !== "lernzielfrage") return null;
   const lernziele = lernzieleDesSchritts(lage, aktuell);
   // Ticket 27: Nach "Abschliessen" war es die Abschlussfrage. Danach endet der Schritt in jedem Fall.
@@ -149,7 +193,11 @@ function schrittwechsel(lage: Lage, aktuell: PlanSchritt, art: FrageArt, versuch
     };
   }
   if (lernziele.length === 0 || anstehendesLernziel(lernziele, versuche)) return null;
-  return { erledigt: aktuell, naechster: (lage.session.plan ?? []).find((p) => p.status === "offen") ?? null, ausgelassen: false };
+  const plan = lage.session.plan ?? [];
+  const naechster = plan.find((p) => p.status === "offen") ?? null;
+  const bezug = naechster && einschaetzungAus(plan, naechster.nr);
+  const einschaetzung = bezug !== null && bezug !== naechster?.nr ? (einschaetzungen.get(bezug) ?? null) : null;
+  return { erledigt: aktuell, naechster, ausgelassen: false, einschaetzung };
 }
 
 /** Die Lage mit dem Plan nach dem Wechsel: der erledigte Schritt "erledigt", der nächste "läuft". */
@@ -171,27 +219,30 @@ function lageNachWechsel(lage: Lage, w: Wechsel): Lage {
  */
 function sitzungBeimWechsel(lage: Lage, w: Wechsel, versuche: Versuch[]): string {
   const neu = lageNachWechsel(lage, w);
-  const erledigt = `Vorgabe: Schritt ${String(w.erledigt.nr)} ist erledigt.`;
+  const erledigt = `Vorgabe: Lernzielgruppe ${String(w.erledigt.nr)} ist erledigt.`;
   if (w.naechster) {
+    const ueberleitung = `${erledigt} Überleitung zu Lernzielgruppe ${String(w.naechster.nr)}. ${w.naechster.name}.`;
     return sitzungText(
       neu,
       w.naechster,
       lernzieleImLaufendenSchritt(neu, w.naechster, versuche),
-      null,
-      `${erledigt} Überleitung zu Schritt ${String(w.naechster.nr)}. ${w.naechster.name}.`,
+      w.einschaetzung ?? null,
+      w.einschaetzung
+        ? { art: "ueberleitung_vermutung", zeile: `${ueberleitung} Die Antwort auf die Einstiegsfrage von vorher gilt. Bitte danach um eine Vermutung zum nächsten Denkschritt.` }
+        : { art: "ueberleitung", zeile: ueberleitung },
       [],
     );
   }
-  const vorgabeZeile =
+  const ende: Vorgabe =
     lage.abschliessenAm !== null
-      ? "Vorgabe: Abschluss."
-      : `${erledigt} Damit sind alle Schritte des Plans erledigt. Ende.`;
+      ? { art: "abschluss", zeile: "Vorgabe: Abschluss." }
+      : { art: "ende", zeile: `${erledigt} Damit sind alle Lernzielgruppen des Plans erledigt. Ende.` };
   return sitzungText(
     neu,
     null,
     lernzieleDesPlans(lage),
     null,
-    vorgabeZeile,
+    ende,
     [],
   );
 }
@@ -203,12 +254,14 @@ export interface Zuglage {
   schritt: PlanSchritt;
   /** Die Einschätzung der Person zum laufenden Schritt. null: noch keine. */
   einschaetzung: string | null;
+  /** Ticket 299: die Einschätzung jedes Schritts nach Nummer, null ohne. Fehlt die Liste, gilt keine. */
+  einschaetzungen?: ReadonlyMap<number, string | null>;
   /** Die Art der offenen Frage, auf die die Eingabe antwortet. */
   offen: FrageArt;
   /** So viele Probefragen hat die Person im Schritt beantwortet, die Eingabe mitgezählt. */
   proben: number;
-  /** Eine Antwort, mit "Neu für mich" bei der Einschätzung, oder ein Überspringen mit seinen Gründen. */
-  eingabe: { neuFuerMich: boolean } | { uebersprungen: UeberspringGrund[] };
+  /** Eine Antwort mit ihrer Sicherheit, null bei "Weiss nicht", oder ein Überspringen mit seinen Gründen. */
+  eingabe: { sicherheit: Sicherheit | null } | { uebersprungen: UeberspringGrund[] };
   /** Die Versuche der Session bis jetzt. Nach einer Bewertung: mit ihr. */
   versuche: Versuch[];
   abfrageVersuche: AbfrageVersuch[];
@@ -230,7 +283,10 @@ export interface Zuglage {
 
 /** Was nach der Eingabe kommt. */
 export interface Zug {
-  /** Die Art der Frage, mit der Turnys Antwort endet. Beim Wechsel die Einschätzung zum nächsten Schritt. */
+  /**
+   * Die Art der Frage, mit der Turnys Antwort endet. Beim Wechsel die Einschätzung zum nächsten Schritt, nach Ticket 299
+   * die Vermutung, wenn für ihn schon eine Einschätzung gilt.
+   */
   art: FrageArt;
   /** Der Schritt endet mit dieser Antwort. null: Er läuft weiter. */
   wechsel: Wechsel | null;
@@ -273,8 +329,8 @@ export function naechsterZug(z: Zuglage): Zug {
   }
   // Ticket 94: Nach der Frage zum Zusammenhang, auch übersprungen, beginnt der erste Schritt mit der Einschätzung.
   if (z.zusammenhang) {
-    const vorgabeZeile = `Vorgabe: Die Frage zum Zusammenhang ist beendet. Überleitung zu Schritt ${String(schritt.nr)}. ${schritt.name}.`;
-    return { art: "einschaetzung", wechsel: null, abfrage: null, sitzung: sitzungText(lage, schritt, imSchritt, null, vorgabeZeile, []), pruefung: null };
+    const ueberleitung: Vorgabe = { art: "ueberleitung", zeile: `Vorgabe: Die Frage zum Zusammenhang ist beendet. Überleitung zu Lernzielgruppe ${String(schritt.nr)}. ${schritt.name}.` };
+    return { art: "einschaetzung", wechsel: null, abfrage: null, sitzung: sitzungText(lage, schritt, imSchritt, null, ueberleitung, []), pruefung: null };
   }
   const etappe = naechsteEtappe(versuche, z.offen);
   if (etappe) {
@@ -284,8 +340,8 @@ export function naechsterZug(z: Zuglage): Zug {
   const vorgesehen =
     "uebersprungen" in z.eingabe
       ? artNachUeberspringen(z.offen, z.proben, z.eingabe.uebersprungen)
-      : naechsteArt(z.offen, z.proben, z.eingabe.neuFuerMich);
-  const ohneAbfrage = schrittwechsel(lage, schritt, vorgesehen, versuche);
+      : naechsteArt(z.offen, z.proben, z.eingabe.sicherheit === null);
+  const ohneAbfrage = schrittwechsel(lage, schritt, vorgesehen, versuche, z.einschaetzungen ?? new Map());
   const planLernziele = lernzieleDesPlans(lage);
   const kurznummer = abfrageZiel({
     abstand: lage.session.abfrageAbstand,
@@ -315,7 +371,7 @@ export function naechsterZug(z: Zuglage): Zug {
     };
   }
   if (ohneAbfrage) {
-    return { art: "einschaetzung", wechsel: ohneAbfrage, abfrage: null, sitzung: sitzungBeimWechsel(lage, ohneAbfrage, versuche), pruefung: null };
+    return { art: ohneAbfrage.einschaetzung ? "vermutung" : "einschaetzung", wechsel: ohneAbfrage, abfrage: null, sitzung: sitzungBeimWechsel(lage, ohneAbfrage, versuche), pruefung: null };
   }
   const schrittLernziele = lernzieleDesSchritts(lage, schritt);
   const anstehend = anstehendesLernziel(schrittLernziele, versuche);
@@ -376,12 +432,28 @@ function abgeschlossenImPlan(kurznummer: string, lage: Lage, versuche: Versuch[]
  * Session" Punkt 2). Sie kommt nach dem Plan und vor dem ersten Schritt, gehört zu keinem Lernziel und nennt alle
  * Lernziele der Session (01-architektur.md, Tabelle "Was der Code dem Modell mitgibt", Zeile 4).
  */
-export function zusammenhangSitzung(lage: Lage, schritt: PlanSchritt): string {
+export function zusammenhangSitzung(
+  lage: Lage,
+  schritt: PlanSchritt,
+  vorgemerkt: string | null = null,
+  seitenJeLernziel?: ReadonlyMap<string, string[]>,
+): string {
+  // Ticket 299: Gezählt werden Lernzielgruppen, nicht Stücke.
+  const gruppen = plangruppen(lage.session.plan ?? []);
   const was =
-    (lage.session.plan?.length ?? 0) > 1
-      ? "wie die Schritte des Plans zusammenhängen und sich unterscheiden"
-      : "wie die Teile des Schritts zusammenhängen und sich unterscheiden";
-  return sitzungText(lage, schritt, lernzieleDesPlans(lage), null, "Vorgabe: Frage zum Zusammenhang der Schritte.", [
+    gruppen.length > 1
+      ? "wie die Lernzielgruppen des Plans zusammenhängen und sich unterscheiden"
+      : "wie die Teile der Lernzielgruppe zusammenhängen und sich unterscheiden";
+  return sitzungText(lage, schritt, lernzieleDesPlans(lage), null, { art: "zusammenhang", zeile: "Vorgabe: Frage zum Zusammenhang der Lernzielgruppen." }, [
     `Untergrenze: Diese Frage ist die erste Inhaltsfrage der Session. Sie fragt, ${was}, und trägt die Eigenschaft big_picture.`,
-  ]);
+    // Ticket 356: Die Person hat die Frage schon während der Planerstellung beantwortet. Turny schreibt nur ihre Bewertungspunkte.
+    ...(vorgemerkt === null
+      ? []
+      : [
+          `Schon gestellt: Die Person bekam diese Frage während der Planerstellung und hat sie beantwortet, Wortlaut: "${vorgemerkt}" Deine Antwort besteht nur aus <fragedaten> zu genau dieser Frage, die Bewertungspunkte decken ab, ${was}. Danach folgt die Frage wörtlich im Tag <frage>.`,
+        ]),
+    ...(gruppen.length < (lage.session.plan?.length ?? 0)
+      ? [`Lernzielgruppen: ${gruppen.map((g) => `${g.name} (${g.lernziele.map((l) => l.kurznummer).join(" ")})`).join("; ")}`]
+      : []),
+  ], seitenJeLernziel);
 }

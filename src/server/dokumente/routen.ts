@@ -5,7 +5,7 @@ import { and, asc, eq, isNotNull } from "drizzle-orm";
 import { alsPerson, type Datenbank } from "../db/client";
 import { dokument, person, seite, thema } from "../db/schema";
 import { zustimmungenSpeichern } from "../einwilligung";
-import { idAusPfad, istFremdschluesselFehler, type Angemeldet } from "../http";
+import { idAusPfad, istFremdschluesselFehler, type Angemeldet, eingabeLesen, idPflicht } from "../http";
 import { loeschenAntwort } from "../papierkorb";
 import {
   dokumentEinordnenSchema,
@@ -19,8 +19,8 @@ import {
   type Fehler,
 } from "../../shared/schemas";
 import { dokumentPasst } from "../../shared/seitengrenze";
-import { ausschnittKuerzen, ersterSatz, saetze, zeilenBereich, zitatFinden, type Zeichenbereich } from "../../shared/seitentext";
-import { kernwortAnteil } from "../fragepruefung";
+import { ausschnittKuerzen, ersterSatz, zeilenBereich } from "../../shared/seitentext";
+import { stelleAufSeite } from "./belegstelle";
 import { textfassung } from "../../shared/zustimmungen";
 import type { Ablage } from "./ablage";
 import {
@@ -41,7 +41,7 @@ import type { Warteschlange } from "./warteschlange";
 /** Grösste Datei, die der Server annimmt. Ein Skript mit Bildern hat selten mehr. Startwert ohne Evidenz. */
 export const GROESSTE_DATEI_BYTES = 100 * 1024 * 1024;
 
-const SPALTEN = {
+export const DOKUMENT_SPALTEN = {
   id: dokument.id,
   themaId: dokument.themaId,
   sessionId: dokument.sessionId,
@@ -54,6 +54,7 @@ const SPALTEN = {
   ersteSeite: dokument.ersteSeite,
   woerter: dokument.woerter,
   status: dokument.status,
+  webadresse: dokument.webadresse,
 };
 
 
@@ -120,7 +121,7 @@ export function dokumentRouten({
           nichtVertraulichAm: new Date(),
           nichtVertraulichFassung: textfassung("nicht_vertraulich", sprache),
         })
-        .returning(SPALTEN);
+        .returning(DOKUMENT_SPALTEN);
       if (!neu) throw new Error("Dokument nicht gespeichert");
       return neu;
     });
@@ -153,8 +154,7 @@ export function dokumentRouten({
   }
 
   routen.post("/themen/:id/dokumente", grenze, async (c) => {
-    const themaId = idAusPfad(c);
-    if (!themaId) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const themaId = idPflicht(c);
     return hochladen(c, { art: "thema", themaId });
   });
 
@@ -165,7 +165,7 @@ export function dokumentRouten({
   routen.get("/dokumente", async (c) => {
     const liste = await alsPerson(db, c.var.personId, (tx) =>
       tx
-        .select(SPALTEN)
+        .select(DOKUMENT_SPALTEN)
         .from(dokument)
         .where(vonBesitzer({ art: "nichtZugeordnet" }))
         .orderBy(asc(dokument.hochgeladenAm), asc(dokument.id)),
@@ -177,7 +177,7 @@ export function dokumentRouten({
   routen.get("/ordner/dokumente", async (c) => {
     const liste = await alsPerson(db, c.var.personId, (tx) =>
       tx
-        .select(SPALTEN)
+        .select(DOKUMENT_SPALTEN)
         .from(dokument)
         .where(and(lose(), isNotNull(dokument.ordnerId)))
         .orderBy(asc(dokument.hochgeladenAm), asc(dokument.id)),
@@ -187,13 +187,12 @@ export function dokumentRouten({
 
   // Die Dokumente eines Themas, älteste zuerst.
   routen.get("/themen/:id/dokumente", async (c) => {
-    const themaId = idAusPfad(c);
-    if (!themaId) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const themaId = idPflicht(c);
     const liste = await alsPerson(db, c.var.personId, async (tx) => {
       const [t] = await tx.select({ id: thema.id }).from(thema).where(eq(thema.id, themaId));
       if (!t) return null;
       return tx
-        .select(SPALTEN)
+        .select(DOKUMENT_SPALTEN)
         .from(dokument)
         .where(vonBesitzer({ art: "thema", themaId }))
         .orderBy(asc(dokument.hochgeladenAm), asc(dokument.id));
@@ -222,15 +221,13 @@ export function dokumentRouten({
   // Gibt ein Dokument unter "Nicht zugeordnet" oder in einem Ordner einem Thema oder einer offenen Session (Ticket 81,
   // besitz.ts). Ticket 98: Mit `ordnerId` legt es ein solches Dokument in einen Ordner oder zurück unter "Nicht zugeordnet".
   routen.patch("/dokumente/:id", async (c) => {
-    const id = idAusPfad(c);
-    if (!id) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
-    const eingabe = dokumentEinordnenSchema.safeParse(await c.req.json().catch(() => null));
-    if (!eingabe.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
-    const ziel = eingabe.data;
+    const id = idPflicht(c);
+    const eingabe = await eingabeLesen(c, dokumentEinordnenSchema);
+    const ziel = eingabe;
     if ("ordnerId" in ziel) {
       const gelegt = await alsPerson(db, c.var.personId, async (tx) => {
         if (!(await inOrdnerLegen(tx, id, ziel.ordnerId))) return null;
-        const [d] = await tx.select(SPALTEN).from(dokument).where(eq(dokument.id, id));
+        const [d] = await tx.select(DOKUMENT_SPALTEN).from(dokument).where(eq(dokument.id, id));
         return d ?? null;
       }).catch((fehler: unknown) => {
         if (istFremdschluesselFehler(fehler)) return null;
@@ -247,7 +244,7 @@ export function dokumentRouten({
         "themaId" in ziel ? { art: "thema", themaId: ziel.themaId } : { art: "session", sessionId: ziel.sessionId },
       );
       if (stand !== "ok") return stand;
-      const [d] = await tx.select(SPALTEN).from(dokument).where(eq(dokument.id, id));
+      const [d] = await tx.select(DOKUMENT_SPALTEN).from(dokument).where(eq(dokument.id, id));
       if (!d) throw new Error("Dokument nicht lesbar");
       return d;
     });
@@ -257,11 +254,10 @@ export function dokumentRouten({
 
   // Ein Dokument mit Inhaltsverzeichnis und dem eingelesenen Text jeder Seite.
   routen.get("/dokumente/:id", async (c) => {
-    const id = idAusPfad(c);
-    if (!id) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const id = idPflicht(c);
     const inhalt = await alsPerson(db, c.var.personId, async (tx): Promise<DokumentInhalt | null> => {
       const [d] = await tx
-        .select({ ...SPALTEN, inhaltsverzeichnis: dokument.inhaltsverzeichnis })
+        .select({ ...DOKUMENT_SPALTEN, inhaltsverzeichnis: dokument.inhaltsverzeichnis })
         .from(dokument)
         .where(eq(dokument.id, id));
       if (!d) return null;
@@ -318,8 +314,7 @@ export function dokumentRouten({
 
   // Die hochgeladene Datei unverändert, für den Viewer Lector. Row-Level Security lässt nur die eigenen Dokumente durch.
   routen.get("/dokumente/:id/datei", async (c) => {
-    const id = idAusPfad(c);
-    if (!id) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const id = idPflicht(c);
     const [d] = await alsPerson(db, c.var.personId, (tx) =>
       tx.select({ art: dokument.art }).from(dokument).where(eq(dokument.id, id)),
     );
@@ -381,28 +376,4 @@ function ausschnittPasst(ausschnitt: Ausschnitt, art: Dokumentart, seitenzahl: n
   if (art !== "pdf") return false;
   const letzte = ausschnitt.ersteSeite + seitenzahl - 1;
   return (ausschnitt.bildseiten ?? []).every((nr) => nr >= ausschnitt.ersteSeite && nr <= letzte);
-}
-
-/**
- * Die belegte Stelle auf einer Seite (Ticket 130): Steht das Zitat aus der Marke auf der Seite, ist sein Zeichenbereich
- * die Stelle und der Ausschnitt der Satz darum. Sonst der Satz mit dem höchsten Anteil an Kernwörtern der Aussage, wie
- * in der Quellenprüfung, und ohne Treffer der erste Satz der Seite. Dann ist der Satz die Stelle.
- */
-function stelleAufSeite(text: string, zitat: string, aussage: string): BelegAusschnitt {
-  const liste = saetze(text);
-  const gefunden = zitatFinden(text, zitat);
-  if (gefunden) {
-    const satz = liste.find((s) => s.bis > gefunden.von) ?? gefunden;
-    return { ausschnitt: ersterSatz(text, satz.von), bereich: gefunden };
-  }
-  let bester: Zeichenbereich = liste[0] ?? { von: 0, bis: 0 };
-  let hoechster = 0;
-  for (const s of liste) {
-    const anteil = kernwortAnteil(aussage, text.slice(s.von, s.bis)) ?? 0;
-    if (anteil > hoechster) {
-      bester = s;
-      hoechster = anteil;
-    }
-  }
-  return { ausschnitt: ersterSatz(text, bester.von), bereich: bester };
 }

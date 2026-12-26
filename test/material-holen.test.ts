@@ -2,14 +2,13 @@ import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, test } from "vitest";
 import { alsPerson } from "../src/server/db/client";
-import { SEITEN_PRO_AUFRUF } from "../src/server/gateway";
-import { SEITEN_GANZ } from "../src/server/lernziele";
+import { ZEICHEN_GANZ } from "../src/server/material";
 import { gespraechSchema, lernzielListeSchema, sessionSchema, type SchrittEingabe } from "../src/shared/schemas";
 import { pdfBauen, type TestSeite } from "./pdf";
-import { alleEreignisse, hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
+import { alleEreignisse, hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung, turnyFragen } from "./umgebung";
 
 // Turny holt Material selbst, Ticket 14. Siehe ADR 0002 und ADR 0004, Ergänzungen vom 09.12.2026, und
-// 01-architektur.md, "Material und Suche": Über 30 Seiten bekommt Turny das Inhaltsverzeichnis und die Werkzeuge
+// 01-architektur.md, "Material und Suche": Über der Grenze (Ticket 409: Zeichen statt Seiten) bekommt Turny das Inhaltsverzeichnis und die Werkzeuge
 // "Suche" und "Seiten lesen". Die Messages-API ist durch Aufnahmen ersetzt.
 
 let u: Umgebung | null = null;
@@ -21,13 +20,22 @@ afterEach(async () => {
 /** Was das günstige Modell in `bildseite-beschreibung.sse` antwortet. */
 const FRANK_STARLING = "Schema des Frank-Starling-Mechanismus";
 
-/** Ein Skript mit 34 Seiten, mehr als `SEITEN_GANZ`. Digoxin steht nur auf Seite 33, Seite 34 ist ein Bild. */
-const SEITEN: TestSeite[] = Array.from({ length: 34 }, (_, i): TestSeite => {
-  const nr = i + 1;
-  if (nr === 33) return { zeilen: ["Digitalis", "Digoxin hemmt die Na-K-ATPase."] };
-  if (nr === 34) return { zeilen: ["EKG"], bild: true };
-  return { zeilen: [`Kapitel ${String(nr)}`, `Kreislauf und Herz, Abschnitt ${String(nr)}.`] };
-});
+/** Eine dichte Skriptseite: 45 Zeilen zu je 100 Zeichen. */
+const DICHT = Array.from({ length: 45 }, () => "Kreislauf und Herz. ".repeat(5).trim());
+
+/**
+ * Ein Skript mit 34 Seiten. `dicht`: 32 Seiten mit je 4500 Zeichen, zusammen mehr als `ZEICHEN_GANZ`. Sonst kurze Seiten
+ * wie Folien. Digoxin steht nur auf Seite 33, Seite 34 ist ein Bild.
+ */
+function skript(dicht: boolean): TestSeite[] {
+  return Array.from({ length: 34 }, (_, i): TestSeite => {
+    const nr = i + 1;
+    if (nr === 33) return { zeilen: ["Digitalis", "Digoxin hemmt die Na-K-ATPase."] };
+    if (nr === 34) return { zeilen: ["EKG"], bild: true };
+    return { zeilen: [`Kapitel ${String(nr)}`, ...(dicht ? DICHT : [`Kreislauf und Herz, Abschnitt ${String(nr)}.`])] };
+  });
+}
+const SEITEN = skript(true);
 const GLIEDERUNG = [
   { titel: "Grundlagen", seite: 1 },
   { titel: "Digitalis", seite: 33, kinder: [{ titel: "EKG unter Digoxin", seite: 34 }] },
@@ -74,7 +82,7 @@ function werkzeugergebnisse(anfrage: unknown): string[] {
   );
 }
 
-describe("Über 30 Seiten holt Turny das Material selbst", () => {
+describe(`Über ${String(ZEICHEN_GANZ)} Zeichen holt Turny das Material selbst`, () => {
   test("Inhaltsverzeichnis statt Seiten, Suche und Seiten lesen nur im eigenen Material, Ergebnisse bleiben im Verlauf", async () => {
     u = await umgebungErstellen([
       "bildseite-beschreibung.sse",
@@ -118,7 +126,7 @@ describe("Über 30 Seiten holt Turny das Material selbst", () => {
 
     // Die Suche findet Seite 33 des eigenen Skripts, nichts von Max.
     const [suche] = werkzeugergebnisse(zweite);
-    expect(suche).toContain("[D1 S. 33]");
+    expect(suche).toContain("[D1 S. 33 Z2]");
     expect(suche).toContain("Digoxin hemmt die Na-K-ATPase.");
     expect(suche).not.toContain("Fingerhut");
     expect(suche).not.toContain("Vorrat");
@@ -159,17 +167,21 @@ describe("Über 30 Seiten holt Turny das Material selbst", () => {
     expect(gespraech.nachrichten.at(-1)).toMatchObject({ rolle: "turny", arbeitsschritte: erwartet });
   });
 
-  test(`Seiten lesen gibt höchstens ${String(SEITEN_PRO_AUFRUF)} Seiten, ein unbekanntes Kürzel lehnt es ab`, async () => {
+  test("Seiten lesen gibt einen Bereich kurzer Folien in einem Aufruf, ein unbekanntes Kürzel lehnt es ab", async () => {
     u = await umgebungErstellen(["bildseite-beschreibung.sse", "plan.sse", "werkzeug-seiten-viele.sse", "schritt-mit-werkzeugen.sse"]);
     const cookie = await personAnmelden(u, "mira");
-    const id = await sessionMit(u, cookie, { name: "skript.pdf", daten: pdfBauen(SEITEN, GLIEDERUNG) });
+    // Seiten 1 bis 20 sind kurze Folien. 30 dichte Seiten dahinter heben das Material über die Grenze.
+    const kurz = skript(false);
+    const gemischt = [...kurz.slice(0, 20), ...Array.from({ length: 30 }, (): TestSeite => ({ zeilen: DICHT })), ...kurz.slice(20)];
+    const id = await sessionMit(u, cookie, { name: "skript.pdf", daten: pdfBauen(gemischt, GLIEDERUNG) });
 
     await antworten(u, cookie, id, { text: "Wenig.", sicherheit: 30 });
 
     const [viele, fremd] = werkzeugergebnisse(u.api.anfragen.at(-1));
-    expect(viele).toContain(`[D1 S. ${String(SEITEN_PRO_AUFRUF)}]`);
-    expect(viele).not.toContain(`[D1 S. ${String(SEITEN_PRO_AUFRUF + 1)}]`);
-    expect(viele).toContain(`Weiter ab S. ${String(SEITEN_PRO_AUFRUF + 1)}`);
+    expect(viele).toContain("Gelesen: D1 S. 1 bis 20");
+    expect(viele).toContain("[D1 S. 12]");
+    expect(viele).toContain("[D1 S. 20]");
+    expect(viele).not.toContain("Weiter ab");
     expect(fremd).toContain("D9");
     expect(u.api.anfragen.at(-1)).toMatchObject({
       messages: expect.arrayContaining([
@@ -179,6 +191,43 @@ describe("Über 30 Seiten holt Turny das Material selbst", () => {
         }),
       ]) as unknown,
     });
+  });
+
+  test("Seiten lesen endet an einer Seitengrenze, wenn der Bereich das Zeichenbudget sprengt, und nennt die nächste Seite", async () => {
+    u = await umgebungErstellen(["plan.sse", "werkzeug-seiten-viele.sse", "schritt-mit-werkzeugen.sse"]);
+    const cookie = await personAnmelden(u, "nora");
+    // Jede dichte Seite hat etwa 3 400 Zeichen mit Marke und Zeilennummern, sechs passen in 24 000, die siebte nicht mehr.
+    // 40 Seiten liegen zusammen über `ZEICHEN_GANZ`.
+    const dicht = Array.from({ length: 40 }, (): TestSeite => ({ zeilen: Array.from({ length: 48 }, (_, z) => `Zeile ${String(z)} Das Herz pumpt Blut durch den Kreislauf und versorgt die Organe.`) }));
+    const id = await sessionMit(u, cookie, { name: "dicht.pdf", daten: pdfBauen(dicht, GLIEDERUNG) });
+
+    await antworten(u, cookie, id, { text: "Wenig.", sicherheit: 30 });
+
+    const [gelesen] = werkzeugergebnisse(u.api.anfragen.at(-1));
+    expect(gelesen).toContain("Gelesen: D1 S. 1 bis 6");
+    expect(gelesen).toContain("[D1 S. 6]");
+    expect(gelesen).not.toContain("[D1 S. 7]");
+    expect(gelesen).toContain("Weiter ab S. 7");
+  });
+
+});
+
+describe("Ticket 400: Seiten für die Frage zum Zusammenhang", () => {
+  test("vor der Frage holt der Code die Seite jedes Lernziels in den Verlauf und nennt sie unter Lernziele", async () => {
+    u = await umgebungErstellen(["bildseite-beschreibung.sse", "plan.sse", "zusammenhang.sse", "zusammenhang.sse"]);
+    const cookie = await personAnmelden(u, "lena");
+    const id = await sessionMit(u, cookie, { name: "skript.pdf", daten: pdfBauen(SEITEN, GLIEDERUNG) });
+    const vorher = u.api.anfragen.length;
+
+    const antwort = await u.anfrage(`/api/sessions/${id}/zusammenhang`, { cookie, methode: "POST" });
+    expect(antwort.status).toBe(200);
+    await alleEreignisse(antwort);
+
+    const erste = JSON.stringify(u.api.anfragen[vorher]);
+    expect(erste).toContain("<material>\\nGelesen: D1 S. 33");
+    expect(erste).toContain("Z2 Digoxin hemmt die Na-K-ATPase.");
+    // Im JSON steht ein Zeilenumbruch als \\n. Die Seiten stehen in der Zeile des Lernziels.
+    expect(erste).toMatch(/L2 \([^)]*\): erklären, wie Digoxin wirkt(?:(?!\\n).)*Seiten: D1 S\. 33/);
   });
 });
 
@@ -193,13 +242,25 @@ describe("Kein Wissensgraph", () => {
     expect(tabellen.rows.length).toBeGreaterThan(0);
     expect(tabellen.rows.filter((t) => /graph|knoten|kante|edge|node|relation/i.test(t.table_name))).toEqual([]);
     const cookie = await personAnmelden(u, "olaf");
-    await alleEreignisse(await u.anfrage("/api/turny", { cookie, body: { text: "Hallo" } }));
+    await alleEreignisse(await turnyFragen(u, cookie, "Hallo"));
     expect(u.api.anfragen[0]).toMatchObject({ tools: [{ name: "suche" }, { name: "seiten_lesen" }] });
     expect((u.api.anfragen[0] as { tools: unknown[] }).tools).toHaveLength(2);
   });
 });
 
-describe(`Bis ${String(SEITEN_GANZ)} Seiten geht das Material ganz mit`, () => {
+describe(`Bis ${String(ZEICHEN_GANZ)} Zeichen geht das Material ganz mit`, () => {
+  test("34 Folien mit wenig Text gehen ganz mit, die Werkzeuge bleiben gesperrt", async () => {
+    u = await umgebungErstellen(["bildseite-beschreibung.sse", "plan.sse", "schritt-probe-1.sse"]);
+    const cookie = await personAnmelden(u, "ole");
+    const id = await sessionMit(u, cookie, { name: "folien.pdf", daten: pdfBauen(skript(false), GLIEDERUNG) });
+
+    await antworten(u, cookie, id, { text: "Wenig.", sicherheit: 30 });
+
+    const anfrage = u.api.anfragen.at(-1);
+    expect(JSON.stringify(anfrage)).toContain("[D1 S. 33]\\nZ1 Digitalis\\nZ2 Digoxin hemmt die Na-K-ATPase.");
+    expect(anfrage).toMatchObject({ tool_choice: { type: "none" } });
+  });
+
   test("die Werkzeuge stehen in der Anfrage, gesperrt", async () => {
     u = await umgebungErstellen(["plan.sse", "schritt-probe-1.sse"]);
     const cookie = await personAnmelden(u, "nina");

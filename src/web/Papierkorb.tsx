@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import type { PapierkorbEintrag } from "../shared/schemas";
+import { papierkorbFiltern } from "../shared/inhalte-suche";
+import { Icon } from "./Icon";
 import { papierkorbLaden, papierkorbLeeren, wiederherstellen } from "./api";
 import { useSprache, useT } from "./sprache";
 
@@ -14,6 +16,7 @@ export function Papierkorb(props: { melden: (text: string, stoerung?: boolean) =
   const { sprache } = useSprache();
   const [eintraege, setEintraege] = useState<PapierkorbEintrag[] | null>(null);
   const [rueckfrage, setRueckfrage] = useState(false);
+  const [anfrage, setAnfrage] = useState("");
 
   async function laden() {
     const ergebnis = await papierkorbLaden();
@@ -47,6 +50,7 @@ export function Papierkorb(props: { melden: (text: string, stoerung?: boolean) =
     setEintraege([]);
   }
 
+  const sichtbar = eintraege ? papierkorbFiltern(eintraege, anfrage) : [];
   const tag = new Intl.DateTimeFormat(sprache, { dateStyle: "medium" });
   return (
     <main className="start inhalte-seite papierkorb">
@@ -87,13 +91,31 @@ export function Papierkorb(props: { melden: (text: string, stoerung?: boolean) =
           </div>
         </div>
       )}
+      {eintraege !== null && eintraege.length > 0 && (
+        <div className="inhalte-suchzeile">
+          <label className="inhalte-suche">
+            <Icon name="search" groesse={18} className="leise-symbol" />
+            <input
+              type="search"
+              value={anfrage}
+              placeholder={t("papierkorb.suche")}
+              aria-label={t("papierkorb.suche")}
+              onChange={(e) => {
+                setAnfrage(e.target.value);
+              }}
+            />
+          </label>
+        </div>
+      )}
       {eintraege === null ? (
         <p className="leise">{t("papierkorb.laedt")}</p>
       ) : eintraege.length === 0 ? (
         <p className="leise">{t("papierkorb.leer")}</p>
+      ) : sichtbar.length === 0 ? (
+        <p className="leise">{t("papierkorb.keine_treffer")}</p>
       ) : (
         <ul className="inhalte-liste papierkorb-liste">
-          {eintraege.map((e) => (
+          {sichtbar.map((e) => (
             <li key={`${e.art}-${e.id}`}>
               {/* Ticket 192: Bei einem Bild aus einer Notiz steht dort deren Titel. Die Vorschau zeigt, welches Bild es ist. */}
               {e.art === "bild" && <img className="papierkorb-bild" src={`/api/notiz-bilder/${e.id}`} alt="" />}

@@ -1,0 +1,1 @@
+ALTER TABLE "bewertungspunkt" ADD COLUMN "weitere_belege" jsonb DEFAULT '[]'::jsonb NOT NULL;

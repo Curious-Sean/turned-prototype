@@ -1,0 +1,3 @@
+.demo-warten { display: none; }
+.schaufenster-meldung { position: fixed; z-index: 100000; left: 50%; bottom: 24px; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 32px); box-sizing: border-box; padding: 10px 16px; border-radius: 12px; background: var(--kopf); color: #fff; font-size: 14px; line-height: 1.4; box-shadow: 0 6px 24px rgb(0 0 0 / 25%); pointer-events: none; }
+.schaufenster-meldung[hidden] { display: none; }

@@ -12,7 +12,7 @@ function todo(titel: string, todoPrioritaet: TodoPrioritaet, faellig: string | n
     ort: "",
     themaId: null,
     sessionId: null,
-    todo: { zustand, todoPrioritaet, faellig, uhrzeit: null, ordnerId: null },
+    todo: { zustand, todoPrioritaet, faellig, uhrzeit: null, anfang: null, anfangUhrzeit: null, ende: null, endeUhrzeit: null, ordnerId: null },
   };
 }
 

@@ -10,7 +10,13 @@ import { de, expect, test } from "./fixtures";
 const ursprung = () => ({ origin: process.env.TURNED_BROWSER_URL ?? "" });
 const FRAGE = "Zeichne, wie der ACE-Hemmer die Nachlast senkt.";
 const ANTWORT = "Turny dankt für die Skizze.";
-const eingabeSchema = z.object({ text: z.string(), sicherheit: sicherheitSchema.nullable(), skizzeId: z.uuid().optional() });
+const eingabeSchema = z.object({
+  text: z.string(),
+  sicherheit: sicherheitSchema.nullable(),
+  skizzeId: z.uuid().optional(),
+  weitereSkizzen: z.array(z.uuid()).optional(),
+  eingefuegt: z.boolean().optional(),
+});
 
 async function themaMitLernziel(page: Page) {
   const thema = themaSchema.parse(
@@ -36,7 +42,7 @@ async function turnyAbfangen(page: Page, eingaben: z.infer<typeof eingabeSchema>
     const gelesen = sessionSchema.parse(
       await (await route.fetch({ method: "GET", url: route.request().url().replace(/\/plan$/, "") })).json(),
     );
-    const plan: PlanSchritt[] = [{ nr: 1, name: "Die Nachlast", status: "laeuft", voraussetzungen: [], lernziele: [] }];
+    const plan: PlanSchritt[] = [{ nr: 1, name: "Die Nachlast", status: "laeuft", voraussetzungen: [], gruppe: null, lernziele: [] }];
     await route.fulfill({ status: 201, json: { ...gelesen, plan } });
   });
   const zeit = new Date().toISOString();
@@ -82,6 +88,17 @@ async function sessionStarten(page: Page) {
   await page.getByRole("dialog", { name: de["ablenkung.titel"] }).getByRole("button", { name: de["ablenkung.trotzdem"] }).click();
 }
 
+/** Wählt am Regler des Gesprächs die mittlere Stufe, 50 %. */
+async function sicherheitWaehlen(page: Page) {
+  await page.getByRole("tabpanel").getByRole("slider", { name: de["schritt.sicherheit"] }).click();
+}
+
+/** Ticket 502: Die angehängte Skizze geht erst mit "Senden" ab, mit der Stufe am Regler. */
+async function mitSicherheitSenden(page: Page) {
+  await sicherheitWaehlen(page);
+  await page.getByRole("tabpanel").getByRole("button", { name: de["schritt.senden"] }).click();
+}
+
 /** Zieht in der offenen Zeichenfläche ein Rechteck auf. */
 async function rechteckZeichnen(page: Page, dialog: string = de["skizze.titel"]) {
   const editor = page.getByRole("dialog", { name: dialog, exact: true });
@@ -95,7 +112,7 @@ async function rechteckZeichnen(page: Page, dialog: string = de["skizze.titel"])
   await page.mouse.up();
 }
 
-test("eine gesendete Skizze steht als Bild im Gespräch und ist nach dem Neuladen wieder bearbeitbar", async ({
+test("eine angehängte Skizze geht mit Senden ab, steht als Bild im Gespräch und ist nach dem Neuladen wieder bearbeitbar", async ({
   person: { page },
 }) => {
   await themaMitLernziel(page);
@@ -110,6 +127,14 @@ test("eine gesendete Skizze steht als Bild im Gespräch und ist nach dem Neulade
   await editor.getByRole("textbox", { name: de["skizze.name"] }).fill("Nachlast");
   await rechteckZeichnen(page);
   await editor.getByRole("button", { name: de["skizze.senden"] }).click();
+
+  // Ticket 502: Die Skizze liegt als Anhang über dem Feld. Das Kreuz entfernt sie, erst "Senden" schickt sie ab.
+  await expect(editor).toBeHidden();
+  const karte = zug.getByRole("group", { name: de["skizze.karte"] });
+  await expect(karte).toBeVisible();
+  expect(eingaben).toEqual([]);
+  await mitSicherheitSenden(page);
+  await expect(karte).toBeHidden();
 
   const gespraech = page.getByRole("region", { name: de["schritt.gespraech"] });
   const bild = gespraech.getByRole("img", { name: de["skizze.bild"] });
@@ -130,6 +155,7 @@ test("eine gesendete Skizze steht als Bild im Gespräch und ist nach dem Neulade
   await expect(bearbeiten.getByRole("textbox", { name: de["skizze.name"] })).toHaveValue("Nachlast");
   await expect(bearbeiten.locator("canvas.interactive")).toBeVisible();
   await bearbeiten.getByRole("button", { name: de["skizze.senden"] }).click();
+  await mitSicherheitSenden(page);
 
   await expect.poll(() => eingaben.length).toBe(2);
   expect(eingaben[1]).toMatchObject({ text: de["skizze.text_ergaenzt"] });
@@ -138,6 +164,34 @@ test("eine gesendete Skizze steht als Bild im Gespräch und ist nach dem Neulade
   const ergaenzt = skizzeSchema.parse(await (await page.request.get(`/api/skizzen/${zweite}`)).json());
   // Der Editor hat die Szene vom Server geladen: Das Rechteck der ersten Skizze ist dasselbe Element.
   expect(ergaenzt.szene.elements.map((e) => e.id)).toEqual(gespeichert.szene.elements.map((e) => e.id));
+});
+
+// Ticket 502: Skizze und eingefügtes Bild gehen in einer Nachricht ab. Mit einer Skizze gilt sie als Antwort.
+test("eine angehängte Skizze geht mit einem eingefügten Bild zusammen ab", async ({ person: { page } }) => {
+  await themaMitLernziel(page);
+  const eingaben: z.infer<typeof eingabeSchema>[] = [];
+  await turnyAbfangen(page, eingaben);
+  await sessionStarten(page);
+  const zug = page.getByRole("tabpanel");
+  await zug.getByRole("button", { name: de["skizze.hinzufuegen"] }).click();
+  await zug.getByRole("menuitem", { name: de["skizze.zeichnen"] }).click();
+  const editor = page.getByRole("dialog", { name: de["skizze.titel"] });
+  await rechteckZeichnen(page);
+  await editor.getByRole("button", { name: de["skizze.senden"] }).click();
+  const feld = zug.getByRole("textbox", { name: de["schritt.eingabe"] });
+  await feld.evaluate((ziel, bild) => {
+    const daten = new DataTransfer();
+    daten.items.add(new File([Uint8Array.from(atob(bild), (z) => z.charCodeAt(0))], "image.png", { type: "image/png" }));
+    ziel.dispatchEvent(new ClipboardEvent("paste", { clipboardData: daten, bubbles: true, cancelable: true }));
+  }, Buffer.from(pngBauen(400, 300)).toString("base64"));
+  await expect(zug.getByRole("group", { name: de["bild.karte"] })).toBeVisible();
+  await feld.fill("Hier die Nachlast");
+  await mitSicherheitSenden(page);
+
+  await expect.poll(() => eingaben.length).toBe(1);
+  expect(eingaben[0]).toMatchObject({ text: "Hier die Nachlast", sicherheit: 50, weitereSkizzen: [expect.any(String)] });
+  expect(eingaben[0]?.eingefuegt).toBeUndefined();
+  await expect(zug.getByRole("group", { name: de["skizze.karte"] })).toHaveCount(0);
 });
 
 // Ticket 135: Die Zeichenfläche einer Antwort startet leer. "Frühere Skizzen" holt eine Skizze dieser Session zum Ergänzen.
@@ -156,6 +210,7 @@ test("die Zeichenfläche startet leer, Frühere Skizzen zeigt die gesendeten und
     await rechteckZeichnen(page);
     await editor.getByRole("button", { name: de["skizze.senden"] }).click();
     await expect(editor).toBeHidden();
+    await mitSicherheitSenden(page);
   };
 
   // Ohne frühere Skizze fehlt der Knopf.
@@ -194,6 +249,7 @@ test("die Zeichenfläche startet leer, Frühere Skizzen zeigt die gesendeten und
   await expect(bearbeiten.locator("canvas.interactive")).toBeVisible();
   await rechteckZeichnen(page, de["skizze.titel_bearbeiten"]);
   await bearbeiten.getByRole("button", { name: de["skizze.senden"] }).click();
+  await mitSicherheitSenden(page);
 
   await expect.poll(() => eingaben.length).toBe(3);
   expect(eingaben[2]).toMatchObject({ text: de["skizze.text_ergaenzt"] });

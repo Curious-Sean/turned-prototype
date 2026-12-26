@@ -3,13 +3,13 @@ import { and, asc, eq, inArray, isNotNull, isNull, ne, or, sql, type SQL } from 
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import { alias } from "drizzle-orm/pg-core";
 import { diagramm, dokument, link, lernziel, markierung, mitschrift, notiz, ordner, person, session, skizze, thema } from "./db/schema";
-import { idAusPfad, type Angemeldet } from "./http";
+import { type Angemeldet, idPflicht } from "./http";
 import { linkTeil, type LinkName } from "./notiz-markdown";
 import { mitPapierkorb } from "./papierkorb";
 import { abschnittSchluessel, mitschriftAbschnitteIn, notizLinksIn, ueberschriftenIn, zielLinksIn, zielSchluessel, type ZielLink } from "../shared/notiz-links";
 import { ABSCHNITT_NAMEN, abschnittVon } from "../shared/mitschrift-inhalt";
 import { uebersetzen } from "../shared/woerterbuch";
-import type { Fehler, LinkZiele, NotizBlock, VerlinktVon, VerlinktVonNachZiel } from "../shared/schemas";
+import type { LinkZiele, NotizBlock, VerlinktVon, VerlinktVonNachZiel } from "../shared/schemas";
 
 /**
  * Ticket 100: ersetzt die Links der Notiz in der Tabelle `link` durch die Links im gespeicherten Inhalt. Liest und
@@ -177,10 +177,11 @@ function gruppieren(zeilen: { ziel: string; id: string; titel: string; art?: "mi
 /** Ticket 101: alles ausser eigenen Notizen, worauf die Person einen Link setzen kann, für die Liste nach "[[". */
 async function linkZieleLesen(tx: AppDb): Promise<LinkZiele> {
   const lernziele = await tx
-    .select({ id: lernziel.id, themaId: thema.id, thema: thema.name, nr: lernziel.nr, wortlaut: lernziel.wortlaut })
+    .select({ id: lernziel.id, themaId: lernziel.themaId, thema: thema.name, sessionId: lernziel.sessionId, nr: lernziel.nr, wortlaut: lernziel.wortlaut })
     .from(lernziel)
-    .innerJoin(thema, eq(thema.id, lernziel.themaId))
-    .orderBy(asc(thema.name), asc(thema.id), asc(lernziel.nr));
+    // Ticket 292: Ein Lernziel einer Session ohne Thema hat kein Thema, die Session sieht die Row-Level Security.
+    .leftJoin(thema, eq(thema.id, lernziel.themaId))
+    .orderBy(sql`${thema.name} NULLS LAST`, asc(thema.id), asc(lernziel.sessionId), asc(lernziel.nr));
   const mitschriften = await tx
     .select({ id: mitschrift.id, sessionId: session.id, name: session.name })
     .from(mitschrift)
@@ -377,26 +378,22 @@ export function linkRouten(db: Datenbank) {
   routen.get("/links/ziele", async (c) => c.json<LinkZiele>(await alsPerson(db, c.var.personId, linkZieleLesen)));
 
   routen.get("/themen/:id/verlinkt-von", async (c) => {
-    const id = idAusPfad(c);
-    if (!id) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const id = idPflicht(c);
     return c.json<VerlinktVonNachZiel>(await alsPerson(db, c.var.personId, (tx) => verlinktVonLernziele(tx, id)));
   });
 
   routen.get("/sessions/:id/mitschrift/verlinkt-von", async (c) => {
-    const id = idAusPfad(c);
-    if (!id) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const id = idPflicht(c);
     return c.json<VerlinktVon>(await alsPerson(db, c.var.personId, (tx) => verlinktVonMitschrift(tx, id)));
   });
 
   routen.get("/diagramme/:id/verlinkt-von", async (c) => {
-    const id = idAusPfad(c);
-    if (!id) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const id = idPflicht(c);
     return c.json<VerlinktVon>(await alsPerson(db, c.var.personId, (tx) => verlinktVonDiagramm(tx, id)));
   });
 
   routen.get("/dokumente/:id/verlinkt-von", async (c) => {
-    const id = idAusPfad(c);
-    if (!id) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const id = idPflicht(c);
     return c.json<VerlinktVonNachZiel>(await alsPerson(db, c.var.personId, (tx) => verlinktVonDokument(tx, id)));
   });
 

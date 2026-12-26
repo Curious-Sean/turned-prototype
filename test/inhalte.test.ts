@@ -255,8 +255,8 @@ describe("Inhalte nach Art", () => {
     const liste = await eintraege(u, cookie, "sessions");
 
     expect(liste.map(({ session, ...e }) => ({ ...e, status: session?.status }))).toEqual([
-      { id: neu.id, titel: neu.name, text: "Nachlast", ort: "", themaId: null, sessionId: neu.id, status: "laeuft" },
-      { id: alt.id, titel: alt.name, text: "EKG lesen", ort: "Kardiologie", themaId, sessionId: alt.id, status: "abgeschlossen" },
+      { id: neu.id, titel: neu.name, text: "Nachlast", ort: "", themaId: null, sessionId: neu.id, ordnerId: null, status: "laeuft" },
+      { id: alt.id, titel: alt.name, text: "EKG lesen", ort: "Kardiologie", themaId, sessionId: alt.id, ordnerId: null, status: "abgeschlossen" },
     ]);
     // Angelegt während dieses Tests.
     expect(liste[0]?.session?.datum.slice(0, 10)).toBe(new Date().toISOString().slice(0, 10));

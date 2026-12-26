@@ -19,6 +19,23 @@ async function anmelden(benutzername: string, passwort: string): Promise<{ statu
 const BEIDE_ZUSTIMMUNGEN = { nutzungsbedingungen: true, datenschutz: true };
 
 describe("Erster Login", () => {
+  test("mit dem Startpasswort lehnt der Server alles ausser dem ersten Login ab (Ticket 525)", async () => {
+    await kontoAnlegen(u.auth, { benutzername: "cora", startpasswort: "start-passwort-525" });
+    const { cookie } = await anmelden("cora", "start-passwort-525");
+
+    const vorher = await u.anfrage("/api/themen", { cookie });
+    expect(vorher.status).toBe(403);
+    expect(await vorher.json()).toMatchObject({ code: "startpasswort" });
+    expect((await u.anfrage("/api/ich", { cookie, methode: "PATCH", body: { sprache: "en" } })).status).toBe(403);
+
+    const erster = await u.anfrage("/api/erster-login", {
+      cookie,
+      body: { neuesPasswort: "eigenes-passwort-525", sprache: "de", zustimmungen: BEIDE_ZUSTIMMUNGEN },
+    });
+    expect(erster.status).toBe(204);
+    expect((await u.anfrage("/api/themen", { cookie })).status).toBe(200);
+  });
+
   test("nach dem Anlegen verlangt das Konto ein eigenes Passwort und beide Zustimmungen", async () => {
     await kontoAnlegen(u.auth, { benutzername: "carla", startpasswort: "start-passwort-3" });
     const { cookie } = await anmelden("carla", "start-passwort-3");
@@ -33,6 +50,7 @@ describe("Erster Login", () => {
       hintergrund: "",
       ablenkungsHinweis: true,
       pomodoroPause: 5,
+      pausenton: true,
       countdown: false,
       countdownSekunden: 90,
       mitschriftAutomatisch: false,
@@ -42,8 +60,19 @@ describe("Erster Login", () => {
       xpAnzeigen: true,
       nachfrageBeiStille: true,
       stricken: true,
+      tagEndetUm: "00:00",
+      zeitfaktor: 1,
+      zahlenImZusammenhang: true,
+      streakAnzeigen: true,
+      kontextGetrennt: false,
       turnyBegeistert: false,
       turnyErmutigend: false,
+      uebersichtAusgeblendet: [],
+      leitlinienWebsites: [],
+      ressourcen: [],
+      feiern: [],
+      vorlagen: [],
+      bildkriterium: "",
       turnyEigenerText: "",
       begruessungGesehen: false,
       administrator: false,
@@ -69,6 +98,7 @@ describe("Erster Login", () => {
       hintergrund: "",
       ablenkungsHinweis: true,
       pomodoroPause: 5,
+      pausenton: true,
       countdown: false,
       countdownSekunden: 90,
       mitschriftAutomatisch: false,
@@ -78,8 +108,19 @@ describe("Erster Login", () => {
       xpAnzeigen: true,
       nachfrageBeiStille: true,
       stricken: true,
+      tagEndetUm: "00:00",
+      zeitfaktor: 1,
+      zahlenImZusammenhang: true,
+      streakAnzeigen: true,
+      kontextGetrennt: false,
       turnyBegeistert: false,
       turnyErmutigend: false,
+      uebersichtAusgeblendet: [],
+      leitlinienWebsites: [],
+      ressourcen: [],
+      feiern: [],
+      vorlagen: [],
+      bildkriterium: "",
       turnyEigenerText: "",
       begruessungGesehen: false,
       administrator: false,
@@ -141,7 +182,7 @@ describe("Erster Login", () => {
     });
 
     expect(antwort.status).toBe(400);
-    expect(await antwort.json()).toEqual({ code: "gleiches_passwort" });
+    expect(await antwort.json()).toMatchObject({ code: "gleiches_passwort" });
   });
 
   test("ein zweiter erster Login ist nicht möglich", async () => {

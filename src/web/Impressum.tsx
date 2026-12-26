@@ -1,4 +1,5 @@
 import type { Schluessel } from "../shared/woerterbuch";
+import { BuchAngaben } from "./ProbePdfs";
 import { LIZENZEN, SOFTWARE } from "./software";
 import { useT } from "./sprache";
 
@@ -39,6 +40,11 @@ export function Impressum() {
       <p>{t("impressum.urheberrecht.text")}</p>
       <section aria-label={t("impressum.software.titel")}>
         <p>{t("impressum.software.text", { liste })}</p>
+      </section>
+      <section aria-label={t("impressum.probe.titel")}>
+        <p>
+          {t("impressum.probe.titel")}. <BuchAngaben /> {t("impressum.probe.text")}
+        </p>
       </section>
       <p>{t("impressum.stand")}</p>
     </main>

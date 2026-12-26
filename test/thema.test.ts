@@ -50,6 +50,9 @@ describe("Thema anlegen", () => {
       },
       kurzbeschreibung: "",
       rahmenAn: true,
+      lernzeitFaktor: null,
+      exaktVorschlaege: [],
+      eLearning: null,
     });
   });
 });

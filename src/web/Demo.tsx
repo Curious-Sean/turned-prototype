@@ -1,0 +1,518 @@
+import { useEffect, useRef, useState } from "react";
+import type { Schluessel } from "../shared/woerterbuch";
+import { useT } from "./sprache";
+import { Icon } from "./Icon";
+import { alsGesehen, type HinweisId } from "./Hinweise";
+import { AUSZUEGE, auszugDateiname } from "../shared/probe-pdfs";
+import type { Dokument } from "../shared/schemas";
+import { lernzielplanLaden } from "./api";
+
+/**
+ * Ticket 493, entschieden am 25.12.2026 vom Gründer: Die Demo führt eine neue Person einmal durch den Hauptablauf, vom
+ * Thema über Session und Lernen mit dem echten Turny bis zum Abschliessen, dann kurz durch das Organisatorische. Vorlage
+ * ist die Tour aus Ticket 226: Jede Station zeigt auf ein echtes Element, dunkelt den Rest ab und wartet, bis die Person
+ * die Aufgabe getan hat. Klicks neben das Ziel fängt die Demo ab. Fehlt das Ziel, erscheint nach kurzer Zeit "Weiter".
+ *
+ * Die Demo liest nur die Seite, sie legt nichts an. Thema und Session legt die Person selbst über die gewöhnlichen
+ * Dialoge an, darum ist das Thema der Demo ein gewöhnliches Thema. Die Station steht im Browser (`localStorage`), so geht
+ * die Demo nach dem Neuladen an derselben Station weiter. Während der Demo erscheinen keine Hinweise, und was eine
+ * Station erklärt, gilt als gesehener Hinweis.
+ */
+
+interface Station {
+  id: string;
+  /** Diese Ansicht öffnet die Demo beim Betreten der Station. */
+  ansicht?: "heute";
+  /** Worauf die Station zeigt. Das erste sichtbare zählt. */
+  ziel: string[];
+  /** Dort darf die Person ausserdem klicken, etwa in einem Dialog, den das Ziel öffnet. */
+  erlaubt?: string[];
+  /** Ticket 527: Nur das reagiert auf Klicks. Fehlt die Liste, reagiert alles in `ziel` und `erlaubt`, bei einem Hinweis nur die Karte. */
+  klickbar?: string[];
+  /** Ohne `fertig` ist die Station ein Hinweis mit "Weiter". */
+  fertig?: (basis: number) => boolean;
+  /** Zahl, die beim Betreten der Station festgehalten wird, etwa die eigenen Antworten bis dahin. */
+  basis?: () => number;
+  /** Die Person arbeitet frei, nichts ist abgedunkelt oder gesperrt. */
+  frei?: boolean;
+  /** Diese Hinweise gelten mit der Station als gesehen. */
+  hinweise?: HinweisId[];
+  /** Die Station zeigt den Satz zur Wartezeit von Turny. */
+  warten?: boolean;
+  /** Ein Satz, der an den Text der Station kommt, solange das, wovon er spricht, zu sehen ist. */
+  zusatz?: () => Schluessel | null;
+}
+
+const da = (sel: string) => document.querySelector(sel) !== null;
+const anzahl = (sel: string) => document.querySelectorAll(sel).length;
+const sichtbar = (sel: string) => [...document.querySelectorAll(sel)].some((e) => rechteck(e) !== null);
+
+const DIALOG_THEMA = '[aria-labelledby="neues-thema-titel"]';
+const DIALOG_SESSION = '[aria-labelledby="neue-session-titel"]';
+const DIALOG_ABLENKUNG = '[aria-labelledby="ablenkung-titel"]';
+const THEMENSEITE = '[data-tour="themenseite"]';
+/** Der Schritt im Dialog "Neues Thema": 0 Name, 1 Rahmen, 2 Material, 3 Lernziele. */
+const themaSchritt = () => Number(document.querySelector(DIALOG_THEMA)?.getAttribute("data-schritt") ?? "-1");
+const themaFertig = () => !da(DIALOG_THEMA) && da(THEMENSEITE);
+/**
+ * Nach dem Neuladen steht die Übersicht da. Dann zeigt die Station auf den Weg zurück: in der Session auf
+ * "Weitermachen" im Startkasten, vor der Session auf die Karte des Themas.
+ */
+const WEITERMACHEN = ".startkasten .start-gross";
+const THEMENKARTE = ".themenkarte";
+/** Eigene Antworten in der Session, im Abruf vor dem Plan und im Gespräch. */
+const ANTWORTEN = ".schritt-du";
+
+/** Der Schritt im Dialog "Neue Session": 0 Material und Lernziele, 1 Steuerung. */
+const sessionSchritt = () => Number(document.querySelector(DIALOG_SESSION)?.getAttribute("data-schritt") ?? "-1");
+const SESSION_LAEUFT = ".schritt, .planabruf";
+const ANTWORT_REITER = '.schritt-reiter > [role="tab"]:nth-of-type(1)';
+const ABGESCHLOSSEN = ".schritt[data-abschliessen], .zug-form.abschluss, .abschluss-fertig";
+
+/** Womit die Person in der Session antwortet: "Weiss nicht", Regler, Antwortoptionen, Textfeld, Senden. */
+const ANTWORT_KLICKBAR = [".schritt .zug-weiss", ".schritt .zug-regler", ".schritt .zug-option", ".schritt .zug-form textarea", ".schritt .zug .senden-knopf", ANTWORT_REITER, ".planabruf", WEITERMACHEN];
+const BELEG_KLICKBAR = [".schritt button.beleg", ".beleg-ausschnitt", WEITERMACHEN];
+const POMODORO_KLICKBAR = [".pomodoro-abschliessen", "body:has(.schritt) .pomodoro-kopf", WEITERMACHEN];
+
+/** Die Demo meldet damit einen Klick, den sie abgefangen hat. Das Schaufenster zeigt dann einen Hinweis. */
+export const DEMO_ABGEFANGEN = "turned-demo-abgefangen";
+
+/** Ob das Ereignis die Rollleiste trifft. Rollen darf die Person immer. */
+const rollleiste = (e: Event, el: Element) => e instanceof MouseEvent && el.scrollHeight > el.clientHeight && e.offsetX >= el.clientWidth;
+
+/**
+ * Ticket 515, entschieden am 26.12.2026 vom Gründer: Jede Station verlangt eine Handlung, und ihr Text nennt nur, was
+ * gerade zu sehen ist. Steht das Ziel einer Station schon nicht mehr da, weil die Person schneller war, ist sie sofort
+ * fertig, etwa die Ablenkungsfrage, wenn die Person sie abgeschaltet hat.
+ */
+export const STATIONEN: Station[] = [
+  {
+    id: "start",
+    ansicht: "heute",
+    ziel: ['[data-tour="neu"]'],
+    fertig: () => da('[data-tour="neu-thema"]') || da(DIALOG_THEMA),
+    hinweise: ["thema"],
+  },
+  {
+    id: "neuesThema",
+    ziel: ['[data-tour="neu-thema"]', '[data-tour="neu"]'],
+    erlaubt: ['[data-tour="neu"]'],
+    fertig: () => da(DIALOG_THEMA),
+  },
+  { id: "thema", ziel: [DIALOG_THEMA], fertig: () => themaSchritt() >= 1 || themaFertig() },
+  { id: "rahmen", ziel: [DIALOG_THEMA], fertig: () => themaSchritt() >= 2 || themaFertig() },
+  { id: "material", ziel: [DIALOG_THEMA], fertig: () => themaSchritt() >= 3 || themaFertig(), warten: true },
+  { id: "lernziele", ziel: [DIALOG_THEMA], fertig: themaFertig, hinweise: ["lernziele"] },
+  {
+    id: "session",
+    ziel: ['[data-tour="neue-session"]', THEMENKARTE],
+    fertig: () => da(DIALOG_SESSION) || da(DIALOG_ABLENKUNG) || da(SESSION_LAEUFT),
+    hinweise: ["session"],
+  },
+  {
+    id: "sessionWeiter",
+    ziel: [DIALOG_SESSION],
+    fertig: () => sessionSchritt() >= 1 || da(DIALOG_ABLENKUNG) || da(SESSION_LAEUFT),
+  },
+  {
+    id: "plan",
+    ziel: [DIALOG_SESSION],
+    fertig: () => (!da(DIALOG_SESSION) && da(DIALOG_ABLENKUNG)) || da(SESSION_LAEUFT),
+    warten: true,
+  },
+  { id: "ablenkung", ziel: [DIALOG_ABLENKUNG], fertig: () => !da(DIALOG_ABLENKUNG), warten: true },
+  {
+    id: "antwort",
+    ziel: ['.schritt .zug[role="tabpanel"]', ".planabruf", ".schritt", WEITERMACHEN],
+    klickbar: ANTWORT_KLICKBAR,
+    basis: () => anzahl(ANTWORTEN),
+    fertig: (basis) => anzahl(ANTWORTEN) >= basis + 1,
+    zusatz: () => (da(".sicher-regler") ? "demo.antwort.regler" : null),
+    hinweise: ["antwort"],
+    warten: true,
+  },
+  {
+    id: "naechste",
+    ziel: ['.schritt .zug[role="tabpanel"]', ".planabruf", ".schritt", WEITERMACHEN],
+    klickbar: ANTWORT_KLICKBAR,
+    basis: () => anzahl(ANTWORTEN),
+    fertig: (basis) => anzahl(ANTWORTEN) >= basis + 1,
+    warten: true,
+  },
+  {
+    id: "beleg",
+    ziel: [".schritt button.beleg:not([disabled])", WEITERMACHEN],
+    klickbar: BELEG_KLICKBAR,
+    fertig: () => da(".beleg-ausschnitt") || da('.schritt-reiter > [role="tab"]:nth-of-type(2)[aria-selected="true"]'),
+    hinweise: ["beleg"],
+  },
+  {
+    id: "ausschnitt",
+    ziel: [".beleg-ausschnitt", ".schritt button.beleg:not([disabled])", WEITERMACHEN],
+    klickbar: BELEG_KLICKBAR,
+    fertig: () => da('.schritt-reiter > [role="tab"]:nth-of-type(2)[aria-selected="true"]'),
+  },
+  {
+    id: "pomodoro",
+    ziel: ["body:has(.schritt) .pomodoro-kopf", WEITERMACHEN],
+    fertig: () => da(".pomodoro-fenster .pomodoro-abschliessen") || da(ABGESCHLOSSEN),
+    hinweise: ["abschliessen"],
+  },
+  {
+    id: "abschliessen",
+    ziel: [".pomodoro-abschliessen", "body:has(.schritt) .pomodoro-kopf", WEITERMACHEN],
+    klickbar: POMODORO_KLICKBAR,
+    fertig: () => da(".pomodoro-abschluss") || da(ABGESCHLOSSEN),
+  },
+  {
+    id: "bestaetigen",
+    ziel: [".pomodoro-abschluss .pomodoro-abschliessen", ".pomodoro-abschliessen", "body:has(.schritt) .pomodoro-kopf", WEITERMACHEN],
+    klickbar: POMODORO_KLICKBAR,
+    fertig: () => da(ABGESCHLOSSEN),
+  },
+  // Turny stellt oft noch eine letzte Frage, danach kommen Nacherzählung und Reibungsfrage. Die Person arbeitet frei.
+  {
+    id: "zurueck",
+    ziel: [".zug-form.abschluss", ".schritt .zug-form", ".abschluss-fertig", ANTWORT_REITER],
+    frei: true,
+    fertig: () => da(".abschluss-fertig") || da(".start-spalten"),
+    // Nach dem Beleg steht oft noch der Viewer offen, dann sind Turnys Fragen im anderen Reiter.
+    zusatz: () => (!sichtbar(".zug-form.abschluss, .schritt .zug-form, .abschluss-fertig") && sichtbar(ANTWORT_REITER) ? "demo.zurueck.reiter" : null),
+  },
+  { id: "uebersicht", ziel: [".abschluss-fertig .haupt", ".abschluss-fertig"], fertig: () => da(".start-spalten") },
+  // Ticket 506: Die abgeschlossene Session steht in der Liste zum Nacherzählen. Hat die Person sie vorher verlassen, fehlt
+  // die Liste, dann zeigt die Station auf den ganzen Kasten.
+  { id: "wiederholen", ansicht: "heute", ziel: [".startkasten .uebersichtsliste", ".startkasten"], hinweise: ["wiederholen"] },
+  // Ticket 529: Die Person öffnet die Seitenleiste selbst, die nächste Karte erklärt sie. "termine" schliesst sie wieder.
+  { id: "leiste", ziel: ['[data-demo="leiste"]'], fertig: () => da(".leiste") },
+  { id: "ordner", ziel: [".leiste .ordner-baum > :first-child", ".leiste .ordner-baum", ".leiste"], hinweise: ["ordner"] },
+  { id: "termine", ansicht: "heute", ziel: [".flaeche.termine"], hinweise: ["termin"] },
+];
+
+/**
+ * Entschieden am 25.12.2026 vom Gründer: Die Session der Demo behandelt den kürzesten Auszug, "Brot lagern". Liegt er im
+ * Thema, wählt "Neue Session" nur ihn und die Lernziele seiner Gruppe vor, sonst bleibt die gewohnte Vorwahl.
+ */
+export async function demoVorwahl(themaId: string, dokumente: Dokument[]): Promise<{ dokumentIds: string[]; lernzielIds: string[] } | null> {
+  const auszug = AUSZUEGE.find((a) => a.id === "brot-lagern");
+  if (!auszug) return null;
+  const dokument = dokumente.find((d) => d.dateiname === auszugDateiname(auszug, "de") || d.dateiname === auszugDateiname(auszug, "en"));
+  if (!dokument) return null;
+  const plan = await lernzielplanLaden(themaId);
+  const gruppe = plan.ok ? plan.wert.gruppen.find((g) => g.name === auszug.titel.de || g.name === auszug.titel.en) : undefined;
+  return gruppe ? { dokumentIds: [dokument.id], lernzielIds: gruppe.lernziele } : null;
+}
+
+/** Steht eines davon auf der Seite, kann Turny nicht antworten: kein Schlüssel oder Kostenlimit erreicht. */
+const GESPERRT = ".turny-gesperrt";
+
+const SPEICHER = "turned-demo";
+const EREIGNIS = "turned-demo";
+/** So lange wartet eine Station auf ihr Ziel, danach erscheint "Weiter", damit die Demo nie hängen bleibt. */
+const ZIEL_WARTEN_MS = 4000;
+
+/** Startet die Demo an der ersten Station, aus der Begrüssung oder aus der Hilfe. */
+export function demoStarten() {
+  localStorage.setItem(SPEICHER, "0");
+  window.dispatchEvent(new Event(EREIGNIS));
+}
+
+/** Für die Hinweise: Während der Demo erscheint keiner. */
+export function demoLaeuft(): boolean {
+  return gespeichert() !== null;
+}
+
+function gespeichert(): number | null {
+  const wert = localStorage.getItem(SPEICHER);
+  if (wert === null) return null;
+  const nr = Number(wert);
+  return Number.isInteger(nr) && nr >= 0 && nr < STATIONEN.length ? nr : null;
+}
+
+function setzen(nr: number | null) {
+  if (nr === null || nr >= STATIONEN.length) localStorage.removeItem(SPEICHER);
+  else localStorage.setItem(SPEICHER, String(nr));
+}
+
+interface Rechteck {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+function rechteck(el: Element): Rechteck | null {
+  const r = el.getBoundingClientRect();
+  if (r.width === 0 && r.height === 0) return null;
+  const rand = 4;
+  const oben = Math.max(r.top - rand, 0);
+  const unten = Math.min(r.bottom + rand, window.innerHeight);
+  if (unten <= oben) return null;
+  return { x: r.left - rand, y: oben, w: r.width + 2 * rand, h: unten - oben };
+}
+
+/** Das erste Ziel der Liste, das auf der Seite sichtbar ist. Dialoge stehen vorne, weil sie über allem liegen. */
+function zielElement(st: Station): Element | null {
+  for (const sel of st.ziel) {
+    const alle = [...document.querySelectorAll(sel)].reverse();
+    // Zuerst eines im Fenster, sonst eines ausserhalb, zu dem die Seite dann rollt.
+    const el =
+      alle.find((e) => rechteck(e) !== null) ??
+      alle.find((e) => {
+        const r = e.getBoundingClientRect();
+        return r.width > 0 || r.height > 0;
+      });
+    if (el) return el;
+  }
+  return null;
+}
+
+const KARTE_BREITE = 340;
+const ABSTAND = 10;
+
+/**
+ * Die Karte steht neben dem Ziel, wo Platz ist: rechts, links, darunter, darüber. `hoehe` ist die Höhe der ganzen
+ * Karte. Deckt das Ziel fast den ganzen Bildschirm, etwa ein Dialog am Handy, ist es `eng`: Dann steht die Karte knapp
+ * oben, über Kopfleiste und Titel, damit die Knöpfe unten im Dialog frei bleiben.
+ */
+function kartenLage(ziel: Rechteck | null, hoehe: number): { left: number; top: number; width: number; eng: boolean } {
+  const W = window.innerWidth;
+  const H = window.innerHeight;
+  const breite = Math.min(KARTE_BREITE, W - 16);
+  const innen = (wert: number, max: number) => Math.max(8, Math.min(wert, max - 8));
+  if (!ziel) return { left: W - breite - 16, top: H - hoehe - 20, width: breite, eng: false };
+  const top = innen(ziel.y, H - hoehe);
+  if (ziel.x + ziel.w + ABSTAND + breite + 8 <= W) return { left: ziel.x + ziel.w + ABSTAND, top, width: breite, eng: false };
+  if (ziel.x - ABSTAND - breite >= 8) return { left: ziel.x - ABSTAND - breite, top, width: breite, eng: false };
+  const left = innen(ziel.x, W - breite);
+  if (ziel.y + ziel.h + ABSTAND + hoehe + 8 <= H) return { left, top: ziel.y + ziel.h + ABSTAND, width: breite, eng: false };
+  if (ziel.y - ABSTAND - hoehe >= 8) return { left, top: ziel.y - ABSTAND - hoehe, width: breite, eng: false };
+  return { left: (W - breite) / 2, top: 8, width: breite, eng: true };
+}
+
+export function Demo(props: { uebersichtOeffnen: () => void }) {
+  const t = useT();
+  const [nr, setNr] = useState<number | null>(gespeichert);
+  /** Zählt jeden Start, damit ein Neustart an Station 1 die Übersicht auch dann öffnet, wenn die Demo schon dort stand. */
+  const [lauf, setLauf] = useState(0);
+  const [ziel, setZiel] = useState<Rechteck | null>(null);
+  const [fehlt, setFehlt] = useState(false);
+  const [gesperrt, setGesperrt] = useState(false);
+  /** Die Person hat die Karte umgeschaltet: knapp statt ganz, oder bei engem Platz ganz statt knapp. */
+  const [umgeschaltet, setUmgeschaltet] = useState(false);
+  /** Die Höhe der ganzen Karte, gemessen, solange sie ganz dasteht. Danach richtet sich der Platz. */
+  const [hoehe, setHoehe] = useState(220);
+  const karte = useRef<HTMLDivElement>(null);
+  const basis = useRef(0);
+  // props.uebersichtOeffnen ändert sich bei jedem Rendern, die Station nicht.
+  const oeffnen = useRef(props.uebersichtOeffnen);
+  oeffnen.current = props.uebersichtOeffnen;
+  const beginn = useRef(Date.now());
+  /** Ob diese Station ihr angeschnittenes Ziel schon ganz ins Bild gerollt hat. Danach rollt nur noch die Person. */
+  const gerollt = useRef(false);
+  const station = nr === null ? null : (STATIONEN[nr] ?? null);
+
+  useEffect(() => {
+    const neu = () => {
+      setNr(gespeichert());
+      setLauf((n) => n + 1);
+      setGesperrt(false);
+    };
+    window.addEventListener(EREIGNIS, neu);
+    return () => {
+      window.removeEventListener(EREIGNIS, neu);
+    };
+  }, []);
+
+  // Beim Betreten einer Station: Ansicht öffnen, Hinweise als gesehen merken, Ausgangszahl festhalten.
+  useEffect(() => {
+    if (!station || nr === null) return;
+    if (gespeichert() !== nr) setzen(nr);
+    beginn.current = Date.now();
+    gerollt.current = false;
+    setFehlt(false);
+    setUmgeschaltet(false);
+    if (station.ansicht === "heute") oeffnen.current();
+    for (const id of station.hinweise ?? []) alsGesehen(id);
+    basis.current = station.basis?.() ?? 0;
+  }, [nr, lauf, station]);
+
+  // Ziel verfolgen, prüfen, ob die Aufgabe erledigt ist und ob Turny antworten kann.
+  useEffect(() => {
+    if (!station || nr === null || gesperrt) return;
+    const takt = window.setInterval(() => {
+      if (da(GESPERRT)) {
+        setzen(null);
+        setGesperrt(true);
+        return;
+      }
+      if (station.fertig?.(basis.current)) {
+        setNr(nr + 1 < STATIONEN.length ? nr + 1 : null);
+        if (nr + 1 >= STATIONEN.length) setzen(null);
+        return;
+      }
+      const el = zielElement(station);
+      const r = el ? rechteck(el) : null;
+      // Liegt das Ziel ausserhalb des Fensters, etwa unten auf der Übersicht am Handy, rollt die Seite dorthin.
+      if (el && !r) el.scrollIntoView({ block: "center" });
+      // Ticket 526: Am Handy ragt der Antwortbereich unten hinaus, der Regler wäre nicht zu sehen.
+      else if (el && !gerollt.current) {
+        gerollt.current = true;
+        if (el.getBoundingClientRect().bottom > window.innerHeight) el.scrollIntoView({ block: "nearest" });
+      }
+      setZiel((alt) => (JSON.stringify(alt) === JSON.stringify(r) ? alt : r));
+      setFehlt(!r && Date.now() - beginn.current > ZIEL_WARTEN_MS);
+      const h = karte.current?.dataset.ganz === "1" ? karte.current.offsetHeight : 0;
+      if (h) setHoehe((alt) => (alt === h ? alt : h));
+    }, 150);
+    return () => {
+      window.clearInterval(takt);
+    };
+  }, [nr, station, gesperrt]);
+
+  // Ticket 527: Auch bei einem Hinweis mit "Weiter" reagiert nur die Karte.
+  const sperrt = !!station && !station.frei && !gesperrt && !(station.fertig && fehlt);
+
+  // Klicks neben Ziel, Erlaubtes und Karte fängt die Demo ab, wie `guard` im Mockup.
+  useEffect(() => {
+    if (!station || !sperrt) return;
+    const erlaubt = [...(station.klickbar ?? (station.fertig ? [...station.ziel, ...(station.erlaubt ?? [])] : [])), "[data-demokarte]", ".meldung"];
+    const wache = (e: Event) => {
+      // Nur Klicks der Person, nicht die, die der Code selbst auslöst.
+      if (!e.isTrusted) return;
+      const el = e.target;
+      if (!(el instanceof Element)) return;
+      if (erlaubt.some((sel) => [...document.querySelectorAll(sel)].some((a) => a.contains(el)))) return;
+      if (rollleiste(e, el)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.type === "click") window.dispatchEvent(new Event(DEMO_ABGEFANGEN));
+    };
+    const arten = ["click", "pointerdown", "mousedown", "dblclick", "contextmenu"];
+    for (const a of arten) document.addEventListener(a, wache, true);
+    return () => {
+      for (const a of arten) document.removeEventListener(a, wache, true);
+    };
+  }, [station, sperrt]);
+
+  function beenden() {
+    setzen(null);
+    setNr(null);
+    setGesperrt(false);
+  }
+
+  if (gesperrt) {
+    return (
+      <div className="tour-karte demo-karte" style={{ left: "auto" }} data-demokarte role="dialog" aria-label={t("demo.titel")}>
+        <div className="tour-karte-kopf">
+          <Icon name="tour" groesse={15} className="tour-ort" />
+          <span className="wachsen">{t("demo.titel")}</span>
+        </div>
+        <div className="tour-inhalt">
+          <p>{t("demo.gesperrt")}</p>
+          <button type="button" className="tour-weiter" title={t("demo.beenden")} aria-label={t("demo.beenden")} onClick={beenden}>
+            <Icon name="check" groesse={20} />
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!station || nr === null) return null;
+
+  function weiter() {
+    if (nr === null) return;
+    if (nr + 1 >= STATIONEN.length) beenden();
+    else setNr(nr + 1);
+  }
+
+  const zeigeWeiter = !station.fertig || fehlt;
+  const letzte = nr === STATIONEN.length - 1;
+  const W = window.innerWidth;
+  const H = window.innerHeight;
+  const pfad = ziel
+    ? `M0 0H${String(W)}V${String(H)}H0Z M${String(ziel.x)} ${String(ziel.y)}h${String(ziel.w)}v${String(ziel.h)}h${String(-ziel.w)}Z`
+    : `M0 0H${String(W)}V${String(H)}H0Z`;
+  const lage = kartenLage(ziel, hoehe);
+  // Bei engem Platz steht die Karte knapp da: Aufgabe und Satz zur Wartezeit, der Text erst aufgeklappt.
+  const ganz = lage.eng === umgeschaltet;
+  const titel = t(`demo.${station.id}.titel` as Schluessel);
+  const zusatz = station.zusatz?.() ?? null;
+
+  return (
+    <>
+      {!station.frei && (
+        <svg className="tour-abdunkeln" aria-hidden="true">
+          <path d={pfad} fillRule="evenodd" />
+        </svg>
+      )}
+      {ziel && (
+        <div className="tour-ring" style={{ left: ziel.x, top: ziel.y, width: ziel.w, height: ziel.h }} aria-hidden="true" />
+      )}
+      <div
+        ref={karte}
+        className="tour-karte demo-karte"
+        style={{ left: lage.left, top: lage.top, width: lage.width, right: "auto", bottom: "auto" }}
+        data-demokarte
+        data-ganz={ganz ? "1" : "0"}
+        role="dialog"
+        aria-label={t("demo.titel")}
+      >
+        <div className="tour-karte-kopf">
+          <Icon name="tour" groesse={15} className="tour-ort" />
+          <span className="wachsen">{ganz ? t("demo.titel") : titel}</span>
+          <span className="tour-nummer">{`${String(nr + 1)}/${String(STATIONEN.length)}`}</span>
+          <button
+            type="button"
+            className="tour-schliessen"
+            title={t(ganz ? "demo.einklappen" : "demo.aufklappen")}
+            aria-label={t(ganz ? "demo.einklappen" : "demo.aufklappen")}
+            aria-expanded={ganz}
+            onClick={() => {
+              setUmgeschaltet(!umgeschaltet);
+            }}
+          >
+            <Icon name={ganz ? "expand_less" : "expand_more"} groesse={19} />
+          </button>
+          <button type="button" className="tour-schliessen" title={t("demo.beenden")} aria-label={t("demo.beenden")} onClick={beenden}>
+            <Icon name="close" groesse={19} />
+          </button>
+        </div>
+        <div className="tour-balken">
+          <div style={{ width: `${String(((nr + 1) / STATIONEN.length) * 100)}%` }} />
+        </div>
+        {(ganz || zeigeWeiter) && (
+          <div className="tour-inhalt">
+            {ganz ? (
+              <p>
+                <b>{titel}: </b>
+                {t(`demo.${station.id}.text` as Schluessel)}
+                {zusatz && ` ${t(zusatz)}`}
+              </p>
+            ) : (
+              <span className="wachsen" />
+            )}
+            {zeigeWeiter && (
+              <button
+                type="button"
+                className="tour-weiter"
+                title={t(letzte ? "demo.fertig" : "demo.weiter")}
+                aria-label={t(letzte ? "demo.fertig" : "demo.weiter")}
+                onClick={weiter}
+              >
+                <Icon name={letzte ? "check" : "arrow_forward"} groesse={20} />
+              </button>
+            )}
+          </div>
+        )}
+        {station.warten && <p className="demo-warten">{t("demo.warten")}</p>}
+        {station.fertig && (
+          <div className="tour-aufgabe">
+            <Icon name="chevron_right" groesse={18} />
+            <span>{t(`demo.${station.id}.aufgabe` as Schluessel)}</span>
+          </div>
+        )}
+      </div>
+    </>
+  );
+}

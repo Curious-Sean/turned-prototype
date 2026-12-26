@@ -1,7 +1,10 @@
 import { sql } from "drizzle-orm";
 import type { GespeicherteEtappe } from "../aufgabe";
+import type { WeitererBeleg } from "../versuch";
 import type { Mangel } from "../fragepruefung";
 import type { VerlaufsEintrag } from "../gateway";
+import type { Abrufantwort, ExaktVorschlag, ELearningNeueFassung, ThemaAusELearning, Zitat } from "../../shared/schemas";
+import type { ELearningFassung, KopieInhalt } from "../e-learning-fassung";
 import {
   type AnyPgColumn,
   bigint,
@@ -27,10 +30,13 @@ import {
 import {
   abfrageAbstandSchema,
   anbieterSchema,
+  claudeCodeModellSchema,
+  dienstVonTurnedSchema,
   dienstSchema,
   verbrauchAnbieterSchema,
   zweckDesAufrufsSchema,
   bildartSchema,
+  leserSchema,
   denkstufeSchema,
   modusSchema,
   meldeortSchema,
@@ -68,6 +74,7 @@ import {
   proTextfeld,
   type Regler,
   verlaufRolleSchema,
+  nebenSchema,
   schrittStatusSchema,
   sessionStatusSchema,
   spracheSchema,
@@ -88,6 +95,10 @@ import {
   reibungspunktSchema,
   type NacherzaehlungSchritt,
   dokumentZustandSchema,
+  wiederholFokusSchema,
+  wiederholFolgeSchema,
+  wiederholTiefeSchema,
+  type Vorlagenwerte,
 } from "../../shared/schemas";
 
 // Tabellen in TypeScript, siehe 02-datenmodell.md.
@@ -127,6 +138,8 @@ export const person = pgTable("person", {
   ablenkungsHinweis: boolean("ablenkungs_hinweis").notNull().default(true),
   /** Pausenlänge des Pomodoro in Minuten, Ticket 37 (04-oberflaeche.md, "Einstellungen"). Startwert wie im Mockup. */
   pomodoroPause: integer("pomodoro_pause").notNull().default(5),
+  /** Ticket 470, entschieden am 24.12.2026 vom Gründer: Signalton, wenn eine Pause im Pomodoro beginnt oder endet. */
+  pausenton: boolean("pausenton").notNull().default(true),
   /** Countdown pro Frage, standardmässig aus (04-oberflaeche.md, "Timer und Energie"), Ticket 37. */
   countdown: boolean("countdown").notNull().default(false),
   /** Dauer des Countdowns in Sekunden. Startwert wie im Mockup. */
@@ -142,8 +155,23 @@ export const person = pgTable("person", {
    * auch in einer Session ohne Thema. Standard aus: nur aus dem Thema der Session (03-lernablauf.md, "Zwischenfrage").
    */
   karteikartenAlleThemen: boolean("karteikarten_alle_themen").notNull().default(false),
+  /**
+   * Ticket 419: "Zahlen nur im Zusammenhang abfragen". An: Es gelten `zahlenRegeln` und die Prüfung aus Ticket 437. Aus:
+   * Turny darf jede Zahl für sich allein abfragen (03-lernablauf.md, Absatz zu Exakt-Werten).
+   */
+  zahlenImZusammenhang: boolean("zahlen_im_zusammenhang").notNull().default(true),
   /** Ticket 40: "XP anzeigen" unter "Anzeige" im Mockup. Aus blendet die XP aus, gezählt werden sie weiter. */
   xpAnzeigen: boolean("xp_anzeigen").notNull().default(true),
+  /**
+   * Ticket 269: "Streak anzeigen". Aus: Weder die Person noch ihre Freunde sehen den Streak. Gezählt wird er weiter aus
+   * `aktivitaet`, nach dem Einschalten stimmt er darum sofort.
+   */
+  streakAnzeigen: boolean("streak_anzeigen").notNull().default(true),
+  /**
+   * Ticket 244: "Kontext getrennt bestimmen". Aus: Was im Viewer einer Session liegt, liest Turny. An: Jede Zeile im
+   * Viewer trägt zusätzlich einen Schalter, der sie aus dem Kontext nimmt (03-lernablauf.md, "Kontext abwählen").
+   */
+  kontextGetrennt: boolean("kontext_getrennt").notNull().default(false),
   /**
    * Ticket 172: "Nachfrage bei Stille". An: Turny fragt nach einigen Minuten Stille nach, und die Session pausiert nach
    * drei Nachfragen ohne Reaktion. Aus: Die Session pausiert still (04-oberflaeche.md, "Heatmap").
@@ -156,12 +184,49 @@ export const person = pgTable("person", {
   stricken: boolean("stricken").notNull().default(true),
   strickstuecke: integer("strickstuecke").notNull().default(0),
   /**
+   * Ticket 307, entschieden am 21.12.2026 vom Gründer: "Socken anzeigen". An: Die Ansicht "Streak" zeigt die Zahl der
+   * fertigen Socken, und die Heatmap schaltet zwischen aktiven Minuten und Socken pro Tag um. Standard an seit
+   * Ticket 385, entschieden am 22.12.2026 vom Gründer, für neue Konten.
+   */
+  // Ticket 432: Neue Konten starten mit true (Migration 0156). Konten von vor 0156 behalten false aus Migration 0143, die nur den
+  // Startwert änderte und keine Zeile. Dieser Wert ist nicht von einer Wahl der Person zu unterscheiden, darum bleibt er.
+  // Ticket 469, entschieden am 24.12.2026 vom Gründer: ein Schalter für beides, `stricken`. Diese Spalte liest niemand mehr.
+  sockenAnzeigen: boolean("socken_anzeigen").notNull().default(true),
+  /**
    * Ticket 90: "Turnys Art" in den Einstellungen. Zwei Häkchen und ein eigener Text, alles aus heisst sachlich. Ändert
    * nur den Ton im Rahmen der Person, siehe `turnysArt` in src/server/turny.ts.
    */
   turnyBegeistert: boolean("turny_begeistert").notNull().default(false),
   turnyErmutigend: boolean("turny_ermutigend").notNull().default(false),
   turnyEigenerText: text("turny_eigener_text").notNull().default(""),
+  /** Ticket 290: die Kästen, die die Person auf der Übersicht ausgeblendet hat. Leer: alle sichtbar. */
+  uebersichtAusgeblendet: text("uebersicht_ausgeblendet").array().notNull().default(sql`'{}'::text[]`),
+  /**
+   * Ticket 305: die Websites für die Quellenart "Leitlinien & Behörden" der externen Evidenz, als Hostnamen. Die Person
+   * trägt sie in den Einstellungen ein, turned gibt keine vor. Leer: Die Art filtert nicht.
+   */
+  leitlinienWebsites: text("leitlinien_websites").array().notNull().default(sql`'{}'::text[]`),
+  /**
+   * Ticket 345: der Satz der Person, welche Bilder für sie Lerninhalt sind. Gilt für alle ihre Dokumente, die danach
+   * eingelesen werden. Jev bekommt ihn an die Beschreibung der Option "bildmodell" angehängt. Leer: kein Satz.
+   */
+  bildkriterium: text("bildkriterium").notNull().default(""),
+  /**
+   * Ticket 359, entschieden am 22.12.2026 vom Gründer: "Tag endet um", Ortszeit. Bis dahin gelten Tages-Todos, siehe
+   * src/server/tages-todos.ts. Standard Mitternacht.
+   */
+  tagEndetUm: time("tag_endet_um").notNull().default("00:00"),
+  /**
+   * Ticket 431, entschieden am 23.12.2026 vom Gründer: Faktor für jede geschätzte Lernzeit des Kontos. Standard 1, die
+   * Schätzung der App. Er wirkt zusammen mit `lernzeitFaktor` des Themas (Ticket 341).
+   */
+  zeitfaktor: real("zeitfaktor").notNull().default(1),
+  /**
+   * Ticket 205, entschieden am 16.12.2026 vom Gründer: was der Person guttut, etwa ein Spaziergang, und wie sie einen
+   * Lernerfolg feiert. Je höchstens vier kurze Einträge (03-lernablauf.md, "Abweichung").
+   */
+  ressourcen: text("ressourcen").array().notNull().default(sql`'{}'::text[]`),
+  feiern: text("feiern").array().notNull().default(sql`'{}'::text[]`),
   /** Ticket 41: Die Person hat Turnys Begrüssung mit "Demo ansehen" gesehen oder geschlossen. Danach erscheint sie nicht mehr. */
   begruessungGesehen: boolean("begruessung_gesehen").notNull().default(false),
   /** Ticket 38: Lernzeitziel in Minuten pro Tag oder pro Woche. Startwert 20 Minuten pro Tag wie im Mockup. */
@@ -354,10 +419,22 @@ export const nachricht = pgTable(
     /** Nur bei der Person: die Skizze, die sie mit der Nachricht schickte (Ticket 24). Das Modell bekommt ihr PNG. */
     skizzeId: uuid("skizze_id"),
     /**
+     * Ticket 278: die weiteren eingefügten Bilder der Nachricht nach `skizzeId`, je eine Skizze, in der Reihenfolge des
+     * Einfügens. Ohne Fremdschlüssel: Wer liest, verbindet mit `skizze` und lässt gelöschte weg.
+     */
+    weitereSkizzen: uuid("weitere_skizzen").array().notNull().default(sql`'{}'::uuid[]`),
+    /** Nur bei der Person (Ticket 263): Text, den sie angestrichen hat und mit der Nachricht schickte. */
+    zitate: jsonb("zitate").$type<Zitat[]>().notNull().default([]),
+    /**
      * Nur bei Turny: was er tat, während er die Nachricht schrieb, Ticket 77. Geht nie an das Modell, darum bleibt der
      * Anfang des Verlaufs für den Cache gleich.
      */
     arbeitsschritte: jsonb("arbeitsschritte").$type<Arbeitsschritt[]>().notNull().default([]),
+    /**
+     * Ticket 222: Die Nachricht gehört zum Gespräch im Planmodus oder nach einer Abweichung und steht im Nebenfenster.
+     * Leer im Lerngespräch und bei Nachrichten aus der Zeit davor.
+     */
+    neben: text("neben", { enum: werteliste(nebenSchema.options) }),
   },
   (t) => [
     index("nachricht_person_id_idx").on(t.personId, t.nr),
@@ -416,7 +493,8 @@ export const tokenverbrauch = pgTable(
     /**
      * Wer den Aufruf bezahlt hat, ADR 0007, Ticket 51. Das Kostenlimit zählt nur Aufrufe im Modus "turned".
      * Leere `kosten_dollar` gibt es im Modus "eigenerSchluessel", wenn der Modellkatalog für das Modell keinen Preis
-     * nennt, und bei Jev (Anbieter "typesafe"), wenn seine Antwort keine Tokens meldet (Ticket 133).
+     * nennt, bei Jev (Anbieter "typesafe"), wenn seine Antwort keine Tokens meldet (Ticket 133), und im Modus "claudeCode"
+     * (Ticket 466) immer: Das Abo rechnet nicht nach Tokens ab.
      */
     modus: text("modus", { enum: werteliste(modusSchema.options) }).notNull().default("turned"),
     zeitpunkt: timestamp("zeitpunkt", { withTimezone: true }).notNull().defaultNow(),
@@ -465,6 +543,23 @@ export const ordner = pgTable(
       foreignColumns: [t.id, t.personId],
     }),
   ],
+);
+
+/**
+ * Ticket 251: der Platz eines Themas, einer eigenen Notiz, eines Dokuments oder einer Session unter den Geschwistern im
+ * Reiter "Ordner". Eine Tabelle für vier Arten, darum ohne Fremdschlüssel auf den Eintrag: Der Platz eines gelöschten
+ * Eintrags bleibt ohne Wirkung stehen und geht mit dem Konto.
+ */
+export const leistenplatz = pgTable(
+  "leistenplatz",
+  {
+    personId: text("person_id")
+      .notNull()
+      .references(() => person.id, { onDelete: "cascade" }),
+    eintragId: uuid("eintrag_id").notNull(),
+    platz: integer("platz").notNull(),
+  },
+  (t) => [primaryKey({ name: "leistenplatz_pk", columns: [t.personId, t.eintragId] })],
 );
 
 /**
@@ -670,7 +765,16 @@ export const thema = pgTable(
     materialtreue: text("materialtreue", { enum: werteliste(materialtreueSchema.options) }),
     /** Ticket 174: "Turny hält sich daran" auf der Themenseite. Aus: Turny bekommt die Textfelder des Rahmens nicht. */
     rahmenAn: boolean("rahmen_an").notNull().default(true),
+    /** Ticket 420: Zahlen, die Turny zur Umschreibung unter Exakt-Werte im Material fand, siehe src/server/exakt-werte.ts. */
+    exaktVorschlaege: jsonb("exakt_vorschlaege").$type<ExaktVorschlag[]>().notNull().default([]),
     kurzbeschreibung: text("kurzbeschreibung").notNull().default(""),
+    /** Ticket 42: Startwerte und ausgeblendete Knöpfe, wenn das Thema als Kopie eines E-Learnings entstand. Sonst leer. */
+    eLearning: jsonb("e_learning").$type<ThemaAusELearning>(),
+    /**
+     * Ticket 341: Verhältnis der von der Person angepassten zur geschätzten Zeit bis alles sitzt. Leer heisst: die Schätzung
+     * von Turned gilt.
+     */
+    lernzeitFaktor: real("lernzeit_faktor"),
     angelegtAm: timestamp("angelegt_am", { withTimezone: true }).notNull().defaultNow(),
     /**
      * Ticket 190: seit wann die Zeile im Papierkorb liegt, leer ausserhalb. Siehe src/server/papierkorb.ts. Die
@@ -695,8 +799,9 @@ export const thema = pgTable(
 );
 
 /**
- * Ein Termin eines Themas: Prüfung, Abgabe, Lerntermin oder übriger Termin, siehe 02-datenmodell.md.
- * Nur der Lerntermin hat eine Uhrzeit, die anderen sind ganztägig. Export als ICS-Datei.
+ * Ein Termin: Prüfung, Abgabe, Lerntermin, persönlicher Meilenstein oder übriger Termin, siehe 02-datenmodell.md.
+ * Ticket 389, entschieden am 22.12.2026 vom Gründer: Thema oder keines, Priorität wie beim Todo, Anfang und optional
+ * Ende, je mit Datum und optional Uhrzeit, für alle Arten. Export als ICS-Datei.
  */
 export const termin = pgTable(
   "termin",
@@ -705,23 +810,108 @@ export const termin = pgTable(
     personId: text("person_id")
       .notNull()
       .references(() => person.id, { onDelete: "cascade" }),
-    themaId: uuid("thema_id").notNull(),
+    /** Leer: Termin ohne Thema. Er wirkt dann nicht auf "Wiederholen". */
+    themaId: uuid("thema_id"),
     name: text("name").notNull(),
     art: text("art", { enum: werteliste(terminArtSchema.options) }).notNull(),
+    /** Stufen der Todo-Priorität. Ordnet nur die Anzeige, wirkt nicht aufs Lernen. */
+    prioritaet: text("prioritaet", { enum: werteliste(todoPrioritaetSchema.options) }).notNull().default("normal"),
+    /** Anfang. Bei einer Prüfung über mehrere Tage zählt dieser Tag für "Wiederholen". */
     datum: date("datum", { mode: "string" }).notNull(),
-    /** Ortszeit der Person ohne Zeitzone, nur beim Lerntermin. */
+    /** Ortszeit der Person ohne Zeitzone. */
     uhrzeit: time("uhrzeit"),
+    /** Ende, leer: ein Zeitpunkt oder ein einzelner Tag. */
+    endeDatum: date("ende_datum", { mode: "string" }),
+    endeUhrzeit: time("ende_uhrzeit"),
     angelegtAm: timestamp("angelegt_am", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    // Bestehende Prüfungen und Abgaben haben keine Uhrzeit und bleiben gültig.
-    check("termin_uhrzeit_nur_lerntermin", sql`(${t.art} = 'lerntermin') = (${t.uhrzeit} IS NOT NULL)`),
+    check("termin_endzeit_nur_mit_enddatum", sql`${t.endeUhrzeit} IS NULL OR ${t.endeDatum} IS NOT NULL`),
+    check("termin_ende_nach_anfang", sql`${t.endeDatum} IS NULL OR ${t.endeDatum} >= ${t.datum}`),
     index("termin_person_id_idx").on(t.personId, t.datum),
     // Mit person_id im Schlüssel, wie bei thema und ordner: Postgres prüft Fremdschlüssel ohne Row-Level Security.
+    // Ohne Thema prüft Postgres den Schlüssel nicht (MATCH SIMPLE).
     foreignKey({
       name: "termin_thema_fk",
       columns: [t.themaId, t.personId],
       foreignColumns: [thema.id, thema.personId],
+    }).onDelete("cascade"),
+  ],
+);
+
+/**
+ * Ticket 484: Vorlagen für Filter und Reihenfolge der Übersicht. Eine Zeile je eigener Vorlage und je Lernphase von
+ * Turned, die die Person geändert hat. Eine Lernphase ohne Zeile gilt wie in `LERNPHASEN` (src/shared/wiederhol-filter.ts).
+ */
+export const uebersichtVorlage = pgTable(
+  "uebersicht_vorlage",
+  {
+    personId: text("person_id")
+      .notNull()
+      .references(() => person.id, { onDelete: "cascade" }),
+    /** Bei einer Lernphase von Turned deren Kennung, etwa "aktiv", sonst eine UUID. */
+    id: text("id").notNull().default(sql`gen_random_uuid()::text`),
+    /** null: Der Name der Lernphase folgt der Sprache. */
+    name: text("name"),
+    fokus: text("fokus", { enum: werteliste(wiederholFokusSchema.options) }),
+    tiefe: text("tiefe", { enum: werteliste(wiederholTiefeSchema.options) }).notNull(),
+    /** Minuten pro Durchgang. */
+    zeit: integer("zeit").$type<Vorlagenwerte["zeit"]>().notNull(),
+    /** Zeilen in der Übersicht, null: alle. */
+    eintraege: integer("eintraege").$type<Vorlagenwerte["eintraege"]>(),
+    folge: text("folge", { enum: werteliste(wiederholFolgeSchema.options) }).notNull(),
+    angelegtAm: timestamp("angelegt_am", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.personId, t.id] })],
+);
+
+/**
+ * Ticket 393: ein externer Kalender, den die Person über einen iCal-Link verbunden hat. Turned liest den Link nur.
+ * Der Link ist ein Geheimnis der Person: Wer ihn kennt, sieht ihren Kalender. Er steht in keiner Antwort, keiner Meldung,
+ * keinem Protokoll und nicht im Datenexport. "Trennen" löscht die Zeile und mit ihr alle übernommenen Termine.
+ */
+export const externerKalender = pgTable(
+  "externer_kalender",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    personId: text("person_id")
+      .notNull()
+      .references(() => person.id, { onDelete: "cascade" }),
+    link: text("link").notNull(),
+    /** X-WR-CALNAME aus der Datei, sonst "iCal". Die Quelle der Termine im Kalender. */
+    name: text("name").notNull(),
+    /** Beginn des letzten Abrufs. Gesetzt vor dem Abruf, so lesen zwei offene Tabs nicht zugleich. */
+    abgerufenAm: timestamp("abgerufen_am", { withTimezone: true }).notNull().defaultNow(),
+    angelegtAm: timestamp("angelegt_am", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique("externer_kalender_id_person_id_eindeutig").on(t.id, t.personId),
+    index("externer_kalender_person_id_idx").on(t.personId),
+  ],
+);
+
+/** Ticket 393: ein Termin aus einem externen Kalender. Nur Titel und Zeit, in der Ortszeit der Person ohne Zone. */
+export const externerTermin = pgTable(
+  "externer_termin",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    personId: text("person_id")
+      .notNull()
+      .references(() => person.id, { onDelete: "cascade" }),
+    kalenderId: uuid("kalender_id").notNull(),
+    name: text("name").notNull(),
+    datum: date("datum", { mode: "string" }).notNull(),
+    uhrzeit: time("uhrzeit"),
+    endeDatum: date("ende_datum", { mode: "string" }),
+    endeUhrzeit: time("ende_uhrzeit"),
+  },
+  (t) => [
+    index("externer_termin_person_id_idx").on(t.personId, t.datum),
+    // Mit person_id im Schlüssel wie bei termin: nur ein Kalender derselben Person.
+    foreignKey({
+      name: "externer_termin_kalender_fk",
+      columns: [t.kalenderId, t.personId],
+      foreignColumns: [externerKalender.id, externerKalender.personId],
     }).onDelete("cascade"),
   ],
 );
@@ -744,6 +934,14 @@ export const todo = pgTable(
     faellig: date("faellig", { mode: "string" }),
     /** Ortszeit der Person ohne Zeitzone, wie beim Lerntermin. Nur mit `faellig`. */
     uhrzeit: time("uhrzeit"),
+    /**
+     * Ticket 461, entschieden am 24.12.2026 vom Gründer: die eingeplante Zeit, getrennt von der Fälligkeit und auch ohne
+     * sie. Ohne `ende` ein Zeitpunkt oder ein Tag. Die Uhrzeiten vergleicht `todoZeitFehler`, hier stehen nur die Tage.
+     */
+    anfang: date("anfang", { mode: "string" }),
+    anfangUhrzeit: time("anfang_uhrzeit"),
+    ende: date("ende", { mode: "string" }),
+    endeUhrzeit: time("ende_uhrzeit"),
     /** Das Thema, in dem das Todo liegt. Löscht die Person das Thema, bleibt das Todo, wie eine Notiz. */
     themaId: uuid("thema_id"),
     ordnerId: uuid("ordner_id"),
@@ -752,11 +950,25 @@ export const todo = pgTable(
     geloeschtAm: timestamp("geloescht_am", { withTimezone: true }),
     /** Ticket 190: Ordner oder Thema, mit dem die Zeile in den Papierkorb ging. Leer, wenn die Person sie selbst löschte. */
     geloeschtMit: uuid("geloescht_mit"),
+    /**
+     * Ticket 359: Tages-Todo (GLOSSARY), gesetzt heisst es gilt für diesen Tag der Person, ohne Datum und Uhrzeit. Die
+     * Regeln stehen in src/server/tages-todos.ts.
+     */
+    tag: date("tag", { mode: "string" }),
+    /** Ticket 359: wie oft die Person das Tages-Todo zurückgeholt hat. */
+    zurueckholungen: integer("zurueckholungen").notNull().default(0),
+    /** Ticket 359: Tag des Öffnens, an dem das graue Tages-Todo angeboten war. Bei seinem Ende geht es in den Papierkorb. */
+    angebotenAm: date("angeboten_am", { mode: "string" }),
   },
   (t) => [
     index("todo_person_id_idx").on(t.personId, t.angelegtAm),
+    check("todo_tages_todo_ohne_datum", sql`${t.tag} IS NULL OR (${t.faellig} IS NULL AND ${t.anfang} IS NULL)`),
     check("todo_ein_ort", sql`${t.themaId} IS NULL OR ${t.ordnerId} IS NULL`),
     check("todo_uhrzeit_nur_mit_datum", sql`${t.uhrzeit} IS NULL OR ${t.faellig} IS NOT NULL`),
+    check("todo_eingeplant_bis_faellig", sql`${t.faellig} IS NULL OR coalesce(${t.ende}, ${t.anfang}, ${t.faellig}) <= ${t.faellig}`),
+    check("todo_ende_nach_anfang", sql`${t.ende} IS NULL OR (${t.anfang} IS NOT NULL AND ${t.anfang} <= ${t.ende})`),
+    check("todo_endzeit_nur_mit_ende", sql`${t.endeUhrzeit} IS NULL OR ${t.ende} IS NOT NULL`),
+    check("todo_anfangszeit_nur_mit_anfang", sql`${t.anfangUhrzeit} IS NULL OR ${t.anfang} IS NOT NULL`),
     foreignKey({
       name: "todo_ordner_fk",
       columns: [t.ordnerId, t.personId],
@@ -796,6 +1008,16 @@ export const dokument = pgTable(
     zeitstempelBeispiel: text("zeitstempel_beispiel"),
     zeitstempelPosition: text("zeitstempel_position", { enum: werteliste(zeitstempelPositionSchema.options) }),
     dateiname: text("dateiname").notNull(),
+    /**
+     * Ticket 303: die Adresse eines Funds aus "Externe Evidenz suchen". Gesetzt nur bei einem Text-Dokument, das der
+     * Server aus dem Fund anlegt, sonst leer.
+     */
+    webadresse: text("webadresse"),
+    /**
+     * Ticket 493: der Auszug der Probe-PDFs (`Auszug.id` in src/shared/probe-pdfs.ts), den der Server ins Thema gelegt
+     * hat, sonst leer. Daran erkennt der Code ein Thema nur mit Probe-PDFs und liefert dessen Lernziele mit.
+     */
+    probeAuszug: text("probe_auszug"),
     seitenzahl: integer("seitenzahl").notNull(),
     /** Ticket 66: die erste hochgeladene Seite im Original, wenn die Person nur einen Seitenbereich eines PDFs hochlud. */
     ersteSeite: integer("erste_seite").notNull().default(1),
@@ -859,6 +1081,8 @@ export const seite = pgTable(
     zeichen: integer("zeichen").notNull(),
     bilder: integer("bilder").notNull(),
     bildlastig: boolean("bildlastig").notNull(),
+    /** Warum Schritt 1 der Pipeline zum Einlesen die Seite meldet, leer heisst nicht gemeldet (Ticket 342, material.ts). */
+    meldegruende: jsonb("meldegruende").$type<string[]>().notNull().default([]),
   },
   (t) => [
     primaryKey({ name: "seite_pk", columns: [t.dokumentId, t.nr] }),
@@ -872,8 +1096,9 @@ export const seite = pgTable(
 );
 
 /**
- * Ein Lernziel eines Themas, siehe 02-datenmodell.md, "Lernziel". `nr` ist die Kurznummer im Thema: 3 heisst L3.
- * Priorität neu "normal", Stand neu "open".
+ * Ein Lernziel eines Themas oder einer Session ohne Thema, siehe 02-datenmodell.md, "Lernziel", und ADR 0011
+ * (Ticket 292): genau eines von `themaId` und `sessionId` ist gesetzt, wie bei `konzept`. `nr` ist die Kurznummer im
+ * Thema oder in der Session: 3 heisst L3. Priorität neu "normal", Stand neu "open".
  */
 export const lernziel = pgTable(
   "lernziel",
@@ -882,7 +1107,9 @@ export const lernziel = pgTable(
     personId: text("person_id")
       .notNull()
       .references(() => person.id, { onDelete: "cascade" }),
-    themaId: uuid("thema_id").notNull(),
+    themaId: uuid("thema_id"),
+    /** Nur ohne Thema: die Session, der das Lernziel gehört (ADR 0011). */
+    sessionId: uuid("session_id"),
     nr: integer("nr").notNull(),
     wortlaut: text("wortlaut").notNull(),
     denkstufe: text("denkstufe", { enum: werteliste(denkstufeSchema.options) }).notNull(),
@@ -908,19 +1135,29 @@ export const lernziel = pgTable(
      */
     challengeLernzielId: uuid("challenge_lernziel_id").references((): AnyPgColumn => challengeLernziel.id, { onDelete: "set null" }),
     angelegtAm: timestamp("angelegt_am", { withTimezone: true }).notNull().defaultNow(),
+    /** Ticket 304: "Ganz löschen" legt das Lernziel in den Papierkorb, seine Karten und Plätze in Sessions verschwinden mit ihm. */
+    geloeschtAm: timestamp("geloescht_am", { withTimezone: true }),
   },
   (t) => [
     index("lernziel_challenge_lernziel_id_idx").on(t.challengeLernzielId),
     // Die Datenbank nimmt nur die Stufen aus `prioritaetSchema` an.
     check("lernziel_prioritaet", sql`${t.prioritaet} IN (${sql.raw(prioritaetSchema.options.map((p) => `'${p}'`).join(", "))})`),
     index("lernziel_person_id_idx").on(t.personId),
-    // Eine Kurznummer nur einmal pro Thema, auch bei gleichzeitigem Speichern.
+    // Eine Kurznummer nur einmal pro Thema oder pro Session, auch bei gleichzeitigem Speichern.
     unique("lernziel_nr_eindeutig").on(t.themaId, t.nr),
+    unique("lernziel_nr_in_session_eindeutig").on(t.sessionId, t.nr),
     unique("lernziel_id_person_id_eindeutig").on(t.id, t.personId),
+    check("lernziel_thema_oder_session", sql`(${t.themaId} IS NULL) <> (${t.sessionId} IS NULL)`),
+    index("lernziel_session_id_idx").on(t.sessionId),
     foreignKey({
       name: "lernziel_thema_fk",
       columns: [t.themaId, t.personId],
       foreignColumns: [thema.id, thema.personId],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "lernziel_session_fk",
+      columns: [t.sessionId, t.personId],
+      foreignColumns: [session.id, session.personId],
     }).onDelete("cascade"),
   ],
 );
@@ -949,6 +1186,12 @@ export const lernzielplan = pgTable(
     /** Turnys letzter eigener Vorschlag, in derselben Form. */
     vorschlagSchritte: jsonb("vorschlag_schritte").$type<Record<string, number | null>>(),
     vorschlagPfeile: jsonb("vorschlag_pfeile").$type<{ von: string; nach: string }[]>().notNull().default([]),
+    /**
+     * Ticket 298: die Lernzielgruppen in ihrer Reihenfolge, je mit Name und den Lernziel-IDs. Getrennt vom Platz im
+     * Pfad: Der Pfad darf Gruppen mischen. Ein Lernziel steht in höchstens einer Gruppe.
+     */
+    gruppen: jsonb("gruppen").$type<{ id: string; name: string; lernziele: string[] }[]>().notNull().default([]),
+    vorschlagGruppen: jsonb("vorschlag_gruppen").$type<{ id: string; name: string; lernziele: string[] }[]>().notNull().default([]),
     geaendertAm: timestamp("geaendert_am", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -994,6 +1237,40 @@ export const bildbeschreibung = pgTable(
     // Mit person_id: nur zu einem Dokument derselben Person, wie bei seite.
     foreignKey({
       name: "bildbeschreibung_dokument_fk",
+      columns: [t.dokumentId, t.personId],
+      foreignColumns: [dokument.id, dokument.personId],
+    }).onDelete("cascade"),
+  ],
+);
+
+/**
+ * Welchen Leser Jev für eine gemeldete Seite wählte (Ticket 343, Schritt 2 der Pipeline zum Einlesen), mit der
+ * Wahrscheinlichkeit jeder Option. `wahrscheinlichkeiten` null: Jev wurde nicht gefragt oder fiel aus, es gilt
+ * "bildmodell". Eigene Tabelle wie `bildbeschreibung`: Die Rolle der App ändert Seiten nicht, und die Wahl entsteht
+ * erst, nachdem die Seiten gespeichert sind. Verschwindet mit der Seite.
+ */
+export const leserwahl = pgTable(
+  "leserwahl",
+  {
+    personId: text("person_id")
+      .notNull()
+      .references(() => person.id, { onDelete: "cascade" }),
+    dokumentId: uuid("dokument_id").notNull(),
+    nr: integer("nr").notNull(),
+    leser: text("leser", { enum: werteliste(leserSchema.options) }).notNull(),
+    wahrscheinlichkeiten: jsonb("wahrscheinlichkeiten").$type<Record<string, number>>(),
+    erstelltAm: timestamp("erstellt_am", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ name: "leserwahl_pk", columns: [t.dokumentId, t.nr] }),
+    index("leserwahl_person_id_idx").on(t.personId),
+    foreignKey({
+      name: "leserwahl_seite_fk",
+      columns: [t.dokumentId, t.nr],
+      foreignColumns: [seite.dokumentId, seite.nr],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "leserwahl_dokument_fk",
       columns: [t.dokumentId, t.personId],
       foreignColumns: [dokument.id, dokument.personId],
     }).onDelete("cascade"),
@@ -1096,7 +1373,7 @@ export const markierung = pgTable(
  * Der Plan steht in `schritt`: Eine eigene Tabelle `plan` hätte nur die Spalte Session und entfällt darum.
  */
 /** Ein Eintrag, den die Kompaktierung gespeichert hat. Ohne Bild: Die Kompaktierung lässt Bilder weg. */
-export type KompaktierterEintrag = Omit<VerlaufsEintrag, "bild">;
+export type KompaktierterEintrag = Omit<VerlaufsEintrag, "bild" | "weitereBilder">;
 
 export const session = pgTable(
   "session",
@@ -1107,7 +1384,16 @@ export const session = pgTable(
       .references(() => person.id, { onDelete: "cascade" }),
     /** Leer heisst: Session ohne Thema. */
     themaId: uuid("thema_id"),
+    /**
+     * Ticket 340, entschieden am 21.12.2026 vom Gründer: der Ordner einer Session ohne Thema. Leer heisst oberste Ebene.
+     * Eine Session mit Thema liegt unter ihrem Thema und hat keinen eigenen Ordner.
+     */
+    ordnerId: uuid("ordner_id"),
     name: text("name").notNull(),
+    /** Ticket 407: Die Person hat den Namen von Hand gesetzt. Turnys Name aus dem Plan (Ticket 404) überschreibt ihn nie. */
+    nameVonHand: boolean("name_von_hand").notNull().default(false),
+    /** Ticket 275: die höchste je vergebene `session_dokument.nr`. Bleibt, wenn das Dokument endgültig gelöscht ist. */
+    dokumentNummern: integer("dokument_nummern").notNull().default(0),
     schwerpunkt: text("schwerpunkt").notNull().default(""),
     vorwissen: text("vorwissen", { enum: werteliste(vorwissenSchema.options) }).notNull(),
     fokus: text("fokus", { enum: werteliste(fokusSchema.options) }).notNull(),
@@ -1116,6 +1402,12 @@ export const session = pgTable(
     weglassen: text("weglassen").notNull().default(""),
     tiefenfilter: text("tiefenfilter").notNull().default(""),
     materialtreue: text("materialtreue", { enum: werteliste(materialtreueSchema.options) }).notNull(),
+    /**
+     * Ticket 422: Exakt-Werte einer Session ohne Thema, aus "Neue Session", wie `thema.exaktWerte` und
+     * `thema.exaktVorschlaege`. Mit Thema leer, dort gelten die des Themas.
+     */
+    exaktWerte: text("exakt_werte").notNull().default(""),
+    exaktVorschlaege: jsonb("exakt_vorschlaege").$type<ExaktVorschlag[]>().notNull().default([]),
     /**
      * Ticket 87: das Häkchen "Für alle Sessions dieses Themas" je Feld. Eine Session ohne Thema gibt die Werte mit
      * Häkchen an das Thema, dem sie später zugeordnet wird.
@@ -1128,6 +1420,12 @@ export const session = pgTable(
      * Reibungsfrage. Abgeschlossen ist die Session erst nach der Reibungsfrage.
      */
     abschliessenAm: timestamp("abschliessen_am", { withTimezone: true }),
+    /**
+     * Ticket 482: wann die Nacherzählung wieder fällig ist, und ihr Zustand nach FSRS (src/server/fsrs.ts). Beide leer,
+     * solange keine Nacherzählung bewertet ist: Dann ist sie seit dem Abschluss fällig (`abschliessenAm`).
+     */
+    nacherzaehlungFaellig: timestamp("nacherzaehlung_faellig", { withTimezone: true }),
+    nacherzaehlungFsrs: jsonb("nacherzaehlung_fsrs").$type<FsrsZustand>(),
     angelegtAm: timestamp("angelegt_am", { withTimezone: true }).notNull().defaultNow(),
     /**
      * Ticket 34, Kompaktierung: Bis zu dieser Nachricht (`nachricht.nr`) liest Turny statt des Gesprächs
@@ -1144,10 +1442,25 @@ export const session = pgTable(
      */
     planAn: boolean("plan_an").notNull().default(true),
     /**
+     * Ticket 366: die Antwort, die die Person während der Planerstellung vorgemerkt hat. Leer, sobald Turny die Frage zum
+     * Zusammenhang dazu gestellt hat, oder wenn es keine gibt.
+     */
+    abrufAntwort: jsonb("abruf_antwort").$type<Abrufantwort>(),
+    /**
      * Ticket 83: Die Person bespricht den Plan mit Turny. Nur dann darf Turny den Plan ändern, und der Code nimmt keine
      * Bewertung und keinen Stand an.
      */
     planmodus: boolean("planmodus").notNull().default(false),
+    /**
+     * Ticket 223: zählt jede Änderung am Plan der Session, von Hand und im Planmodus. Wer mit einem älteren Stand ändert,
+     * wird abgewiesen, so überschreiben Hand und Turny einander nicht.
+     */
+    planStand: integer("plan_stand").notNull().default(0),
+    /**
+     * Ticket 377: die Pfeile im Plan einer Session ohne Thema, von der Grundlage zum Lernziel. Mit Thema gilt dessen
+     * Plan (`lernzielplan`), diese Spalte bleibt dann leer. Lernziel-IDs im JSON: Ein gelöschtes Lernziel fällt beim Lesen heraus.
+     */
+    lernzielPfeile: jsonb("lernziel_pfeile").$type<{ von: string; nach: string }[]>().notNull().default([]),
     /**
      * Ticket 190: seit wann die Zeile im Papierkorb liegt, leer ausserhalb. Siehe src/server/papierkorb.ts. Die
      * Row-Level Security blendet mit ihr auch abhängige Zeilen aus, etwa Lernziele eines Themas oder das Gespräch einer Session.
@@ -1171,6 +1484,14 @@ export const session = pgTable(
       columns: [t.themaId, t.personId],
       foreignColumns: [thema.id, thema.personId],
     }).onDelete("cascade"),
+    // Ticket 340: mit person_id, wie bei thema_ordner_fk. Ein Ordner gehört nur zu Sessions ohne Thema.
+    foreignKey({
+      name: "session_ordner_fk",
+      columns: [t.ordnerId, t.personId],
+      foreignColumns: [ordner.id, ordner.personId],
+    }),
+    index("session_ordner_id_idx").on(t.ordnerId),
+    check("session_thema_oder_ordner", sql`${t.themaId} IS NULL OR ${t.ordnerId} IS NULL`),
   ],
 );
 
@@ -1214,11 +1535,17 @@ export const sessionDokument = pgTable(
     zustand: text("zustand", { enum: werteliste(dokumentZustandSchema.options) }).notNull().default("an"),
     /** Kam während der Session über "Dokument hinzufügen" dazu und steht unter "Von dir hinzugefügt". */
     hinzugefuegt: boolean("hinzugefuegt").notNull().default(false),
-    /** Gibt mit dem Hochladen die Reihenfolge der Kürzel D1, D2. Ein später hinzugefügtes Dokument bekommt das nächste. */
+    /** Reihenfolge der Aufnahme. Das Kürzel folgt seit Ticket 275 `nr`. */
     aufgenommenAm: timestamp("aufgenommen_am", { withTimezone: true }).notNull().defaultNow(),
+    /**
+     * Ticket 275: die Zahl im Kürzel D1, D2. Vergeben aus `session.dokument_nummern` und nie neu: Belege in alten
+     * Nachrichten nennen sie, auch wenn ein anderes Dokument der Session endgültig gelöscht ist.
+     */
+    nr: integer("nr").notNull(),
   },
   (t) => [
     primaryKey({ name: "session_dokument_pk", columns: [t.sessionId, t.dokumentId] }),
+    unique("session_dokument_nr_eindeutig").on(t.sessionId, t.nr),
     index("session_dokument_person_id_idx").on(t.personId),
     index("session_dokument_dokument_id_idx").on(t.dokumentId),
     foreignKey({
@@ -1287,8 +1614,10 @@ export const schritt = pgTable(
      * wieder offen, wenn die Person einen Haken entfernt.
      */
     selbst: boolean("selbst").notNull().default(false),
-    /** Was die Person in der Einschätzung über ihr Können schreibt. Setzt keinen Stand, siehe 03-lernablauf.md. */
+    /** Was die Person auf die Einstiegsfrage schreibt (Ticket 478). Setzt keinen Stand, siehe 03-lernablauf.md. */
     einschaetzung: text("einschaetzung"),
+    /** Ticket 299: die ID der Lernzielgruppe im Plan des Themas, siehe `planSchrittSchema`. JSON dort, darum ohne Fremdschlüssel. */
+    gruppeId: uuid("gruppe_id"),
   },
   (t) => [
     index("schritt_person_id_idx").on(t.personId),
@@ -1312,6 +1641,11 @@ export const schrittLernziel = pgTable(
       .references(() => person.id, { onDelete: "cascade" }),
     schrittId: uuid("schritt_id").notNull(),
     lernzielId: uuid("lernziel_id").notNull(),
+    /**
+     * Ticket 223: Platz des Lernziels im Stück, ab 0, wie im Pfad. Bei gleichem Platz, etwa in Zeilen von vor dem Ticket,
+     * entscheidet die Kurznummer.
+     */
+    stelle: integer("stelle").notNull().default(0),
   },
   (t) => [
     primaryKey({ name: "schritt_lernziel_pk", columns: [t.schrittId, t.lernzielId] }),
@@ -1361,7 +1695,8 @@ export const modellwahl = pgTable("modellwahl", {
  * `person_id`. Row-Level Security: turned_app liest jede Zeile, schreibt und löscht nur als Administrator.
  */
 export const anbieterschluessel = pgTable("anbieterschluessel", {
-  anbieter: text("anbieter", { enum: werteliste(anbieterSchema.options) }).primaryKey(),
+  // Ticket 261: auch die Schlüssel für Cohere, Jev und Deepgram, unter dem Namen des Dienstes.
+  anbieter: text("anbieter", { enum: werteliste([...anbieterSchema.options, ...dienstVonTurnedSchema.options]) }).primaryKey(),
   schluessel: text("schluessel").notNull(),
   geaendertAm: timestamp("geaendert_am", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -1380,6 +1715,20 @@ export const eigenerSchluessel = pgTable("eigener_schluessel", {
   /** Leer: Das gute Modell übernimmt die Hilfsaufgaben. */
   modellGuenstig: text("modell_guenstig"),
   schluessel: text("schluessel").notNull(),
+  geaendertAm: timestamp("geaendert_am", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
+ * Ticket 466, ADR 0012: Turny läuft für diese Person über die Claude Code CLI auf dem Rechner, auf dem turned läuft.
+ * Solange die Zeile besteht, gilt der Modus "Claude Code", auch vor einem eigenen Schlüssel. Sie enthält keine
+ * Zugangsdaten. Die Modelle sind Kurznamen der CLI.
+ */
+export const claudeCodeZugang = pgTable("claude_code_zugang", {
+  personId: text("person_id")
+    .primaryKey()
+    .references(() => person.id, { onDelete: "cascade" }),
+  modellGut: text("modell_gut", { enum: werteliste(claudeCodeModellSchema.options) }).notNull(),
+  modellGuenstig: text("modell_guenstig", { enum: werteliste(claudeCodeModellSchema.options) }).notNull(),
   geaendertAm: timestamp("geaendert_am", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -1574,6 +1923,8 @@ export const bewertungspunkt = pgTable(
     dokumentId: uuid("dokument_id"),
     seite: integer("seite"),
     zeitmarke: text("zeitmarke"),
+    /** Ticket 400: die Marken der Fundstelle nach der ersten, die `dokumentId`, `seite` und `zeitmarke` halten. */
+    weitereBelege: jsonb("weitere_belege").$type<WeitererBeleg[]>().notNull().default([]),
     pruefergebnis: text("pruefergebnis", { enum: werteliste(pruefergebnisSchema.options) }).notNull(),
     urteil: text("urteil", { enum: werteliste(urteilSchema.options) }),
     /** Bei Urteil falsch: die falsche Aussage der Person im Wortlaut. */
@@ -1802,6 +2153,15 @@ export const nebenfrage = pgTable(
     /** Was die Person auf die Rückfrage sagt. */
     gedanke: text("gedanke"),
     antwort: text("antwort"),
+    /** Ticket 263: die Zitate, die mit der Frage kamen, und die, die mit dem Gedanken kamen. */
+    zitate: jsonb("zitate").$type<Zitat[]>().notNull().default([]),
+    gedankeZitate: jsonb("gedanke_zitate").$type<Zitat[]>().notNull().default([]),
+    /** Ticket 264: das eingefügte Bild zur Frage und das zum Gedanken, je eine Skizze. null: keins. */
+    skizzeId: uuid("skizze_id"),
+    gedankeSkizzeId: uuid("gedanke_skizze_id"),
+    /** Ticket 278: die weiteren Bilder zur Frage und zum Gedanken, wie `nachricht.weitereSkizzen`. */
+    weitereSkizzen: uuid("weitere_skizzen").array().notNull().default(sql`'{}'::uuid[]`),
+    gedankeWeitereSkizzen: uuid("gedanke_weitere_skizzen").array().notNull().default(sql`'{}'::uuid[]`),
     zeitpunkt: timestamp("zeitpunkt", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -1812,6 +2172,16 @@ export const nebenfrage = pgTable(
       columns: [t.sessionId, t.personId],
       foreignColumns: [session.id, session.personId],
     }).onDelete("cascade"),
+    foreignKey({
+      name: "nebenfrage_skizze_fk",
+      columns: [t.skizzeId, t.personId],
+      foreignColumns: [skizze.id, skizze.personId],
+    }).onDelete("set null"),
+    foreignKey({
+      name: "nebenfrage_gedanke_skizze_fk",
+      columns: [t.gedankeSkizzeId, t.personId],
+      foreignColumns: [skizze.id, skizze.personId],
+    }).onDelete("set null"),
   ],
 );
 
@@ -2038,7 +2408,7 @@ export const sessionMitschrift = pgTable(
  * Ein Block der Mitschrift, Ticket 28 (02-datenmodell.md, "mitschrift_block"): ein Konzept, eine Fähigkeit oder ein Fakt,
  * Inhalt als Markdown. `reihenfolge` zählt innerhalb des Abschnitts. `angehaengt`: kam nach dem Sperren dazu.
  * Seit Ticket 204 steht die Mitschrift in einer Notiz (ADR 0009). Die Tabelle schreibt niemand mehr; sie bleibt als
- * Sicherung des Stands vor dem Umzug, den `mitschriftenUmziehen` beim Migrieren macht.
+ * Sicherung des Stands vor dem Umzug der Mitschriften in Notizen.
  */
 export const mitschriftBlock = pgTable(
   "mitschrift_block",
@@ -2066,7 +2436,7 @@ export const mitschriftBlock = pgTable(
 );
 
 /**
- * Eine Änderung des Systems an einem Block, Ticket 28 (02-datenmodell.md, "aenderung"). `vorher` leer: Das System hat den
+ * Eine Änderung an der Mitschrift, vom System an einem Block, Ticket 28 (02-datenmodell.md, "aenderung"), oder von Hand, siehe `standVorher`. `vorher` leer: Das System hat den
  * Block neu angelegt. Wird der Block gelöscht, bleibt die Zeile mit leerem Block, damit sichtbar bleibt, woher etwas kam.
  * `nachrichtId`: die Antwort von Turny, die die Person mit "In die Mitschrift" schickte. Leer beim Nachführen.
  * Ticket 137: `stelleVorher` und `stelleNachher` gesetzt heisst, "Neu gruppieren" hat den Block innerhalb seines Abschnitts
@@ -2095,6 +2465,12 @@ export const aenderung = pgTable(
     bloeckeVorher: jsonb("bloecke_vorher").$type<NotizBlock[]>(),
     bloeckeNachher: jsonb("bloecke_nachher").$type<NotizBlock[]>(),
     anker: text("anker"),
+    /**
+     * Ticket 263: nur bei einer Änderung der Person von Hand. Die ganze Mitschrift davor, damit der Zurück-Knopf auch sie
+     * zurücknimmt. `anker` und die Blöcke bleiben dann leer. `zeitpunkt` ist das letzte Speichern: Schreibt die Person ohne
+     * Pause weiter, bleibt es eine Änderung.
+     */
+    standVorher: jsonb("stand_vorher").$type<{ inhalt: NotizBlock[]; anfaenge: string[]; angehaengt: string[] }>(),
     zeitpunkt: timestamp("zeitpunkt", { withTimezone: true }).notNull().defaultNow(),
     rueckgaengig: boolean("rueckgaengig").notNull().default(false),
   },
@@ -2332,3 +2708,104 @@ export const meldung = pgTable("meldung", {
   haekchenFassung: text("haekchen_fassung").notNull(),
   tag: date("tag").notNull().default(sql`current_date`),
 });
+
+/** Ticket 357: Dateiarten eines Anhangs, erkannt am Inhalt (Bilder, PDF) oder an der Endung (Text, Markdown, Untertitel). */
+export const MELDUNG_ANHANG_ARTEN = ["image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf", "text/plain", "text/markdown", "text/vtt", "application/x-subrip"] as const;
+
+/**
+ * Ticket 357, entschieden am 22.12.2026 vom Gründer: ein Dokument oder Bild zur Meldung. Die Bytes liegen in der
+ * Datenbank, nicht in der Ablage: Die Ablage ordnet jede Datei einer Person zu, die Meldung ist anonym. Der Fremdschlüssel
+ * löscht den Anhang mit der Meldung, gleich wer sie löscht. Der Dateiname geht nicht mit, er kann Uhrzeit oder Namen
+ * verraten. Row-Level Security wie bei `meldung`.
+ */
+export const meldungAnhang = pgTable("meldung_anhang", {
+  meldungId: uuid("meldung_id")
+    .primaryKey()
+    .references(() => meldung.id, { onDelete: "cascade" }),
+  art: text("art", { enum: MELDUNG_ANHANG_ARTEN }).notNull(),
+  groesse: integer("groesse").notNull(),
+  daten: bytes("daten").notNull(),
+});
+
+/**
+ * Ticket 307: eine Socke, die Turny im Pomodoro fertig gestrickt hat, mit dem Zeitpunkt. Daraus zählt die Heatmap die
+ * Socken pro Tag. `person.strickstuecke` zählt weiter alle Socken, auch die vor dieser Tabelle.
+ */
+export const socke = pgTable("socke", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  personId: text("person_id")
+    .notNull()
+    .references(() => person.id, { onDelete: "cascade" }),
+  fertigAm: timestamp("fertig_am", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
+ * Ticket 385, entschieden am 22.12.2026 vom Gründer: ein Dreh am Glücksrad, er kostet eine Socke. Socken im Besitz sind
+ * `person.strickstuecke` minus die Drehs der Person. `ansicht` ist die Ansicht, in der das Rad stand, etwa "heute",
+ * `ergebnis` der Kurzname des Felds, auf dem es stehen blieb.
+ */
+export const gluecksradDreh = pgTable("gluecksrad_dreh", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  personId: text("person_id")
+    .notNull()
+    .references(() => person.id, { onDelete: "cascade" }),
+  zeitpunkt: timestamp("zeitpunkt", { withTimezone: true }).notNull().defaultNow(),
+  ansicht: text("ansicht").notNull(),
+  ergebnis: text("ergebnis").notNull(),
+});
+
+/**
+ * Ticket 42: ein geteiltes E-Learning (02-datenmodell.md, "e_learning"; 03-lernablauf.md, "E-Learning erstellen").
+ * `personId` hat es erstellt. `fassung` ist der eingefrorene Stand der gewählten Inhalte. Der Link trägt ein Zufallstoken,
+ * hier steht nur sein SHA-256 in `tokenHash`; das Passwort steht als scrypt-Hash in `passwortHash`, leer ohne Passwort.
+ * Row-Level Security (Migration): Die erstellende Person sieht, ändert (Ticket 155) und löscht ihre Zeilen. Wer den Link kennt, liest die eine
+ * Zeile, deren Token der Server in `turned.e_learning` gesetzt hat, und kopiert sie in sein eigenes Konto. Es gibt keine
+ * Spalte über Lernende: Die erstellende Person erfährt nicht, wer geöffnet hat.
+ */
+export const eLearning = pgTable(
+  "e_learning",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    personId: text("person_id")
+      .notNull()
+      .references(() => person.id, { onDelete: "cascade" }),
+    titel: text("titel").notNull(),
+    tokenHash: text("token_hash").notNull().unique(),
+    passwortHash: text("passwort_hash"),
+    /** Wann die Person bestätigte, dass sie die Dateien weitergeben darf. Leer ohne Dokumente. */
+    rechteBestaetigtAm: timestamp("rechte_bestaetigt_am", { withTimezone: true }),
+    fassung: jsonb("fassung").$type<ELearningFassung>().notNull(),
+    /** Ticket 155: zählt mit jeder neuen Fassung unter demselben Link hoch. */
+    fassungNr: integer("fassung_nr").notNull().default(1),
+    /** Ticket 155: die Auswahl des Erstellers, damit er sie ändern kann. Leer bei E-Learnings von vor Ticket 155. */
+    auswahl: jsonb("auswahl").$type<Required<Omit<ELearningNeueFassung, "rechte">>>(),
+    angelegtAm: timestamp("angelegt_am", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("e_learning_person_id_idx").on(t.personId)],
+);
+
+/**
+ * Ticket 155: woher ein kopiertes Thema stammt, eine Zeile der lernenden Person. Über `tokenHash` liest der Server die
+ * neuste Fassung wie beim Öffnen, ohne eigene Ausnahme bei der Row-Level Security. Der Ersteller sieht die Zeile nicht.
+ */
+export const eLearningKopie = pgTable(
+  "e_learning_kopie",
+  {
+    themaId: uuid("thema_id").primaryKey(),
+    personId: text("person_id")
+      .notNull()
+      .references(() => person.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull(),
+    /** Die Fassung, über die die Person zuletzt entschieden hat, beim Öffnen die geöffnete. */
+    fassungNr: integer("fassung_nr").notNull(),
+    inhalte: jsonb("inhalte").$type<KopieInhalt[]>().notNull(),
+  },
+  (t) => [
+    index("e_learning_kopie_person_id_idx").on(t.personId),
+    foreignKey({
+      name: "e_learning_kopie_thema_fk",
+      columns: [t.themaId, t.personId],
+      foreignColumns: [thema.id, thema.personId],
+    }).onDelete("cascade"),
+  ],
+);

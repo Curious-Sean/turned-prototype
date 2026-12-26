@@ -1,13 +1,15 @@
-import { and, asc, count, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import type { Bedeutung } from "./bedeutung";
 import type { AppDb, Datenbank } from "./db/client";
 import { bildbeschreibung, dokument, nachricht, seite } from "./db/schema";
 import type { VerlaufsEintrag, Werkzeuge } from "./gateway";
-import { SEITEN_GANZ } from "./lernziele";
-import { materialWerkzeuge, seiteAlsText } from "./material-werkzeuge";
+import { zuGrossFuerKontext } from "./material";
+import { seitenLesenIn } from "./dokumente/seiten";
+import { materialWerkzeuge } from "./material-werkzeuge";
+import { dokumenteAlsText, dokumenteIm, gelesenAlsText, gelesenIm, nurDokumenteIm, seiteAlsText, verzeichnisAlsText } from "./materialtext";
+import { suchen } from "./suche";
 import { dokumenteLesen, type SessionDokument } from "./session-dokumente";
 import type { VerlaufRolle } from "../shared/schemas";
-import { seitenAngabe } from "../shared/seitenbereich";
 
 // Das Material im Gespräch der Session, Ticket 174. Siehe 01-architektur.md, "Prompt-Caching": Jedes Dokument kommt einmal
 // in den gespeicherten Verlauf und bleibt dort. Ein neues Dokument hängt der Code an. Ein ausgeschaltetes lässt er beim
@@ -15,18 +17,15 @@ import { seitenAngabe } from "../shared/seitenbereich";
 // eingeschaltetes Dokument steht an seiner alten Stelle.
 
 /**
- * Ob Turny in dieser Session Seiten selbst holt: über `SEITEN_GANZ` Seiten zusammen. Ausgeschaltete und entfernte Dokumente
- * zählen mit, so wechselt die Antwort höchstens einmal, und Verweise einer Kompaktierung bleiben einlösbar.
+ * Ob Turny in dieser Session Seiten selbst holt. Ausgeschaltete und entfernte Dokumente zählen mit, so wechselt die
+ * Antwort höchstens einmal, und Verweise einer Kompaktierung bleiben einlösbar.
  */
 async function holtSelbst(tx: AppDb, dokumente: SessionDokument[]): Promise<boolean> {
-  const bereit = dokumente.filter((d) => d.bereit).map((d) => d.id);
-  if (bereit.length === 0) return false;
-  const [zeile] = await tx.select({ n: count() }).from(seite).where(inArray(seite.dokumentId, bereit));
-  return (zeile?.n ?? 0) > SEITEN_GANZ;
+  return zuGrossFuerKontext(tx, dokumente.filter((d) => d.bereit).map((d) => d.id));
 }
 
 /**
- * Das Material als Text, pro Dokument Kürzel und Name. Bis `SEITEN_GANZ` Seiten jede Seite hinter ihrer Marke wie
+ * Das Material als Text, pro Dokument Kürzel und Name. Bis `ZEICHEN_GANZ` Zeichen jede Seite hinter ihrer Marke wie
  * [D1 S. 3], in Transkripten jede Zeitmarke an ihrer Stelle, etwa [D2 00:12:30]. Darüber nur das Inhaltsverzeichnis
  * jedes Dokuments mit seiner Seitenzahl. Die Seiten holt Turny dann mit "Suche" und "Seiten lesen" (ADR 0004,
  * Ergänzung vom 09.12.2026).
@@ -43,16 +42,17 @@ async function materialText(tx: AppDb, dokumente: SessionDokument[], nurVerzeich
       })
       .from(dokument)
       .where(inArray(dokument.id, ids));
-    return dokumente
-      .map((d) => {
+    return verzeichnisAlsText(
+      dokumente.map((d) => {
         const z = zeilen.find((x) => x.id === d.id);
-        const eintraege = (z?.inhaltsverzeichnis ?? []).map(
-          (e) => `${"  ".repeat(e.ebene - 1)}- S. ${String(e.seite)} ${e.titel}`,
-        );
-        const angabe = seitenAngabe({ seitenzahl: z?.seitenzahl ?? 0, ersteSeite: z?.ersteSeite ?? 1 });
-        return [`Dokument ${d.kurz}: ${d.dateiname}, ${angabe}`, "Inhaltsverzeichnis:", ...eintraege].join("\n");
-      })
-      .join("\n\n");
+        return {
+          ...d,
+          seitenzahl: z?.seitenzahl ?? 0,
+          ersteSeite: z?.ersteSeite ?? 1,
+          inhaltsverzeichnis: z?.inhaltsverzeichnis ?? [],
+        };
+      }),
+    );
   }
   const seiten = await tx
     .select({
@@ -66,22 +66,7 @@ async function materialText(tx: AppDb, dokumente: SessionDokument[], nurVerzeich
     .leftJoin(bildbeschreibung, and(eq(bildbeschreibung.dokumentId, seite.dokumentId), eq(bildbeschreibung.nr, seite.nr)))
     .where(inArray(seite.dokumentId, ids))
     .orderBy(asc(seite.nr));
-  return dokumente
-    .map((d) =>
-      [
-        `Dokument ${d.kurz}: ${d.dateiname}`,
-        ...seiten.filter((s) => s.dokumentId === d.id).map((s) => seiteAlsText(d, s)),
-      ].join("\n\n"),
-    )
-    .join("\n\n");
-}
-
-/** Das Kürzel in der Kopfzeile, mit der `materialText` ein Dokument beginnt. */
-const KOPF = /^Dokument (D\d+): /;
-
-/** Die Abschnitte einer Nachricht aus `materialText`, je Dokument einer. */
-function abschnitte(text: string): string[] {
-  return text.split(/\n\n(?=Dokument D\d+: )/);
+  return dokumenteAlsText(dokumente.map((d) => ({ ...d, seiten: seiten.filter((s) => s.dokumentId === d.id) })));
 }
 
 /**
@@ -94,7 +79,7 @@ export async function materialNachtragen(tx: AppDb, ort: { personId: string; ses
     .select({ text: nachricht.text })
     .from(nachricht)
     .where(and(eq(nachricht.sessionId, ort.sessionId), eq(nachricht.rolle, "material")));
-  const da = new Set(zeilen.flatMap((z) => abschnitte(z.text)).map((a) => KOPF.exec(a)?.[1]));
+  const da = new Set(zeilen.flatMap((z) => dokumenteIm(z.text)));
   const fehlt = dokumente.filter((d) => d.bereit && d.an && !da.has(d.kurz));
   if (fehlt.length === 0) return;
   const text = await materialText(tx, fehlt, await holtSelbst(tx, dokumente));
@@ -106,25 +91,9 @@ export async function materialNachtragen(tx: AppDb, ort: { personId: string; ses
  * gelesene Seiten, Suchtreffer und die Verweise der Kompaktierung. Das Gespräch bleibt ganz. null: nichts.
  */
 export function nurDokumente(an: ReadonlySet<string>): (e: VerlaufsEintrag) => VerlaufsEintrag | null {
-  const bleibt = (kurz: string | undefined) => kurz === undefined || an.has(kurz);
-  const gefiltert = (text: string): string | null => {
-    if (KOPF.test(text)) {
-      const teile = abschnitte(text).filter((a) => bleibt(KOPF.exec(a)?.[1]));
-      return teile.length === 0 ? null : teile.join("\n\n");
-    }
-    const gelesen = /^Gelesen: (D\d+) /.exec(text);
-    if (gelesen) return bleibt(gelesen[1]) ? text : null;
-    if (text.startsWith("Hier stand früher ")) {
-      const neu = text.replace(/\[(D\d+) S\. \d+\] ?/g, (marke, kurz: string) => (bleibt(kurz) ? marke : ""));
-      return /\[D\d+ S\. \d+\]/.test(neu) ? neu : null;
-    }
-    const [kopf = "", ...treffer] = text.split(/\n(?=\[D\d+ S\. \d+\] )/);
-    const uebrig = treffer.filter((z) => bleibt(/^\[(D\d+) /.exec(z)?.[1]));
-    return treffer.length > 0 && uebrig.length === 0 ? null : [kopf, ...uebrig].join("\n");
-  };
   return (e) => {
     if (e.rolle !== "material" && e.rolle !== "suchtreffer") return e;
-    const text = gefiltert(e.text);
+    const text = nurDokumenteIm(e.text, an);
     return text === null ? null : { ...e, text };
   };
 }
@@ -151,4 +120,78 @@ export async function werkzeugeDerSession(
       ablegen: (t, rolle: VerlaufRolle, text) => t.insert(nachricht).values({ ...ort, rolle, text, art: null }),
     }),
   };
+}
+
+/** Ticket 400: Höchstens so viele neue Seiten holt der Code für die Frage zum Zusammenhang in den Verlauf. */
+export const SEITEN_FUER_ZUSAMMENHANG = 12;
+
+/** Die Seiten, die schon als "Gelesen:" im Verlauf der Session stehen, als Marken wie "D1 S. 5". */
+async function gelesenImVerlauf(tx: AppDb, sessionId: string): Promise<Set<string>> {
+  const zeilen = await tx
+    .select({ text: nachricht.text })
+    .from(nachricht)
+    .where(and(eq(nachricht.sessionId, sessionId), eq(nachricht.rolle, "material")));
+  const gelesen = new Set<string>();
+  for (const { text } of zeilen) {
+    const seiten = gelesenIm(text);
+    if (!seiten) continue;
+    for (let nr = seiten.von; nr <= seiten.bis; nr++) gelesen.add(`${seiten.kurz} S. ${String(nr)}`);
+  }
+  return gelesen;
+}
+
+/**
+ * Ticket 400: Seiten für die Frage zum Zusammenhang, wenn Turny das Material über `ZEICHEN_GANZ` Zeichen selbst holt. Sucht
+ * je Lernziel mit seinem Wortlaut die beste Seite in den eingeschalteten Dokumenten. Seiten, die noch nicht im Verlauf
+ * stehen, legt der Code wie "Seiten lesen" als "Gelesen:" in den Verlauf, so braucht Turny für diese Frage kein Werkzeug.
+ * Gibt je Kurznummer die Marken zurück, etwa ["D1 S. 10"]. Leer, wenn das ganze Material im Verlauf steht. Gleiche
+ * Seiten zählen einmal. Über `SEITEN_FUER_ZUSAMMENHANG` neue Seiten bekommt ein Lernziel keine Seite mehr.
+ */
+export async function seitenFuerLernziele(
+  tx: AppDb,
+  ort: { personId: string; sessionId: string; schrittId: string },
+  dokumente: SessionDokument[],
+  lernziele: { kurznummer: string; wortlaut: string }[],
+  bedeutung: Bedeutung | null,
+): Promise<Map<string, string[]>> {
+  const marken = new Map<string, string[]>();
+  const an = dokumente.filter((d) => d.bereit && d.an);
+  if (an.length === 0 || lernziele.length === 0 || !(await holtSelbst(tx, dokumente))) return marken;
+  const gelesen = await gelesenImVerlauf(tx, ort.sessionId);
+  const neu = new Map<string, Set<number>>();
+  let neue = 0;
+  const sinn = bedeutung && { bedeutung, wer: { personId: ort.personId, sessionId: ort.sessionId } };
+  for (const l of lernziele) {
+    const [treffer] = await suchen(tx, l.wortlaut, { dokumentIds: an.map((d) => d.id) }, sinn);
+    const d = treffer && an.find((x) => x.id === treffer.dokumentId);
+    if (!treffer || !d) continue;
+    const marke = `${d.kurz} S. ${String(treffer.seite)}`;
+    const seiten = neu.get(d.id) ?? new Set<number>();
+    if (!gelesen.has(marke) && !seiten.has(treffer.seite)) {
+      if (neue >= SEITEN_FUER_ZUSAMMENHANG) continue;
+      neue++;
+      neu.set(d.id, seiten.add(treffer.seite));
+    }
+    marken.set(l.kurznummer, [marke]);
+  }
+  for (const d of an) {
+    const nummern = [...(neu.get(d.id) ?? [])].sort((a, b) => a - b);
+    // Je zusammenhängender Folge von Seiten ein Eintrag, wie ihn "Seiten lesen" schreibt.
+    const folgen: number[][] = [];
+    for (const nr of nummern) {
+      const letzte = folgen.at(-1);
+      if (letzte && letzte.at(-1) === nr - 1) letzte.push(nr);
+      else folgen.push([nr]);
+    }
+    for (const folge of folgen) {
+      const seiten = await seitenLesenIn(tx, d.id, folge);
+      if (seiten.length === 0) continue;
+      const text = gelesenAlsText(
+        { kurz: d.kurz, von: seiten[0]?.nr ?? 0, bis: seiten.at(-1)?.nr ?? 0 },
+        seiten.map((s) => seiteAlsText(d, { ...s, bild: s.bildbeschreibung?.text ?? null })),
+      );
+      await tx.insert(nachricht).values({ ...ort, rolle: "material", text, art: null });
+    }
+  }
+  return marken;
 }

@@ -10,7 +10,7 @@
 // Ticket 17: Den Hinweis schreibt Turny in den Tag <hinweis kategorie="...">, vor die Frage. Die Oberfläche zeigt ihn
 // als eigene Karte mit seiner Kategorie. Ticket 88: ein Hinweis pro Turn. Schreibt Turny mehrere, gilt der erste.
 
-import { hinweisKategorieSchema, type HinweisKategorie } from "./schemas";
+import { GUTTUN_LAENGE_MAX, guttunListeSchema, hinweisKategorieSchema, type GuttunListe, type HinweisKategorie } from "./schemas";
 
 /**
  * Turnys Text ohne den Datensatz der Frage und ohne den Plan im Tag <plan>, so wie die Person ihn sieht. Geht auch
@@ -30,7 +30,10 @@ export function sichtbar(text: string): string {
     // Ticket 110: die Vermutungen der Feinfrage und die Marken für Knöpfe. Der Code zeigt sie als Knöpfe und Link.
     .replace(/\s*<vermutung>[\s\S]*?<\/vermutung>/g, "")
     .replace(/\s*<vermutung>[\s\S]*$/, "")
-    .replace(/\s*<(planwahl|offene_frage|einstellungen)\s*\/>/g, "")
+    // Ticket 205: was Turny zum Speichern anbietet, steht als Knopf unter der Nachricht.
+    .replace(/\s*<merken\b[^>]*>[\s\S]*?<\/merken>/g, "")
+    .replace(/\s*<merken\b[^>]*>[\s\S]*$/, "")
+    .replace(/\s*<(planwahl|offene_frage|einstellungen|feiern)\s*\/>/g, "")
     .replace(/<[^>]*$/, "");
 }
 
@@ -39,8 +42,17 @@ export function vermutungenLesen(text: string): string[] {
   return [...text.matchAll(/<vermutung>([\s\S]*?)<\/vermutung>/g)].map((m) => (m[1] ?? "").trim()).filter((v) => v !== "");
 }
 
-/** Ticket 110: ob Turny eine der Marken <planwahl/>, <offene_frage/> oder <einstellungen/> gesetzt hat. */
-export function hatMarke(text: string, marke: "planwahl" | "offene_frage" | "einstellungen"): boolean {
+/** Ticket 205: was Turny zum Speichern anbietet, jedes in seinem Tag <merken liste="ressourcen"> oder <merken liste="feiern">. */
+export function merkenLesen(text: string): { liste: GuttunListe; text: string }[] {
+  return [...text.matchAll(/<merken\s+liste="(\w+)"\s*>([^<]*)<\/merken>/g)].flatMap((m) => {
+    const liste = guttunListeSchema.safeParse(m[1]);
+    const eintrag = (m[2] ?? "").trim().replace(/\s+/g, " ");
+    return liste.success && eintrag !== "" && eintrag.length <= GUTTUN_LAENGE_MAX ? [{ liste: liste.data, text: eintrag }] : [];
+  });
+}
+
+/** Tickets 110 und 205: ob Turny eine der Marken <planwahl/>, <offene_frage/>, <einstellungen/> oder <feiern/> gesetzt hat. */
+export function hatMarke(text: string, marke: "planwahl" | "offene_frage" | "einstellungen" | "feiern"): boolean {
   return new RegExp(`<${marke}\\s*/>`).test(text);
 }
 
@@ -125,10 +137,10 @@ const MERMAID = /```mermaid[^\S\n]*\n([\s\S]*?)(```|$)/g;
  * Z5 (Ticket 132), auch "Z. 2–3", oder in älteren Marken ein Zitat (Ticket 130). Das Zitat steht in geraden oder
  * deutschen Anführungszeichen, auch nach Komma oder Doppelpunkt, und darf einen Zeilenumbruch enthalten.
  */
-const FUNDSTELLE = String.raw`(D\d+) (?:S\. (\d+)(?:,?\s*Z\.?\s?(\d+)(?:\s?[-–]\s?(\d+))?|[,:]?\s*["„“”]([^"„“”\]]{1,300})["“”])?|(\d{1,2}:\d{2}:\d{2}))`;
+const FUNDSTELLE = String.raw`(D\d+) (?:S\. (\d+)(?:,?\s*Z\.?\s?(\d+)(?:\s?[-–]\s?Z?\.?\s?(\d+))?|[,:]?\s*["„“”]([^"„“”\]]{1,300})["“”])?|(\d{1,2}:\d{2}:\d{2}))`;
 
 /** Der Kern der Kurzform ohne Klammern (Ticket 139): nur Zeilen, wie Z6 oder Z6-8. */
-const KURZFORM = String.raw`Z\.?\s?(\d+)(?:\s?[-–]\s?(\d+))?`;
+const KURZFORM = String.raw`Z\.?\s?(\d+)(?:\s?[-–]\s?Z?\.?\s?(\d+))?`;
 
 /**
  * Dieses Zeichen setzt `kurzformenAufloesen` in eine aufgelöste Kurzform, [Z6] wird zu [\uE000D1 S. 15 Z6]. So weiss
@@ -143,7 +155,7 @@ const KURZ = "\uE000";
 const MARKE = new RegExp(String.raw`\[(?:(${KURZ})?${FUNDSTELLE}|(Modellwissen)|${KURZFORM})\]`, "g");
 
 /** Eine angefangene Marke am Ende des Texts, mitten im Stream. Sie erscheint erst, wenn sie fertig ist. */
-const HALBE_MARKE = /\[(?:D\d*(?:\s[^\]]*)?|M[a-z]*|Z\.?\s?\d*(?:\s?[-–]\s?\d*)?)?$/;
+const HALBE_MARKE = /\[(?:D\d*(?:\s[^\]]*)?|M[a-z]*|Z\.?\s?\d*(?:\s?[-–]\s?Z?\.?\s?\d*)?)?$/;
 
 const MARKE_ODER_KURZFORM = new RegExp(String.raw`\[(?:${FUNDSTELLE}|${KURZFORM})\]`, "g");
 
@@ -191,6 +203,29 @@ function belegAus([dokument = "", seite, zeileVon, zeileBis, zitat, zeitmarke]: 
 export function belegLesen(marke: string): Beleg | null {
   const treffer = new RegExp(String.raw`^\[?${FUNDSTELLE}\]?$`).exec(marke.trim());
   return treffer ? belegAus(treffer.slice(1) as Fundstellengruppen) : null;
+}
+
+/**
+ * Ticket 400: Liest ein Feld mit einer oder mehreren Marken, getrennt durch ";" oder ",", etwa
+ * [D1 S. 5 Z1-7; D1 S. 15 Z1-9] oder [D1 S. 5 Z1-7], [D1 S. 15 Z1-9], oder in eigenen Klammern verbunden mit "und". Eine Marke ohne Kürzel wie in
+ * [D1 S. 5 Z1-7; S. 6 Z2] gilt im Dokument der Marke davor. null: Ein Teil ist keine Marke.
+ */
+export function belegeLesen(feld: string): Beleg[] | null {
+  let dokument = "";
+  const teile = feld
+    .trim()
+    .replace(/^\[|\]$/g, "")
+    // Ein Komma trennt nur vor einer Marke, in "S. 3, Z2" gehört es zur Marke. "und" trennt nur zwischen Klammern.
+    .split(/\]?\s*[;,]\s*\[?(?=D\d|S\.)|\]\s*und\s*\[(?=D\d|S\.)/)
+    .map((t) => t.trim())
+    .filter((t) => t !== "")
+    .map((t) => {
+      if (t.startsWith("S.")) return `${dokument} ${t}`;
+      dokument = /^D\d+/.exec(t)?.[0] ?? "";
+      return t;
+    });
+  const belege = teile.map(belegLesen);
+  return belege.length > 0 && belege.every((b) => b !== null) ? belege : null;
 }
 
 /**

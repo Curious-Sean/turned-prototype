@@ -1,0 +1,35 @@
+# Prüft jeden Stand auf GitHub (Ticket 521): dieselben Prüfungen wie vor jedem Commit, dazu die Pakete.
+name: Prüfen
+
+on:
+  push:
+  pull_request:
+  schedule:
+    # Montags, damit neue Lücken in Paketen auch ohne neuen Commit auffallen.
+    - cron: "0 5 * * 1"
+
+# Der Lauf darf den Code nur lesen. Er bekommt keine Schlüssel.
+permissions:
+  contents: read
+
+jobs:
+  pruefen:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      # Fremde Actions sind auf einen Commit festgelegt: Ein Tag wie v7 liesse sich nachträglich auf anderen Code setzen.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.24.0
+      - run: npm ci
+      - name: Herkunft der Pakete
+        run: npm audit signatures
+      # Bricht erst bei "critical" ab. PDF.js bleibt vorerst als "high" gemeldet, siehe SECURITY.md. Die übrigen Funde
+      # stehen im Protokoll und bei Dependabot.
+      - name: Bekannte Lücken in Paketen
+        run: npm audit --audit-level=critical
+      - name: Migrationen, Typen, Lint, Tests, Zugriffsregeln
+        run: npm run pruefen

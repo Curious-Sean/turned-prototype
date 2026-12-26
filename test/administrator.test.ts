@@ -66,7 +66,7 @@ describe("Nur der Administrator erreicht die Seite Modelle", () => {
     expect((await u.anfrage("/api/admin/modelle", { cookie })).status).toBe(403);
     const speichern = await u.anfrage("/api/admin/modelle", { cookie, methode: "PUT", body: { gut, guenstig: gut } });
     expect(speichern.status).toBe(403);
-    expect(await speichern.json()).toEqual({ code: "kein_administrator" });
+    expect(await speichern.json()).toMatchObject({ code: "kein_administrator" });
   });
 
   test("ohne Anmeldung antwortet /admin wie jede andere Seite, die Oberfläche zeigt dort die Anmeldung", async () => {
@@ -93,14 +93,30 @@ describe("Auswahllisten der Seite Modelle", () => {
     // Die Testumgebung hat Schlüssel für Anthropic und OpenRouter, nicht für OpenAI, Mistral und Google.
     expect(seite.auswahl.gut.map((a) => a.anbieter)).toEqual(["anthropic", "openrouter"]);
     expect(seite.auswahl.guenstig.map((a) => a.anbieter)).toEqual(["anthropic", "openrouter"]);
-    // Ohne Preis fällt openrouter/auto weg, ohne Bildeingabe die beiden Nemotron-Modelle.
+    // Ohne Preis fällt openrouter/auto weg. Die beiden Nemotron-Modelle lesen keine Bilder und stehen darum am Schluss (Ticket 264).
     expect(seite.auswahl.gut[1]?.modelle.map((m) => m.id)).toEqual([
       "anthropic/claude-opus-5.5",
       "anthropic/claude-sonnet-5.5",
       "anthropic/claude-haiku-5.5",
       "qwen/qwen3.7-flash",
+      "nvidia/nemotron-3.5-lightning",
+      "nvidia/nemotron-3.5-lightning:free",
     ]);
-    expect(seite.auswahl.gut[0]?.modelle).toContainEqual({ id: "claude-opus-5-5", name: expect.any(String) as string, eingabe: 4, ausgabe: 20 });
+    expect(seite.auswahl.guenstig[1]?.modelle.map((m) => m.id)).not.toContain("nvidia/nemotron-3.5-lightning");
+    expect(seite.auswahl.gut[0]?.modelle).toContainEqual({ id: "claude-opus-5-5", name: expect.any(String) as string, eingabe: 4, ausgabe: 20, bilder: true });
+  });
+
+  // Ticket 288: Je Anbieter ein Block mit Schlüssel und Modellen. Modelle ohne Schlüssel sind sichtbar, aber nicht wählbar.
+  test("nennt die Modelle jedes Anbieters, auch ohne Schlüssel, die Auswahl bleibt bei den Anbietern mit Schlüssel", async () => {
+    const cookie = await administratorAnmelden("dana");
+
+    const seite = modellseiteSchema.parse(await (await u.anfrage("/api/admin/modelle", { cookie })).json());
+
+    expect(seite.modelle.map((a) => a.anbieter)).toEqual(["anthropic", "openai", "mistral", "google", "openrouter"]);
+    expect(seite.modelle[0]?.gut).toEqual(seite.auswahl.gut[0]?.modelle);
+    expect(seite.modelle[4]?.guenstig).toEqual(seite.auswahl.guenstig[1]?.modelle);
+    expect(seite.modelle[3]?.gut.map((m) => m.id)).toContain("gemini-flash-latest");
+    expect(seite.auswahl.gut.map((a) => a.anbieter)).toEqual(["anthropic", "openrouter"]);
   });
 
   test("nennt neben den Sprachmodellen die festen Preise von Cohere für Embeddings und Reranker (Ticket 158)", async () => {
@@ -149,7 +165,6 @@ describe("Wahl speichern", () => {
   test.each([
     ["ein Modell ohne Preis", { anbieter: "openrouter", modell: "openrouter/auto" }, "nennt der Modellkatalog keinen Preis"],
     ["einen Anbieter ohne Schlüssel", { anbieter: "openai", modell: "gpt-5.6" }, "OPENAI_API_KEY fehlt"],
-    ["ein Modell ohne Bildeingabe", { anbieter: "openrouter", modell: "nvidia/nemotron-3.5-lightning" }, "nicht die Fähigkeiten"],
     ["ein Modell, das der Katalog nicht kennt", { anbieter: "anthropic", modell: "mein-modell" }, "keinen Preis"],
     ["einen unbekannten Anbieter", { anbieter: "acme", modell: "x" }, "Anbieter acme ist unbekannt"],
   ])("der Server lehnt %s mit Meldung ab und speichert nichts", async (_fall, gut, meldung) => {
@@ -164,6 +179,18 @@ describe("Wahl speichern", () => {
     expect(fehler.meldung).toContain("Gutes Modell");
     expect(fehler.meldung).toContain(meldung);
     expect((await u.modellwahl.seite()).wahl).toEqual(vorher.wahl);
+  });
+
+  test("das günstige Modell braucht Bildeingabe, das gute nicht (Ticket 264)", async () => {
+    const cookie = await administratorAnmelden("wanda");
+    const ohneBilder = { anbieter: "openrouter", modell: "nvidia/nemotron-3.5-lightning" };
+
+    const antwort = await speichern(cookie, ohneBilder, ohneBilder);
+
+    expect(antwort.status).toBe(400);
+    const { meldung } = (await antwort.json()) as { meldung: string };
+    expect(meldung).toContain("Günstiges Modell");
+    expect(meldung).toContain("nicht die Fähigkeiten");
   });
 
   test("auch das günstige Modell wird geprüft", async () => {

@@ -15,8 +15,11 @@ function termin(name: string, datum: string, teil: Partial<Termin> = {}): Termin
     themaName: "Kardiologie",
     name,
     art: "pruefung",
+    prioritaet: "normal",
     datum,
     uhrzeit: null,
+    endeDatum: null,
+    endeUhrzeit: null,
     ...teil,
   };
 }
@@ -32,6 +35,15 @@ describe("Tage bis zu einem Termin", () => {
 });
 
 describe("Termine der nächsten Tage", () => {
+  // Ticket 389: Eine Spanne, die schon begonnen hat und noch läuft, gehört zu den nächsten Tagen.
+  test("eine laufende Spanne steht dabei, eine vergangene nicht", () => {
+    const termine = [
+      termin("läuft", "2026-12-08", { endeDatum: "2026-12-11" }),
+      termin("vorbei", "2026-12-07", { endeDatum: "2026-12-09" }),
+    ];
+    expect(naechsteTermine(termine, "2026-12-10").map((t) => t.name)).toEqual(["läuft"]);
+  });
+
   test("von heute bis in sechs Tagen, frühester zuerst, Vergangenes und Späteres fehlt", () => {
     const termine = [
       termin("gestern", "2026-12-09"),

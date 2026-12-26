@@ -1,13 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type DragEvent } from "react";
 import { zeitstempelformatSchema, zeitstempelPositionSchema, type Dokument, type Dokumentart, type DokumentHochgeladen } from "../shared/schemas";
 import type { Schluessel } from "../shared/woerterbuch";
-import { dokumentHochladen, dokumenteLaden, type Ergebnis, type TranskriptAngabe } from "./api";
+import { dokumentEinordnen, dokumentHochladen, dokumenteLaden, ordnerAnlegen, type Ergebnis, type TranskriptAngabe } from "./api";
+import { ausGezogenem, ausOrdnerwahl, einzelneDatei, seitenzahl, type Auswahl } from "./hochladeauswahl";
 import { DokumentLoeschen } from "./DokumentLoeschen";
 import { useT } from "./sprache";
 import { eigeneBildseiten, pdfSchneiden, pdfSeitenzahl } from "../shared/pdf-schneiden";
 import { bereichPruefen } from "../shared/seitenbereich";
 import { Fehlermeldung } from "./Meldefenster";
-import { Icon } from "./Icon";
+import { Icon, type IconName } from "./Icon";
+import { DialogHintergrund } from "./DialogHintergrund";
 
 /** Bis zu so vielen Seiten geht ein Dokument ganz in den Kontext, darüber sucht Turny darin (01-architektur.md). */
 const GANZ_IM_KONTEXT = 30;
@@ -56,6 +58,27 @@ export function hochladenStoerung(ergebnis: Ergebnis<DokumentHochgeladen>): bool
   return !ergebnis.ok && !(ergebnis.code && FEHLER[ergebnis.code]);
 }
 
+/**
+ * Ticket 395: eine Meldung für alle Uploads eines Dialogs. Eine einzelne Datei meldet wie bisher, ein Ordner die Zahl
+ * der hochgeladenen Dateien und dahinter den ersten Fehler.
+ */
+export function hochladenMeldungen(
+  ergebnisse: readonly Ergebnis<DokumentHochgeladen>[],
+  t: (s: Schluessel, werte?: Record<string, string>) => string,
+): { text: string; stoerung: boolean } {
+  const stoerung = ergebnisse.some(hochladenStoerung);
+  const [erstes] = ergebnisse;
+  if (ergebnisse.length === 1 && erstes) return { text: hochladenMeldung(erstes, t), stoerung };
+  const fehler = ergebnisse.find((e) => !e.ok);
+  const text = t("upload.ordner.fertig", { n: String(ergebnisse.filter((e) => e.ok).length), von: String(ergebnisse.length) });
+  return { text: fehler ? `${text}. ${hochladenMeldung(fehler, t)}` : text, stoerung };
+}
+
+/** Die hochgeladenen Dokumente aus den Ergebnissen eines Dialogs. */
+export function hochgeladen(ergebnisse: readonly Ergebnis<DokumentHochgeladen>[]): DokumentHochgeladen[] {
+  return ergebnisse.flatMap((e) => (e.ok ? [e.wert] : []));
+}
+
 /** Art der Datei nach ihrer Endung, wie der Server sie ohne Angabe bestimmt. */
 function artAusName(name: string): Dokumentart {
   const klein = name.toLowerCase();
@@ -83,25 +106,86 @@ export function NichtVertraulich(props: { an: boolean; aendern: (an: boolean) =>
   );
 }
 
-/** Feld "Datei wählen" mit gestricheltem Rand wie im Mockup, darunter Name und Art der gewählten Datei. */
-export function DateiWahl(props: { datei: File | null; waehlen: (datei: File | null) => void; text?: string }) {
+/**
+ * Feld "Datei wählen" mit gestricheltem Rand wie im Mockup, darunter Name und Art der gewählten Datei. Ticket 395:
+ * daneben "Ordner wählen", und beide Felder nehmen eine Datei oder einen Ordner per Ziehen. Bei einem Ordner stehen
+ * darunter Zahl der Dateien und Seiten und die übersprungenen Dateien.
+ */
+export function DateiWahl(props: { auswahl: Auswahl | null; waehlen: (auswahl: Auswahl | null) => void; text?: string }) {
   const t = useT();
+  const { auswahl, waehlen } = props;
+  const [ueber, setUeber] = useState(false);
+  const [seiten, setSeiten] = useState<number | null>(null);
+  const einzeln = auswahl && !auswahl.ordner ? auswahl.dateien[0]?.datei : undefined;
+
+  useEffect(() => {
+    setSeiten(null);
+    if (!auswahl?.ordner) return;
+    let aktuell = true;
+    void Promise.all(auswahl.dateien.map((d) => seitenzahl(d.datei).catch(() => 0))).then((zahlen) => {
+      if (aktuell) setSeiten(zahlen.reduce((a, b) => a + b, 0));
+    });
+    return () => {
+      aktuell = false;
+    };
+  }, [auswahl]);
+
+  const ziehen = {
+    onDragOver: (e: DragEvent) => {
+      e.preventDefault();
+      setUeber(true);
+    },
+    onDragLeave: () => {
+      setUeber(false);
+    },
+    onDrop: (e: DragEvent) => {
+      e.preventDefault();
+      setUeber(false);
+      void ausGezogenem(e.dataTransfer).then(waehlen);
+    },
+  };
+  const klasse = ueber ? "dateiwahl darueber" : "dateiwahl";
   return (
     <>
-      <label className="dateiwahl">
-        {props.text ?? t("upload.datei_waehlen")}
-        <input
-          type="file"
-          accept=".pdf,.txt,.vtt,.srt,.md"
-          onChange={(e) => {
-            props.waehlen(e.target.files?.[0] ?? null);
-          }}
-        />
-      </label>
-      {props.datei && (
+      <div className="dateiwahl-reihe">
+        <label className={klasse} {...ziehen}>
+          {props.text ?? t("upload.datei_waehlen")}
+          <input
+            type="file"
+            accept=".pdf,.txt,.vtt,.srt,.md"
+            onChange={(e) => {
+              const datei = e.target.files?.[0];
+              waehlen(datei ? einzelneDatei(datei) : null);
+            }}
+          />
+        </label>
+        <label className={klasse} {...ziehen}>
+          {t("upload.ordner_waehlen")}
+          <input
+            type="file"
+            {...{ webkitdirectory: "" }}
+            onChange={(e) => {
+              waehlen(e.target.files && e.target.files.length > 0 ? ausOrdnerwahl(e.target.files) : null);
+            }}
+          />
+        </label>
+      </div>
+      {einzeln && (
         <div className="datei-gewaehlt">
-          <strong>{props.datei.name}</strong>
-          <span className="klein leise">{t(ART[artAusName(props.datei.name)])}</span>
+          <strong>{einzeln.name}</strong>
+          <span className="klein leise">{t(ART[artAusName(einzeln.name)])}</span>
+        </div>
+      )}
+      {auswahl?.ordner && (
+        <div className="datei-gewaehlt">
+          <strong>
+            {seiten === null
+              ? t("upload.ordner.zaehlt", { dateien: String(auswahl.dateien.length) })
+              : t("upload.ordner.umfang", { dateien: String(auswahl.dateien.length), seiten: String(seiten) })}
+          </strong>
+          {auswahl.uebersprungen.length > 0 && (
+            <span className="klein leise">{t("upload.ordner.uebersprungen", { namen: auswahl.uebersprungen.join(", ") })}</span>
+          )}
         </div>
       )}
     </>
@@ -236,17 +320,23 @@ function angabeVollstaendig(angabe: TranskriptAngabe | null): boolean {
 }
 
 /**
- * Dialog "Dokument hinzufügen". "Hochladen" geht erst mit Datei und Häkchen. Lädt ins Thema `themaId` und gibt das
- * Ergebnis an `fertig`. Die Themenseite und "Neue Session" (Ticket 60) öffnen ihn.
+ * Dialog "Dokument hinzufügen". "Hochladen" geht erst mit Datei und Häkchen. Lädt ins Thema `themaId` und gibt die
+ * Ergebnisse an `fertig`, je hochgeladene Datei eines. Die Themenseite und "Neue Session" (Ticket 60) öffnen ihn.
+ * Ticket 395: Ein Ordner geht flach ins Thema oder in die Session. Mit `ordnerstruktur` legt der Dialog die Ordner des
+ * gewählten Ordners in der Seitenleiste an und die Dokumente hinein.
  */
 export function HochladenDialog(props: {
   /** Null: ohne Thema, aus "Neue Session" bei Thema "Keine" (Ticket 68). */
   themaId: string | null;
+  /** Ohne Thema und Session: Ordner und Unterordner entstehen in der Seitenleiste. */
+  ordnerstruktur?: boolean;
   schliessen: () => void;
-  fertig: (e: Ergebnis<DokumentHochgeladen>) => void;
+  fertig: (ergebnisse: Ergebnis<DokumentHochgeladen>[]) => void;
 }) {
   const t = useT();
-  const [datei, setDatei] = useState<File | null>(null);
+  const [auswahl, setAuswahl] = useState<Auswahl | null>(null);
+  /** Die einzeln gewählte Datei. Nur bei ihr gibt es Seitenbereich und Transkript. */
+  const datei = auswahl && !auswahl.ordner ? (auswahl.dateien[0]?.datei ?? null) : null;
   const [transkript, setTranskript] = useState<TranskriptAngabe | null>(null);
   const [bereich, setBereich] = useState<BereichEingabe>({ von: "", bis: "" });
   const [nichtVertraulich, setNichtVertraulich] = useState(false);
@@ -256,9 +346,48 @@ export function HochladenDialog(props: {
   /** Nur .txt und .md lassen sich als Transkript angeben. */
   const textdatei = datei !== null && artAusName(datei.name) === "text";
   const pdf = datei !== null && artAusName(datei.name) === "pdf";
-  const bereit = datei !== null && nichtVertraulich && !sendet && angabeVollstaendig(textdatei ? transkript : null);
+  const bereit =
+    (auswahl?.dateien.length ?? 0) > 0 && nichtVertraulich && !sendet && angabeVollstaendig(textdatei ? transkript : null);
+
+  /** Ticket 395: lädt die Dateien eines Ordners nacheinander hoch. Ordner entstehen erst mit ihrem ersten Dokument. */
+  async function ordnerHochladen(gewaehlt: Auswahl) {
+    setSendet(true);
+    const ergebnisse: Ergebnis<DokumentHochgeladen>[] = [];
+    /** Angelegte Ordner nach ihrem Pfad, etwa "Skripte/Teil 2". */
+    const angelegt = new Map<string, string>();
+    async function ordnerFuer(pfad: string[]): Promise<string | null> {
+      let oben: string | null = null;
+      for (let i = 1; i <= pfad.length; i++) {
+        const schluessel = pfad.slice(0, i).join("/");
+        let id = angelegt.get(schluessel);
+        if (!id) {
+          const neu = await ordnerAnlegen(pfad[i - 1] ?? "", oben);
+          if (!neu.ok) return null;
+          id = neu.wert.id;
+          angelegt.set(schluessel, id);
+        }
+        oben = id;
+      }
+      return oben;
+    }
+    for (const { datei: d, ordner } of gewaehlt.dateien) {
+      const ergebnis = await dokumentHochladen(props.themaId, d, true);
+      ergebnisse.push(ergebnis);
+      if (ergebnis.ok && props.ordnerstruktur && ordner.length > 0) {
+        // Scheitert ein Ordner, bleibt das Dokument unter "Nicht zugeordnet".
+        const ordnerId = await ordnerFuer(ordner);
+        if (ordnerId) await dokumentEinordnen(ergebnis.wert.id, { ordnerId });
+      }
+    }
+    setSendet(false);
+    props.fertig(ergebnisse);
+  }
 
   async function hochladen() {
+    if (auswahl?.ordner && bereit) {
+      await ordnerHochladen(auswahl);
+      return;
+    }
     if (!datei || !bereit) return;
     setSendet(true);
     setAbgelehnt(null);
@@ -299,11 +428,11 @@ export function HochladenDialog(props: {
     }
     const ergebnis = await dokumentHochladen(props.themaId, senden, true, textdatei ? transkript : null, ausschnitt);
     setSendet(false);
-    props.fertig(ergebnis);
+    props.fertig([ergebnis]);
   }
 
   return (
-    <div className="dialog-hintergrund">
+    <DialogHintergrund>
       <div className="dialog schmal" role="dialog" aria-modal="true" aria-labelledby="upload-titel">
         <div className="dialog-kopf">
           <h3 id="upload-titel">{t("upload.titel")}</h3>
@@ -312,7 +441,7 @@ export function HochladenDialog(props: {
           </button>
         </div>
         <span className="erklaerung">{t("upload.erklaerung")}</span>
-        <DateiWahl datei={datei} waehlen={setDatei} />
+        <DateiWahl auswahl={auswahl} waehlen={setAuswahl} />
         {pdf && <SeitenbereichWahl bereich={bereich} aendern={setBereich} />}
         {textdatei && <TranskriptWahl angabe={transkript} aendern={setTranskript} />}
         <NichtVertraulich an={nichtVertraulich} aendern={setNichtVertraulich} />
@@ -335,8 +464,13 @@ export function HochladenDialog(props: {
           </button>
         </div>
       </div>
-    </div>
+    </DialogHintergrund>
   );
+}
+
+export function dokumentIcon(d: Dokument): IconName {
+  if (d.webadresse) return "public";
+  return d.art === "pdf" ? "picture_as_pdf" : d.art === "transkript" ? "subtitles" : "description";
 }
 
 /** Öffnen lässt sich ein Dokument, sobald es eingelesen ist. Ein gescanntes PDF zeigt der Viewer trotzdem an. */
@@ -399,7 +533,7 @@ export function Dokumente(props: { themaId: string; melden: (text: string, stoer
           <li key={d.id}>
             <div className="dokument-zeile">
               <Icon
-                name={d.art === "pdf" ? "picture_as_pdf" : d.art === "transkript" ? "subtitles" : "description"}
+                name={dokumentIcon(d)}
                 groesse={17}
                 className="dokument-art"
               />
@@ -448,9 +582,10 @@ export function Dokumente(props: { themaId: string; melden: (text: string, stoer
           schliessen={() => {
             setDialogOffen(false);
           }}
-          fertig={(ergebnis) => {
-            props.melden(hochladenMeldung(ergebnis, t), hochladenStoerung(ergebnis));
-            if (!ergebnis.ok) return;
+          fertig={(ergebnisse) => {
+            const meldung = hochladenMeldungen(ergebnisse, t);
+            props.melden(meldung.text, meldung.stoerung);
+            if (hochgeladen(ergebnisse).length === 0) return;
             setDialogOffen(false);
             setStand((s) => s + 1);
           }}

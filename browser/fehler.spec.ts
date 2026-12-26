@@ -34,6 +34,7 @@ function fehler(id: string, art: MeinFehler["art"], status: MeinFehler["status"]
     datum: new Date(Date.now() - tage * 86_400_000).toISOString(),
     versuche: 2,
     kannUeben: true,
+    alsKarte: false,
   };
 }
 
@@ -79,7 +80,7 @@ test("Meine Fehler zeigt den neuesten Fehler zuoberst, Nochmal üben fragt die F
 
   const nav = await leisteOeffnen(page);
   await nav.getByRole("tab", { name: de["leiste.reiter.inhalte"] }).click();
-  await nav.getByRole("button", { name: de["leiste.inhalte.fehler"], exact: true }).click();
+  await nav.getByRole("button", { name: new RegExp(`^${de["leiste.inhalte.fehler"]} \\d+$`) }).click();
 
   await expect(page.getByRole("heading", { name: de["fehler_seite.titel"] })).toBeVisible();
   await expect(page.getByText(de["fehler_seite.intro"].replace("{anzahl}", "1"))).toBeVisible();
@@ -99,10 +100,19 @@ test("Meine Fehler zeigt den neuesten Fehler zuoberst, Nochmal üben fragt die F
   await expect(karten.first().getByRole("button", { name: de["fehler_seite.pruefen"] })).toBeVisible();
   await page.getByRole("tab", { name: `${de["fehler_seite.reiter.fehlvorstellung"]} · 1` }).click();
 
+  // Ticket 488: "Als Karteikarte speichern" startet keine Wiederholung und bleibt nach einem Wechsel des Reiters gesetzt.
+  const speichern = karten.first().getByRole("button", { name: de["lesezeichen.setzen"] });
+  await speichern.click();
+  await expect(speichern).toHaveAttribute("aria-pressed", "true");
+  await expect(speichern).toContainText(de["lesezeichen.ist_gesetzt"]);
+  await page.getByRole("tab", { name: `${de["fehler_seite.reiter.luecke"]} · 1` }).click();
+  await page.getByRole("tab", { name: `${de["fehler_seite.reiter.fehlvorstellung"]} · 1` }).click();
+  await expect(speichern).toHaveAttribute("aria-pressed", "true");
+
   await karten.first().getByRole("button", { name: de["fehler_seite.ueben"] }).click();
   await expect(page.getByText("Was treibt die glomeruläre Filtration an?")).toBeVisible();
   await page.getByRole("textbox", { name: de["wiederholen.antwort"] }).fill("Der effektive Filtrationsdruck");
-  await page.getByRole("slider", { name: de["schritt.sicherheit"] }).fill("6");
+  await page.getByRole("slider", { name: de["schritt.sicherheit"] }).fill("100");
   await page.getByRole("button", { name: de["wiederholen.senden"] }).click();
   await page.getByRole("button", { name: de["wiederholen.ergebnis.richtig"] }).click();
   await page.getByRole("button", { name: de["wiederholen.weiter"], exact: true }).click();
@@ -120,7 +130,7 @@ test("In der Session öffnen führt zur Session, in der der Fehler passiert ist 
 
   const nav = await leisteOeffnen(page);
   await nav.getByRole("tab", { name: de["leiste.reiter.inhalte"] }).click();
-  await nav.getByRole("button", { name: de["leiste.inhalte.fehler"], exact: true }).click();
+  await nav.getByRole("button", { name: new RegExp(`^${de["leiste.inhalte.fehler"]} \\d+$`) }).click();
   await page.getByRole("button", { name: de["fehler_seite.in_session"] }).click();
 
   await expect(page.getByRole("heading", { name: session.name })).toBeVisible();
@@ -152,7 +162,7 @@ test("die Fundstelle eines Fehlers öffnet das Dokument wie ein Beleg im Gesprä
 
   const nav = await leisteOeffnen(page);
   await nav.getByRole("tab", { name: de["leiste.reiter.inhalte"] }).click();
-  await nav.getByRole("button", { name: de["leiste.inhalte.fehler"], exact: true }).click();
+  await nav.getByRole("button", { name: new RegExp(`^${de["leiste.inhalte.fehler"]} \\d+$`) }).click();
 
   // Derselbe Beleg wie im Gespräch: Ein Klick klappt Dokumentname und Ausschnitt auf, der Ausschnitt öffnet das Dokument.
   const karte = page.getByRole("listitem").filter({ has: page.locator(".fehler-frage") });

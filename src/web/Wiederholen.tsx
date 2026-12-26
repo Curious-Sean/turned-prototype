@@ -1,34 +1,16 @@
-import { useEffect, useState, type ReactNode } from "react";
-import {
-  ansichtSchema,
-  type Ergebnis,
-  type Ansicht,
-  type KarteAendern,
-  type Prioritaet,
-  type Uhr,
-  type WiederholenAuswahl,
-  type WiederholKarte,
-  type WiederholSession,
-} from "../shared/schemas";
-import { kartenFrageLaden, karteAendern, lernzielAendern, wiederholenLaden, wiederholSessionsLaden, wiederholungSenden } from "./api";
+import { useEffect, useState } from "react";
+import type { Abschluss, Ergebnis, KarteAendern, WiederholenAuswahl, WiederholKarte, WiederholSession, WiederholWahl } from "../shared/schemas";
 import { Nacherzaehlung, Rueckmeldungskarte } from "./Abschluss";
-import type { Abschluss } from "../shared/schemas";
-import { KarteBearbeiten, faelligText } from "./Karteikarten";
+import { kartenFrageLaden, karteAendern, wiederholungSenden } from "./api";
+import { Icon } from "./Icon";
+import { KarteBearbeiten } from "./Karteikarten";
 import { Sicherheitsregler, sicherheitAus } from "./Sicherheitsregler";
 import { Skizzeneditor } from "./Skizzeneditor";
 import { useT } from "./sprache";
-import { Icon } from "./Icon";
 
-// Wiederholen, Ticket 32. Vorbild im Mockup: die Seite "Auswahl", der Abschnitt "Wiederholen" auf Heute und der
-// Durchgang (TL.startWieder). Abweichung bis zur Bewertung durch Turny: Die Person bewertet sich selbst, siehe
+// Wiederholen, Ticket 32: der Durchgang und die Nacherzählung. Was drankommt, wählt die Person auf der Übersicht oder in
+// ihrer grossen Ansicht (Ticket 498, GrosseListe.tsx). Vorbild im Mockup: der Durchgang (TL.startWieder). Abweichung bis zur Bewertung durch Turny: Die Person bewertet sich selbst, siehe
 // entscheidungen.md, Ticket 32.
-
-const UHREN: Uhr[] = [15, 30, 60];
-const KARTEN_NACH_UHR: Record<Uhr, number> = { 15: 5, 30: 10, 60: 20 };
-const STANDARD_ANSICHT: Ansicht = "vor_pruefung_breit";
-const STANDARD_UHR: Uhr = 30;
-/** Ticket 142: ein Klick auf "Wichtig" schaltet zur nächsten Stufe, wie auf der Themenseite (Lernziele.tsx). */
-const NAECHSTE: Record<Prioritaet, Prioritaet> = { niedrig: "normal", normal: "hoch", hoch: "niedrig" };
 
 /** Die Selbstbewertung. Der Server bildet sie auf die Stufen von FSRS ab und setzt den Stand (Ticket 156). */
 const BEWERTUNGEN = ["richtig", "teilweise", "falsch"] as const satisfies readonly Ergebnis[];
@@ -36,82 +18,24 @@ type Bewertung = (typeof BEWERTUNGEN)[number];
 
 /** Ein laufender Durchgang: die Karten in der Reihenfolge des Abfragens. */
 export interface Durchgangsplan {
-  /** null: eine Karte von Inhalte, Karten (Ticket 152). Der Titel nennt dann "Karten" statt einer Ansicht. */
-  ansicht: Ansicht | null;
+  /** null: eine Karte von Inhalte, Karten (Ticket 152). Der Titel nennt dann "Karten" statt der Auswahl. */
+  wahl: WiederholWahl | null;
   karten: WiederholKarte[];
 }
 
-/** Die Karten des Durchgangs in der Reihenfolge, die der Server vorgibt (Themen abwechselnd). */
-function planAus(auswahl: WiederholenAuswahl, ansicht: Ansicht): Durchgangsplan {
+/** Die Karten des Durchgangs in der Reihenfolge, die der Server vorgibt (Ticket 501: die gewählte Reihenfolge, Themen nicht gemischt). */
+export function planAus(auswahl: WiederholenAuswahl, wahl: WiederholWahl): Durchgangsplan {
   const nachId = new Map(auswahl.karten.map((k) => [k.id, k]));
-  return { ansicht, karten: auswahl.durchgang.flatMap((id) => nachId.get(id) ?? []) };
+  return { wahl, karten: auswahl.durchgang.flatMap((id) => nachId.get(id) ?? []) };
 }
 
-/** Uhr und Ansicht wählen, wie im Mockup über den Chips. */
-function Wahl(props: {
-  ansicht: Ansicht;
-  uhr: Uhr;
-  anzahlen: Record<Ansicht, number> | null;
-  setAnsicht: (a: Ansicht) => void;
-  setUhr: (u: Uhr) => void;
-}) {
+/** Die Auswahl in Worten, für den Titel des Durchgangs: "Prüfung · Standard", ohne Fokus "Karten · Standard". */
+function useWahlName(): (wahl: WiederholWahl) => string {
   const t = useT();
-  return (
-    <div className="wieder-wahl">
-      <div className="wieder-uhren" role="group" aria-label={t("wiederholen.uhr")}>
-        {UHREN.map((u) => (
-          <button
-            key={u}
-            type="button"
-            className={u === props.uhr ? "chip an" : "chip"}
-            aria-pressed={u === props.uhr}
-            title={t("wiederholen.uhr_titel", { minuten: String(u), karten: String(KARTEN_NACH_UHR[u]) })}
-            onClick={() => {
-              props.setUhr(u);
-            }}
-          >
-            {`${String(u)}′`}
-          </button>
-        ))}
-      </div>
-      <div className="wieder-chips" role="group" aria-label={t("wiederholen.ansicht")}>
-        {ansichtSchema.options.map((a) => (
-          <button
-            key={a}
-            type="button"
-            className={a === props.ansicht ? "chip an" : "chip"}
-            aria-pressed={a === props.ansicht}
-            title={t(`wiederholen.zweck.${a}`)}
-            onClick={() => {
-              props.setAnsicht(a);
-            }}
-          >
-            {t(`wiederholen.ansicht.${a}`)}
-            {props.anzahlen && <span className="chip-zahl">{props.anzahlen[a]}</span>}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-/** Lädt die Auswahl einer Ansicht neu, sobald Ansicht oder Uhr sich ändern. */
-function useAuswahl(ansicht: Ansicht, uhr: Uhr, nurFaellig: boolean, melden: (text: string, stoerung?: boolean) => void) {
-  const t = useT();
-  const [auswahl, setAuswahl] = useState<WiederholenAuswahl | null>(null);
-  useEffect(() => {
-    let aktuell = true;
-    void wiederholenLaden(ansicht, uhr, nurFaellig).then((ergebnis) => {
-      if (!aktuell) return;
-      if (ergebnis.ok) setAuswahl(ergebnis.wert);
-      else melden(t("fehler.allgemein"), true);
-    });
-    return () => {
-      aktuell = false;
-    };
-    // t und melden ändern sich mit jedem Rendern, die Auswahl hängt nicht an ihnen.
-  }, [ansicht, uhr, nurFaellig]);
-  return [auswahl, setAuswahl] as const;
+  return ({ markiert, fokus, tiefe }) =>
+    markiert
+      ? t("wiederholen.markiert")
+      : [fokus ? t(`wiederholen.fokus.${fokus}`) : t("wiederholen.art.karten"), ...(tiefe ? [t(`wiederholen.tiefe.${tiefe}`)] : [])].join(" · ");
 }
 
 /** Karten oder Sessions, wie der Umschalter im Mockup über der Auswahl. */
@@ -137,78 +61,6 @@ export function ArtWahl(props: { art: Art; setArt: (a: Art) => void; name?: stri
         </button>
       ))}
     </div>
-  );
-}
-
-/**
- * Ticket 33: die abgeschlossenen Sessions zum Nacherzählen, wie im Mockup unter "Sessions". Genau eine ist gewählt,
- * ohne Wahl startet ▶ die erste, also die nächste mit offener Nacherzählung (03-lernablauf.md, "Session nacherzählen").
- */
-function Sessionliste(props: { nacherzaehlen: (s: WiederholSession) => void; melden: (text: string, stoerung?: boolean) => void }) {
-  const t = useT();
-  const [sessions, setSessions] = useState<WiederholSession[] | null>(null);
-  const [gewaehlt, setGewaehlt] = useState<string | null>(null);
-  useEffect(() => {
-    let aktuell = true;
-    void wiederholSessionsLaden().then((ergebnis) => {
-      if (!aktuell) return;
-      if (ergebnis.ok) setSessions(ergebnis.wert);
-      else props.melden(t("fehler.allgemein"), true);
-    });
-    return () => {
-      aktuell = false;
-    };
-    // Einmal beim Öffnen laden. t und melden ändern sich mit jedem Rendern.
-  }, []);
-  const start = sessions?.find((s) => s.id === gewaehlt) ?? sessions?.[0] ?? null;
-  return (
-    <>
-      <div className="wieder-start">
-        <button
-          type="button"
-          className="haupt"
-          disabled={!start}
-          title={start ? t("wiederholen.session.starten", { name: start.name }) : t("wiederholen.session.naechste")}
-          onClick={() => {
-            if (start) props.nacherzaehlen(start);
-          }}
-        >
-          <Icon name="play_arrow" groesse={22} />
-          {start ? "1" : "0"}
-        </button>
-      </div>
-      {sessions && sessions.length === 0 && <p className="leise">{t("wiederholen.sessions_leer")}</p>}
-      {sessions && sessions.length > 0 && (
-        <div className="wieder-sessions" role="radiogroup" aria-label={t("wiederholen.art.sessions")}>
-          {sessions.map((s) => {
-            const an = s.id === gewaehlt;
-            return (
-              <button
-                key={s.id}
-                type="button"
-                role="radio"
-                aria-checked={an}
-                className={an ? "wieder-session an" : "wieder-session"}
-                onClick={() => {
-                  setGewaehlt(an ? null : s.id);
-                }}
-              >
-                <span className="wieder-session-punkt" aria-hidden="true">
-                  <Icon name={an ? "radio_button_checked" : "radio_button_unchecked"} groesse={20} />
-                </span>
-                <span className="wachsen">
-                  <span className="wieder-session-name">{s.name}</span>
-                  <span className="klein leise">{`${s.thema ?? t("wiederholen.session.ohne_thema")} · ${s.datum}`}</span>
-                </span>
-                <span className={s.nacherzaehlungOffen ? "stand stand-hinted" : "stand stand-open"}>
-                  {t(s.nacherzaehlungOffen ? "wiederholen.session.offen_nacherzaehlung" : "wiederholen.session.gemacht")}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-    </>
   );
 }
 
@@ -257,326 +109,6 @@ export function SessionNacherzaehlen(props: { session: WiederholSession; beenden
         )}
       </div>
     </main>
-  );
-}
-
-/** Die Seite "Auswahl": Ansicht und Uhr wählen, die Karten sehen, abfragen. Ticket 33: oder eine Session nacherzählen. */
-export function Auswahlseite(props: {
-  starten: (plan: Durchgangsplan) => void;
-  nacherzaehlen: (s: WiederholSession) => void;
-  melden: (text: string, stoerung?: boolean) => void;
-}) {
-  const t = useT();
-  const [art, setArt] = useState<Art>("karten");
-  if (art === "sessions") {
-    return (
-      <main className="start wiederholen">
-        <div className="wieder-kopf">
-          <h1>{t("wiederholen.titel")}</h1>
-          <ArtWahl art={art} setArt={setArt} />
-        </div>
-        <Sessionliste nacherzaehlen={props.nacherzaehlen} melden={props.melden} />
-      </main>
-    );
-  }
-  return <Kartenauswahl starten={props.starten} melden={props.melden} artWahl={<ArtWahl art={art} setArt={setArt} />} />;
-}
-
-/** Die Karten der Auswahl: Ansicht und Uhr wählen, die Karten sehen, abfragen. */
-function Kartenauswahl(props: { starten: (plan: Durchgangsplan) => void; melden: (text: string, stoerung?: boolean) => void; artWahl: ReactNode }) {
-  const t = useT();
-  const [ansicht, setAnsicht] = useState<Ansicht>(STANDARD_ANSICHT);
-  const [uhr, setUhr] = useState<Uhr>(STANDARD_UHR);
-  const [auswahl, setAuswahl] = useAuswahl(ansicht, uhr, false, props.melden);
-  // Ticket 142: die eigene Auswahl per Checkbox, in der Reihenfolge des Ankreuzens wie TL.selCards im Mockup. Sie bleibt
-  // beim Wechsel von Ansicht oder Uhr bestehen, auch für Karten, die die neue Ansicht nicht zeigt.
-  const [gewaehlt, setGewaehlt] = useState<WiederholKarte[]>([]);
-
-  async function aendern(karte: WiederholKarte, aenderung: KarteAendern) {
-    const ergebnis = await karteAendern(karte.id, aenderung);
-    if (!ergebnis.ok) {
-      props.melden(t("fehler.allgemein"), true);
-      return;
-    }
-    const neu = (k: WiederholKarte) => (k.id === karte.id ? { ...k, ...aenderung } : k);
-    setAuswahl((a) => a && { ...a, karten: a.karten.map(neu) });
-    setGewaehlt((g) => g.map(neu));
-  }
-
-  // Ticket 142: Die Priorität gilt fürs ganze Lernziel, also für jede Karte dieses Lernziels in der Tabelle. Die Zeile
-  // bleibt an ihrem Platz; Filter und Sortierung der Ansicht greifen beim nächsten Laden.
-  async function prioritaetAendern(karte: WiederholKarte) {
-    const prioritaet = NAECHSTE[karte.prioritaet];
-    const ergebnis = await lernzielAendern(karte.lernzielId, { prioritaet });
-    if (!ergebnis.ok) {
-      props.melden(t("fehler.allgemein"), true);
-      return;
-    }
-    const neu = (k: WiederholKarte) => (k.lernzielId === karte.lernzielId ? { ...k, prioritaet } : k);
-    setAuswahl((a) => a && { ...a, karten: a.karten.map(neu) });
-    setGewaehlt((g) => g.map(neu));
-  }
-
-  function ankreuzen(karte: WiederholKarte) {
-    setGewaehlt((g) => (g.some((k) => k.id === karte.id) ? g.filter((k) => k.id !== karte.id) : [...g, karte]));
-  }
-
-  const angekreuzt = new Set(gewaehlt.map((k) => k.id));
-  const eigene = gewaehlt.length > 0;
-  const n = eigene ? gewaehlt.length : (auswahl?.karten.length ?? 0);
-  const startTitel = !eigene
-    ? t("wiederholen.alle", { anzahl: String(n) })
-    : n === 1
-      ? t("wiederholen.auswahl_eine")
-      : t("wiederholen.auswahl_abfragen", { anzahl: String(n) });
-  return (
-    <main className="start wiederholen">
-      <div className="wieder-kopf">
-        <h1>{t("wiederholen.titel")}</h1>
-        {props.artWahl}
-      </div>
-      <Wahl ansicht={ansicht} uhr={uhr} anzahlen={auswahl?.anzahlen ?? null} setAnsicht={setAnsicht} setUhr={setUhr} />
-      <p className="leise klein">{t("wiederholen.hinweis")}</p>
-      <div className="wieder-start">
-        <button
-          type="button"
-          className="haupt"
-          disabled={!auswahl || n === 0}
-          title={startTitel}
-          onClick={() => {
-            if (eigene) {
-              props.starten({ ansicht, karten: gewaehlt });
-              setGewaehlt([]);
-            } else if (auswahl) props.starten(planAus(auswahl, ansicht));
-          }}
-        >
-          <Icon name="play_arrow" groesse={22} />
-          {String(n)}
-        </button>
-        {!eigene && auswahl && auswahl.gesamt > n && (
-          <span className="leise klein">{t("wiederholen.mehr", { gesamt: String(auswahl.gesamt) })}</span>
-        )}
-      </div>
-      {auswahl && auswahl.karten.length === 0 && <p className="leise">{t("wiederholen.leer")}</p>}
-      {auswahl && auswahl.karten.length > 0 && (
-        <table className="wieder-tabelle">
-          <thead>
-            <tr>
-              <th title={t("wiederholen.markieren")} />
-              <th>#</th>
-              <th title={t("karten.unklar")}>?</th>
-              <th>{t("wiederholen.spalte.inhalt")}</th>
-              <th>{t("wiederholen.spalte.stand")}</th>
-              <th>{t("wiederholen.spalte.wichtig")}</th>
-              <th title={t("karten.booster")}>{t("wiederholen.spalte.vorziehen")}</th>
-              <th>{t("wiederholen.spalte.termin")}</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {auswahl.karten.map((k, i) => (
-              <tr key={k.id}>
-                <td>
-                  <input
-                    type="checkbox"
-                    checked={angekreuzt.has(k.id)}
-                    title={t("wiederholen.markieren")}
-                    aria-label={t("wiederholen.markieren")}
-                    onChange={() => {
-                      ankreuzen(k);
-                    }}
-                  />
-                </td>
-                <td className={!eigene || angekreuzt.has(k.id) ? "wieder-nr laeuft" : "wieder-nr"}>{i + 1}</td>
-                <td>
-                  <button
-                    type="button"
-                    className={`karte-knopf fragezeichen${k.unklar ? " an" : ""}`}
-                    aria-pressed={k.unklar}
-                    title={t("karten.unklar")}
-                    aria-label={t("karten.unklar")}
-                    onClick={() => void aendern(k, { unklar: !k.unklar })}
-                  >
-                    ?
-                  </button>
-                </td>
-                <td>
-                  <div>{k.frage}</div>
-                  <div className="klein leise">{`${k.thema} · ${k.kurznummer}`}</div>
-                </td>
-                <td className="klein">{t(`stand.${k.stand}`)}</td>
-                <td>
-                  <button
-                    type="button"
-                    className={`prioritaet prioritaet-${k.prioritaet}`}
-                    title={t("wiederholen.wichtig_knopf", { nr: k.kurznummer, stufe: t(`prioritaet.${k.prioritaet}`) })}
-                    aria-label={`${t("lernziele.wichtig")}: ${t(`prioritaet.${k.prioritaet}`)}`}
-                    onClick={() => void prioritaetAendern(k)}
-                  >
-                    {t(`prioritaet.${k.prioritaet}`)}
-                  </button>
-                </td>
-                <td>
-                  <button
-                    type="button"
-                    className={`karte-knopf booster${k.booster ? " an" : ""}`}
-                    aria-pressed={k.booster}
-                    title={t("karten.booster")}
-                    aria-label={t("karten.booster")}
-                    onClick={() => void aendern(k, { booster: !k.booster })}
-                  >
-                    <Icon name="rocket_launch" groesse={15} />
-                  </button>
-                </td>
-                <td className="klein leise">{faelligText(k.faellig, t)}</td>
-                <td>
-                  <button
-                    type="button"
-                    className="karte-knopf"
-                    title={t("wiederholen.eine")}
-                    aria-label={t("wiederholen.eine")}
-                    onClick={() => {
-                      props.starten({ ansicht, karten: [k] });
-                    }}
-                  >
-                    <Icon name="play_arrow" groesse={18} />
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-    </main>
-  );
-}
-
-/** Ticket 142: die Sets auf Heute wie im Mockup (setsAns), je Session mit Karten in der Ansicht eine Checkbox. */
-function Setliste(props: { sets: WiederholenAuswahl["sets"]; gewaehlt: string[]; ankreuzen: (id: string) => void }) {
-  const t = useT();
-  return (
-    <div className="wieder-sessions" role="group" aria-label={t("wiederholen.sets")}>
-      {props.sets.map((s) => {
-        const an = props.gewaehlt.includes(s.id);
-        return (
-          <button
-            key={s.id}
-            type="button"
-            role="checkbox"
-            aria-checked={an}
-            className={an ? "wieder-session an" : "wieder-session"}
-            onClick={() => {
-              props.ankreuzen(s.id);
-            }}
-          >
-            <span className="wieder-session-punkt" aria-hidden="true">
-              <Icon name={an ? "check_box" : "check_box_outline_blank"} groesse={20} />
-            </span>
-            <span className="wachsen wieder-session-name">{s.name}</span>
-            <span className="klein leise">{s.thema}</span>
-            <span className="klein wieder-set-anzahl">
-              {s.anzahl === 1 ? t("wiederholen.set_eine") : t("wiederholen.set_karten", { anzahl: String(s.anzahl) })}
-            </span>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-/**
- * Der Abschnitt "Wiederholen" auf Heute: nur fällige Karten, Ansicht und Uhr aufklappbar. Ticket 164: oder wie im Mockup
- * über "Sessions" eine abgeschlossene Session nacherzählen. Ticket 142: Die angekreuzten Sets kommen zusammen dran, ohne
- * Grenze der Uhr wie TL.selCards im Mockup; ohne Kreuz alle Karten der Ansicht.
- */
-export function WiederholenHeute(props: {
-  starten: (plan: Durchgangsplan) => void;
-  /** Ticket 164: der Umschalter "Karten | Sessions" wie im Mockup auf Heute, Sessions startet das Nacherzählen. */
-  nacherzaehlen: (s: WiederholSession) => void;
-  melden: (text: string, stoerung?: boolean) => void;
-}) {
-  const t = useT();
-  const [art, setArt] = useState<Art>("karten");
-  const [ansicht, setAnsicht] = useState<Ansicht>(STANDARD_ANSICHT);
-  const [uhr, setUhr] = useState<Uhr>(STANDARD_UHR);
-  const [offen, setOffen] = useState(false);
-  const [auswahl] = useAuswahl(ansicht, uhr, true, props.melden);
-  // Ticket 142: die angekreuzten Sets in der Reihenfolge des Ankreuzens. Sie bleiben beim Wechsel der Ansicht bestehen
-  // wie s.sel im Mockup; zählen und abfragen nur die, die die Ansicht zeigt.
-  const [gewaehlt, setGewaehlt] = useState<string[]>([]);
-  const sichtbar = gewaehlt.filter((id) => auswahl?.sets.some((s) => s.id === id));
-  const eigene = sichtbar.length > 0;
-  const n = eigene
-    ? (auswahl?.sets ?? []).filter((s) => sichtbar.includes(s.id)).reduce((summe, s) => summe + s.anzahl, 0)
-    : (auswahl?.karten.length ?? 0);
-
-  async function starten() {
-    if (!eigene) {
-      if (auswahl) props.starten(planAus(auswahl, ansicht));
-      return;
-    }
-    const ergebnis = await wiederholenLaden(ansicht, uhr, true, sichtbar);
-    if (!ergebnis.ok) {
-      props.melden(t("fehler.allgemein"), true);
-      return;
-    }
-    setGewaehlt([]);
-    props.starten(planAus(ergebnis.wert, ansicht));
-  }
-
-  return (
-    <section className="wieder-heute" aria-label={t("wiederholen.heute")}>
-      <div className="flaeche-titel">
-        <h2>{t("wiederholen.heute")}</h2>
-        <ArtWahl art={art} setArt={setArt} />
-        {art === "karten" && (
-          <>
-            <button
-              type="button"
-              className="neben"
-              aria-expanded={offen}
-              onClick={() => {
-                setOffen(!offen);
-              }}
-            >
-              <Icon name="tune" groesse={15} />
-              {`${t(`wiederholen.ansicht.${ansicht}`)} · ${t("wiederholen.minuten", { minuten: String(uhr) })}`}
-              <Icon name={offen ? "expand_less" : "expand_more"} groesse={17} />
-            </button>
-            <button
-              type="button"
-              className="haupt"
-              disabled={!auswahl || n === 0}
-              title={
-                !eigene
-                  ? t("wiederholen.alle", { anzahl: String(n) })
-                  : n === 1
-                    ? t("wiederholen.auswahl_eine")
-                    : t("wiederholen.auswahl_abfragen", { anzahl: String(n) })
-              }
-              onClick={() => void starten()}
-            >
-              <Icon name="play_arrow" groesse={22} />
-              {String(n)}
-            </button>
-          </>
-        )}
-      </div>
-      {art === "sessions" && <Sessionliste nacherzaehlen={props.nacherzaehlen} melden={props.melden} />}
-      {art === "karten" && offen && (
-        <Wahl ansicht={ansicht} uhr={uhr} anzahlen={auswahl?.anzahlen ?? null} setAnsicht={setAnsicht} setUhr={setUhr} />
-      )}
-      {art === "karten" && auswahl && auswahl.sets.length > 0 && (
-        <Setliste
-          sets={auswahl.sets}
-          gewaehlt={gewaehlt}
-          ankreuzen={(id) => {
-            setGewaehlt((g) => (g.includes(id) ? g.filter((x) => x !== id) : [...g, id]));
-          }}
-        />
-      )}
-      {art === "karten" && auswahl && n === 0 && <p className="leise klein">{t("wiederholen.nichts_faellig")}</p>}
-    </section>
   );
 }
 
@@ -638,7 +170,7 @@ function Abfrage(props: {
   return (
     <div className="karte wieder-karte">
       <div className="wieder-meta">
-        <span className="wachsen klein leise">{`${k.thema} · ${k.kurznummer} · ${t(`stand.${k.stand}`)}`}</span>
+        <span className="wachsen klein leise">{`${k.thema ?? t("lernziel.ohne_thema")} · ${k.kurznummer} · ${t(`stand.${k.stand}`)}`}</span>
         <button
           type="button"
           className={`karte-knopf fragezeichen${k.unklar ? " an" : ""}`}
@@ -749,6 +281,7 @@ function Abfrage(props: {
             )}
           </div>
           <Sicherheitsregler
+            beschriftet
             stufe={stufe}
             waehlen={setStufe}
             weissNicht={() => {
@@ -825,7 +358,8 @@ export function Durchgang(props: { plan: Durchgangsplan; beenden: () => void; me
   const [stelle, setStelle] = useState(0);
   const [zaehler, setZaehler] = useState<Record<Bewertung, number>>({ richtig: 0, teilweise: 0, falsch: 0 });
   const karte = karten[stelle];
-  const name = props.plan.ansicht ? t(`wiederholen.ansicht.${props.plan.ansicht}`) : t("leiste.inhalte.karten");
+  const wahlName = useWahlName();
+  const name = props.plan.wahl ? wahlName(props.plan.wahl) : t("leiste.inhalte.karten");
 
   async function aendern(k: WiederholKarte, aenderung: KarteAendern): Promise<boolean> {
     const ergebnis = await karteAendern(k.id, aenderung);

@@ -24,7 +24,8 @@ async function englisch(page: Page) {
   expect(antwort.ok()).toBe(true);
 }
 
-test("Unterbrechen, Abschliessen und Anpassen zeigen in der Session nur ihr Icon, mit Namen in Deutsch und Englisch", async ({
+// Ticket 335: "Session anpassen" zeigt seither Text neben dem Icon. Nur Löschen bleibt ein reines Icon.
+test("Löschen zeigt in der Session nur sein Icon, mit Namen in Deutsch und Englisch", async ({
   person: { page },
 }) => {
   await sessionMitAntwort(page, "Die Nachlast ist der Widerstand.");
@@ -35,15 +36,9 @@ test("Unterbrechen, Abschliessen und Anpassen zeigen in der Session nur ihr Icon
       await page.getByRole("button", { name: en["kopf.menue"], exact: true }).click();
       await page.getByRole("navigation").getByRole("button", { name: "Nachlast" }).first().click();
     }
-    for (const [name, hilfe] of [
-      [w["abschluss.unterbrechen"], w["abschluss.unterbrechen_hilfe"]],
-      [w["abschluss.abschliessen"], w["abschluss.abschliessen_hilfe"]],
-      [w["anpassen.knopf"], w["anpassen.knopf_hilfe"]],
-    ] as const) {
-      const knopf = page.getByRole("button", { name, exact: true });
-      await expect(knopf).toHaveAttribute("title", hilfe);
-      await expect(knopf).toHaveText("");
-    }
+    const knopf = page.getByRole("button", { name: w["loeschen"], exact: true });
+    await expect(knopf).toHaveAttribute("title", w["loeschen"]);
+    await expect(knopf).toHaveText("");
     await iconKnoepfeBenannt(page);
   }
 });

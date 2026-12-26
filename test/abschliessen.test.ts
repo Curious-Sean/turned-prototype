@@ -7,6 +7,7 @@ import {
   sessionKurzSchema,
   sessionSchema,
   weitermachenSchema,
+  wiederholSessionEintragSchema,
   type Gespraech,
   type SchrittEingabe,
 } from "../src/shared/schemas";
@@ -145,7 +146,7 @@ async function bisZurSchleife(danach: (string | Aufnahme)[]) {
   ]);
   const cookie = await personAnmelden(umgebung, "lena");
   const { id, themaId } = await sessionMitPlan(umgebung, cookie);
-  await antworten(umgebung, cookie, id, { text: "Neu für mich", sicherheit: null, neuFuerMich: true });
+  await antworten(umgebung, cookie, id, { text: "Weiss nicht", sicherheit: null });
   await antworten(umgebung, cookie, id, { text: "Weil es weniger drücken muss?", sicherheit: 30 });
   await antworten(umgebung, cookie, id, { text: "Das Herz pumpt gegen weniger Druck.", sicherheit: 70 });
   await antworten(umgebung, cookie, id, { text: "Die Nachlast sinkt.", sicherheit: 70 });
@@ -271,10 +272,10 @@ describe("Abschliessen", () => {
     expect(nochmal.status).toBe(409);
   });
 
-  test("eine übersprungene Nacherzählung steht beim nächsten Mal zuerst unter Weitermachen und lässt sich nachholen", async () => {
+  test("eine übersprungene Nacherzählung ist sofort fällig und lässt sich nachholen", async () => {
     const { umgebung, cookie, id, themaId } = await bisZurSchleife(["nacherzaehlung.sse"]);
     u = umgebung;
-    // Eine zweite Session, unterbrochen. Sie steht unter Weitermachen nach der offenen Nacherzählung.
+    // Eine zweite Session, unterbrochen. Nur sie steht unter Weitermachen.
     const zweite = sessionSchema.parse(
       await (await u.anfrage("/api/sessions", { cookie, body: { themaId: null, schwerpunkt: "EKG", dokumentIds: [] } })).json(),
     );
@@ -283,10 +284,12 @@ describe("Abschliessen", () => {
     await u.anfrage(`/api/sessions/${id}/nacherzaehlung`, { cookie, body: { ueberspringen: true } });
     await u.anfrage(`/api/sessions/${id}/reibung`, { cookie, body: { ueberspringen: true } });
 
-    expect(await weitermachen(u, cookie)).toEqual([
-      { id, themaId, name: expect.any(String) as string, art: "nacherzaehlung" },
-      { id: zweite.id, themaId: null, name: "EKG", art: "unterbrochen" },
+    expect(await weitermachen(u, cookie)).toMatchObject([
+      { id: zweite.id, themaId: null, name: "EKG", tiefe: "standard", zweck: null, pruefungInTagen: null, schritteErledigt: 0, schritte: 0 },
     ]);
+    const [offen] = wiederholSessionEintragSchema.array().parse(await (await u.anfrage("/api/wiederholen/sessions", { cookie })).json());
+    expect(offen).toMatchObject({ id, themaId, nacherzaehlungOffen: true });
+    expect(Date.parse(offen?.faellig ?? "")).toBeLessThanOrEqual(Date.now());
 
     const text = "Der Kreislauf hat Vorlast und Nachlast. ACE-Hemmer senken die Nachlast.";
     const nachgeholt = await u.anfrage(`/api/sessions/${id}/nacherzaehlung`, { cookie, body: { text } });
@@ -299,7 +302,7 @@ describe("Abschliessen", () => {
     expect(await standVon(u, cookie, themaId, "L2")).toBe("unaided");
     expect(await standVon(u, cookie, themaId, "L1")).toBe("hinted");
     expect((await sessionLesen(u, cookie, id)).status).toBe("abgeschlossen");
-    expect(await weitermachen(u, cookie)).toEqual([expect.objectContaining({ id: zweite.id, art: "unterbrochen" })]);
+    expect(await weitermachen(u, cookie)).toEqual([expect.objectContaining({ id: zweite.id })]);
     // Nachgeholt ist sie nicht mehr offen: Überspringen geht nicht mehr. Nochmals nacherzählen geht beim Wiederholen (Ticket 33).
     const nochmal = await u.anfrage(`/api/sessions/${id}/nacherzaehlung`, { cookie, body: { ueberspringen: true } });
     expect(nochmal.status).toBe(409);
@@ -314,7 +317,7 @@ describe("Abschliessen", () => {
 
     expect(unterbrochen.status).toBe(204);
     expect((await sessionLesen(u, cookie, id)).status).toBe("unterbrochen");
-    expect(await weitermachen(u, cookie)).toEqual([expect.objectContaining({ id, art: "unterbrochen" })]);
+    expect(await weitermachen(u, cookie)).toEqual([expect.objectContaining({ id })]);
     expect((await gespraech(u, cookie, id)).abschluss).toEqual(OHNE_NACHERZAEHLUNG);
     // Unterbrochen nimmt die Session keine Nacherzählung an.
     const waehrend = await u.anfrage(`/api/sessions/${id}/nacherzaehlung`, { cookie, body: { ueberspringen: true } });
@@ -332,7 +335,7 @@ describe("Abschliessen", () => {
     u = await umgebungErstellen(["plan-zwei-schritte.sse", "schritt-vermutung.sse", ABSCHLUSSFRAGE, "bewertung-richtig.sse", "abschluss-ende.sse"]);
     const cookie = await personAnmelden(u, "lena");
     const { id } = await sessionMitPlan(u, cookie);
-    await antworten(u, cookie, id, { text: "Neu für mich", sicherheit: null, neuFuerMich: true });
+    await antworten(u, cookie, id, { text: "Weiss nicht", sicherheit: null });
 
     const antwort = await abschliessen(u, cookie, id);
 
@@ -385,9 +388,8 @@ describe("Abschliessen", () => {
     const cookie = await personAnmelden(u, "lena");
     const { id, themaId } = await sessionMitPlan(u, cookie);
     await antworten(u, cookie, id, {
-      text: "Neu für mich",
+      text: "Weiss nicht",
       sicherheit: null,
-      neuFuerMich: true,
     });
     await alleEreignisse(await abschliessen(u, cookie, id));
     // Mit einem Hinweis richtig beantwortet, um den die Person im Text bittet (Ticket 230): L2 steht danach auf "mit Hinweis".

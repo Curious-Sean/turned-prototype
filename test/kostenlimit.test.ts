@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, test } from "vitest";
 import { verbrauchLesen, type Preis } from "../src/server/gateway";
 import { kontoAnlegen, kostenlimitSetzen } from "../src/server/konto";
-import { verlaufSchema } from "../src/shared/schemas";
-import { alleEreignisse, personAnmelden, umgebungErstellen, type Umgebung } from "./umgebung";
+import { alleEreignisse, personAnmelden, umgebungErstellen, type Umgebung, freierVerlauf, turnyFragen } from "./umgebung";
 
 // Kostenlimit pro Woche, siehe 01-architektur.md, "Modell-Gateway", und S11 in 06-offene-punkte.md.
 // Die Umgebung rechnet mit dem Preis von Claude Opus 5.5: 4 Dollar Eingabe, 5 Cache-Schreiben, 0.20 Cache-Lesen,
@@ -18,12 +17,12 @@ describe("Kostenlimit pro Woche", () => {
   test("S11: Session, Neustart, weiter bis zum Limit. Danach geht kein Auftrag mehr an die API, und die Person sieht eine Meldung", async () => {
     const vorher = await umgebungErstellen(["hallo.sse"], undefined, { startwert: 0.008 });
     const cookie = await personAnmelden(vorher, "sina");
-    await alleEreignisse(await vorher.anfrage("/api/turny", { cookie, body: { text: "Hallo" } }));
+    await alleEreignisse(await turnyFragen(vorher, cookie, "Hallo"));
 
     u = await vorher.neustarten(["weiter.sse", "hallo.sse"]);
     // 0.007978 Dollar, noch unter dem Limit: Turny antwortet. Danach 0.008748 Dollar, das Limit ist erreicht.
-    const zweiter = await alleEreignisse(await u.anfrage("/api/turny", { cookie, body: { text: "Ich lerne Herzinsuffizienz" } }));
-    const dritter = await alleEreignisse(await u.anfrage("/api/turny", { cookie, body: { text: "Und weiter?" } }));
+    const zweiter = await alleEreignisse(await turnyFragen(u, cookie, "Ich lerne Herzinsuffizienz"));
+    const dritter = await alleEreignisse(await turnyFragen(u, cookie, "Und weiter?"));
 
     expect(zweiter.at(-1)).toMatchObject({ art: "fertig" });
     expect(dritter).toEqual([{ art: "pausiert", bis: expect.any(String) as unknown }]);
@@ -35,7 +34,7 @@ describe("Kostenlimit pro Woche", () => {
     u = await umgebungErstellen([], undefined, { startwert: 0, jetzt: () => new Date("2026-12-09T11:00:00Z") });
     const cookie = await personAnmelden(u, "timo");
 
-    const ereignisse = await alleEreignisse(await u.anfrage("/api/turny", { cookie, body: { text: "Hallo" } }));
+    const ereignisse = await alleEreignisse(await turnyFragen(u, cookie, "Hallo"));
 
     expect(ereignisse).toEqual([{ art: "pausiert", bis: "2026-12-13T23:00:00.000Z" }]);
   });
@@ -44,12 +43,12 @@ describe("Kostenlimit pro Woche", () => {
     let jetzt = new Date("2026-12-13T22:30:00Z"); // Sonntag, 23:30 in Zürich
     u = await umgebungErstellen(["hallo.sse", "weiter.sse"], undefined, { startwert: 0.005, jetzt: () => jetzt });
     const cookie = await personAnmelden(u, "uwe");
-    await alleEreignisse(await u.anfrage("/api/turny", { cookie, body: { text: "Hallo" } }));
+    await alleEreignisse(await turnyFragen(u, cookie, "Hallo"));
 
     jetzt = new Date("2026-12-13T22:59:59Z");
-    const sonntag = await alleEreignisse(await u.anfrage("/api/turny", { cookie, body: { text: "Noch da?" } }));
+    const sonntag = await alleEreignisse(await turnyFragen(u, cookie, "Noch da?"));
     jetzt = new Date("2026-12-13T23:00:00Z"); // Montag, 00:00 in Zürich
-    const montag = await alleEreignisse(await u.anfrage("/api/turny", { cookie, body: { text: "Ich lerne Herzinsuffizienz" } }));
+    const montag = await alleEreignisse(await turnyFragen(u, cookie, "Ich lerne Herzinsuffizienz"));
 
     expect(sonntag).toEqual([{ art: "pausiert", bis: "2026-12-13T23:00:00.000Z" }]);
     expect(montag.at(-1)).toMatchObject({ art: "fertig" });
@@ -59,10 +58,10 @@ describe("Kostenlimit pro Woche", () => {
     u = await umgebungErstellen(["hallo.sse", "hallo.sse"], undefined, { startwert: 0.005 });
     const anna = await personAnmelden(u, "anna");
     const beat = await personAnmelden(u, "beat");
-    await alleEreignisse(await u.anfrage("/api/turny", { cookie: anna, body: { text: "Hallo" } }));
+    await alleEreignisse(await turnyFragen(u, anna, "Hallo"));
 
-    const annaWieder = await alleEreignisse(await u.anfrage("/api/turny", { cookie: anna, body: { text: "Hallo?" } }));
-    const beatZuerst = await alleEreignisse(await u.anfrage("/api/turny", { cookie: beat, body: { text: "Hallo" } }));
+    const annaWieder = await alleEreignisse(await turnyFragen(u, anna, "Hallo?"));
+    const beatZuerst = await alleEreignisse(await turnyFragen(u, beat, "Hallo"));
 
     expect(annaWieder).toEqual([{ art: "pausiert", bis: expect.any(String) as unknown }]);
     expect(beatZuerst.at(-1)).toMatchObject({ art: "fertig" });
@@ -71,12 +70,12 @@ describe("Kostenlimit pro Woche", () => {
   test("ein eigenes Limit der Person ersetzt den Startwert, ohne eigenes gilt wieder der Startwert", async () => {
     u = await umgebungErstellen(["hallo.sse", "weiter.sse"], undefined, { startwert: 0.005 });
     const cookie = await personAnmelden(u, "carla");
-    await alleEreignisse(await u.anfrage("/api/turny", { cookie, body: { text: "Hallo" } }));
+    await alleEreignisse(await turnyFragen(u, cookie, "Hallo"));
 
     await kostenlimitSetzen(u.auth, "carla", 0.01);
-    const hoeher = await alleEreignisse(await u.anfrage("/api/turny", { cookie, body: { text: "Ich lerne Herzinsuffizienz" } }));
+    const hoeher = await alleEreignisse(await turnyFragen(u, cookie, "Ich lerne Herzinsuffizienz"));
     await kostenlimitSetzen(u.auth, "carla", null);
-    const zurueck = await alleEreignisse(await u.anfrage("/api/turny", { cookie, body: { text: "Und weiter?" } }));
+    const zurueck = await alleEreignisse(await turnyFragen(u, cookie, "Und weiter?"));
 
     expect(hoeher.at(-1)).toMatchObject({ art: "fertig" });
     expect(zurueck).toEqual([{ art: "pausiert", bis: expect.any(String) as unknown }]);
@@ -86,10 +85,10 @@ describe("Kostenlimit pro Woche", () => {
     u = await umgebungErstellen([], undefined, { startwert: 0 });
     const cookie = await personAnmelden(u, "dora");
 
-    await alleEreignisse(await u.anfrage("/api/turny", { cookie, body: { text: "Hallo" } }));
-    const verlauf = verlaufSchema.parse(await (await u.anfrage("/api/turny/verlauf", { cookie })).json());
+    await alleEreignisse(await turnyFragen(u, cookie, "Hallo"));
+    const verlauf = await freierVerlauf(u, cookie);
 
-    expect(verlauf.map(({ rolle, text }) => ({ rolle, text }))).toEqual([{ rolle: "person", text: "Hallo" }]);
+    expect(verlauf).toEqual([{ rolle: "person", text: "Hallo" }]);
   });
 });
 
@@ -118,7 +117,7 @@ describe("Preis aus dem Modellkatalog", () => {
     u = await umgebungErstellen(["hallo.sse"], undefined, { katalog: { preis: () => undefined } });
     const cookie = await personAnmelden(u, "fritz");
 
-    const ereignisse = await alleEreignisse(await u.anfrage("/api/turny", { cookie, body: { text: "Hallo" } }));
+    const ereignisse = await alleEreignisse(await turnyFragen(u, cookie, "Hallo"));
 
     expect(ereignisse.at(-1)).toMatchObject({ art: "fehler" });
     expect(u.api.anfragen).toHaveLength(0);

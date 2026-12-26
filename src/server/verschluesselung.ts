@@ -6,6 +6,14 @@ import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:cr
 
 const VERSION = "v1";
 
+/**
+ * Nimmt einen API-Schlüssel aus der Fehlermeldung eines Dienstes: Manche wiederholen ihn dort (Ticket 261). Vor jedem
+ * Kürzen aufrufen, sonst bleibt ein angeschnittener Schlüssel stehen.
+ */
+export function schluesselSchwaerzen(text: string, schluessel: string): string {
+  return schluessel === "" ? text : text.replaceAll(schluessel, "…");
+}
+
 /** Der gespeicherte Text lässt sich mit diesem Schlüssel nicht entschlüsseln, oder er hat ein unbekanntes Format. */
 export class Unlesbar extends Error {}
 

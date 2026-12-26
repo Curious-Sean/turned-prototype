@@ -7,7 +7,9 @@ import { de, expect, leisteOeffnen, test } from "./fixtures";
 async function hilfeOeffnen(page: Page) {
   const nav = await leisteOeffnen(page);
   await nav.getByRole("button", { name: de["einstellungen.titel"] }).click();
-  const hilfe = page.getByRole("dialog", { name: de["einstellungen.titel"] }).getByRole("group", { name: de["hilfe.titel"] });
+  const fenster = page.getByRole("dialog", { name: de["einstellungen.titel"] });
+  await fenster.getByRole("navigation").getByRole("button", { name: de["hilfe.titel"], exact: true }).click();
+  const hilfe = fenster.getByRole("group", { name: de["hilfe.titel"] });
   await expect(hilfe).toBeVisible();
   return hilfe;
 }
@@ -85,22 +87,13 @@ test("Impressum öffnet die Seite mit Betreiber und Kontakt wie im Mockup", asyn
   await expect(seite.getByRole("heading", { name: de["impressum.haftung.titel"] })).toBeVisible();
 });
 
-// Entschieden vom Gründer am 14.12.2026: Die Demo ist das Mockup selbst, von turned als eigene Seite ausgeliefert.
-test("Demo-Tour öffnet das Mockup als eigene Seite, ganz vom eigenen Server", async ({ person: { page }, baseURL }) => {
+// Ticket 315, entschieden vom Gründer am 21.12.2026: Demo-Tour und Demo entfallen, die Hilfe zeigt alle Hinweise zum Nachlesen.
+test("Hilfe zeigt alle Hinweise und schaltet sie ab", async ({ person: { page } }) => {
   const hilfe = await hilfeOeffnen(page);
-  const fremde: string[] = [];
-  page.context().on("request", (anfrage) => {
-    const url = new URL(anfrage.url());
-    if (!["data:", "blob:"].includes(url.protocol) && url.origin !== baseURL) fremde.push(anfrage.url());
-  });
-  const [demo] = await Promise.all([page.waitForEvent("popup"), hilfe.getByRole("link", { name: de["hilfe.tour"] }).click()]);
-  await demo.waitForLoadState("networkidle");
-  expect(new URL(demo.url()).pathname).toBe("/demo/");
-  await expect(demo).toHaveTitle("Turned · Prototyp");
-  await expect(demo.getByText("Hallo, ich bin Turny, dein Lernbegleiter.")).toBeVisible();
-  expect(fremde).toEqual([]);
-  // Auch keine vorbereitete Verbindung zu Google Fonts, die das Mockup als Website ankündigt.
-  expect(await (await page.request.get("/demo/")).text()).not.toContain("fonts.googleapis.com");
+  await hilfe.getByText(de["hilfe.hinweise"], { exact: true }).click();
+  await expect(hilfe.getByText(de["hinweis.wiederholen.text"])).toBeVisible();
+  await expect(hilfe.getByRole("checkbox", { name: de["hilfe.hinweise_zeigen"] })).not.toBeChecked();
+  await expect(hilfe.getByRole("link", { name: "Demo ansehen" })).toHaveCount(0);
 });
 
 // Entschieden vom Gründer am 14.12.2026 (Frage 2 der Vorlage): Fables Texte statt der Mockup-Antworten, die in der App

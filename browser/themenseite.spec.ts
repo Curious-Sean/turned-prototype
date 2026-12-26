@@ -50,19 +50,20 @@ test("Lernziele mit Stand, Priorität per Klick, selbst abhaken, Plan und Minute
   await zeilenNeu.nth(0).getByRole("checkbox", { name: de["lernziele.kann_ich"] }).click();
   await expect(zeilenNeu.nth(0)).toContainText(de["stand.open"]);
 
-  // Plan: ein Kasten pro Lernziel, L2 baut auf L1 auf.
+  // Plan: ein Kasten pro Lernziel, L2 baut auf L1 auf. Seit Ticket 300 als Netz mit Kurznummer und Wortlaut.
   await page.getByRole("button", { name: de["lernziele.plan"] }).click();
   const plan = page.getByRole("group", { name: de["lernziele.plan"] });
-  await expect(plan.getByText("L1 · offen")).toBeVisible();
-  await expect(plan.getByText("L2 · offen")).toBeVisible();
+  await expect(plan.locator("[data-lz]").filter({ hasText: LERNZIELE[0]?.wortlaut ?? "" })).toContainText("L1");
+  await expect(plan.getByRole("button", { name: /L1 → L2/ })).toHaveCount(1);
 
   const grafik = page.getByRole("region", { name: de["sicherheit.titel"] });
   await expect(grafik.getByText(de["sicherheit.zu_wenig"])).toBeVisible();
 });
 
-// Ticket 168: Die Person bearbeitet den Plan wie im Mockup. Ziehen setzt einen Pfeil, antippen entfernt ihn, die Zahl
-// ändert den Schritt, ohne Schritt liegt ein Lernziel in der Zwischenablage. "Vorschlag von Turny" setzt zurück.
-test("Plan bearbeiten: Pfeil ziehen und entfernen, Schritt ändern, Zwischenablage, zurücksetzen", async ({
+// Ticket 168, seit Ticket 301 mit den Gesten des Netzes: Das Plus eines Lernziels auf ein anderes ziehen setzt einen
+// Pfeil, antippen entfernt ihn. Klick auf ein Schritticon öffnet den Pfad als Liste, Pfeiltasten verschieben. Doppelklick
+// ändert den Namen. Der Pfeil zurück nimmt die letzte Änderung zurück, "Vorschlag von Turny" setzt zurück.
+test("Plan bearbeiten: verbinden, Pfeil entfernen, Pfad ordnen, umbenennen, zurück und zurücksetzen", async ({
   person: { page },
   baseURL,
 }) => {
@@ -75,36 +76,81 @@ test("Plan bearbeiten: Pfeil ziehen und entfernen, Schritt ändern, Zwischenabla
   await (await leisteOeffnen(page)).getByRole("button", { name: "Nephrologie", exact: true }).click();
   await page.getByRole("button", { name: de["lernziele.plan"] }).click();
   const plan = page.getByRole("group", { name: de["lernziele.plan"] });
-  const kasten = (kurz: string) => plan.locator("[data-lz]").filter({ hasText: `${kurz} · ` });
+  const kasten = (kurz: string) => plan.locator("[data-lz]").filter({ hasText: new RegExp(`^${kurz} `) });
   const zurueck = page.getByRole("button", { name: de["lernziele.plan_zuruecksetzen"] });
   await expect(zurueck).toBeHidden();
 
-  // L2 auf L1 ziehen: L1 baut auf L2 auf, hat aber den früheren Schritt. Der Pfeil zeigt rückwärts.
-  const von = await kasten("L2").boundingBox();
+  // Plus von L2 auf L1 ziehen: L1 baut auf L2 auf.
+  await kasten("L2").hover();
+  const plus = await kasten("L2").locator("[data-plus]").boundingBox();
   const nach = await kasten("L1").boundingBox();
-  if (!von || !nach) throw new Error("Kein Kasten");
-  await page.mouse.move(von.x + von.width / 2, von.y + von.height / 2);
+  if (!plus || !nach) throw new Error("Kein Kasten");
+  await page.mouse.move(plus.x + plus.width / 2, plus.y + plus.height / 2);
   await page.mouse.down();
   await page.mouse.move(nach.x + nach.width / 2, nach.y + nach.height / 2, { steps: 5 });
   await page.mouse.up();
   const pfeil = plan.getByRole("button", { name: /L2 → L1/ });
-  await expect(pfeil).toHaveAccessibleName(new RegExp(de["lernziele.plan_rueckwaerts"]));
+  await expect(pfeil).toHaveCount(1);
   await expect(zurueck).toBeVisible();
-
   await pfeil.focus();
   await page.keyboard.press("Enter");
   await expect(pfeil).toHaveCount(0);
 
-  // L2 in die Zwischenablage, nach dem Neuladen liegt es noch dort.
-  await kasten("L2").getByRole("combobox", { name: de["lernziele.plan_schritt"] }).selectOption("");
+  // Pfad als Liste: L2 eins nach oben.
+  await plan.getByRole("button", { name: new RegExp(`^L2: `) }).click();
+  const pfad = page.getByRole("group", { name: de["netz.pfad"] });
+  await page.keyboard.press("ArrowUp");
+  await expect(pfad.getByRole("button", { name: /^1\. L2 / })).toBeVisible();
+  await expect(zurueck).toBeVisible();
+  await page.getByRole("button", { name: de["netz.zurueck"] }).click();
+  await expect(pfad.getByRole("button", { name: /^1\. L1 / })).toBeVisible();
+  await expect(zurueck).toBeHidden();
+
+  // Ticket 463: Scheitert der Pfeil zurück, geht er danach noch einmal. Eine gescheiterte Änderung nimmt er nicht zurück,
+  // sondern die gelungene davor.
+  const speichernScheitert = () => page.route("**/api/themen/*/lernzielplan", (route) => route.fulfill({ status: 500, json: { code: "fehler" } }));
+  const zurueckPfeil = page.getByRole("button", { name: de["netz.zurueck"] });
+  const antwort = () => page.waitForResponse((r) => r.url().endsWith("/lernzielplan") && r.request().method() === "PUT");
+  await speichernScheitert();
+  await Promise.all([antwort(), zurueckPfeil.click()]);
+  await expect(pfeil).toHaveCount(0);
+  await page.unroute("**/api/themen/*/lernzielplan");
+  await Promise.all([antwort(), zurueckPfeil.click()]);
+  await expect(pfeil).toHaveCount(1);
+  await speichernScheitert();
+  await pfeil.focus();
+  await Promise.all([antwort(), page.keyboard.press("Enter")]);
+  await expect(pfeil).toHaveCount(1);
+  await page.unroute("**/api/themen/*/lernzielplan");
+  await Promise.all([antwort(), zurueckPfeil.click()]);
+  await expect(pfeil).toHaveCount(0);
+
+  // Doppelklick ändert den Namen.
+  await kasten("L1").dblclick();
+  await page.getByRole("textbox", { name: de["netz.name"] }).fill("Ursachen der Herzinsuffizienz aufzählen");
+  await page.keyboard.press("Enter");
+  await expect(kasten("L1")).toContainText("Ursachen der Herzinsuffizienz aufzählen");
+});
+
+// Ticket 304: Löschen steht hinter dem Stift eines Lernziels, fragt nach und legt das Lernziel in den Papierkorb.
+test("Lernziel löschen hinter dem Stift, mit Rückfrage", async ({ person: { page }, baseURL }) => {
+  const kopf = { origin: baseURL ?? "" };
+  const { id } = (await (await page.request.post("/api/themen", { headers: kopf, data: { name: "Nephrologie" } })).json()) as { id: string };
+  await page.request.post(`/api/themen/${id}/lernziele`, { headers: kopf, data: { lernziele: LERNZIELE } });
   await page.reload();
   await (await leisteOeffnen(page)).getByRole("button", { name: "Nephrologie", exact: true }).click();
-  await page.getByRole("button", { name: de["lernziele.plan"] }).click();
-  const ablage = page.getByRole("group", { name: de["lernziele.plan_zwischenablage"] });
-  await expect(ablage.getByText(`L2 · ${de["lernziele.plan_ohne_schritt"]}`)).toBeVisible();
 
-  await zurueck.click();
-  await expect(ablage).toBeHidden();
-  await expect(kasten("L2").getByRole("combobox", { name: de["lernziele.plan_schritt"] })).toHaveValue("2");
-  await expect(zurueck).toBeHidden();
+  const zeilen = page.getByRole("region", { name: de["lernziele.titel"] }).getByRole("listitem");
+  await expect(zeilen).toHaveCount(2);
+  await expect(zeilen.getByRole("button", { name: de["loeschen"] })).toHaveCount(0);
+  await zeilen.nth(0).getByRole("button", { name: de["lernziele.bearbeiten"] }).click();
+  await zeilen.nth(0).getByRole("button", { name: de["loeschen"] }).click();
+  const rueckfrage = page.getByRole("alertdialog", { name: de["loeschen"] });
+  await expect(rueckfrage).toContainText(de["lernziel.loeschen_frage"].replace("{kurz}", "L1"));
+  await rueckfrage.getByRole("button", { name: de["loeschen"] }).click();
+
+  await expect(zeilen).toHaveCount(1);
+  await expect(zeilen.nth(0)).toContainText("L2");
+  const papierkorb = (await (await page.request.get("/api/papierkorb")).json()) as { art: string; titel: string }[];
+  expect(papierkorb).toEqual([expect.objectContaining({ art: "lernziel", titel: LERNZIELE[0]?.wortlaut })]);
 });

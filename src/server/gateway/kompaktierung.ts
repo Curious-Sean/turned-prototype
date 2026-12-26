@@ -1,4 +1,5 @@
 import { APICallError } from "ai";
+import { alsVerweis } from "../materialtext";
 import type { VerlaufsEintrag } from "./index";
 
 // Kompaktierung, Ticket 34. Siehe 01-architektur.md, "Kompaktierung". Das Gateway ruft sie auf; hier steht, was ohne
@@ -43,6 +44,18 @@ export function kontextZuLang(fehler: unknown): boolean {
   return ZU_LANG.some((m) => m.test(text));
 }
 
+/**
+ * Lehnt der Anbieter die Anfrage wegen ihrer Bilder ab, etwa zu viele oder zu grosse (Ticket 278)? Nur für Anfragen mit
+ * Bildern gedacht: Dort heisst auch HTTP 413 ohne weiteren Grund, dass die Bilder zu viel sind. Die Wortlaute der
+ * Anbieter sind nicht einheitlich, darum genügt ein Wort für Bild in einer abgelehnten Anfrage.
+ */
+export function bilderAbgelehnt(fehler: unknown): boolean {
+  if (!APICallError.isInstance(fehler)) return false;
+  if (fehler.statusCode === 413) return true;
+  if (fehler.statusCode !== 400 && fehler.statusCode !== 422) return false;
+  return /image|media/i.test(`${fehler.message}\n${fehler.responseBody ?? ""}`);
+}
+
 /** Zeichen pro Token und Tokens pro Bild, wie in der Schätzung des Gateways. */
 export interface Schaetzung {
   zeichenProToken: number;
@@ -50,7 +63,7 @@ export interface Schaetzung {
 }
 
 function tokensVon(e: VerlaufsEintrag, s: Schaetzung): number {
-  return Math.ceil(e.text.length / s.zeichenProToken) + (e.bild ? s.bildTokens : 0);
+  return Math.ceil(e.text.length / s.zeichenProToken) + ((e.bild ? 1 : 0) + (e.weitereBilder?.length ?? 0)) * s.bildTokens;
 }
 
 /**
@@ -70,11 +83,6 @@ export function schnitt(verlauf: VerlaufsEintrag[], s: Schaetzung): number {
   return ab;
 }
 
-/** Marken wie [D1 S. 33], in der Reihenfolge ihres ersten Vorkommens. */
-function marken(text: string): string[] {
-  return [...new Set([...text.matchAll(/\[D\d+ S\. \d+\]/g)].map((m) => m[0]))];
-}
-
 /** Was mit einem Eintrag vor dem Schnitt geschieht. */
 export type Behandlung =
   | { art: "bleibt"; eintrag: VerlaufsEintrag }
@@ -90,20 +98,10 @@ export type Behandlung =
 export function behandeln(e: VerlaufsEintrag, mitWerkzeugen: boolean): Behandlung {
   if (e.wortlaut === true || e.rolle === "abgelehnt") return { art: "bleibt", eintrag: e };
   if (e.rolle === "material" || e.rolle === "suchtreffer") {
-    const m = marken(e.text);
-    if (!mitWerkzeugen || m.length === 0) return { art: "bleibt", eintrag: e };
-    return { art: "verweis", eintrag: { rolle: e.rolle, text: verweisText(e.rolle, m) } };
+    const verweis = mitWerkzeugen ? alsVerweis(e.rolle, e.text) : null;
+    return verweis === null ? { art: "bleibt", eintrag: e } : { art: "verweis", eintrag: { rolle: e.rolle, text: verweis } };
   }
   return { art: "zusammenfassen", eintrag: e };
-}
-
-/**
- * Der Verweis auf Material oder Suchtreffer. Er nennt die Marken im selben Format wie das Material, so ergibt eine
- * zweite Kompaktierung denselben Text.
- */
-function verweisText(rolle: "material" | "suchtreffer", m: string[]): string {
-  const was = rolle === "material" ? "der Text dieser Seiten" : "Suchtreffer auf diesen Seiten";
-  return `Hier stand früher ${was}, jetzt nur als Verweis: ${m.join(" ")}\nHole den Text bei Bedarf mit seiten_lesen.`;
 }
 
 /** Ein Eintrag im Protokoll für das Lehrmodell, mit Absender und Hinweis, ob er Turny erhalten bleibt. */

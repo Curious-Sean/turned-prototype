@@ -100,6 +100,22 @@ export function zeilenNummerieren(text: string): string {
 }
 
 /**
+ * Die Zeilen, in denen ein Suchtreffer steht (Ticket 410), und ihr Text mit je einer Nachbarzeile davor und danach, jede
+ * Zeile hinter ihrer Nummer wie bei `zeilenNummerieren`. `von` und `bis` sind der Zeichenbereich des Treffers im
+ * Seitentext, `bis` ausschliesslich. Leere Zeilen zählen mit und fallen aus dem Text weg.
+ */
+export function trefferZeilen(text: string, von: number, bis: number): { zeilen: Zeilen; text: string } {
+  const liste = text.split("\n");
+  const zeileAn = (stelle: number) => text.slice(0, Math.max(0, stelle)).split("\n").length;
+  const erste = zeileAn(von);
+  const letzte = Math.max(erste, zeileAn(bis - 1));
+  const gezeigt = liste.flatMap((zeile, i) =>
+    i + 1 >= erste - 1 && i + 1 <= letzte + 1 && zeile.trim() !== "" ? [`Z${String(i + 1)} ${zeile}`] : [],
+  );
+  return { zeilen: { von: erste, bis: letzte }, text: gezeigt.join("\n") };
+}
+
+/**
  * Der Zeichenbereich der Zeilen einer Marke im Seitentext, vom Anfang der ersten bis zum Ende der letzten Zeile, gezählt
  * wie in `zeilenNummerieren`. null: Es gibt die Zeilen auf der Seite nicht, sie sind verkehrt herum oder alle leer.
  */

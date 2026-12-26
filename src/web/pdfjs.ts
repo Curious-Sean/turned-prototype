@@ -22,8 +22,16 @@ const offen = new Map<string, Promise<PDFDocumentProxy>>();
 /**
  * Ticket 106: zeichnet eine Seite des PDFs unter `adresse` in die Zeichenfläche, `breite` Pixel breit auf dem Schirm und
  * scharf bei hoher Pixeldichte. `seite` zählt ab 1 in der Datei. Wirft, wenn das PDF oder die Seite fehlt.
+ * Ticket 398: `abbruch` bricht das Zeichnen ab und gibt die Zeichenfläche frei. PDF.js zeichnet nicht zweimal zugleich in
+ * dieselbe Fläche, sonst wirft es. Nach dem Abbruch endet das Versprechen ohne Fehler.
  */
-export async function seiteZeichnen(zeichenflaeche: HTMLCanvasElement, adresse: string, seite: number, breite: number): Promise<void> {
+export async function seiteZeichnen(
+  zeichenflaeche: HTMLCanvasElement,
+  adresse: string,
+  seite: number,
+  breite: number,
+  abbruch?: AbortSignal,
+): Promise<void> {
   let pdf = offen.get(adresse);
   if (!pdf) {
     pdf = getDocument({ url: adresse, ...PDFJS_DATEIEN }).promise;
@@ -31,6 +39,7 @@ export async function seiteZeichnen(zeichenflaeche: HTMLCanvasElement, adresse: 
     pdf.catch(() => offen.delete(adresse));
   }
   const s = await (await pdf).getPage(seite);
+  if (abbruch?.aborted) return;
   const ohneMass = s.getViewport({ scale: 1 });
   const dichte = window.devicePixelRatio || 1;
   const ansicht = s.getViewport({ scale: (breite / ohneMass.width) * dichte });
@@ -38,5 +47,16 @@ export async function seiteZeichnen(zeichenflaeche: HTMLCanvasElement, adresse: 
   zeichenflaeche.height = Math.floor(ansicht.height);
   zeichenflaeche.style.width = `${String(Math.floor(ansicht.width / dichte))}px`;
   zeichenflaeche.style.aspectRatio = `${String(ansicht.width)} / ${String(ansicht.height)}`;
-  await s.render({ canvas: zeichenflaeche, viewport: ansicht }).promise;
+  const auftrag = s.render({ canvas: zeichenflaeche, viewport: ansicht });
+  const abbrechen = () => {
+    auftrag.cancel();
+  };
+  abbruch?.addEventListener("abort", abbrechen);
+  try {
+    await auftrag.promise;
+  } catch (fehler) {
+    if (!abbruch?.aborted) throw fehler;
+  } finally {
+    abbruch?.removeEventListener("abort", abbrechen);
+  }
 }

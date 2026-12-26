@@ -26,15 +26,17 @@ export function Abschlusszug(props: {
   schritte: string[];
   weiter: () => Promise<void>;
   zurUebersicht?: (() => void) | undefined;
+  /** Ticket 264: Das gewählte Modell liest keine Bilder. */
+  ohneBilder: boolean;
 }) {
   const t = useT();
   const a = props.abschluss;
   const [nachholen] = useState(a.phase === "fertig" && a.nacherzaehlungOffen);
-  if (a.phase === "nacherzaehlung") return <Nacherzaehlung sessionId={props.sessionId} schritte={props.schritte} weiter={props.weiter} />;
+  if (a.phase === "nacherzaehlung") return <Nacherzaehlung sessionId={props.sessionId} schritte={props.schritte} weiter={props.weiter} ohneBilder={props.ohneBilder} />;
   // Entscheid vom 14.12.2026: Eine übersprungene Nacherzählung bietet Turny beim nächsten Mal zuerst an. Öffnet die
   // Person die Session wieder, steht sie gleich da. Direkt nach der Reibungsfrage zeigt das Feld den Abschluss.
   if (nachholen && a.nacherzaehlungOffen) {
-    return <Nacherzaehlung sessionId={props.sessionId} schritte={props.schritte} weiter={props.weiter} nachholen />;
+    return <Nacherzaehlung sessionId={props.sessionId} schritte={props.schritte} weiter={props.weiter} nachholen ohneBilder={props.ohneBilder} />;
   }
   if (a.phase === "reibung") return <Reibungsfrage sessionId={props.sessionId} weiter={props.weiter} />;
   return (
@@ -67,6 +69,8 @@ export function Nacherzaehlung(props: {
   weiter: (abschluss: Abschluss) => Promise<void> | void;
   nachholen?: boolean;
   frage?: string;
+  /** Ticket 264: Das gewählte Modell liest keine Bilder. Der Knopf "Skizze" ist dann aus, der Grund steht darunter. */
+  ohneBilder?: boolean;
 }) {
   const t = useT();
   const [text, setText] = useState("");
@@ -74,13 +78,19 @@ export function Nacherzaehlung(props: {
   const [zeichnet, setZeichnet] = useState(false);
   const [laeuft, setLaeuft] = useState(false);
   const [fehler, setFehler] = useState(false);
+  /** Beim Wiederholen sagt erst der Server, dass das Modell keine Bilder liest. */
+  const [abgelehnt, setAbgelehnt] = useState(false);
+  const ohneBilder = props.ohneBilder === true || abgelehnt;
 
   async function schicken(eingabe: NacherzaehlungEingabe) {
     setLaeuft(true);
     setFehler(false);
     const ergebnis = await nacherzaehlungSenden(props.sessionId, eingabe);
     if (ergebnis.ok) await props.weiter(ergebnis.wert);
-    else setFehler(true);
+    else if (ergebnis.code === "modell_ohne_bilder") {
+      setAbgelehnt(true);
+      setSkizzeId(null);
+    } else setFehler(true);
     setLaeuft(false);
   }
 
@@ -132,6 +142,7 @@ export function Nacherzaehlung(props: {
               type="button"
               className="neben klein-knopf"
               title={t("abschluss.skizze_hilfe")}
+              disabled={ohneBilder}
               onClick={() => {
                 setZeichnet(true);
               }}
@@ -168,6 +179,7 @@ export function Nacherzaehlung(props: {
             </button>
           </div>
         )}
+        {ohneBilder && !laeuft && <span className="klein leise">{t("bild.ohne_modell")}</span>}
         {fehler && (
           <Fehlermeldung text={t("fehler.allgemein")} />
         )}

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { minutenBisAllesSitzt, minutenText, sicherheitSaeulen } from "../src/web/themenstand";
+import { angepassteMinuten, lernzeitFaktor, minutenBisAllesSitzt, minutenText, sicherheitSaeulen } from "../src/web/themenstand";
 import type { Stand } from "../src/shared/schemas";
 
 // Themenseite, Ticket 35: geschätzte Minuten bis alles sitzt. Werte wie im Mockup (Übersicht, Themenkarte): offen 15,
@@ -18,6 +18,50 @@ describe("Minuten bis alles sitzt", () => {
     expect(minutenText(60)).toBe("1 h");
     expect(minutenText(93)).toBe("1 h 33 min");
     expect(minutenText(0)).toBe("✓");
+  });
+});
+
+// Ticket 341: Die Person passt die Zeit an. Sie sinkt danach im selben Verhältnis wie die Schätzung.
+describe("Angepasste Zeit bis alles sitzt", () => {
+  test("sinkt im Verhältnis der angepassten zur geschätzten Zeit, bis alles sitzt", () => {
+    const faktor = lernzeitFaktor(90, 45);
+    expect(angepassteMinuten(45, faktor)).toBe(90);
+    expect(angepassteMinuten(15, faktor)).toBe(30);
+    expect(angepassteMinuten(0, faktor)).toBe(0);
+  });
+
+  test("bleibt bei mindestens einer Minute, solange etwas offen ist", () => {
+    expect(angepassteMinuten(6, lernzeitFaktor(1, 60))).toBe(1);
+  });
+});
+
+// Ticket 431: der Faktor des Kontos wirkt auf jede geschätzte Zeit und zusammen mit der Anpassung je Thema.
+describe("Zeitfaktor des Kontos", () => {
+  test("ohne Anpassung des Themas ist die Zeit das Vielfache der Schätzung, mit Faktor 1 unverändert", () => {
+    expect(angepassteMinuten(30, null, 1.5)).toBe(45);
+    expect(angepassteMinuten(30, null, 0.5)).toBe(15);
+    expect(angepassteMinuten(43, null, 1)).toBe(43);
+    expect(angepassteMinuten(43, null)).toBe(43);
+    expect(angepassteMinuten(0, null, 2)).toBe(0);
+  });
+
+  test("mit Anpassung des Themas wirken beide zusammen: die eingetragene Zahl wächst und sinkt mit dem Konto-Faktor", () => {
+    // Die Person trägt bei Konto-Faktor 1 für 30 geschätzte Minuten 60 ein, der Themen-Faktor ist 2.
+    const thema = lernzeitFaktor(60, 30);
+    expect(angepassteMinuten(30, thema)).toBe(60);
+    expect(angepassteMinuten(30, thema, 1.5)).toBe(90);
+    expect(angepassteMinuten(30, thema, 0.5)).toBe(30);
+  });
+
+  test("trägt die Person bei Konto-Faktor 1,5 genau die Schätzung ein, braucht das Thema keine Anpassung", () => {
+    expect(lernzeitFaktor(45, 30, 1.5)).toBeNull();
+    const thema = lernzeitFaktor(90, 30, 1.5);
+    expect(thema).toBe(2);
+    expect(angepassteMinuten(30, thema, 1.5)).toBe(90);
+  });
+
+  test("bleibt bei mindestens einer Minute, solange etwas offen ist", () => {
+    expect(angepassteMinuten(1, null, 0.5)).toBe(1);
   });
 });
 

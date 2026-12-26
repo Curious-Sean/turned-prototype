@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { lernzielListeSchema, notizSchema } from "../src/shared/schemas";
 import { pdfBauen } from "../test/pdf";
-import { de, expect, leisteOeffnen, test } from "./fixtures";
+import { de, hochladenBisBereit, expect, leisteOeffnen, test } from "./fixtures";
 
 // Ticket 100: Links zwischen eigenen Notizen. Die Person tippt "[[", wählt eine eigene Notiz, und der Link steht im
 // Text. Ein Klick öffnet das Ziel. Regel "Links" in 02-datenmodell.md: Links setzt nur die Person (ADR 0003).
@@ -109,17 +109,7 @@ test('"Verlinkt von" unter der Notiz nennt die verlinkenden Notizen mit Titel, e
 const SKRIPT = pdfBauen([{ zeilen: ["Herz"] }, { zeilen: ["Niere"] }, { zeilen: ["Lunge"] }]);
 
 async function pdfHochladen(page: Page, themaId: string) {
-  const upload = await page.request.post(`/api/themen/${themaId}/dokumente`, {
-    headers: ursprung,
-    multipart: { datei: { name: "skript.pdf", mimeType: "application/pdf", buffer: Buffer.from(SKRIPT) }, nichtVertraulich: "true" },
-  });
-  const { id } = (await upload.json()) as { id: string };
-  await expect
-    .poll(async () => ((await (await page.request.get(`/api/dokumente/${id}`)).json()) as { dokument: { status: string } }).dokument.status, {
-      timeout: 15_000,
-    })
-    .toBe("bereit");
-  return id;
+  return hochladenBisBereit(page, `/api/themen/${themaId}/dokumente`, { name: "skript.pdf", buffer: SKRIPT });
 }
 
 test('"[[" bietet Lernziele und PDFs nach Art an, "[[Datei.pdf#" Seiten und Markierungen; der Link öffnet das PDF an der Seite mit "Verlinkt von"', async ({ person: { page } }) => {
@@ -163,6 +153,42 @@ test('"[[" bietet Lernziele und PDFs nach Art an, "[[Datei.pdf#" Seiten und Mark
   await expect(verlinkt.getByRole("button")).toHaveText(["Lernplan"]);
   await verlinkt.getByRole("button", { name: "Lernplan" }).click();
   await expect(page.getByRole("textbox", { name: de["notiz.titel"] })).toHaveValue("Lernplan");
+});
+
+// Ticket 398: In einer neu angelegten Notiz zeigte die eingebettete PDF-Seite "Ziel nicht gefunden". React zeichnete sie
+// in der Entwicklung zweimal in dieselbe Zeichenfläche, PDF.js warf beim zweiten Auftrag. Der Fehler zeigte sich nur im
+// Entwicklungsbau und mit einem echten 36-Seiten-PDF, nicht mit dem gebauten Test-PDF. Dieser Test prüft den Ablauf.
+test('Eine neue Notiz bettet eine PDF-Seite ein und verlinkt eine; der Link öffnet das PDF an der Seite mit "Verlinkt von"', async ({ person: { page } }) => {
+  const thema = (await (await page.request.post("/api/themen", { headers: ursprung, data: { name: "Kardiologie" } })).json()) as { id: string };
+  await pdfHochladen(page, thema.id);
+  await page.reload();
+  const nav = await leisteOeffnen(page);
+  await nav.getByRole("tab", { name: de["leiste.reiter.inhalte"] }).click();
+  await nav.getByRole("button", { name: new RegExp(`^${de["leiste.inhalte.notizen"]}`) }).click();
+  await page.getByRole("main").getByRole("button", { name: de["leiste.inhalte.neue_notiz"] }).click();
+  const titelGespeichert = gespeichert(page, "Lernplan");
+  await page.getByRole("textbox", { name: de["notiz.titel"] }).fill("Lernplan");
+  await titelGespeichert;
+
+  await page.locator(".notiz-text [contenteditable='true']").first().click();
+  await page.keyboard.type("![[skript.pdf#2");
+  const menue = page.locator(".bn-suggestion-menu");
+  await expect(menue.getByRole("option")).toHaveText(["Seite 2"]);
+  await page.keyboard.press("Enter");
+  const seite = page.locator(".notiz-text").getByRole("button", { name: "skript.pdf, S. 2" });
+  await expect.poll(() => seite.locator("canvas").evaluate((c: HTMLCanvasElement) => c.width)).toBeGreaterThan(100);
+  await expect(page.locator(".notiz-text")).not.toContainText(de["link.fehlt"]);
+
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("[[skript.pdf#3");
+  await expect(menue.getByRole("option")).toHaveText(["Seite 3"]);
+  const linkGespeichert = gespeichert(page, '"seite":3');
+  await page.keyboard.press("Enter");
+  await linkGespeichert;
+
+  await page.locator(".notiz-text").getByRole("link", { name: "skript.pdf, S. 3" }).click();
+  await expect(page.locator(".viewer")).toContainText("S. 3 / 3");
+  await expect(page.getByRole("region", { name: de["notiz.verlinkt_von"] }).getByRole("button")).toHaveText(["Lernplan"]);
 });
 
 test('Ein Link auf ein Lernziel öffnet die Seite seines Themas, das Lernziel zeigt "Verlinkt von"', async ({ person: { page } }) => {

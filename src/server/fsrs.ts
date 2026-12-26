@@ -68,3 +68,26 @@ export function neueKarte(jetzt: Date): Faelligkeit {
 export function wiederholt(bisher: Faelligkeit, wie: Wiederholung, jetzt: Date): Faelligkeit {
   return alsSpalten(planer.next(alsKarte(bisher), jetzt, STUFE[wie]).card);
 }
+
+/**
+ * Ticket 482: Eine Nacherzählung rechnet mit denselben Standardwerten, aber ohne Lernschritte in Minuten, sonst wäre
+ * dieselbe Session nach 10 Minuten wieder fällig. Der kleinste Abstand ist so ein Tag.
+ */
+const nacherzaehlungPlaner = fsrs({ enable_short_term: false });
+
+/**
+ * Ticket 482, entschieden am 24.12.2026 vom Gründer: alle Lernzielgruppen richtig ergibt Gut, mehr als die Hälfte Schwer,
+ * genau die Hälfte oder weniger Nochmal. Eine Gruppe ist richtig, wenn jedes ihrer Lernziele unter `richtig` steht. Eine
+ * Gruppe ohne Lernziele, etwa weil die Person sie entfernt hat, zählt nicht.
+ */
+export function stufeDerNacherzaehlung(gruppen: readonly (readonly string[])[], richtig: readonly string[]): Wiederholung {
+  const beurteilt = gruppen.filter((g) => g.length > 0);
+  const gekonnt = beurteilt.filter((g) => g.every((l) => richtig.includes(l))).length;
+  if (gekonnt === beurteilt.length) return "gut";
+  return gekonnt * 2 > beurteilt.length ? "schwer" : "nochmal";
+}
+
+/** Die nächste Fälligkeit nach einer Nacherzählung zum Zeitpunkt `jetzt`. `bisher` null: die erste mit Bewertung. */
+export function nacherzaehlungWiederholt(bisher: Faelligkeit | null, wie: Wiederholung, jetzt: Date): Faelligkeit {
+  return alsSpalten(nacherzaehlungPlaner.next(alsKarte(bisher ?? neueKarte(jetzt)), jetzt, STUFE[wie]).card);
+}

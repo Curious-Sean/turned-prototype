@@ -76,7 +76,7 @@ describe("Jev-Schlüssel speichern, ersetzen und löschen", () => {
   test("ohne Schlüssel läuft Jev über turned", async () => {
     const cookie = await personAnmelden(u, "ohne");
 
-    expect(await stand(u, cookie)).toEqual({ verfuegbar: { typesafe: true, deepgram: true }, typesafe: null, deepgram: null });
+    expect(await stand(u, cookie)).toMatchObject({ verfuegbar: { typesafe: true, deepgram: true }, typesafe: null, deepgram: null });
   });
 
   test("der Prüfaufruf geht mit dem neuen Schlüssel an Jev, ohne Daten der Person; gespeichert liegt er nur verschlüsselt", async () => {
@@ -219,7 +219,7 @@ describe("ohne SCHLUESSEL_GEHEIMNIS", () => {
     const antwort = await u.anfrage(PFAD, { cookie, methode: "PUT", body: { schluessel: SCHLUESSEL } });
 
     expect(antwort.status).toBe(400);
-    expect(await stand(u, cookie)).toEqual({ verfuegbar: { typesafe: false, deepgram: false }, typesafe: null, deepgram: null });
+    expect(await stand(u, cookie)).toMatchObject({ verfuegbar: { typesafe: false, deepgram: false }, typesafe: null, deepgram: null });
     expect(api.anfragen).toEqual([]);
   });
 });

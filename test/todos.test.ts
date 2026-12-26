@@ -25,6 +25,42 @@ async function todoAnlegen(cookie: string, body: Record<string, unknown>): Promi
   return inhaltEintragSchema.parse(await antwort.json()).id;
 }
 
+describe("Ticket 461: eingeplante Zeit und Fälligkeit", () => {
+  const eingeplant = { anfang: "2027-01-05", anfangUhrzeit: "15:00", ende: "2027-01-05", endeUhrzeit: "16:00" };
+
+  test("ein Todo lässt sich ohne Fälligkeit einplanen; ohne Anfang fällt die ganze eingeplante Zeit weg", async () => {
+    const cookie = await personAnmelden(u, "nora");
+
+    const id = await todoAnlegen(cookie, { titel: "Hausarbeit", ...eingeplant });
+    const vorher = (await todos(cookie))[0]?.todo;
+    await u.anfrage(`/api/todos/${id}`, { cookie, methode: "PATCH", body: { faellig: "2027-01-08", anfang: null } });
+
+    expect(vorher).toMatchObject({ ...eingeplant, faellig: null });
+    expect((await todos(cookie))[0]?.todo).toMatchObject({ anfang: null, anfangUhrzeit: null, ende: null, endeUhrzeit: null, faellig: "2027-01-08" });
+  });
+
+  test("nicht speichern lässt sich eine eingeplante Zeit nach der Fälligkeit oder mit dem Ende vor dem Anfang", async () => {
+    const cookie = await personAnmelden(u, "nils");
+    const status = async (body: object) => (await u.anfrage("/api/todos", { cookie, body: { titel: "Verkehrt", ...body } })).status;
+
+    expect(await status({ anfang: "2027-01-09", faellig: "2027-01-08" })).toBe(400);
+    expect(await status({ ...eingeplant, faellig: "2027-01-05", uhrzeit: "15:30" })).toBe(400);
+    expect(await status({ ...eingeplant, endeUhrzeit: "14:00" })).toBe(400);
+    expect(await status({ anfang: "2027-01-05", faellig: "2027-01-05", uhrzeit: "12:00" })).toBe(201);
+  });
+
+  test("beim Ändern zählt das ganze Todo, auch wenn die Anfrage nur ein Feld nennt", async () => {
+    const cookie = await personAnmelden(u, "nele");
+    const id = await todoAnlegen(cookie, { titel: "Lerngruppe", ...eingeplant, faellig: "2027-01-05" });
+
+    const zuFrueh = await u.anfrage(`/api/todos/${id}`, { cookie, methode: "PATCH", body: { uhrzeit: "15:30" } });
+    const passt = await u.anfrage(`/api/todos/${id}`, { cookie, methode: "PATCH", body: { uhrzeit: "16:00" } });
+
+    expect(zuFrueh.status).toBe(400);
+    expect(passt.status).toBe(200);
+  });
+});
+
 describe("Todo anlegen", () => {
   test("ein neues Todo ist offen, hat Todo-Priorität normal und steht unter Inhalte, Todos", async () => {
     const cookie = await personAnmelden(u, "mara");
@@ -39,7 +75,7 @@ describe("Todo anlegen", () => {
         ort: "",
         themaId: null,
         sessionId: null,
-        todo: { zustand: "offen", todoPrioritaet: "normal", faellig: null, uhrzeit: null, ordnerId: null },
+        todo: { zustand: "offen", todoPrioritaet: "normal", faellig: null, uhrzeit: null, anfang: null, anfangUhrzeit: null, ende: null, endeUhrzeit: null, ordnerId: null },
       },
     ]);
   });

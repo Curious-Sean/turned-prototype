@@ -7,7 +7,7 @@ import { administratorMachen } from "../src/server/konto";
 import { modellseiteSchema } from "../src/shared/schemas";
 import { modellwahlErstellen } from "../src/server/modellwahl";
 import { testordnerAnlegen } from "../scripts/testablage";
-import { alleEreignisse, personAnmelden, TESTKATALOG, umgebungErstellen, type Umgebung } from "./umgebung";
+import { alleEreignisse, personAnmelden, TESTKATALOG, umgebungErstellen, type Umgebung, turnyFragen } from "./umgebung";
 
 // Ticket 70: turned startet ohne vorbereitete `.env`.
 
@@ -65,9 +65,9 @@ describe("Ohne API-Schlüssel", () => {
     u = await umgebungErstellen([], undefined, { modellUmgebung: {} });
     const cookie = await personAnmelden(u, "kim");
 
-    const ereignisse = await alleEreignisse(await u.anfrage("/api/turny", { cookie, body: { text: "Hallo" } }));
+    const ereignisse = await alleEreignisse(await turnyFragen(u, cookie, "Hallo"));
 
-    expect(ereignisse).toEqual([{ art: "fehler", code: "kein_schluessel" }]);
+    expect(ereignisse).toMatchObject([{ art: "fehler", code: "kein_schluessel" }]);
     expect(u.api.anfragen).toHaveLength(0);
   });
 });
@@ -87,7 +87,7 @@ describe("Schlüssel im Browser", () => {
     const cookie = await administratorAnmelden(u, "ada");
 
     const speichern = await u.anfrage("/api/admin/schluessel/anthropic", { cookie, methode: "PUT", body: { schluessel: SCHLUESSEL } });
-    const ereignisse = await alleEreignisse(await u.anfrage("/api/turny", { cookie, body: { text: "Hallo" } }));
+    const ereignisse = await alleEreignisse(await turnyFragen(u, cookie, "Hallo"));
 
     expect(speichern.status).toBe(200);
     expect(ereignisse.at(-1)).toMatchObject({ art: "fertig" });

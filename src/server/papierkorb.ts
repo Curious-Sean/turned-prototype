@@ -52,16 +52,18 @@ import {
 /** Wie lange ein Eintrag im Papierkorb liegt, bevor das Aufräumen ihn endgültig löscht (02-datenmodell.md, "Papierkorb"). */
 export const PAPIERKORB_TAGE = 30;
 
+/** Ticket 361: Nur diese Arten haben einen Text neben dem Titel, den die Suche im Papierkorb mitliest. */
 const TABELLEN = {
-  notiz: { tabelle: notiz, titel: notiz.titel },
+  notiz: { tabelle: notiz, titel: notiz.titel, text: notiz.markdown },
   skizze: { tabelle: skizze, titel: skizze.titel },
   diagramm: { tabelle: diagramm, titel: diagramm.titel },
-  karteikarte: { tabelle: karteikarte, titel: karteikarte.frage },
+  karteikarte: { tabelle: karteikarte, titel: karteikarte.frage, text: karteikarte.antwort },
   todo: { tabelle: todo, titel: todo.titel },
   dokument: { tabelle: dokument, titel: dokument.dateiname },
   thema: { tabelle: thema, titel: thema.name },
   ordner: { tabelle: ordner, titel: ordner.name },
-  session: { tabelle: session, titel: session.name },
+  session: { tabelle: session, titel: session.name, text: session.schwerpunkt },
+  lernziel: { tabelle: lernziel, titel: lernziel.wortlaut, text: lernziel.erkennbarAn },
 } as const;
 
 /**
@@ -148,14 +150,15 @@ export async function papierkorbLesen(tx: AppDb): Promise<PapierkorbEintrag[]> {
   return mitPapierkorb(tx, async () => {
     const eintraege: PapierkorbEintrag[] = [];
     for (const art of Object.keys(TABELLEN) as PapierkorbArt[]) {
-      const { tabelle, titel } = TABELLEN[art];
+      const eintrag: { tabelle: (typeof TABELLEN)[PapierkorbArt]["tabelle"]; titel: SQL | AnyPgColumn; text?: SQL | AnyPgColumn } = TABELLEN[art];
+      const { tabelle, titel } = eintrag;
       const zeilen = await tx
-        .select({ id: tabelle.id, titel, geloeschtAm: tabelle.geloeschtAm })
+        .select({ id: tabelle.id, titel: sql<string>`${titel}`, text: sql<string>`coalesce(${eintrag.text ?? sql`''`}, '')`, geloeschtAm: tabelle.geloeschtAm })
         .from(tabelle)
         .where(and(isNotNull(tabelle.geloeschtAm), selbstGeloescht(art)))
         .orderBy(desc(tabelle.geloeschtAm));
       for (const z of zeilen) {
-        if (z.geloeschtAm) eintraege.push({ art, id: z.id, titel: z.titel, geloeschtAm: z.geloeschtAm.toISOString() });
+        if (z.geloeschtAm) eintraege.push({ art, id: z.id, titel: z.titel, text: z.text, geloeschtAm: z.geloeschtAm.toISOString() });
       }
     }
     // Ticket 192: Bilder, die die Person aus dem Text einer Notiz gelöscht hat. Liegt die Notiz selbst im Papierkorb,
@@ -166,7 +169,7 @@ export async function papierkorbLesen(tx: AppDb): Promise<PapierkorbEintrag[]> {
       .innerJoin(notiz, eq(notiz.id, notizBild.notizId))
       .where(and(isNotNull(notizBild.entferntAm), isNull(notiz.geloeschtAm)));
     for (const b of bilder) {
-      if (b.geloeschtAm) eintraege.push({ art: "bild", id: b.id, titel: b.titel, geloeschtAm: b.geloeschtAm.toISOString() });
+      if (b.geloeschtAm) eintraege.push({ art: "bild", id: b.id, titel: b.titel, text: "", geloeschtAm: b.geloeschtAm.toISOString() });
     }
     return eintraege.sort((a, b) => b.geloeschtAm.localeCompare(a.geloeschtAm));
   });
@@ -249,6 +252,7 @@ async function ortPruefen(tx: AppDb, art: PapierkorbArt, id: string): Promise<vo
       return;
     case "session":
       await tx.update(session).set({ themaId: null }).where(and(eq(session.id, id), themaFort(session.themaId)));
+      await tx.update(session).set({ ordnerId: null }).where(and(eq(session.id, id), ordnerFort(session.ordnerId)));
       return;
     default:
       return;
@@ -402,6 +406,8 @@ export async function ordnerInPapierkorbLegen(tx: AppDb, id: string): Promise<bo
     await mitnehmen(tx, id, notiz, inArray(notiz.ordnerId, alle));
     await mitnehmen(tx, id, todo, inArray(todo.ordnerId, alle));
     await mitnehmen(tx, id, dokument, inArray(dokument.ordnerId, alle));
+    // Ticket 340: Sessions ohne Thema im Ordner gehen mit, wie Notizen und Dokumente.
+    await mitnehmen(tx, id, session, inArray(session.ordnerId, alle));
     await themaInhaltMitnehmen(tx, id, themen, { sessions: true, dokumente: true, notizen: true });
     return true;
   });
@@ -567,7 +573,7 @@ async function sessionsLeeren(tx: AppDb, faellig: SQL): Promise<void> {
   for (const t of [nebenfrage, nacherzaehlung, befinden, reibung, lernhandlung, ueberspringen, sessionLernziel]) {
     await tx.delete(t).where(inArray(t.sessionId, leer));
   }
-  await tx.update(session).set({ geleertAm: sql`now()`, kompaktiertDurch: [], kompaktiertBis: null }).where(inArray(session.id, leer));
+  await tx.update(session).set({ geleertAm: sql`now()`, kompaktiertDurch: [], kompaktiertBis: null, abrufAntwort: null }).where(inArray(session.id, leer));
 }
 
 /**
@@ -582,6 +588,7 @@ async function ausOrdnernNehmen(tx: AppDb, faellig: SQL): Promise<void> {
   await tx.update(todo).set({ ordnerId: null }).where(inArray(todo.ordnerId, ids));
   await tx.update(dokument).set({ ordnerId: null }).where(inArray(dokument.ordnerId, ids));
   await tx.update(thema).set({ ordnerId: null }).where(inArray(thema.ordnerId, ids));
+  await tx.update(session).set({ ordnerId: null }).where(inArray(session.ordnerId, ids));
   await tx.update(ordner).set({ oberordnerId: null }).where(and(inArray(ordner.oberordnerId, ids), notInArray(ordner.id, ids)));
 }
 

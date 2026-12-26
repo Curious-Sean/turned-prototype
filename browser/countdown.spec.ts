@@ -18,7 +18,7 @@ async function sessionMitFrage(page: Page, nachrichten: Gespraech["nachrichten"]
     const gelesen = sessionSchema.parse(
       await (await route.fetch({ method: "GET", url: route.request().url().replace(/\/plan$/, "") })).json(),
     );
-    const plan: PlanSchritt[] = [{ nr: 1, name: "ACE-Hemmer", status: "laeuft", voraussetzungen: [], lernziele: [] }];
+    const plan: PlanSchritt[] = [{ nr: 1, name: "ACE-Hemmer", status: "laeuft", voraussetzungen: [], gruppe: null, lernziele: [] }];
     await route.fulfill({ status: 201, json: { ...gelesen, plan } });
   });
   await page.route("**/api/sessions/*/gespraech", async (route) => {
@@ -36,6 +36,7 @@ async function sessionMitFrage(page: Page, nachrichten: Gespraech["nachrichten"]
   await page.getByRole("menuitem", { name: de["kopf.neu.session"] }).click();
   const dialog = page.getByRole("dialog", { name: de["neue_session.titel"] });
   await dialog.getByRole("textbox", { name: de["neue_session.schwerpunkt"] }).fill("ACE-Hemmer");
+  await dialog.getByRole("textbox", { name: de["lernziele.eigenes_platzhalter"] }).fill("ACE-Hemmer");
   await dialog.getByRole("button", { name: de["neue_session.weiter"] }).click();
   await dialog.getByRole("button", { name: de["neue_session.plan_erstellen"] }).click();
   await page.getByRole("dialog", { name: de["ablenkung.titel"] }).getByRole("button", { name: de["ablenkung.trotzdem"] }).click();

@@ -8,6 +8,7 @@ import {
   type Fundstellenpruefung,
   type Gespraech,
   type PlanSchritt,
+  type Websuche,
 } from "../src/shared/schemas";
 import { de, expect, test } from "./fixtures";
 
@@ -26,7 +27,7 @@ const SKRIPT = pdfBauen([
 /** Ticket 126: der erste Satz von Seite 3 im gespeicherten Seitentext, wie ihn der geöffnete Beleg zeigt. */
 const AUSSCHNITT_S3 = "„Nachlast ACE-Hemmer senken die Nachlast.“";
 
-const FRAGE = "Wie gut kannst du „Der Kreislauf“ schon? Welche Unterthemen sitzen besser, welche schlechter?";
+const FRAGE = "Schreibe alles auf, was du über „Der Kreislauf“ weisst und wo du dich unsicher fühlst.";
 const ERKLAERUNG =
   "Danke für deine Vermutung, sie wird nicht bewertet. ACE-Hemmer senken die Nachlast. [D1 S. 3] " +
   "Das Herz pumpt dann gegen weniger Druck.\n\n<frage>Gib in eigenen Worten wieder, was die Nachlast ist.</frage>";
@@ -68,16 +69,16 @@ async function turnyAbfangen(
   erklaerung = ERKLAERUNG,
   fundstellen?: Fundstellenpruefung[],
   arbeitsschritte?: Arbeitsschritt[],
+  dokumente: Gespraech["dokumente"] = [{ kurz: "D1", id: dokumentId, dateiname: "skript.pdf", art: "pdf" }],
 ): Promise<unknown[]> {
   const eingaben: unknown[] = [];
   await page.route("**/api/sessions/*/plan", async (route) => {
     const gelesen = sessionSchema.parse(
       await (await route.fetch({ method: "GET", url: route.request().url().replace(/\/plan$/, "") })).json(),
     );
-    const plan: PlanSchritt[] = [{ nr: 1, name: "Der Kreislauf", status: "laeuft", voraussetzungen: [], lernziele: [] }];
+    const plan: PlanSchritt[] = [{ nr: 1, name: "Der Kreislauf", status: "laeuft", voraussetzungen: [], gruppe: null, lernziele: [] }];
     await route.fulfill({ status: 201, json: { ...gelesen, plan } });
   });
-  const dokumente: Gespraech["dokumente"] = [{ kurz: "D1", id: dokumentId, dateiname: "skript.pdf", art: "pdf" }];
   const zeit = new Date().toISOString();
   await page.route("**/api/sessions/*/gespraech", async (route: Route) => {
     const gespraech: Gespraech =
@@ -127,6 +128,9 @@ async function sessionStarten(page: Page) {
   await page.getByRole("dialog", { name: de["ablenkung.titel"] }).getByRole("button", { name: de["ablenkung.trotzdem"] }).click();
 }
 
+/** Ticket 222: Screenshots für den Nutzer, nur wenn `TURNED_BILDER` gesetzt ist. Sonst landen sie in der Testablage. */
+const BILDER_222 = process.env.TURNED_BILDER ?? "browser/ergebnisse/bilder-222";
+
 test("Einschätzung mit Sicherheit, dann Belege mit Seite, Klick klappt Dokument und Ausschnitt auf, Ausschnitt öffnet den Viewer", async ({
   person: { page },
 }) => {
@@ -135,19 +139,19 @@ test("Einschätzung mit Sicherheit, dann Belege mit Seite, Klick klappt Dokument
   await sessionStarten(page);
 
   const zug = page.getByRole("tabpanel");
-  await expect(zug.getByText(de["schritt.format.einschaetzung"])).toBeVisible();
+  await expect(zug.locator(".zug-frage")).toBeVisible();
   await expect(zug.getByText(FRAGE)).toBeVisible();
-  await expect(zug.getByRole("button", { name: de["schritt.neu_fuer_mich"] })).toBeVisible();
-  await zug.getByRole("slider", { name: de["schritt.sicherheit"] }).fill("4");
+  await expect(zug.getByRole("button", { name: de["schritt.weiss_nicht"] })).toBeVisible();
+  await zug.getByRole("slider", { name: de["schritt.sicherheit"] }).fill("70");
   await zug.getByRole("textbox", { name: de["schritt.eingabe"] }).fill("Den Kreislauf grob.");
   await zug.getByRole("button", { name: de["schritt.senden"] }).click();
 
   const gespraech = page.getByRole("region", { name: de["schritt.gespraech"] });
   await expect(gespraech.getByText("70 % sicher")).toBeVisible();
-  expect(eingaben).toEqual([{ text: "Den Kreislauf grob.", sicherheit: 70, neuFuerMich: false }]);
+  expect(eingaben).toEqual([{ text: "Den Kreislauf grob.", sicherheit: 70 }]);
   // Die Frage steht im Bereich "Deine Antwort", nicht im Gespräch.
   await expect(zug.getByText("Gib in eigenen Worten wieder, was die Nachlast ist.")).toBeVisible();
-  await expect(zug.getByText(de["schritt.format.frei"])).toBeVisible();
+  await expect(zug.locator(".zug-frage")).toBeVisible();
   await expect(gespraech.getByText("Gib in eigenen Worten wieder")).toHaveCount(0);
   await expect(gespraech.getByText("[D1 S. 3]")).toHaveCount(0);
 
@@ -171,6 +175,48 @@ test("Einschätzung mit Sicherheit, dann Belege mit Seite, Klick klappt Dokument
   await expect(page.getByRole("tabpanel").getByText("ACE-Hemmer senken die Nachlast.")).toBeInViewport();
 });
 
+test("Ticket 255: Belege tragen die Farbe ihres Dokuments, ab dem siebten von vorn, auch aufgeklappt", async ({ person: { page } }) => {
+  const dokumentId = await themaMitSkript(page);
+  // D3 liegt im Papierkorb und fehlt. Die übrigen behalten ihre Farbe.
+  const farben = {
+    D1: "rgba(224, 172, 0, 0.28)",
+    D2: "rgba(236, 117, 0, 0.28)",
+    D4: "rgba(120, 82, 238, 0.28)",
+    D5: "rgba(8, 109, 221, 0.28)",
+    D6: "rgba(8, 185, 78, 0.28)",
+    D7: "rgba(224, 172, 0, 0.28)",
+  };
+  const text = Object.keys(farben).map((d) => `Aussage zu ${d} [${d} S. ${d.slice(1)}].`).join(" ");
+  const dokumente = Object.keys(farben).map((kurz) => ({ kurz, id: dokumentId, dateiname: `${kurz}.pdf`, art: "pdf" as const }));
+  await turnyAbfangen(page, dokumentId, text, undefined, undefined, dokumente);
+  await sessionStarten(page);
+  await page.getByRole("button", { name: de["schritt.weiss_nicht"] }).click();
+
+  const gespraech = page.getByRole("region", { name: de["schritt.gespraech"] });
+  for (const [kurz, farbe] of Object.entries(farben)) {
+    await expect(gespraech.getByRole("button", { name: `S. ${kurz.slice(1)}`, exact: true })).toHaveCSS("background-color", farbe);
+  }
+  await gespraech.getByRole("button", { name: "S. 2", exact: true }).click();
+  await expect(gespraech.locator(".beleg.offen")).toHaveCSS("background-color", farben.D2);
+});
+
+test("Ticket 275: Der Beleg eines gelöschten Dokuments sagt, dass es fehlt, die übrigen öffnen weiter", async ({ person: { page } }) => {
+  const dokumentId = await themaMitSkript(page);
+  // D1 ist endgültig gelöscht. Das Skript behält D2.
+  const dokumente = [{ kurz: "D2", id: dokumentId, dateiname: "skript.pdf", art: "pdf" as const }];
+  await turnyAbfangen(page, dokumentId, "Alte Aussage [D1 S. 4]. Neue Aussage [D2 S. 1].", undefined, undefined, dokumente);
+  await sessionStarten(page);
+  await page.getByRole("button", { name: de["schritt.weiss_nicht"] }).click();
+
+  const gespraech = page.getByRole("region", { name: de["schritt.gespraech"] });
+  const fehlt = gespraech.getByRole("button", { name: de["schritt.beleg.fehlt"], exact: true });
+  await expect(fehlt).toBeDisabled();
+  await expect(fehlt).toHaveAttribute("title", de["schritt.beleg.fehlt.titel"]);
+  await expect(gespraech.getByRole("button", { name: "S. 4", exact: true })).toHaveCount(0);
+  await expect(gespraech.getByRole("button", { name: "S. 1", exact: true })).toBeEnabled();
+  if (process.env.BILDER_275) await page.screenshot({ path: `${process.env.BILDER_275}/beleg-fehlt.png` });
+});
+
 // Ticket 77: Turnys Arbeitsschritte stehen eingeklappt an seiner Antwort. Ob sie offen sind, hält nur die Ansicht
 // fest, darum sind sie nach neuem Laden wieder zu.
 test("Arbeitsschritte an der Antwort: eingeklappt, ein Klick klappt Suche und Seiten lesen auf", async ({
@@ -183,7 +229,7 @@ test("Arbeitsschritte an der Antwort: eingeklappt, ein Klick klappt Suche und Se
   ];
   await turnyAbfangen(page, dokumentId, ERKLAERUNG, undefined, schritte);
   await sessionStarten(page);
-  await page.getByRole("tabpanel").getByRole("button", { name: de["schritt.neu_fuer_mich"] }).click();
+  await page.getByRole("tabpanel").getByRole("button", { name: de["schritt.weiss_nicht"] }).click();
 
   const gespraech = page.getByRole("region", { name: de["schritt.gespraech"] });
   const zeile = gespraech.getByRole("button", { name: /Was Turny tat \(2\)/ });
@@ -211,7 +257,7 @@ test("Marke mit Zitat: der Beleg zeigt den Satz mit dem Zitat, der Ausschnitt ma
   const dokumentId = await themaMitSkript(page, SKRIPT_ZITAT);
   await turnyAbfangen(page, dokumentId, ERKLAERUNG_ZITAT);
   await sessionStarten(page);
-  await page.getByRole("tabpanel").getByRole("button", { name: de["schritt.neu_fuer_mich"] }).click();
+  await page.getByRole("tabpanel").getByRole("button", { name: de["schritt.weiss_nicht"] }).click();
 
   const gespraech = page.getByRole("region", { name: de["schritt.gespraech"] });
   await expect(gespraech.getByText("ACE-Hemmer senken die Nachlast.")).toBeVisible();
@@ -257,7 +303,7 @@ test("Turn 18: Die Marke hinter der Aussage setzt den Knopf an die Aussage, der 
   const dokumentId = await themaMitSkript(page, SKRIPT_ZITAT);
   await turnyAbfangen(page, dokumentId, TURN_18);
   await sessionStarten(page);
-  await page.getByRole("tabpanel").getByRole("button", { name: de["schritt.neu_fuer_mich"] }).click();
+  await page.getByRole("tabpanel").getByRole("button", { name: de["schritt.weiss_nicht"] }).click();
 
   const gespraech = page.getByRole("region", { name: de["schritt.gespraech"] });
   const aussage = gespraech.locator("span", { hasText: "nur teilweise entfernt." }).last();
@@ -286,7 +332,7 @@ test("Turn 25: Jede Kurzform hat ihren Knopf hinter ihrem Teil, ohne Marke davor
   const dokumentId = await themaMitSkript(page, SKRIPT_ZITAT);
   await turnyAbfangen(page, dokumentId, TURN_25);
   await sessionStarten(page);
-  await page.getByRole("tabpanel").getByRole("button", { name: de["schritt.neu_fuer_mich"] }).click();
+  await page.getByRole("tabpanel").getByRole("button", { name: de["schritt.weiss_nicht"] }).click();
 
   const gespraech = page.getByRole("region", { name: de["schritt.gespraech"] });
   await expect(gespraech.getByRole("button", { name: "S. 15", exact: true })).toHaveCount(5);
@@ -301,7 +347,7 @@ test("Kurzform ohne Marke davor: Die Person sieht Stelle unklar statt [Z6]", asy
   const dokumentId = await themaMitSkript(page, SKRIPT_ZITAT);
   await turnyAbfangen(page, dokumentId, "Die Tonsillotomie macht weniger Schmerzen [Z6], sagt die Folie.\n\n<frage>Was folgt daraus?</frage>");
   await sessionStarten(page);
-  await page.getByRole("tabpanel").getByRole("button", { name: de["schritt.neu_fuer_mich"] }).click();
+  await page.getByRole("tabpanel").getByRole("button", { name: de["schritt.weiss_nicht"] }).click();
 
   const gespraech = page.getByRole("region", { name: de["schritt.gespraech"] });
   const aussage = gespraech.locator("span", { hasText: "weniger Schmerzen" }).last();
@@ -326,7 +372,7 @@ test("Marke mit Zeilen vor der Aussage: Knopf dahinter, Text der Zeilen sichtbar
     { urteil: "stelle_unklar", stelle: null },
   ]);
   await sessionStarten(page);
-  await page.getByRole("tabpanel").getByRole("button", { name: de["schritt.neu_fuer_mich"] }).click();
+  await page.getByRole("tabpanel").getByRole("button", { name: de["schritt.weiss_nicht"] }).click();
 
   const gespraech = page.getByRole("region", { name: de["schritt.gespraech"] });
   await expect(gespraech.getByText(/Z3|Z9/)).toHaveCount(0);
@@ -369,15 +415,67 @@ test("Marke mit Zeilen vor der Aussage: Knopf dahinter, Text der Zeilen sichtbar
   expect(f.y + f.height).toBeLessThanOrEqual(zeile.unten + 4);
 });
 
-test("Neu für mich schickt die Einschätzung ohne Sicherheit ab", async ({ person: { page } }) => {
+// Ticket 406: Der Regler hat keine Startstufe. Senden bleibt gesperrt, bis die Person eine Stufe anklickt, auch 50 %.
+test("Ohne gewählte Sicherheit ist Senden gesperrt, 50 % muss die Person anklicken, danach steht der Regler wieder leer", async ({
+  person: { page },
+}) => {
   const dokumentId = await themaMitSkript(page);
   const eingaben = await turnyAbfangen(page, dokumentId);
   await sessionStarten(page);
 
-  await page.getByRole("tabpanel").getByRole("button", { name: de["schritt.neu_fuer_mich"] }).click();
+  const zug = page.getByRole("tabpanel");
+  const senden = zug.getByRole("button", { name: de["schritt.senden"] });
+  await zug.getByRole("textbox", { name: de["schritt.eingabe"] }).fill("Den Kreislauf grob.");
+  await expect(senden).toBeDisabled();
+  await zug.getByRole("slider", { name: de["schritt.sicherheit"] }).click();
+  await expect(senden).toBeEnabled();
+  await senden.click();
+
+  await expect.poll(() => eingaben).toEqual([{ text: "Den Kreislauf grob.", sicherheit: 50 }]);
+  await expect(zug.getByRole("slider", { name: de["schritt.sicherheit"] })).toHaveAttribute("aria-valuetext", de["wiederholen.nicht_gewaehlt"]);
+});
+
+// Ticket 412: Wo Senden nur wegen der fehlenden Stufe gesperrt ist, sagt ein Hinweis warum.
+test("Ohne gewählte Sicherheit erklärt ein Hinweis, warum Senden gesperrt ist", async ({ person: { page } }) => {
+  const dokumentId = await themaMitSkript(page);
+  const eingaben = await turnyAbfangen(page, dokumentId);
+  await sessionStarten(page);
+
+  const zug = page.getByRole("tabpanel");
+  const feld = zug.getByRole("textbox", { name: de["schritt.eingabe"] });
+  const senden = zug.getByRole("button", { name: de["schritt.senden"] });
+  const hinweis = zug.getByText(de["schritt.sicherheit_hinweis"], { exact: true });
+
+  // Leere Antwort: gesperrt aus anderem Grund, kein Hinweis.
+  await feld.focus();
+  await page.keyboard.press("Enter");
+  await expect(hinweis).toHaveCount(0);
+  await expect(senden).not.toHaveAttribute("title", de["schritt.sicherheit_hinweis"]);
+
+  // Antwort ohne Stufe: der Knopf trägt den Hinweis, Enter zeigt ihn beim Regler, die Antwort bleibt im Feld.
+  await feld.fill("Den Kreislauf grob.");
+  await expect(senden).toHaveAttribute("title", de["schritt.sicherheit_hinweis"]);
+  await feld.press("Enter");
+  await expect(hinweis).toBeVisible();
+  await expect(feld).toHaveValue("Den Kreislauf grob.");
+  expect(eingaben).toEqual([]);
+
+  // Mit Stufe verschwindet der Hinweis, Enter sendet.
+  await zug.getByRole("slider", { name: de["schritt.sicherheit"] }).click();
+  await expect(hinweis).toHaveCount(0);
+  await feld.press("Enter");
+  await expect.poll(() => eingaben).toEqual([{ text: "Den Kreislauf grob.", sicherheit: 50 }]);
+});
+
+test("Weiss nicht schickt die Einschätzung ohne Sicherheit ab", async ({ person: { page } }) => {
+  const dokumentId = await themaMitSkript(page);
+  const eingaben = await turnyAbfangen(page, dokumentId);
+  await sessionStarten(page);
+
+  await page.getByRole("tabpanel").getByRole("button", { name: de["schritt.weiss_nicht"] }).click();
 
   await expect(page.getByRole("region", { name: de["schritt.gespraech"] }).getByRole("button", { name: "S. 3", exact: true })).toBeVisible();
-  expect(eingaben).toEqual([{ text: de["schritt.neu_fuer_mich"], sicherheit: null, neuFuerMich: true }]);
+  expect(eingaben).toEqual([{ text: de["schritt.weiss_nicht"], sicherheit: null }]);
 });
 
 // Ticket 15: Fällt eine Lernzielfrage durch die Prüfung, schickt der Server "neu" und Turny beginnt von vorn. Die Person
@@ -413,6 +511,7 @@ test("nach neu verschwindet der erste Anlauf aus dem Gespräch", async ({ person
 
   const zug = page.getByRole("tabpanel");
   await zug.getByRole("textbox", { name: de["schritt.eingabe"] }).fill("Den Kreislauf grob.");
+  await zug.getByRole("slider", { name: de["schritt.sicherheit"] }).click();
   await zug.getByRole("button", { name: de["schritt.senden"] }).click();
 
   const gespraech = page.getByRole("region", { name: de["schritt.gespraech"] });
@@ -435,14 +534,14 @@ test("die Lernzielfrage fragt die Sicherheit zusammen mit der Antwort ab", async
 
   const zug = page.getByRole("tabpanel");
   await expect(zug.getByText(frage)).toBeVisible();
-  await expect(zug.getByText(de["schritt.format.frei"])).toBeVisible();
+  await expect(zug.locator(".zug-frage")).toBeVisible();
   await expect(zug.getByText(de["schritt.wie_sicher"])).toBeVisible();
   await expect(zug.getByRole("button", { name: de["schritt.weiss_nicht"] })).toBeVisible();
-  await zug.getByRole("slider", { name: de["schritt.sicherheit"] }).fill("5");
+  await zug.getByRole("slider", { name: de["schritt.sicherheit"] }).fill("90");
   await zug.getByRole("textbox", { name: de["schritt.eingabe"] }).fill("Weniger Nachlast.");
   await zug.getByRole("button", { name: de["schritt.senden"] }).click();
 
-  await expect.poll(() => eingaben).toEqual([{ text: "Weniger Nachlast.", sicherheit: 90, neuFuerMich: false }]);
+  await expect.poll(() => eingaben).toEqual([{ text: "Weniger Nachlast.", sicherheit: 90 }]);
 });
 
 // Ticket 16: Nach der Antwort auf eine Lernzielfrage steht die Bewertung als Karte unter der Antwort, wie im Mockup.
@@ -579,7 +678,8 @@ test("ein Hinweis pro Turn als Karte mit Kategorie, im Antwortbereich der zweite
   await expect(gespraech.getByText("Deine Antwort ist leider nicht korrekt.")).toBeVisible();
   const zug = page.getByRole("tabpanel");
   await expect(zug.getByText(offeneFrage)).toBeVisible();
-  await expect(zug.getByText(de["schritt.zweiter_anlauf"])).toBeVisible();
+  // Ticket 339: Der Zusatz "Zweiter Anlauf, nutze den Hinweis links." entfällt, der Hinweis ist links leicht orange.
+  await expect(zug.getByText("Zweiter Anlauf")).toHaveCount(0);
   await expect(zug.getByRole("button", { name: /^(Hinweis|Spiegeln|Eingrenzen|Vergleich|Anker|Widerspruch)$/ })).toHaveCount(0);
 
   const anker = gespraech.getByRole("note").nth(1);
@@ -612,6 +712,9 @@ test("Eigenschaft über der Frage, Session anpassen speichert Ziel, Tiefe, Regle
   await expect(dialog.getByText(de["anpassen.ab_naechster"])).toBeVisible();
   await dialog.getByRole("radio", { name: new RegExp(de["neue_session.fokus.anwenden"]) }).click();
   await dialog.getByRole("radio", { name: new RegExp(de["neue_session.tiefe.detail"]) }).click();
+  // Ticket 254: Die Regler stehen in drei Zeilen zum Aufklappen.
+  await dialog.getByRole("button", { name: /^Wie ist die Frage gebaut\?/ }).click();
+  await dialog.getByRole("button", { name: new RegExp(`^${de["fragearten.gruppe.arbeiten"]}`) }).click();
   await dialog.getByRole("slider", { name: de["neue_session.regler.transfer"] }).fill("0");
   await expect(dialog.getByRole("slider", { name: de["neue_session.regler.apply"] })).toHaveAttribute("aria-valuetext", de["neue_session.stufe.maximal"]);
   const materialtreue = dialog.getByRole("radiogroup", { name: de["rahmen.materialtreue"] });
@@ -635,11 +738,13 @@ test("Eigenschaft über der Frage, Session anpassen speichert Ziel, Tiefe, Regle
   const { rahmen } = themaSchema.parse(await (await page.request.get(`/api/themen/${session.themaId ?? ""}`)).json());
   expect(rahmen).toMatchObject({ weglassen: "Kinderkardiologie", materialtreue: "normal" });
 
+  // Ticket 254: Der gespeicherte Regler bleibt und gilt als von Hand geändert.
   await page.getByRole("button", { name: de["anpassen.knopf"] }).click();
-  await expect(page.getByRole("dialog", { name: de["anpassen.titel"] }).getByRole("slider", { name: de["neue_session.regler.transfer"] })).toHaveAttribute(
-    "aria-valuetext",
-    de["neue_session.stufe.aus"],
-  );
+  const wieder = page.getByRole("dialog", { name: de["anpassen.titel"] });
+  await expect(wieder.getByRole("radio", { name: new RegExp(de["neue_session.fokus.anwenden"]) })).toHaveAttribute("aria-checked", "true");
+  await expect(wieder.getByText("Du hast 1 Regler geändert: Transfer.")).toBeVisible();
+  await wieder.getByRole("button", { name: /^Wie ist die Frage gebaut\?/ }).click();
+  await expect(wieder.getByRole("slider", { name: de["neue_session.regler.transfer"] })).toHaveAttribute("aria-valuetext", de["neue_session.stufe.aus"]);
 });
 
 // Ticket 19 und 110: Nach einer motivationalen Abweichung steht unter der Nachricht der Person die Grobfrage wie im
@@ -677,8 +782,29 @@ test("die Grobfrage nach einer Abweichung: eine Gruppe wählen, Weiter, danach d
   });
   await sessionStarten(page);
 
-  const karte = page.getByRole("group", { name: de["grobfrage.titel"] });
+  // Ticket 222: Die Grobfrage steht im Nebenfenster, es öffnet sich von selbst. Im Verlauf steht sie nicht.
+  const fenster = page.getByRole("region", { name: de["neben.titel"] });
+  const karte = fenster.getByRole("group", { name: de["grobfrage.titel"] });
   await expect(karte.getByText(de["grobfrage.frage"])).toBeVisible();
+  await expect(page.getByRole("region", { name: de["schritt.gespraech"] }).getByText(de["grobfrage.frage"])).toHaveCount(0);
+  // Solange die Frage dort wartet, ist die Eingabe in "Deine Antwort" gesperrt und weist auf das Nebenfenster hin.
+  const zug = page.getByRole("tabpanel");
+  await expect(zug.getByText(FRAGE)).toBeVisible();
+  await expect(zug.getByText(de["neben.sperre"])).toBeVisible();
+  await expect(zug.getByRole("textbox")).toHaveCount(0);
+  await page.screenshot({ path: `${BILDER_222}/1-grobfrage-wartet.png` });
+  // Vergrössern deckt den Reiter zu, Verkleinern zeigt ihn wieder. Geschlossen bleibt ein Hinweis mit "Öffnen".
+  await fenster.getByRole("button", { name: de["neben.vergroessern"] }).click();
+  await expect(zug).toBeHidden();
+  await page.screenshot({ path: `${BILDER_222}/2-gross.png` });
+  await fenster.getByRole("button", { name: de["neben.verkleinern"] }).click();
+  await expect(zug).toBeVisible();
+  await fenster.getByRole("button", { name: de["neben.schliessen"] }).click();
+  await expect(fenster).toBeHidden();
+  await expect(page.getByText(de["neben.wartet"], { exact: true })).toBeVisible();
+  await page.screenshot({ path: `${BILDER_222}/4-zu-mit-hinweis.png` });
+  await page.getByRole("button", { name: de["neben.oeffnen"] }).click();
+  await expect(page.getByText(de["neben.wartet"], { exact: true })).toHaveCount(0);
   await karte.getByRole("button", { name: de["grobfrage.weiter"] }).click();
   await expect(karte.getByRole("status")).toHaveText(de["grobfrage.mindestens_eine"]);
   expect(gesendet).toEqual([]);
@@ -690,7 +816,7 @@ test("die Grobfrage nach einer Abweichung: eine Gruppe wählen, Weiter, danach d
   await expect(karte.getByRole("button", { name: de["grobfrage.angst"] })).toHaveAttribute("aria-pressed", "true");
   await karte.getByRole("button", { name: de["grobfrage.weiter"] }).click();
 
-  const fein = page.getByRole("group", { name: de["feinfrage.titel"] });
+  const fein = fenster.getByRole("group", { name: de["feinfrage.titel"] });
   await expect(fein.getByText(feinfrage.text)).toBeVisible();
   await expect(fein.getByRole("button", { name: "Es muss perfekt sitzen" })).toBeVisible();
   await expect(fein.getByRole("textbox", { name: de["feinfrage.anderes"] })).toBeVisible();
@@ -764,8 +890,8 @@ test("S3 Nr. 3: die Quellenprüfung kennzeichnet andere Seite und nicht gestütz
 });
 
 // Ticket 22: Modellwissen steht mit der Marke "Modellwissen, ohne Beleg" hinter der Aussage. Ein Widerspruch im Material
-// zeigt beide Fundstellen wie im Mockup, mit dem Vorschlag und der Attrappe "Externe Evidenz suchen".
-test("Modellwissen ist gekennzeichnet, ein Widerspruch zeigt beide Fundstellen, die Attrappe zählt den Klick und erklärt ihn", async ({
+// zeigt beide Fundstellen wie im Mockup, mit dem Vorschlag und dem Knopf "Externe Evidenz suchen".
+test("Modellwissen ist gekennzeichnet, ein Widerspruch zeigt beide Fundstellen, der Knopf öffnet die Websuche mit Vorschlag", async ({
   person: { page },
 }) => {
   const dokumentId = await themaMitSkript(page);
@@ -799,10 +925,24 @@ test("Modellwissen ist gekennzeichnet, ein Widerspruch zeigt beide Fundstellen, 
     };
     await route.fulfill({ json: gespraech });
   });
-  const klicks: string[] = [];
-  await page.route("**/api/attrappen/*", async (route) => {
-    klicks.push(route.request().url());
-    await route.fulfill({ status: 201 });
+  // Ticket 291: Die Websuche fragt den Suchdienst nur vom Server aus, darum antwortet hier der Browser. Zuerst wie ohne
+  // Schlüssel, dann mit zwei Quellen. Ticket 303: Den Vorschlag für "Was suchst du?" schreibt sonst Turnys Modell.
+  await page.route("**/api/websuche/vorschlag", (route) =>
+    route.fulfill({ json: { frage: "Erste Wahl bei Herzinsuffizienz: ACE-Hemmer oder Diuretika?", quellen: ["leitlinien"] } }),
+  );
+  const gesucht: unknown[] = [];
+  await page.route("**/api/websuche", async (route) => {
+    gesucht.push(route.request().postDataJSON());
+    if (gesucht.length === 1) return route.fulfill({ status: 503, json: { code: "keine_websuche" } });
+    const antwort: Websuche = {
+      dienst: "tavily",
+      anfrage: "ACE inhibitor diuretic first-line heart failure guideline",
+      quellen: [
+        { titel: "ESC Guidelines Heart Failure", url: "https://example.org/esc", auszug: "ACE inhibitors are recommended …" },
+        { titel: "Diuretics in heart failure", url: "https://example.org/diuretics", auszug: "" },
+      ],
+    };
+    return route.fulfill({ json: antwort });
   });
   await sessionStarten(page);
 
@@ -822,9 +962,37 @@ test("Modellwissen ist gekennzeichnet, ein Widerspruch zeigt beide Fundstellen, 
   await expect(page.getByText("skript.pdf · S. 2 / 3 · Fundstellen gelb")).toBeVisible({ timeout: 15_000 });
   await expect(karte.getByRole("button", { name: "skript · S. 3" })).toBeVisible();
 
+  // Ticket 303: Der Knopf öffnet "Externe Evidenz suchen" mit Turnys Vorschlag, gesucht wird erst mit "Suchen".
   await karte.getByRole("button", { name: de["schritt.externe_evidenz"] }).click();
-  await expect(karte.getByRole("status")).toContainText(de["attrappe.hinweis"]);
-  expect(klicks).toEqual([expect.stringContaining("/api/attrappen/externe_evidenz")]);
+  const fenster = page.getByRole("region", { name: de["schritt.externe_evidenz"] });
+  await expect(fenster.getByText("Schau in der aktuellen Leitlinie nach.", { exact: false })).toBeVisible();
+  await expect(fenster.getByLabel(de["evidenz.frage"])).toHaveValue("Erste Wahl bei Herzinsuffizienz: ACE-Hemmer oder Diuretika?");
+  await expect(fenster.getByRole("button", { name: de["evidenz.quelle.leitlinien"] })).toHaveAttribute("aria-pressed", "true");
+  // Ticket 305: Ohne Websites für Leitlinien sagt das Fenster, dass diese Art nicht filtert, und führt zu den Einstellungen.
+  await expect(fenster.getByText(de["evidenz.leitlinien_ohne"])).toBeVisible();
+  await fenster.getByRole("button", { name: de["evidenz.leitlinien_eintragen"] }).click();
+  const einstellungen = page.getByRole("dialog", { name: de["einstellungen.titel"] });
+  await expect(einstellungen.getByRole("heading", { name: de["einstellungen.bereich_lernen"], exact: true })).toBeVisible();
+  await expect(einstellungen.getByRole("textbox", { name: de["einstellungen.leitlinien_neu"] })).toBeInViewport();
+  await einstellungen.getByRole("button", { name: de["einstellungen.schliessen"] }).click();
+  expect(gesucht).toHaveLength(0);
+  await fenster.getByRole("button", { name: de["evidenz.suchen"] }).click();
+  await expect(fenster.getByRole("alert")).toHaveText(de["websuche.keine"]);
+  await fenster.getByRole("button", { name: de["evidenz.quelle.pubmed"] }).click();
+  await fenster.getByRole("button", { name: de["evidenz.suchen"] }).click();
+  const funde = page.getByRole("region", { name: de["evidenz.gefunden"] });
+  const link = funde.getByRole("link", { name: "ESC Guidelines Heart Failure" });
+  await expect(link).toHaveAttribute("href", "https://example.org/esc");
+  await expect(link).toHaveAttribute("target", "_blank");
+  await expect(funde.getByRole("button", { name: new RegExp(de["evidenz.hinzufuegen"]) })).toHaveCount(2);
+  await expect(funde.getByText("Tavily", { exact: false })).toBeVisible();
+  expect(gesucht[1]).toEqual({
+    frage: "Erste Wahl bei Herzinsuffizienz: ACE-Hemmer oder Diuretika?",
+    quellen: ["leitlinien", "pubmed"],
+    andere: "",
+    sessionId: expect.any(String),
+  });
+  await page.screenshot({ path: test.info().outputPath("websuche-quellen.png") });
 });
 
 // Ticket 23: Die Person überspringt die offene Frage mit Gründen, Mehrfachauswahl wie im Mockup. Danach steht im
@@ -920,7 +1088,7 @@ test("Multiple Choice: Option wählen, ohne Denkweg ein Hinweis, mit Denkweg geh
 
   const zug = page.getByRole("tabpanel");
   await expect(zug.getByText(frage)).toBeVisible();
-  await expect(zug.getByText(de["schritt.format.mc"])).toBeVisible();
+  await expect(zug.locator(".zug-frage")).toBeVisible();
   const wahl = zug.getByRole("group", { name: de["schritt.optionen"] });
   await expect(wahl.getByRole("button")).toHaveText(["A Die Vorlast", "B Die Nachlast", "C Die Herzfrequenz"]);
   await wahl.getByRole("button", { name: "A Die Vorlast" }).click();
@@ -929,17 +1097,18 @@ test("Multiple Choice: Option wählen, ohne Denkweg ein Hinweis, mit Denkweg geh
   await expect(wahl.getByRole("button", { name: "A Die Vorlast" })).toHaveAttribute("aria-pressed", "false");
 
   // Mit Option, aber ohne Denkweg: Hinweis statt Antwort.
+  await zug.getByRole("slider", { name: de["schritt.sicherheit"] }).click();
   await zug.getByRole("button", { name: de["schritt.senden"] }).click();
   await expect(zug.getByRole("status")).toHaveText(de["schritt.denkweg_pflicht"]);
   expect(eingaben).toEqual([]);
 
-  await zug.getByRole("slider", { name: de["schritt.sicherheit"] }).fill("4");
+  await zug.getByRole("slider", { name: de["schritt.sicherheit"] }).fill("70");
   const denkweg = zug.getByRole("textbox", { name: de["schritt.denkweg"] });
   await expect(denkweg).toHaveAttribute("placeholder", de["schritt.denkweg"]);
   await denkweg.fill(DENKWEG);
   await zug.getByRole("button", { name: de["schritt.senden"] }).click();
 
-  await expect.poll(() => eingaben).toEqual([{ text: DENKWEG, sicherheit: 70, neuFuerMich: false, option: 1 }]);
+  await expect.poll(() => eingaben).toEqual([{ text: DENKWEG, sicherheit: 70, option: 1 }]);
 });
 
 // Ticket 122: Bei offener Multiple-Choice-Frage ist "Dein Denkweg" gesperrt, bis eine Option gewählt ist, und das
@@ -974,17 +1143,17 @@ test("Multiple Choice: Denkweg gesperrt ohne Option, frei nach Wahl einer Option
   await zug.getByRole("group", { name: de["schritt.optionen"] }).getByRole("button", { name: "B Die Nachlast" }).click();
   await expect(denkweg).toBeEnabled();
   await expect(denkweg).toHaveAttribute("placeholder", de["schritt.denkweg"]);
-  await zug.getByRole("slider", { name: de["schritt.sicherheit"] }).fill("4");
+  await zug.getByRole("slider", { name: de["schritt.sicherheit"] }).fill("70");
   await denkweg.fill(DENKWEG);
   await zug.getByRole("button", { name: de["schritt.senden"] }).click();
-  await expect.poll(() => eingaben).toEqual([{ text: DENKWEG, sicherheit: 70, neuFuerMich: false, option: 1 }]);
+  await expect.poll(() => eingaben).toEqual([{ text: DENKWEG, sicherheit: 70, option: 1 }]);
 });
 
 test("Multiple Choice: Weiss nicht geht ohne gewählte Option an den Server", async ({ person: { page } }) => {
   const { zug, eingaben } = await mcOhneWahl(page);
 
   await zug.getByRole("button", { name: de["schritt.weiss_nicht"] }).click();
-  await expect.poll(() => eingaben).toEqual([{ text: de["schritt.weiss_nicht"], sicherheit: null, neuFuerMich: false, option: null }]);
+  await expect.poll(() => eingaben).toEqual([{ text: de["schritt.weiss_nicht"], sicherheit: null, option: null }]);
 });
 
 test("Multiple Choice: die Bewertungskarte nennt die richtige Option mit Urteil zur Wahl der Person", async ({ person: { page } }) => {
@@ -1033,14 +1202,14 @@ test("Nebenfrage: Turny fragt zurück, dann antwortet er im eigenen Feld, die of
   const frage = "Ein Patient nimmt neu einen ACE-Hemmer. Was ändert sich für sein Herz?";
   const RUECKFRAGE = "Was denkst du selbst: Gegen was pumpt das Herz an?";
   const ANTWORT = 'Ja, mit dem Druck liegst du richtig: Die Nachlast ist der Druck, gegen den das Herz pumpt. [D1 S. 3 "senken die Nachlast"]';
-  /** Ticket 130: Die Person sieht die Marke ohne ihr Zitat. */
-  const SICHTBAR = "Ja, mit dem Druck liegst du richtig: Die Nachlast ist der Druck, gegen den das Herz pumpt. [D1 S. 3]";
+  const SICHTBAR = "Ja, mit dem Druck liegst du richtig: Die Nachlast ist der Druck, gegen den das Herz pumpt.";
   const nebenfragen: NonNullable<Gespraech["nebenfragen"]> = [];
   const eingaben: unknown[] = [];
   await page.route("**/api/sessions/*/gespraech", async (route) => {
     const dokumente: Gespraech["dokumente"] = [{ kurz: "D1", id: dokumentId, dateiname: "skript.pdf", art: "pdf" }];
     const gespraech: Gespraech = {
-      nachrichten: [],
+      // Ticket 321: Die Karte hängt unter Turnys letzter Nachricht und umrandet sie. Ohne Nachricht gibt es keine Marke. Ihre Zeit liegt vor den Nebenfragen, die Karte zeigt nur, was danach geschah.
+      nachrichten: [{ id: crypto.randomUUID(), rolle: "turny", text: "Wir beginnen bei der Nachlast.", sicherheit: null, zeitpunkt: "2026-01-01T00:00:00.000Z" }],
       offen: { art: "lernzielfrage", text: frage },
       dokumente,
       bewertungen: [],
@@ -1059,7 +1228,7 @@ test("Nebenfrage: Turny fragt zurück, dann antwortet er im eigenen Feld, die of
       letzte.gedanke = text;
       letzte.antwort = antwort = ANTWORT;
     } else {
-      nebenfragen.push({ id: crypto.randomUUID(), frage: text, rueckfrage: (antwort = RUECKFRAGE), gedanke: null, antwort: null });
+      nebenfragen.push({ id: crypto.randomUUID(), frage: text, rueckfrage: (antwort = RUECKFRAGE), gedanke: null, antwort: null, zeitpunkt: new Date().toISOString() });
     }
     const fertig = { art: "fertig", nachricht: { id: crypto.randomUUID(), rolle: "turny", text: antwort, zeitpunkt: new Date().toISOString() } };
     await route.fulfill({
@@ -1072,20 +1241,242 @@ test("Nebenfrage: Turny fragt zurück, dann antwortet er im eigenen Feld, die of
   const zug = page.getByRole("tabpanel");
   await zug.getByRole("button", { name: de["turny_fragen.knopf"] }).click();
   await page.getByRole("menuitem", { name: de["turny_fragen.nebenfrage"] }).click();
+  // Ticket 321: Die Nebenfrage steht in einer Karte unter Turnys letzter Nachricht, die grün umrandet ist.
   const feld = page.getByRole("region", { name: de["nebenfrage.titel"] });
-  await expect(feld.getByText(de["nebenfrage.ausserhalb"])).toBeVisible();
+  await expect(feld).toBeVisible();
+  await expect(page.locator(".nachricht-marke")).toHaveCount(1);
   await feld.getByRole("textbox", { name: de["nebenfrage.eingabe"] }).fill("Was ist eigentlich die Nachlast?");
-  await feld.getByRole("button", { name: de["nebenfrage.fragen"] }).click();
+  await feld.getByRole("button", { name: de["nebenfrage.fragen"], exact: true }).click();
   await expect(feld.getByText(RUECKFRAGE)).toBeVisible();
-  await feld.getByRole("textbox", { name: de["nebenfrage.eingabe"] }).fill("Irgendwas mit Druck?");
-  await feld.getByRole("button", { name: de["nebenfrage.fragen"] }).click();
+  // Ticket 222: Turnys Rückfrage wartet in der Karte, solange ist die Eingabe in "Deine Antwort" gesperrt.
+  await expect(zug.getByText(de["neben.sperre_schliessbar"])).toBeVisible();
+  await expect(zug.getByRole("textbox", { name: de["schritt.eingabe"] })).toHaveCount(0);
+  // Ticket 321: Ein Klick daneben schliesst die Karte. Der Hinweis rechts öffnet sie wieder, die Marke bleibt.
+  await page.getByRole("tab", { name: de["schritt.reiter.viewer"] }).click();
+  await expect(feld).toHaveCount(0);
+  await expect(page.locator(".nachricht-marke")).toHaveCount(1);
+  await page.getByRole("tab", { name: de["schritt.reiter.antwort"] }).click();
+  // Ticket 475: Geschlossen gibt die Karte "Deine Antwort" frei, ohne dass die Person Turnys Rückfrage beantwortet.
+  const hauptfeld = zug.getByRole("textbox", { name: de["schritt.eingabe"] });
+  await expect(hauptfeld).toBeEditable();
+  await page.getByRole("button", { name: de["neben.oeffnen"] }).click();
+  await expect(hauptfeld).toHaveCount(0);
+  await feld.getByRole("button", { name: de["karte.schliessen"] }).click();
+  await expect(hauptfeld).toBeEditable();
+  // Ebenso das angeheftete Nebenfenster.
+  await page.getByRole("button", { name: de["neben.oeffnen"] }).click();
+  await feld.getByRole("button", { name: de["karte.anheften"] }).click();
+  await expect(hauptfeld).toHaveCount(0);
+  await page.getByRole("button", { name: de["neben.schliessen"] }).click();
+  await expect(hauptfeld).toBeEditable();
+  await page.getByRole("button", { name: de["neben.oeffnen"] }).click();
+  await expect(feld.getByText(RUECKFRAGE)).toBeVisible();
+  // Ticket 476: Umschalt+Enter macht eine neue Zeile und das Feld wächst, Enter sendet.
+  const nebenfeld = feld.getByRole("textbox", { name: de["nebenfrage.eingabe"] });
+  const einzeilig = (await nebenfeld.boundingBox())?.height ?? 0;
+  await nebenfeld.fill("Irgendwas");
+  await nebenfeld.press("Shift+Enter");
+  await nebenfeld.pressSequentially("mit Druck?");
+  expect((await nebenfeld.boundingBox())?.height ?? 0).toBeGreaterThan(einzeilig + 10);
+  await nebenfeld.press("Enter");
 
-  await expect(feld.getByText(SICHTBAR, { exact: true })).toBeVisible();
+  await expect(feld.getByText(SICHTBAR)).toBeVisible();
+  await expect(feld.getByText("[D1")).toHaveCount(0);
+
+  // Ticket 476: Die Karte lässt sich unten rechts in Höhe und Breite ziehen, die linke obere Ecke bleibt stehen.
+  const vorher = await feld.boundingBox();
+  const griff = await feld.getByRole("separator", { name: de["neben.groesse"] }).boundingBox();
+  if (!vorher || !griff) throw new Error("Karte oder Griff fehlt");
+  await page.mouse.move(griff.x + 9, griff.y + 9);
+  await page.mouse.down();
+  await page.mouse.move(griff.x + 89, griff.y + 69, { steps: 4 });
+  await page.mouse.up();
+  const nachher = await feld.boundingBox();
+  expect(nachher?.width).toBeCloseTo(vorher.width + 80, 0);
+  expect(nachher?.height).toBeCloseTo(vorher.height + 60, 0);
+  expect(nachher?.x).toBeCloseTo(vorher.x, 0);
+  expect(nachher?.y).toBeCloseTo(vorher.y, 0);
+
+  // Ticket 476: Der Beleg klappt in der Karte auf und führt in den Viewer, die Karte bleibt offen.
+  await feld.getByRole("button", { name: "S. 3", exact: true }).click();
+  await feld.locator(".beleg-ausschnitt").click();
+  await expect(page.getByRole("tab", { name: de["schritt.reiter.viewer"] })).toHaveAttribute("aria-selected", "true");
+  await expect(feld).toBeVisible();
+  await expect(page.getByText(/S\. 3 \/ 3/)).toBeVisible();
+  await page.getByRole("tab", { name: de["schritt.reiter.antwort"] }).click();
+  await expect(feld).toHaveCount(0);
+  await page.getByRole("button", { name: de["turny_fragen.knopf"] }).first().click();
+  await page.getByRole("menuitem", { name: de["turny_fragen.nebenfrage"] }).click();
   await expect(feld.getByText("Was ist eigentlich die Nachlast?")).toBeVisible();
-  expect(eingaben).toEqual([{ text: "Was ist eigentlich die Nachlast?" }, { text: "Irgendwas mit Druck?" }]);
-  // Ausserhalb des Hauptchats, und die offene Frage bleibt.
-  await expect(page.getByRole("region", { name: de["schritt.gespraech"] }).getByText(SICHTBAR)).toHaveCount(0);
+  expect(eingaben).toEqual([{ text: "Was ist eigentlich die Nachlast?" }, { text: "Irgendwas\nmit Druck?" }]);
+  // Ausserhalb des Hauptchats, und die offene Frage bleibt. Die Karte liegt nur über dem Verlauf.
+  await expect(page.locator(".schritt-verlauf > .schritt-turny", { hasText: SICHTBAR })).toHaveCount(0);
+  // Escape schliesst die Karte.
+  await page.keyboard.press("Escape");
+  await expect(feld).toHaveCount(0);
   await expect(zug.getByText(frage)).toBeVisible();
+  await expect(zug.getByRole("textbox", { name: de["schritt.eingabe"] })).toBeVisible();
+});
+
+// Ticket 371, entschieden am 22.12.2026 vom Gründer: Eine verschobene Karte liegt über allem anderen der Session, auch über dem Plan.
+test("Nebenfrage: zieht die Person die Karte zum Plan hoch, liegt sie über dem Plan", async ({ person: { page } }) => {
+  const dokumentId = await themaMitSkript(page);
+  await turnyAbfangen(page, dokumentId);
+  await sessionStarten(page);
+
+  const zug = page.getByRole("tabpanel");
+  await expect(zug.locator(".zug-frage")).toBeVisible();
+  await page.getByRole("button", { name: de["session.plan"] }).click();
+  const plan = page.locator(".plan-karte");
+  await expect(plan).toBeVisible();
+
+  await zug.getByRole("button", { name: de["turny_fragen.knopf"] }).click();
+  await page.getByRole("menuitem", { name: de["turny_fragen.nebenfrage"] }).click();
+  const karte = page.getByRole("region", { name: de["nebenfrage.titel"] });
+  await expect(karte).toBeVisible();
+
+  const kopf = karte.locator(".nebenkarte-titel");
+  const von = await kopf.boundingBox();
+  const planBox = await plan.boundingBox();
+  if (!von || !planBox) throw new Error("Karte oder Plan ohne Lage");
+  const ziel = { x: planBox.x + planBox.width / 2, y: planBox.y + planBox.height / 2 };
+  await page.mouse.move(von.x + von.width / 2, von.y + von.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(ziel.x, ziel.y, { steps: 12 });
+  await page.mouse.up();
+
+  // Der Punkt der Kopfzeile, der jetzt über dem Plan steht, gehört zur Karte und nicht zum Plan.
+  const nachher = await kopf.boundingBox();
+  if (!nachher) throw new Error("Karte ohne Lage");
+  const punkt = { x: nachher.x + nachher.width / 2, y: nachher.y + nachher.height / 2 };
+  expect(punkt.y).toBeLessThan(planBox.y + planBox.height);
+  const oben = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest(".nebenkarte") !== null, punkt);
+  expect(oben).toBe(true);
+});
+
+// Ticket 222: Das Gespräch nach einer Abweichung läuft im Nebenfenster, mit den Knöpfen "Plan anpassen" und "Weiter lernen".
+test("Nebenfenster: das Gespräch nach einer Abweichung steht dort mit seinem Eingabefeld, die Antwort geht von dort ab", async ({ person: { page } }) => {
+  const dokumentId = await themaMitSkript(page);
+  await turnyAbfangen(page, dokumentId);
+  const zeit = new Date().toISOString();
+  const anlass = crypto.randomUUID();
+  const eingaben: unknown[] = [];
+  await page.route("**/api/sessions/*/gespraech", async (route) => {
+    const gespraech: Gespraech = {
+      nachrichten: [
+        { id: anlass, rolle: "person", text: "Wozu brauch ich das überhaupt?", sicherheit: null, zeitpunkt: zeit },
+        { id: crypto.randomUUID(), rolle: "turny", text: "Was passt am ehesten?", sicherheit: null, zeitpunkt: zeit, neben: "abweichung" },
+        { id: crypto.randomUUID(), rolle: "person", text: "Der Weg ist mir zu lang", sicherheit: null, zeitpunkt: zeit, neben: "abweichung" },
+        { id: crypto.randomUUID(), rolle: "turny", text: "Du willst ans Ziel, der Weg zieht sich. Wollen wir den Plan kürzen?", sicherheit: null, zeitpunkt: zeit, neben: "abweichung", planwahl: true },
+      ],
+      offen: { art: "einschaetzung", text: FRAGE },
+      dokumente: [{ kurz: "D1", id: dokumentId, dateiname: "skript.pdf", art: "pdf" }],
+      bewertungen: [],
+      hinweise: [],
+      grobfragen: [{ nachrichtId: anlass, gewaehlt: "prozess", feinfrage: null, laeuft: true }],
+    };
+    await route.fulfill({ json: gespraech });
+  });
+  await page.route("**/api/sessions/*/turny", async (route) => {
+    eingaben.push(route.request().postDataJSON());
+    const fertig = { art: "fertig", nachricht: { id: crypto.randomUUID(), rolle: "turny", text: "Gut.", zeitpunkt: zeit } };
+    await route.fulfill({ headers: { "content-type": "text/event-stream" }, body: `event: fertig\ndata: ${JSON.stringify(fertig)}\n\n` });
+  });
+  await sessionStarten(page);
+
+  const fenster = page.getByRole("region", { name: de["neben.titel"] });
+  const verlauf = page.getByRole("region", { name: de["schritt.gespraech"] });
+  await expect(fenster.getByText("Du willst ans Ziel, der Weg zieht sich. Wollen wir den Plan kürzen?")).toBeVisible();
+  await expect(fenster.getByRole("group", { name: de["abweichung.planwahl"] }).getByRole("button", { name: de["abweichung.plan_anpassen"] })).toBeVisible();
+  await expect(verlauf.getByText("Wozu brauch ich das überhaupt?")).toBeVisible();
+  await expect(verlauf.getByText("Der Weg ist mir zu lang")).toHaveCount(0);
+  await expect(page.getByRole("tabpanel").getByRole("textbox")).toHaveCount(0);
+  await page.screenshot({ path: `${BILDER_222}/7-abweichung.png` });
+
+  await fenster.getByRole("textbox", { name: de["abweichung.eingabe"] }).fill("Ja, kürzen wir.");
+  await fenster.getByRole("button", { name: de["planmodus.senden"] }).click();
+  await expect.poll(() => eingaben).toEqual([expect.objectContaining({ text: "Ja, kürzen wir.", sicherheit: null })]);
+  await expect(fenster.getByRole("textbox", { name: de["abweichung.eingabe"] })).toHaveValue("");
+});
+
+// Ticket 205: Bei "Angst und Anspannung" stehen die Atemübung und die eigenen Einträge unter Turnys Nachricht.
+test("Anspannung: Atemübung, eigener Eintrag als Antwort, Neues speichern", async ({ person: { page } }) => {
+  const dokumentId = await themaMitSkript(page);
+  await page.request.patch("/api/ich", { headers: { origin: process.env.TURNED_BROWSER_URL ?? "" }, data: { ressourcen: ["Ein Spaziergang"] } });
+  await page.reload();
+  await turnyAbfangen(page, dokumentId);
+  const zeit = new Date().toISOString();
+  const anlass = crypto.randomUUID();
+  const eingaben: unknown[] = [];
+  await page.route("**/api/sessions/*/gespraech", async (route) => {
+    const gespraech: Gespraech = {
+      nachrichten: [
+        { id: anlass, rolle: "person", text: "Ich habe Angst vor der Prüfung.", sicherheit: null, zeitpunkt: zeit },
+        { id: crypto.randomUUID(), rolle: "turny", text: "Tee klingt gut. Was würde dir jetzt helfen?", sicherheit: null, zeitpunkt: zeit, neben: "abweichung", merken: [{ liste: "ressourcen", text: "Eine Tasse Tee" }] },
+      ],
+      offen: { art: "einschaetzung", text: FRAGE },
+      dokumente: [{ kurz: "D1", id: dokumentId, dateiname: "skript.pdf", art: "pdf" }],
+      bewertungen: [],
+      hinweise: [],
+      grobfragen: [{ nachrichtId: anlass, gewaehlt: "angst", feinfrage: null, laeuft: true }],
+    };
+    await route.fulfill({ json: gespraech });
+  });
+  await page.route("**/api/sessions/*/turny", async (route) => {
+    eingaben.push(route.request().postDataJSON());
+    const fertig = { art: "fertig", nachricht: { id: crypto.randomUUID(), rolle: "turny", text: "Gut.", zeitpunkt: zeit } };
+    await route.fulfill({ headers: { "content-type": "text/event-stream" }, body: `event: fertig\ndata: ${JSON.stringify(fertig)}\n\n` });
+  });
+  await sessionStarten(page);
+
+  const hilfe = page.getByRole("region", { name: de["neben.titel"] }).getByRole("group", { name: de["guttun.ressourcen"] });
+  await hilfe.getByRole("button", { name: de["warten.atmen"] }).click();
+  const uebung = page.getByRole("dialog", { name: de["atem.titel"] });
+  await expect(uebung).toBeVisible();
+  await uebung.getByRole("button", { name: de["atem.beenden"] }).click();
+  await expect(uebung).toBeHidden();
+  await page.getByRole("button", { name: de["guttun.ressourcen_speichern"].replace("{eintrag}", "Eine Tasse Tee") }).click();
+  await expect(page.getByText(de["guttun.gespeichert"].replace("{eintrag}", "Eine Tasse Tee"))).toBeVisible();
+  await expect(hilfe.getByRole("button", { name: "Eine Tasse Tee" })).toBeVisible();
+  await hilfe.getByRole("button", { name: "Ein Spaziergang" }).click();
+  await expect.poll(() => eingaben).toEqual([expect.objectContaining({ text: "Das hilft mir jetzt: Ein Spaziergang" })]);
+});
+
+// Ticket 222: Was im Nebenfenster geschah, kommt mit dem Gespräch vom Server und steht darum auch nach dem Neuladen da.
+test("Nebenfenster: Planmodus, Nebenfrage und Zwischenfrage von früher stehen dort in ihrer Reihenfolge, nicht im Verlauf", async ({ person: { page } }) => {
+  const dokumentId = await themaMitSkript(page);
+  await turnyAbfangen(page, dokumentId);
+  const frage = "Ein Patient nimmt neu einen ACE-Hemmer. Was ändert sich für sein Herz?";
+  const um = (minute: number) => new Date(Date.UTC(2026, 11, 20, 10, minute)).toISOString();
+  await page.route("**/api/sessions/*/gespraech", async (route) => {
+    const gespraech: Gespraech = {
+      nachrichten: [
+        { id: crypto.randomUUID(), rolle: "turny", text: "Das Herz pumpt gegen einen Widerstand.", sicherheit: null, zeitpunkt: um(0) },
+        { id: crypto.randomUUID(), rolle: "person", text: "Lass die ACE-Hemmer heute weg.", sicherheit: null, zeitpunkt: um(3), neben: "plan" },
+        { id: crypto.randomUUID(), rolle: "turny", text: "Gut, ich lasse den Schritt aus.", sicherheit: null, zeitpunkt: um(4), neben: "plan" },
+      ],
+      offen: { art: "lernzielfrage", text: frage },
+      dokumente: [{ kurz: "D1", id: dokumentId, dateiname: "skript.pdf", art: "pdf" }],
+      bewertungen: [],
+      grobfragen: [],
+      hinweise: [],
+      nebenfragen: [{ id: crypto.randomUUID(), frage: "Was ist die Nachlast?", rueckfrage: "Was denkst du?", gedanke: "Druck", antwort: "Genau, der Druck.", zeitpunkt: um(1) }],
+      zwischenfragen: [{ versuchId: crypto.randomUUID(), frage: "Was misst die Vorlast?", antwort: "Die Füllung", ergebnis: "richtig", zeitpunkt: um(2) }],
+    };
+    await route.fulfill({ json: gespraech });
+  });
+  await sessionStarten(page);
+
+  const verlauf = page.getByRole("region", { name: de["schritt.gespraech"] });
+  await expect(verlauf.getByText("Das Herz pumpt gegen einen Widerstand.")).toBeVisible();
+  await expect(verlauf.getByText("Lass die ACE-Hemmer heute weg.")).toHaveCount(0);
+  // Nichts wartet: Das Fenster bleibt zu, und die Eingabe ist frei.
+  const fenster = page.getByRole("region", { name: de["neben.titel"] });
+  await expect(fenster).toBeHidden();
+  await expect(page.getByRole("tabpanel").getByRole("textbox", { name: de["schritt.eingabe"] })).toBeVisible();
+  // Ticket 375: Frühere Nebenfragen lassen sich nicht mehr per Knopf nachlesen, der Knopf ist weg.
+  await expect(page.getByRole("button", { name: de["neben.titel"] })).toHaveCount(0);
+  await page.screenshot({ path: `${BILDER_222}/3-von-frueher.png` });
 });
 
 // Ticket 120: "Turny fragen" → "als Diagramm erklären" öffnet "Visualisieren als …". Das Diagramm steht im Hauptchat.
@@ -1138,6 +1529,92 @@ test("Diagramm: Auswahl der Art, Erzeugen, Turny zeichnet es im Gespräch, die o
   await expect(zug.getByText(frage)).toBeVisible();
 });
 
+// Ticket 374: "Turny soll …" ist ein Dropdown unter dem Pfeil, rechtsbündig, über dem übrigen Inhalt. Klick daneben und
+// Escape schliessen es.
+test("Turny soll …: Dropdown rechtsbündig unter dem Pfeil, Escape und Klick daneben schliessen es", async ({ person: { page } }) => {
+  const dokumentId = await themaMitSkript(page);
+  await turnyAbfangen(page, dokumentId);
+  const frage = "Ein Patient nimmt neu einen ACE-Hemmer. Was ändert sich für sein Herz?";
+  await page.route("**/api/sessions/*/gespraech", async (route) => {
+    const dokumente: Gespraech["dokumente"] = [{ kurz: "D1", id: dokumentId, dateiname: "skript.pdf", art: "pdf" }];
+    const gespraech: Gespraech = { nachrichten: [], offen: { art: "lernzielfrage", text: frage }, dokumente, bewertungen: [], grobfragen: [], hinweise: [] };
+    await route.fulfill({ json: gespraech });
+  });
+  await sessionStarten(page);
+
+  const zug = page.getByRole("tabpanel");
+  const pfeil = zug.getByRole("button", { name: de["turny_fragen.knopf"] });
+  const gruppe = zug.locator(".senden-gruppe");
+  const menue = page.getByRole("menu", { name: de["turny_fragen.soll"] });
+  await expect(menue).toHaveCount(0);
+  await pfeil.click();
+  await expect(menue).toBeVisible();
+  const g = await gruppe.boundingBox();
+  const m = await menue.boundingBox();
+  if (!g || !m) throw new Error("Pille oder Dropdown ohne Ausmasse");
+  expect(m.y).toBeGreaterThanOrEqual(g.y + g.height - 1);
+  expect(Math.abs(m.x + m.width - (g.x + g.width))).toBeLessThanOrEqual(2);
+  expect(await menue.evaluate((e) => getComputedStyle(e).boxShadow)).not.toBe("none");
+  // Es liegt über dem übrigen Inhalt: Der Punkt in seiner Mitte trifft das Dropdown selbst.
+  expect(await menue.evaluate((e) => {
+    const r = e.getBoundingClientRect();
+    return e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+  })).toBe(true);
+
+  await page.keyboard.press("Escape");
+  await expect(menue).toHaveCount(0);
+  await pfeil.click();
+  await expect(menue).toBeVisible();
+  await zug.getByText(frage).click();
+  await expect(menue).toHaveCount(0);
+});
+
+// Ticket 374: Das Feld der Nebenfrage hat denselben Pfeil. "als Diagramm erklären" zeigt das Diagramm in der Karte.
+test("Nebenfrage: Pfeil mit Dropdown, Diagramm erscheint in der Karte der Nebenfrage", async ({ person: { page } }) => {
+  const dokumentId = await themaMitSkript(page);
+  await turnyAbfangen(page, dokumentId);
+  const frage = "Ein Patient nimmt neu einen ACE-Hemmer. Was ändert sich für sein Herz?";
+  const BITTE = "Visualisiere als Mindmap: Nachlast";
+  const TURNY = "Mindmap zu „Nachlast“:\n\n```mermaid\nmindmap\n  root((Nachlast))\n    Druck\n    Herzarbeit\n```";
+  const nebenfragen: NonNullable<Gespraech["nebenfragen"]> = [];
+  const eingaben: unknown[] = [];
+  await page.route("**/api/sessions/*/gespraech", async (route) => {
+    const dokumente: Gespraech["dokumente"] = [{ kurz: "D1", id: dokumentId, dateiname: "skript.pdf", art: "pdf" }];
+    const gespraech: Gespraech = { nachrichten: [], offen: { art: "lernzielfrage", text: frage }, dokumente, bewertungen: [], grobfragen: [], hinweise: [], nebenfragen };
+    await route.fulfill({ json: gespraech });
+  });
+  await page.route("**/api/sessions/*/nebenfragen", async (route) => {
+    eingaben.push(route.request().postDataJSON());
+    nebenfragen.push({ id: crypto.randomUUID(), frage: BITTE, rueckfrage: null, gedanke: null, antwort: TURNY, zeitpunkt: new Date().toISOString() });
+    const fertig = { art: "fertig", nachricht: { id: crypto.randomUUID(), rolle: "turny", text: TURNY, zeitpunkt: new Date().toISOString() } };
+    await route.fulfill({
+      headers: { "content-type": "text/event-stream" },
+      body: `event: stueck\ndata: ${JSON.stringify({ art: "stueck", text: TURNY })}\n\nevent: fertig\ndata: ${JSON.stringify(fertig)}\n\n`,
+    });
+  });
+  await sessionStarten(page);
+
+  const zug = page.getByRole("tabpanel");
+  await zug.getByRole("button", { name: de["turny_fragen.knopf"] }).click();
+  await page.getByRole("menuitem", { name: de["turny_fragen.nebenfrage"] }).click();
+  const karte = page.getByRole("region", { name: de["nebenfrage.titel"] });
+  await expect(karte).toBeVisible();
+  const pfeil = karte.getByRole("button", { name: de["turny_fragen.knopf"] });
+  await pfeil.click();
+  const menue = karte.getByRole("menu", { name: de["turny_fragen.soll"] });
+  await expect(menue).toBeVisible();
+  await expect(menue.getByRole("menuitem")).toHaveCount(2);
+  await menue.getByRole("menuitem", { name: de["turny_fragen.diagramm"] }).click();
+  const auswahl = karte.getByRole("region", { name: de["diagramm.titel"] });
+  await auswahl.getByRole("button", { name: de["diagramm.art.mindmap"] }).click();
+  await auswahl.getByRole("textbox").fill("Nachlast");
+  await auswahl.getByRole("button", { name: de["diagramm.erzeugen"] }).click();
+
+  await expect(karte.getByRole("img", { name: de["diagramm.bild"] }).locator("svg")).toBeVisible();
+  await expect(karte.getByText("```mermaid")).toHaveCount(0);
+  expect(eingaben).toMatchObject([{ diagramm: { art: "mindmap", worueber: "Nachlast" } }]);
+});
+
 // Ticket 120, für Ticket 121: Der Server kann beide Wege von aussen öffnen, mit dem Text der Eingabe vorausgefüllt.
 test("von aussen: das Ereignis turny_fragen öffnet Nebenfrage oder Visualisieren mit vorausgefülltem Text", async ({ person: { page } }) => {
   const dokumentId = await themaMitSkript(page);
@@ -1165,14 +1642,18 @@ test("von aussen: das Ereignis turny_fragen öffnet Nebenfrage oder Visualisiere
   const senden = zug.getByRole("button", { name: de["schritt.senden"] });
 
   await antwortfeld.fill("Was ist eigentlich die Nachlast?");
+  // Ticket 406: Senden bleibt gesperrt, bis die Person eine Stufe wählt.
+  await zug.getByRole("slider", { name: de["schritt.sicherheit"] }).click();
   await senden.click();
   const feld = page.getByRole("region", { name: de["nebenfrage.titel"] });
   await expect(feld.getByRole("textbox", { name: de["nebenfrage.eingabe"] })).toHaveValue("Was ist eigentlich die Nachlast?");
 
   await antwortfeld.fill("Zeig mir die Nachlast als Diagramm");
+  await zug.getByRole("slider", { name: de["schritt.sicherheit"] }).click();
   await senden.click();
   const auswahl = page.getByRole("region", { name: de["diagramm.titel"] });
   await expect(auswahl.getByRole("textbox")).toHaveValue("Nachlast");
+  // Ticket 321: Der Klick auf "Senden" lag neben der Karte und schloss sie.
   await expect(feld).toHaveCount(0);
   await expect(zug.getByText(frage)).toBeVisible();
 });
@@ -1193,6 +1674,7 @@ test("das Fähnchen an Turnys Nachricht öffnet das Feedback-Fenster, Absenden e
   await sessionStarten(page);
   const zug = page.getByRole("tabpanel");
   await zug.getByRole("textbox", { name: de["schritt.eingabe"] }).fill("Den Kreislauf grob.");
+  await zug.getByRole("slider", { name: de["schritt.sicherheit"] }).click();
   await zug.getByRole("button", { name: de["schritt.senden"] }).click();
   const gespraech = page.getByRole("region", { name: de["schritt.gespraech"] });
   await expect(gespraech.getByText("ACE-Hemmer senken die Nachlast.", { exact: false }).first()).toBeVisible();
@@ -1215,4 +1697,89 @@ test("das Fähnchen an Turnys Nachricht öffnet das Feedback-Fenster, Absenden e
   expect(gesendet).toEqual([
     expect.objectContaining({ ort: "turny", kategorien: ["frage_unklar", "zu_schwer"], kontextMitschicken: true }),
   ]);
+});
+
+// Ticket 403: Ein Griff an der unteren linken Ecke des Nebenfensters zieht Breite des rechten Bereichs und Höhe zugleich. Beides bleibt im Browser gespeichert.
+test("Nebenfenster: der Griff an der Ecke zieht Breite und Höhe, mit Maus und Tastatur, und beides gilt nach dem Neuladen", async ({ person: { page } }) => {
+  await page.setViewportSize({ width: 1400, height: 1000 });
+  const dokumentId = await themaMitSkript(page);
+  await turnyAbfangen(page, dokumentId);
+  const zeit = new Date().toISOString();
+  const abweichung = crypto.randomUUID();
+  await page.route("**/api/sessions/*/gespraech", async (route) => {
+    const gespraech: Gespraech = {
+      nachrichten: [{ id: abweichung, rolle: "person", text: "Wozu brauch ich das überhaupt?", sicherheit: null, zeitpunkt: zeit }],
+      offen: { art: "einschaetzung", text: FRAGE },
+      dokumente: [{ kurz: "D1", id: dokumentId, dateiname: "skript.pdf", art: "pdf" }],
+      bewertungen: [],
+      hinweise: [],
+      grobfragen: [{ nachrichtId: abweichung, gewaehlt: null, feinfrage: null, laeuft: false }],
+    };
+    await route.fulfill({ json: gespraech });
+  });
+  await sessionStarten(page);
+
+  const fenster = page.getByRole("region", { name: de["neben.titel"] });
+  const griff = fenster.getByRole("separator", { name: de["neben.groesse"] });
+  const hoehe = () => fenster.evaluate((f) => Math.round(f.getBoundingClientRect().height));
+  await expect(griff).toBeVisible();
+  await expect(griff).toHaveAttribute("title", de["neben.groesse_ziehen"]);
+  const seite = page.locator(".schritt-seite");
+  const breite = () => seite.evaluate((f) => Math.round(f.getBoundingClientRect().width));
+  const vorher = await hoehe();
+  const breitVorher = await breite();
+
+  // Maus: 100 px nach unten macht das Fenster 100 px höher, 50 px nach links den rechten Bereich 50 px breiter.
+  const kasten = await griff.boundingBox();
+  if (!kasten) throw new Error("Griff ohne Kasten");
+  const x = kasten.x + kasten.width / 2;
+  const y = kasten.y + kasten.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 50, y + 100, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(hoehe).toBe(vorher + 100);
+  await expect.poll(breite).toBe(breitVorher + 50);
+
+  // Tastatur: Pfeil runter 20 px höher, Pfeil hoch 20 px niedriger.
+  await griff.focus();
+  await page.keyboard.press("ArrowDown");
+  await expect.poll(hoehe).toBe(vorher + 120);
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowUp");
+  await expect.poll(hoehe).toBe(vorher + 80);
+
+  // Pfeile links und rechts ändern die Breite wie beim Breitengriff.
+  await page.keyboard.press("ArrowLeft");
+  await expect.poll(breite).toBe(breitVorher + 70);
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(breite).toBe(breitVorher + 50);
+
+  // Grenzen: Ganz hoch bleibt Kopf, Verlauf und Fuss sichtbar, ganz runter bleiben 120 px für den Reiter darunter.
+  await page.keyboard.press("Home");
+  const zug = page.getByRole("tabpanel");
+  await expect.poll(async () => (await zug.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(120);
+  await page.keyboard.press("End");
+  const klein = await hoehe();
+  expect(klein).toBeGreaterThan(100);
+  expect(klein).toBeLessThan(vorher);
+  await page.keyboard.press("Home");
+  const gross = await hoehe();
+  expect(gross).toBeGreaterThan(vorher + 80);
+
+  // Vergrössern und Verkleinern arbeiten weiter, Verkleinern kehrt zur gezogenen Höhe zurück.
+  await fenster.getByRole("button", { name: de["neben.vergroessern"] }).click();
+  await expect(zug).toBeHidden();
+  await fenster.getByRole("button", { name: de["neben.verkleinern"] }).click();
+  await expect(zug).toBeVisible();
+  await expect.poll(hoehe).toBe(gross);
+
+  // Neuladen: Die gezogene Höhe gilt weiter. Der Klick auf "Verkleinern" nahm dem Griff den Fokus.
+  await griff.focus();
+  await page.keyboard.press("End");
+  const breitKlein = await breite();
+  await page.reload();
+  await sessionStarten(page);
+  await expect.poll(hoehe).toBe(klein);
+  await expect.poll(breite).toBe(breitKlein);
 });

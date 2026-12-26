@@ -136,7 +136,8 @@ test("Fehlermeldung mit Knopf Melden: Fenster ohne Kategorien, Absenden mit Text
   await page.request.post("/api/themen", { headers: ORIGIN, data: { name: "Lunge" } });
   await page.route("**/api/themen/*/karten", async (route) => {
     if (route.request().method() !== "GET") return route.fallback();
-    return route.fulfill({ status: 404, json: { code: "nicht_gefunden" } });
+    // Ticket 333: mit Grund, wie der Server ihn jeder Fehlerantwort anhängt.
+    return route.fulfill({ status: 404, json: { code: "nicht_gefunden", grund: { herkunft: "eingabe", wortlaut: "nicht_gefunden", id: "ab12cd34" } } });
   });
   let gesendet: unknown = null;
   page.on("request", (r) => {
@@ -148,6 +149,10 @@ test("Fehlermeldung mit Knopf Melden: Fenster ohne Kategorien, Absenden mit Text
   await page.getByRole("group", { name: de["thema.umschalter"] }).getByRole("button", { name: de["wiederholen.art.karten"], exact: true }).click();
   const bereich = page.getByRole("region", { name: de["karten.titel"] });
   const fehler = bereich.getByRole("alert").filter({ hasText: de["fehler.allgemein"] });
+  // Ticket 333: unter dem ersten Satz Herkunft mit Wortlaut, was hilft, und die ID.
+  await expect(fehler).toContainText(`${de["fehlergrund.von.eingabe"]} nicht_gefunden`);
+  await expect(fehler).toContainText(de["fehlergrund.hilft.eingabe"]);
+  await expect(fehler).toContainText("ab12cd34");
   await fehler.getByRole("button", { name: de["melden.knopf"] }).click();
 
   const fenster = page.getByRole("dialog", { name: de["melden.titel.fehler"] });
@@ -162,5 +167,34 @@ test("Fehlermeldung mit Knopf Melden: Fenster ohne Kategorien, Absenden mit Text
 
   await expect(fenster).toBeHidden();
   await expect(page.getByRole("status").filter({ hasText: de["melden.danke"] })).toBeVisible();
-  expect(gesendet).toMatchObject({ ort: "fehler", fehlertext: de["fehler.allgemein"], fehlercode: "404 nicht_gefunden" });
+  expect(gesendet).toMatchObject({
+    ort: "fehler",
+    fehlertext: de["fehler.allgemein"],
+    fehlercode: "404 nicht_gefunden",
+    fehlerherkunft: de["fehlergrund.von.eingabe"],
+    fehlerwortlaut: "nicht_gefunden",
+    fehlerId: "ab12cd34",
+  });
+});
+
+test("Karte selbst schreiben und dabei ein neues Lernziel anlegen (Ticket 490)", async ({ person: { page } }) => {
+  const thema = (await (await page.request.post("/api/themen", { headers: ORIGIN, data: { name: "Schmerz" } })).json()) as { id: string };
+  const lernziele = [{ wortlaut: "Schmerzarten unterscheiden", denkstufe: "understand", erkennbarAn: "" }];
+  await page.request.post(`/api/themen/${thema.id}/lernziele`, { headers: ORIGIN, data: { lernziele } });
+  await page.reload();
+  await (await leisteOeffnen(page)).getByRole("button", { name: "Schmerz", exact: true }).click();
+  await page.getByRole("main").getByRole("button", { name: de["karten.erstellen"] }).click();
+  const dialog = page.getByRole("dialog", { name: de["karten.erstellen"] });
+  await dialog.getByRole("button", { name: de["karten.wer.selbst"] }).click();
+  const speichern = dialog.getByRole("button", { name: de["karten.selbst_speichern"] });
+  await dialog.getByRole("textbox", { name: de["karten.frage"] }).fill("Was hemmt Aspirin?");
+  await dialog.getByRole("textbox", { name: de["karten.antwort"] }).fill("Die COX, irreversibel.");
+  await expect(speichern).toBeDisabled();
+  await dialog.getByRole("radio", { name: de["karten.neues_lernziel"] }).check();
+  await dialog.getByRole("textbox", { name: new RegExp(de["karten.neues_lernziel"]) }).fill("die Wirkung von Aspirin erklären");
+  await speichern.click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("region", { name: de["karten.titel"] }).getByRole("listitem")).toContainText("Was hemmt Aspirin?");
+  // Das neue Lernziel steht ohne Neuladen in der Liste des Themas.
+  await expect(page.getByText("die Wirkung von Aspirin erklären").first()).toBeVisible();
 });

@@ -20,14 +20,34 @@ const AUSBLENDEN_SEKUNDEN = 10;
  * Ticket 40: Die Wartezeit ist "Erscheint nach" in den Einstellungen. Ist "Zwischenfrage beim Warten" aus, fragt die
  * Karte den Server nicht und kommt nie.
  */
-export function Zwischenfragekarte(props: { sessionId: string; wartet: boolean }) {
+/**
+ * Ticket 222: was die Karte dem Nebenfenster meldet. `da`: Eine Zwischenfrage steht da. `wartet`: Die Person hat sie
+ * behalten und noch nicht fertig beantwortet. `versuchId`: der Versuch, den die Karte gerade zeigt, sobald er feststeht.
+ */
+export interface Zwischenfragestand {
+  da: boolean;
+  wartet: boolean;
+  versuchId: string | null;
+}
+
+export function Zwischenfragekarte(props: { sessionId: string; wartet: boolean; melden?: (stand: Zwischenfragestand) => void }) {
   const t = useT();
   const [frage, setFrage] = useState<Zwischenfrage | null>(null);
   const [behalten, setBehalten] = useState(false);
   const [sekunden, setSekunden] = useState(0);
   const [ausblenden, setAusblenden] = useState<number | null>(null);
+  /** Ticket 222: der Versuch nach dem Antworten, und ob die Person sich schon bewertet hat. */
+  const [versuchId, setVersuchId] = useState<string | null>(null);
+  const [bewertet, setBewertet] = useState(false);
   const { zwischenfrage, zwischenfrageSekunden } = useEinstellungen();
   const laeuft = props.wartet && zwischenfrage;
+
+  const melden = props.melden;
+  const da = frage !== null;
+  const offen = da && behalten && !bewertet;
+  useEffect(() => {
+    melden?.({ da, wartet: offen, versuchId });
+  }, [melden, da, offen, versuchId]);
 
   // Ab dem Start von Turnys Antwort zählen. Nach der Wartezeit fragt die Karte den Server, was sie anbieten kann.
   useEffect(() => {
@@ -77,6 +97,8 @@ export function Zwischenfragekarte(props: { sessionId: string; wartet: boolean }
     setFrage(null);
     setBehalten(false);
     setAusblenden(null);
+    setVersuchId(null);
+    setBewertet(false);
   }
 
   if (!frage) return null;
@@ -118,6 +140,10 @@ export function Zwischenfragekarte(props: { sessionId: string; wartet: boolean }
             tippt={() => {
               setBehalten(true);
             }}
+            beantwortet={setVersuchId}
+            bewertet={() => {
+              setBewertet(true);
+            }}
           />
         )}
         {status && <span className="zwischenfrage-status">{status}</span>}
@@ -141,6 +167,10 @@ function Seitenzweig(props: {
   sessionId: string;
   frage: Extract<Zwischenfrage, { art: "karteikarte" | "abfrage" }>;
   tippt: () => void;
+  /** Ticket 222: Die Antwort ist gespeichert, unter diesem Versuch. */
+  beantwortet: (versuchId: string) => void;
+  /** Ticket 222: Die Person hat sich bewertet, die Zwischenfrage ist fertig. */
+  bewertet: () => void;
 }) {
   const t = useT();
   const [text, setText] = useState("");
@@ -169,6 +199,7 @@ function Seitenzweig(props: {
       return;
     }
     setAntwort(zurueck.wert);
+    props.beantwortet(zurueck.wert.versuchId);
   }
 
   async function bewerten(eingabe: ZwischenfrageBewertungEingabe) {
@@ -182,6 +213,7 @@ function Seitenzweig(props: {
       return;
     }
     setErgebnis(zurueck.wert);
+    props.bewertet();
   }
 
   return (
@@ -214,6 +246,7 @@ function Seitenzweig(props: {
             </button>
           </div>
           <Sicherheitsregler
+            beschriftet
             stufe={stufe}
             waehlen={(s) => {
               setStufe(s);

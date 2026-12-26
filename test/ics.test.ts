@@ -14,8 +14,11 @@ function termin(teil: Partial<Termin>): Termin {
     themaName: "Kardiologie",
     name: "Prüfung Kardiologie",
     art: "pruefung",
+    prioritaet: "normal",
     datum: "2027-02-15",
     uhrzeit: null,
+    endeDatum: null,
+    endeUhrzeit: null,
     ...teil,
   };
 }
@@ -49,23 +52,26 @@ describe("ICS-Datei", () => {
     );
   });
 
-  test("ein Lerntermin hat Beginn und Ende mit Uhrzeit, eine Stunde lang, in der Ortszeit des Kalenders", () => {
+  test("ein Lerntermin mit Uhrzeit ohne Ende ist ein Zeitpunkt ohne DTEND, in der Ortszeit des Kalenders", () => {
     const zeilen = aufgefaltet(
       kalenderDatei([termin({ name: "Hirnnerven", art: "lerntermin", uhrzeit: "14:30" })], { jetzt: JETZT, sprache: "de" }),
     );
     expect(zeilen).toContain("DTSTART:20270215T143000");
-    expect(zeilen).toContain("DTEND:20270215T153000");
+    expect(zeilen.some((z) => z.startsWith("DTEND"))).toBe(false);
     expect(zeilen).toContain("DESCRIPTION:Lerntermin · Kardiologie");
     // Ein Lerntermin belegt Zeit, anders als ein ganztägiger Termin.
     expect(zeilen).not.toContain("TRANSP:TRANSPARENT");
   });
 
-  test("ein Lerntermin spät am Abend endet am Folgetag", () => {
+  test("ein Lerntermin mit Ende steht als Spanne mit diesem Ende", () => {
     const zeilen = aufgefaltet(
-      kalenderDatei([termin({ art: "lerntermin", datum: "2027-12-31", uhrzeit: "23:30" })], { jetzt: JETZT, sprache: "de" }),
+      kalenderDatei([termin({ art: "lerntermin", uhrzeit: "14:30", endeDatum: "2027-02-15", endeUhrzeit: "16:00" })], {
+        jetzt: JETZT,
+        sprache: "de",
+      }),
     );
-    expect(zeilen).toContain("DTSTART:20271231T233000");
-    expect(zeilen).toContain("DTEND:20280101T003000");
+    expect(zeilen).toContain("DTSTART:20270215T143000");
+    expect(zeilen).toContain("DTEND:20270215T160000");
   });
 
   test("ein übriger Termin ist ganztägig", () => {
@@ -128,7 +134,7 @@ describe("ICS-Datei", () => {
       "DTSTAMP:20261210T083000Z",
       "DTSTART;VALUE=DATE:20270215",
       "DTEND;VALUE=DATE:20270216",
-      "SUMMARY:Skript drucken",
+      "SUMMARY:Fällig: Skript drucken",
       "DESCRIPTION:Todo · Kardiologie",
       "TRANSP:TRANSPARENT",
       "END:VEVENT",
@@ -146,9 +152,56 @@ describe("ICS-Datei", () => {
     expect(zeilen).toContain("DESCRIPTION:To-do");
     expect(zeilen).toContain("TRANSP:TRANSPARENT");
   });
+
+  // Ticket 389: Spannen und Termine ohne Thema. Entschieden nach Rückfrage bei Fable: Ein Termin mit Uhrzeit ohne Ende
+  // ist ein Zeitpunkt, auch der Lerntermin (Ticket 402). Fehlt in einer Spanne eine Uhrzeit, gilt der Anfang oder das Ende des Tages.
+  test("ein Termin ohne Thema nennt nur die Art, der Meilenstein heisst so", () => {
+    const zeilen = aufgefaltet(kalenderDatei([termin({ art: "meilenstein", themaId: null, themaName: null })], { jetzt: JETZT, sprache: "de" }));
+    expect(zeilen).toContain("DESCRIPTION:Persönlicher Meilenstein");
+  });
+
+  test("eine ganztägige Spanne endet am Tag nach dem letzten Tag", () => {
+    const zeilen = aufgefaltet(kalenderDatei([termin({ endeDatum: "2027-02-17" })], { jetzt: JETZT, sprache: "de" }));
+    expect(zeilen).toContain("DTSTART;VALUE=DATE:20270215");
+    expect(zeilen).toContain("DTEND;VALUE=DATE:20270218");
+  });
+
+  test("eine Spanne mit Uhrzeiten; fehlt eine, gilt der Anfang oder das Ende des Tages", () => {
+    const beide = aufgefaltet(
+      kalenderDatei([termin({ uhrzeit: "08:00", endeDatum: "2027-02-17", endeUhrzeit: "12:00" })], { jetzt: JETZT, sprache: "de" }),
+    );
+    const nurAnfang = aufgefaltet(kalenderDatei([termin({ uhrzeit: "08:00", endeDatum: "2027-02-17" })], { jetzt: JETZT, sprache: "de" }));
+    const nurEnde = aufgefaltet(
+      kalenderDatei([termin({ endeDatum: "2027-02-17", endeUhrzeit: "12:00" })], { jetzt: JETZT, sprache: "de" }),
+    );
+    expect(beide).toEqual(expect.arrayContaining(["DTSTART:20270215T080000", "DTEND:20270217T120000"]));
+    expect(nurAnfang).toEqual(expect.arrayContaining(["DTSTART:20270215T080000", "DTEND:20270218T000000"]));
+    expect(nurEnde).toEqual(expect.arrayContaining(["DTSTART:20270215T000000", "DTEND:20270217T120000"]));
+  });
+
+  test("eine Prüfung mit Uhrzeit ohne Ende ist ein Zeitpunkt", () => {
+    const zeilen = aufgefaltet(kalenderDatei([termin({ uhrzeit: "09:00" })], { jetzt: JETZT, sprache: "de" }));
+    expect(zeilen).toContain("DTSTART:20270215T090000");
+    expect(zeilen.some((z) => z.startsWith("DTEND"))).toBe(false);
+  });
+
+  test("ein eingeplantes Todo mit Fälligkeit gibt zwei Einträge: die eingeplante Zeit und die Fälligkeit (Ticket 461)", () => {
+    const eingeplant = { anfang: "2027-02-10", anfangUhrzeit: "15:00", ende: "2027-02-10", endeUhrzeit: "16:00" };
+    const zeilen = aufgefaltet(kalenderDatei([], { jetzt: JETZT, sprache: "de", todos: [todo({ ...eingeplant, faellig: "2027-02-15" })] }));
+    expect(zeilen.filter((z) => /^(UID|DTSTART|DTEND|SUMMARY)/.test(z))).toEqual([
+      "UID:todo-0b7c4c55-8d0e-4c47-9f61-1c2a3b4d5e6f-eingeplant@turned",
+      "DTSTART:20270210T150000",
+      "DTEND:20270210T160000",
+      "SUMMARY:Skript drucken",
+      "UID:todo-0b7c4c55-8d0e-4c47-9f61-1c2a3b4d5e6f@turned",
+      "DTSTART;VALUE=DATE:20270215",
+      "DTEND;VALUE=DATE:20270216",
+      "SUMMARY:Fällig: Skript drucken",
+    ]);
+  });
 });
 
-function todo(teil: { id?: string; faellig: string | null; uhrzeit?: string; ort?: string }): InhaltEintrag {
+function todo(teil: { id?: string; faellig: string | null; uhrzeit?: string; anfang?: string; anfangUhrzeit?: string; ende?: string; endeUhrzeit?: string; ort?: string }): InhaltEintrag {
   return {
     id: teil.id ?? "0b7c4c55-8d0e-4c47-9f61-1c2a3b4d5e6f",
     titel: "Skript drucken",
@@ -156,6 +209,6 @@ function todo(teil: { id?: string; faellig: string | null; uhrzeit?: string; ort
     ort: teil.ort ?? "Kardiologie",
     themaId: null,
     sessionId: null,
-    todo: { zustand: "offen", todoPrioritaet: "normal", faellig: teil.faellig, uhrzeit: teil.uhrzeit ?? null, ordnerId: null },
+    todo: { zustand: "offen", todoPrioritaet: "normal", faellig: teil.faellig, uhrzeit: teil.uhrzeit ?? null, anfang: teil.anfang ?? null, anfangUhrzeit: teil.anfangUhrzeit ?? null, ende: teil.ende ?? null, endeUhrzeit: teil.endeUhrzeit ?? null, ordnerId: null },
   };
 }

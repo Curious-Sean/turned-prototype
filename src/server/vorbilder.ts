@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { desc, eq } from "drizzle-orm";
 import { alsPerson, type Datenbank } from "./db/client";
 import { vorbild } from "./db/schema";
-import { idAusPfad, istFremdschluesselFehler, type Angemeldet } from "./http";
+import { istFremdschluesselFehler, type Angemeldet, eingabeLesen, idPflicht } from "./http";
 import { vorbildAnlegenSchema, type Fehler, type Vorbild } from "../shared/schemas";
 
 /**
@@ -22,13 +22,12 @@ export function vorbilderRouten(db: Datenbank) {
 
   geschuetzt.post("/vorbilder", async (c) => {
     const { personId } = c.var;
-    const eingabe = vorbildAnlegenSchema.safeParse(await c.req.json().catch(() => null));
-    if (!eingabe.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
+    const eingabe = await eingabeLesen(c, vorbildAnlegenSchema);
     // Ein Thema, das es für die Person nicht gibt, verletzt den Fremdschlüssel (thema_id, person_id).
     const [neu] = await alsPerson(db, personId, (tx) =>
       tx
         .insert(vorbild)
-        .values({ personId, ...eingabe.data })
+        .values({ personId, ...eingabe })
         .returning(spalten),
     ).catch((fehler: unknown) => {
       if (istFremdschluesselFehler(fehler)) return [null];
@@ -40,8 +39,7 @@ export function vorbilderRouten(db: Datenbank) {
   });
 
   geschuetzt.delete("/vorbilder/:id", async (c) => {
-    const id = idAusPfad(c);
-    if (!id) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const id = idPflicht(c);
     const geloescht = await alsPerson(db, c.var.personId, (tx) =>
       tx.delete(vorbild).where(eq(vorbild.id, id)).returning({ id: vorbild.id }),
     );

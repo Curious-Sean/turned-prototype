@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { entscheiderFest, entscheiderMitJev, type Einordnung } from "../src/server/entscheider";
+import { KostenlimitErreicht } from "../src/server/gateway";
 import { jevErstellen } from "../src/server/jev";
 
 // Jev übernimmt den Entscheider, Ticket 20. Siehe 01-architektur.md, "Entscheider": Der Code spricht eine feste
@@ -93,6 +94,7 @@ describe("Jev ordnet Eingaben ein", () => {
       "antwort",
       "nebenfrage",
       "visualisierung",
+      "websuche",
       "frage_unklar",
       "plan",
       "pause",
@@ -305,5 +307,54 @@ describe("Jev prüft, ob Turny die Lösung verraten hat", () => {
 
     expect(await unsicher.verratPruefen?.(VERRATSFALL)).toEqual({ verraten: false, von: "code", wahrscheinlichkeit: 0.7 });
     expect(await ausfall.verratPruefen?.(VERRATSFALL)).toEqual({ verraten: false, von: "code", wahrscheinlichkeit: null });
+  });
+});
+
+// Ticket 436, entschieden am 23.12.2026 vom Gründer: Das Kostenlimit gilt für alle Kosten, die turned trägt. Am Limit
+// stoppt der Ablauf, der Entscheider weicht nicht aufs Lehrmodell aus.
+describe("Jev am Kostenlimit", () => {
+  const BIS = new Date("2026-12-28T00:00:00Z");
+  function amLimit(eigenerSchluessel?: string) {
+    const zaehler = { jev: 0, lehrmodell: 0 };
+    const jev = jevErstellen({
+      schluessel: "ts-turned",
+      ...(eigenerSchluessel ? { eigenerSchluessel: () => Promise.resolve(eigenerSchluessel) } : {}),
+      kostenlimit: { pruefen: () => Promise.resolve({ erreicht: true, bis: BIS }) },
+      fetch: (_url, init) => {
+        zaehler.jev += 1;
+        const { questions } = JSON.parse(init?.body as string) as { questions: Record<string, unknown> };
+        const answers = Object.fromEntries(
+          Object.keys(questions).map((id) => {
+            const [wahl, p] = SICHER_MOTIVATIONAL[id] ?? ["?", 0];
+            return [id, { choice: wahl, probabilities: { [wahl]: p }, confidence: p }];
+          }),
+        );
+        return Promise.resolve(new Response(JSON.stringify({ answers })));
+      },
+    });
+    const fest = entscheiderFest(VOM_LEHRMODELL);
+    const lehrmodell = {
+      ...fest,
+      einordnen: (e: typeof EINGABE) => {
+        zaehler.lehrmodell += 1;
+        return fest.einordnen(e);
+      },
+    };
+    return { entscheider: entscheiderMitJev({ jev, lehrmodell, schwelle: 0.9 }), zaehler };
+  }
+
+  test("über den Schlüssel von turned: kein Aufruf an Jev, kein Lehrmodell, der Entscheider wirft KostenlimitErreicht", async () => {
+    const { entscheider, zaehler } = amLimit();
+
+    await expect(entscheider.einordnen(EINGABE)).rejects.toBeInstanceOf(KostenlimitErreicht);
+    await expect(entscheider.punkteBeurteilen?.("Lage", ["Punkt"], EINGABE)).rejects.toBeInstanceOf(KostenlimitErreicht);
+    expect(zaehler).toEqual({ jev: 0, lehrmodell: 0 });
+  });
+
+  test("mit eigenem Jev-Schlüssel läuft Jev auch am Limit", async () => {
+    const { entscheider, zaehler } = amLimit("ts-eigen");
+
+    expect(await entscheider.einordnen(EINGABE)).toMatchObject({ weiterleitung: "abweichung" });
+    expect(zaehler).toEqual({ jev: 1, lehrmodell: 0 });
   });
 });

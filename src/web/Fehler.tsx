@@ -2,8 +2,9 @@ import { useEffect, useState } from "react";
 import type { Beleg } from "../shared/antwort";
 import type { BelegDokument, MeinFehler, WiederholKarte } from "../shared/schemas";
 import type { Zeichenbereich } from "../shared/seitentext";
-import { fehlerKarte, fehlerLaden } from "./api";
+import { fehlerKarte, fehlerKarteZuruecknehmen, fehlerLaden } from "./api";
 import { Quellansicht } from "./Dokumentansicht";
+import { KarteUmschalter } from "./Lesezeichen";
 import { Belegknopf } from "./Schrittgespraech";
 import { useT } from "./sprache";
 import { Icon } from "./Icon";
@@ -59,6 +60,24 @@ export function MeineFehler(props: {
     const ergebnis = await fehlerKarte(f.id);
     if (ergebnis.ok) props.ueben(ergebnis.wert);
     else props.melden(t("fehler.allgemein"), true);
+  }
+
+  /** Ticket 488: merkt sich in der Liste, ob die Karte liegt, damit der Knopf auch nach einem Wechsel des Reiters stimmt. */
+  function alsKarteSetzen(id: string, alsKarte: boolean) {
+    setFehler((alt) => alt?.map((f) => (f.id === id ? { ...f, alsKarte } : f)) ?? null);
+  }
+
+  async function karteSpeichern(id: string) {
+    const ergebnis = await fehlerKarte(id);
+    if (!ergebnis.ok) return ergebnis;
+    alsKarteSetzen(id, true);
+    return { ok: true, wert: true } as const;
+  }
+
+  async function karteEntfernen(id: string, bestaetigt: boolean) {
+    const ergebnis = await fehlerKarteZuruecknehmen(id, bestaetigt);
+    if (ergebnis.ok) alsKarteSetzen(id, false);
+    return ergebnis;
   }
 
   const alle = fehler ?? [];
@@ -183,6 +202,13 @@ export function MeineFehler(props: {
                     </button>
                   )}
                   <span className="wachsen" />
+                  <KarteUmschalter
+                    beschriftet
+                    gesetzt={f.alsKarte}
+                    gesperrt={!f.kannUeben}
+                    setzen={() => karteSpeichern(f.id)}
+                    zuruecknehmen={(bestaetigt) => karteEntfernen(f.id, bestaetigt)}
+                  />
                   <button type="button" className="haupt" disabled={!f.kannUeben} onClick={() => void ueben(f)}>
                     {t(f.status === "behoben" ? "fehler_seite.pruefen" : "fehler_seite.ueben")}
                   </button>

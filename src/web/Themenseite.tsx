@@ -1,17 +1,21 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import type { Dokument, Lernziel, RahmenImThema, Stand, Thema, ThemenSession, WiederholSession } from "../shared/schemas";
+import { zweckSchema, type Dokument, type Lernziel, type RahmenImThema, type Stand, type Thema, type ThemenSession, type WiederholSession } from "../shared/schemas";
 import { themaAendern, themaLaden, themenSessionsLaden } from "./api";
 import { DeinHintergrund } from "./DeinHintergrund";
 import { Dokumentansicht } from "./Dokumentansicht";
 import { Dokumente } from "./Dokumente";
 import { Lernziele } from "./Lernziele";
+import { NeueFassung } from "./NeueFassung";
+import { ZWECK } from "./NeuesThema";
 import { Info, Rahmenfelder } from "./Rahmenfelder";
-import { Karteikarten } from "./Karteikarten";
+import { ExaktVorschlaege } from "./ExaktVorschlaege";
+import { Karteikarten, KartenErstellen } from "./Karteikarten";
 import { Kontextschalter } from "./Kontextschalter";
 import { Sicherheitsgrafik } from "./Sicherheitsgrafik";
-import { minutenBisAllesSitzt, minutenText } from "./themenstand";
+import { angepassteMinuten, lernzeitFaktor, minutenBisAllesSitzt, minutenText } from "./themenstand";
 import { TermineAbschnitt } from "./Termine";
 import { useT } from "./sprache";
+import { useEinstellungen } from "./Einstellungen";
 import { Fehlermeldung } from "./Meldefenster";
 import { ThemaLoeschen } from "./ThemaLoeschen";
 import { ArtWahl, type Art } from "./Wiederholen";
@@ -20,6 +24,11 @@ import { Icon } from "./Icon";
 type Zustand = { art: "laedt" } | { art: "da"; thema: Thema } | { art: "fehlt" } | { art: "fehler" };
 
 /** Die Felder von `teil`, deren Wert von `rahmen` abweicht. Leerzeichen am Rand zählen nicht, der Server entfernt sie. */
+/** Ticket 341: höchstens 100 Stunden. Mit mindestens 6 geschätzten Minuten bleibt der Faktor unter der Grenze der API. */
+const MINUTEN_MAX = 6000;
+/** Grenze von `lernzeitFaktor` in der API (schemas.ts). */
+const FAKTOR_MAX = 1000;
+
 function abweichend(teil: Partial<RahmenImThema>, rahmen: RahmenImThema): Partial<RahmenImThema> {
   return Object.fromEntries(
     Object.entries(teil).filter(([feld, wert]) => rahmen[feld as keyof RahmenImThema] !== wert.trim()),
@@ -51,12 +60,14 @@ export function Themenseite(props: {
   nacherzaehlen: (s: WiederholSession) => void;
   /** Ticket 167: öffnet eine Session des Themas, mit `mitschrift` im Reiter "Mitschrift". */
   sessionOeffnen: (id: string, mitschrift: boolean) => void;
-  /** Ticket 167: "Erste Session starten" öffnet "Neue Session" zu diesem Thema. */
+  /** Ticket 167: "Erste Session starten" und "Neue Session" im Kopf (Ticket 249) öffnen "Neue Session" zu diesem Thema. */
   neueSession: () => void;
   /** Ticket 101: Ein Link auf dieses Lernziel öffnete die Seite; sie scrollt dorthin. */
   lernzielId?: string;
   /** Ticket 190: Das Thema liegt jetzt im Papierkorb. */
   geloescht: (name: string) => void;
+  /** Ticket 236: Der Name hat sich geändert; Seitenleiste und Reiter laden neu. */
+  umbenannt?: () => void;
 }) {
   const t = useT();
   const [zustand, setZustand] = useState<Zustand>({ art: "laedt" });
@@ -64,8 +75,20 @@ export function Themenseite(props: {
   const [gescheitert, setGescheitert] = useState<ReadonlySet<keyof RahmenImThema>>(new Set());
   const [rahmenOffen, setRahmenOffen] = useState(false);
   const [offenesDokument, setOffenesDokument] = useState<Dokument | null>(null);
+  // Ticket 431: der Faktor des Kontos (Einstellungen) wirkt auf jede geschätzte Zeit.
+  const { zeitfaktor } = useEinstellungen();
   const [minuten, setMinuten] = useState<number | null>(null);
   const [ansichtArt, setAnsichtArt] = useState<Art>("sessions");
+  const [kartenDialog, setKartenDialog] = useState(false);
+  // Zählt nach jedem "Karten erstellen" hoch, damit die Liste der Karten neu lädt. Ticket 490: auch die der Lernziele, denn
+  // mit einer eigenen Karte kann ein Lernziel entstanden sein.
+  const [kartenStand, setKartenStand] = useState(0);
+  // Ticket 155: zählt nach dem Übernehmen einer neuen Fassung hoch, damit Lernziele, Karten und Dokumente neu laden.
+  const [fassungStand, setFassungStand] = useState(0);
+  // Ticket 236: der Name, solange die Person ihn ändert, sonst null.
+  const [neuerName, setNeuerName] = useState<string | null>(null);
+  // Ticket 341: die Minuten im Feld, solange die Person die Zeit bis alles sitzt anpasst, sonst null.
+  const [neueMinuten, setNeueMinuten] = useState<string | null>(null);
   const zieleGeaendert = useCallback((ziele: Lernziel[]) => {
     setMinuten(ziele.length > 0 ? minutenBisAllesSitzt(ziele) : null);
   }, []);
@@ -104,6 +127,36 @@ export function Themenseite(props: {
     props.melden(t("rahmen.gespeichert"));
   }
 
+  /** Ticket 236: Name oder Zweck aus "Neues Thema" nachträglich ändern. */
+  async function themaSetzen(aenderung: { name: string } | { zweck: Thema["zweck"] } | { lernzeitFaktor: number | null }) {
+    const ergebnis = await themaAendern(props.id, aenderung);
+    if (!ergebnis.ok) {
+      props.melden(t("fehler.allgemein"), true);
+      return;
+    }
+    setZustand({ art: "da", thema: ergebnis.wert });
+    props.melden(t("rahmen.gespeichert"));
+    if ("name" in aenderung) props.umbenannt?.();
+  }
+
+  function nameFertig() {
+    const neu = neuerName?.trim() ?? "";
+    setNeuerName(null);
+    if (zustand.art === "da" && neu !== "" && neu !== zustand.thema.name) void themaSetzen({ name: neu });
+  }
+
+  /** Ticket 341: Die eingetragenen Minuten werden zum Verhältnis der angepassten zur geschätzten Zeit. */
+  function minutenFertig() {
+    const eingabe = Number(neueMinuten);
+    setNeueMinuten(null);
+    if (zustand.art !== "da" || minuten === null || minuten <= 0) return;
+    if (neueMinuten?.trim() === "" || !Number.isInteger(eingabe) || eingabe < 1) return;
+    if (eingabe === angepassteMinuten(minuten, zustand.thema.lernzeitFaktor, zeitfaktor)) return;
+    // Ticket 431: Bei Konto-Faktor unter 1 kann der Faktor des Themas über der Grenze der API liegen, dann gilt die Grenze.
+    const faktor = lernzeitFaktor(Math.min(eingabe, MINUTEN_MAX), minuten, zeitfaktor);
+    void themaSetzen({ lernzeitFaktor: faktor === null ? null : Math.min(faktor, FAKTOR_MAX) });
+  }
+
   if (zustand.art === "laedt") return <main className="seite" />;
   if (zustand.art !== "da") {
     return (
@@ -124,23 +177,111 @@ export function Themenseite(props: {
     );
   }
 
+  const umschalter = <ArtWahl art={ansichtArt} setArt={setAnsichtArt} name={t("thema.umschalter")} />;
+
   return (
-    <main className="seite">
-      <div className="seiten-kopf">
+    <main className="seite" data-tour="themenseite">
+      <div className="seiten-kopf thema-kopf">
         <div className="seiten-titel">
           <button type="button" className="zurueck" onClick={props.zurueck}>
             <Icon name="chevron_left" groesse={16} />
             {t("thema.zurueck")}
           </button>
-          <h1>{zustand.thema.name}</h1>
+          {neuerName === null ? (
+            <h1>
+              {zustand.thema.name}
+              <button
+                type="button"
+                className="thema-umbenennen"
+                title={t("thema.umbenennen")}
+                aria-label={t("thema.umbenennen")}
+                onClick={() => {
+                  setNeuerName(zustand.thema.name);
+                }}
+              >
+                <Icon name="edit" groesse={18} />
+              </button>
+            </h1>
+          ) : (
+            <input
+              className="thema-name-feld"
+              value={neuerName}
+              maxLength={120}
+              aria-label={t("thema.name")}
+              autoFocus
+              onChange={(e) => {
+                setNeuerName(e.target.value);
+              }}
+              onBlur={nameFertig}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") nameFertig();
+                if (e.key !== "Escape") return;
+                e.stopPropagation();
+                setNeuerName(null);
+              }}
+            />
+          )}
           {zustand.thema.kurzbeschreibung !== "" && <p className="kurzbeschreibung">{zustand.thema.kurzbeschreibung}</p>}
-          {minuten !== null && (
-            <span
-              className="bis-alles-sitzt"
-              title={minuten > 0 ? t("thema.bis_alles_sitzt", { zeit: minutenText(minuten) }) : t("thema.alles_sitzt")}
-            >
+          {minuten !== null && minuten <= 0 && (
+            <span className="bis-alles-sitzt" title={t("thema.alles_sitzt")}>
               <Icon name="hourglass_bottom" groesse={16} />
               {minutenText(minuten)}
+            </span>
+          )}
+          {/* Ticket 341, entschieden am 21.12.2026 vom Gründer: Ein Klick auf die Zeit passt sie an. */}
+          {minuten !== null && minuten > 0 && neueMinuten === null && (
+            <button
+              type="button"
+              className="bis-alles-sitzt"
+              title={`${t("thema.bis_alles_sitzt", { zeit: minutenText(angepassteMinuten(minuten, zustand.thema.lernzeitFaktor, zeitfaktor)) })}. ${t("thema.lernzeit.anpassen")}`}
+              onClick={() => {
+                setNeueMinuten(String(angepassteMinuten(minuten, zustand.thema.lernzeitFaktor, zeitfaktor)));
+              }}
+            >
+              <Icon name="hourglass_bottom" groesse={16} />
+              {minutenText(angepassteMinuten(minuten, zustand.thema.lernzeitFaktor, zeitfaktor))}
+            </button>
+          )}
+          {minuten !== null && minuten > 0 && neueMinuten !== null && (
+            <span className="bis-alles-sitzt lernzeit-feld">
+              <Icon name="hourglass_bottom" groesse={16} />
+              <input
+                type="number"
+                min={1}
+                max={MINUTEN_MAX}
+                step={1}
+                value={neueMinuten}
+                aria-label={t("thema.lernzeit.minuten")}
+                autoFocus
+                onChange={(e) => {
+                  setNeueMinuten(e.target.value);
+                }}
+                onBlur={minutenFertig}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") minutenFertig();
+                  if (e.key !== "Escape") return;
+                  e.stopPropagation();
+                  setNeueMinuten(null);
+                }}
+              />
+              {t("thema.lernzeit.einheit")}
+              {zustand.thema.lernzeitFaktor !== null && (
+                <button
+                  type="button"
+                  className="link"
+                  title={t("thema.lernzeit.schaetzung", { zeit: minutenText(angepassteMinuten(minuten, null, zeitfaktor)) })}
+                  // Sonst speichert das Verlassen des Felds zuerst die getippten Minuten.
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                  }}
+                  onClick={() => {
+                    setNeueMinuten(null);
+                    void themaSetzen({ lernzeitFaktor: null });
+                  }}
+                >
+                  {t("thema.lernzeit.zuruecksetzen")}
+                </button>
+              )}
             </span>
           )}
         </div>
@@ -155,6 +296,21 @@ export function Themenseite(props: {
           <Icon name="tune" groesse={17} />
           {t("rahmen.titel")}
         </button>
+        {/* Ticket 249: wie im Mockup. Löschen fehlt dort und steht mit Abstand zum dunklen Knopf. */}
+        <button
+          type="button"
+          className="neben"
+          onClick={() => {
+            setKartenDialog(true);
+          }}
+        >
+          <Icon name="style" groesse={17} />
+          {t("karten.erstellen")}
+        </button>
+        <button type="button" className="haupt" data-tour="neue-session" onClick={props.neueSession}>
+          <Icon name="add" groesse={18} />
+          {t("neue_session.titel")}
+        </button>
         <ThemaLoeschen
           id={props.id}
           geloescht={() => {
@@ -162,6 +318,15 @@ export function Themenseite(props: {
           }}
         />
       </div>
+      <NeueFassung
+        key={`fassung-${props.id}`}
+        themaId={props.id}
+        melden={props.melden}
+        uebernommen={() => {
+          setFassungStand((n) => n + 1);
+          props.umbenannt?.();
+        }}
+      />
       {rahmenOffen && (
         <section className="flaeche">
           <div className="flaeche-titel">
@@ -184,6 +349,28 @@ export function Themenseite(props: {
               />
             </div>
           </div>
+          {/* Ticket 236: der Zweck aus "Neues Thema", ein Klick speichert. Er wirkt auf neue Vorschläge und das Wiederholen. */}
+          <div className="feld">
+            <span className="feldname">
+              {t("neues_thema.zweck")} <Info text={t("neues_thema.zweck_hilfe")} />
+            </span>
+            <div className="wahl" role="radiogroup" aria-label={t("neues_thema.zweck")}>
+              {zweckSchema.options.map((w) => (
+                <button
+                  key={w}
+                  type="button"
+                  role="radio"
+                  aria-checked={zustand.thema.zweck === w}
+                  className={zustand.thema.zweck === w ? "an" : ""}
+                  onClick={() => {
+                    if (zustand.thema.zweck !== w) void themaSetzen({ zweck: w });
+                  }}
+                >
+                  {t(ZWECK[w])}
+                </button>
+              ))}
+            </div>
+          </div>
           <DeinHintergrund wert={props.hintergrund} speichern={props.hintergrundSpeichern} form="zeile" />
           <Rahmenfelder
             rahmen={{ ...zustand.thema.rahmen, ...entwurf }}
@@ -193,9 +380,18 @@ export function Themenseite(props: {
             }}
             fertig={(teil) => void speichern(teil)}
           />
+          <ExaktVorschlaege
+            thema={zustand.thema}
+            umschreibung={entwurf.exaktWerte ?? zustand.thema.rahmen.exaktWerte}
+            vorher={() => (entwurf.exaktWerte === undefined ? Promise.resolve() : speichern({ exaktWerte: entwurf.exaktWerte }))}
+            geaendert={(neu) => {
+              setZustand({ art: "da", thema: neu });
+            }}
+          />
         </section>
       )}
       <Lernziele
+        key={`ziele-${String(fassungStand)}-${String(kartenStand)}`}
         themaId={props.id}
         geaendert={zieleGeaendert}
         melden={props.melden}
@@ -206,27 +402,45 @@ export function Themenseite(props: {
         <Sessionsabschnitt
           themaId={props.id}
           thema={zustand.thema.name}
-          umschalter={<ArtWahl art={ansichtArt} setArt={setAnsichtArt} name={t("thema.umschalter")} />}
+          umschalter={umschalter}
           nacherzaehlen={props.nacherzaehlen}
           sessionOeffnen={props.sessionOeffnen}
           neueSession={props.neueSession}
         />
       ) : (
         <Karteikarten
+          key={`karten-${String(kartenStand)}-${String(fassungStand)}`}
           themaId={props.id}
           melden={props.melden}
-          umschalter={<ArtWahl art={ansichtArt} setArt={setAnsichtArt} name={t("thema.umschalter")} />}
+          erstellen={() => {
+            setKartenDialog(true);
+          }}
+          umschalter={umschalter}
         />
       )}
-      <Dokumente themaId={props.id} melden={props.melden} oeffnen={setOffenesDokument} />
-      <TermineAbschnitt themaId={props.id} />
+      <Dokumente key={`dokumente-${String(fassungStand)}`} themaId={props.id} melden={props.melden} oeffnen={setOffenesDokument} />
+      <TermineAbschnitt themaId={props.id} zweck={zustand.thema.zweck} melden={props.melden} />
       <Sicherheitsgrafik themaId={props.id} />
+      {kartenDialog && (
+        <KartenErstellen
+          themaId={props.id}
+          schliessen={() => {
+            setKartenDialog(false);
+          }}
+          erstellt={(neu) => {
+            setKartenDialog(false);
+            setKartenStand((n) => n + 1);
+            setAnsichtArt("karten");
+            props.melden(t("karten.erstellt", { anzahl: String(neu.length) }));
+          }}
+        />
+      )}
     </main>
   );
 }
 
 /** Reihenfolge der Stände in der Leiste: wie im Mockup von "sitzt" bis "offen", die Stände ohne Vorbild daneben. */
-const LEISTE: Stand[] = ["unaided", "selbst", "unaided_now", "hinted", "told", "wrong", "open"];
+const LEISTE: Stand[] = ["retained", "unaided", "selbst", "unaided_now", "hinted", "told", "wrong", "open"];
 
 /** "TT.MM." wie im Mockup, heute als "heute". `datum` als YYYY-MM-DD. */
 function tagText(datum: string, t: ReturnType<typeof useT>): string {
@@ -273,7 +487,7 @@ function Sessionsabschnitt(props: {
       {sessions?.length === 0 && (
         <div className="karten-leer">
           <span>{t("thema.sessions.keine")}</span>
-          <button type="button" className="haupt dunkel-haupt" onClick={props.neueSession}>
+          <button type="button" className="haupt" onClick={props.neueSession}>
             {t("thema.sessions.erste")}
           </button>
         </div>
@@ -283,15 +497,10 @@ function Sessionsabschnitt(props: {
           {sessions.map((s) => {
             const gesamt = LEISTE.reduce((summe, stand) => summe + (s.staende[stand] ?? 0), 0);
             const teile = LEISTE.filter((stand) => (s.staende[stand] ?? 0) > 0);
-            const meta = [
-              tagText(s.datum, t),
-              ...(s.minuten > 0 ? [t("thema.sessions.minuten", { n: String(s.minuten) })] : []),
-              t("thema.sessions.schritte", { erledigt: String(s.schritteErledigt), gesamt: String(s.schritte.length) }),
-            ].join(" · ");
             return (
               <li key={s.id} className="themen-session">
                 <div className="themen-session-kopf">
-                  <span className="themen-session-name">{s.name}</span>
+                  <span className="themen-session-name session-name-kurz" title={s.name}>{s.name}</span>
                   {s.nacherzaehlungOffen && (
                     <span className="stand stand-hinted">{t("wiederholen.session.offen_nacherzaehlung")}</span>
                   )}
@@ -330,7 +539,7 @@ function Sessionsabschnitt(props: {
                     {s.offen && (
                       <button
                         type="button"
-                        className="haupt dunkel-haupt klein-knopf"
+                        className="haupt klein-knopf"
                         onClick={() => {
                           props.sessionOeffnen(s.id, false);
                         }}
@@ -354,7 +563,16 @@ function Sessionsabschnitt(props: {
                       />
                     ))}
                   </span>
-                  <span className="themen-session-meta">{meta}</span>
+                  <span className="themen-session-meta">
+                    {`${tagText(s.datum, t)} · `}
+                    {s.minuten > 0 && (
+                      <>
+                        <Icon name="hourglass_bottom" groesse={14} />
+                        {`${t("thema.sessions.minuten", { n: String(s.minuten) })} · `}
+                      </>
+                    )}
+                    {t("thema.sessions.schritte", { erledigt: String(s.schritteErledigt), gesamt: String(s.schritte.length) })}
+                  </span>
                 </div>
               </li>
             );

@@ -5,7 +5,7 @@ import { authErstellen, type Auth } from "../src/server/auth";
 import { verbindungenAbleiten } from "../src/server/db/rollen";
 import { neueKarte } from "../src/server/fsrs";
 import { kontoAnlegen } from "../src/server/konto";
-import { gespraechSchema, sessionSchema, type Einlesestatus, type Gespraech, type PlanSchritt, type SessionStatus } from "../src/shared/schemas";
+import { dokumentHochgeladenSchema, dokumentSchema, gespraechSchema, sessionSchema, type Einlesestatus, type Gespraech, type PlanSchritt, type SessionStatus } from "../src/shared/schemas";
 import { de } from "../src/shared/woerterbuch/de";
 
 export { expect, de };
@@ -63,12 +63,24 @@ export interface Person {
 }
 
 /**
+ * Ticket 315: Die Hinweise zum ersten Anblick fangen Klicks neben ihrer Stelle ab. Ausser `neuePerson` hat sie darum
+ * jede Person abgeschaltet, wie nach dem Schalter in der Hilfe. Ticket 495: ebenso den Zähler "Noch n Hinweise" im Fuss
+ * der Seitenleiste, wie nach seinem Kreuz.
+ */
+async function hinweiseAus(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    localStorage.setItem("turned-hinweise-aus", "1");
+    localStorage.setItem("turned-hinweise-zaehler-aus", "1");
+  });
+}
+
+/**
  * `person`: eine frisch angemeldete Person auf der Übersicht, eigene pro Test, damit Tests sich nicht sehen.
  * `zweitePerson(browser)`: eine weitere Person in einem eigenen Browserkontext, also mit eigenen Cookies.
  * `neuePerson`: wie `person`, aber Turnys Begrüssung zum ersten Login steht noch offen (Ticket 41).
  */
 export const test = basis.extend<
-  { person: Person; neuePerson: Person; zweitePerson: () => Promise<Person> },
+  { person: Person; neuePerson: Person; zweitePerson: () => Promise<Person>; ohneCspVerstoss: undefined },
   { auth: Auth }
 >({
   baseURL: async ({}, use) => {
@@ -87,8 +99,23 @@ export const test = basis.extend<
     },
     { scope: "worker" },
   ],
+  // Ticket 518: Blockiert die Content Security Policy etwas auf der Seite, scheitert der Test, auch wenn man es nicht sieht.
+  ohneCspVerstoss: [
+    async ({ page }, use) => {
+      const verstoesse: string[] = [];
+      page.on("console", (m) => {
+        const text = m.text();
+        // Excalidraw nennt esm.sh als Ausweichadresse seiner Schriften. turned liefert sie selbst aus, die Sperre ist gewollt.
+        if (text.includes("Content Security Policy") && !text.startsWith("Loading the font 'https://esm.sh/@excalidraw/")) verstoesse.push(text);
+      });
+      await use(undefined);
+      expect(verstoesse).toEqual([]);
+    },
+    { auto: true },
+  ],
   person: async ({ auth, page }, use) => {
     const { benutzername, passwort } = await personAnmelden(auth, page.request);
+    await hinweiseAus(page);
     await page.goto("/");
     await expect(page.getByRole("heading", { name: `Hallo ${benutzername}` })).toBeVisible();
     await use({ benutzername, passwort, page });
@@ -102,10 +129,11 @@ export const test = basis.extend<
   zweitePerson: async ({ auth, browser, baseURL }, use) => {
     const offen: Awaited<ReturnType<Browser["newContext"]>>[] = [];
     await use(async () => {
-      const kontext = await browser.newContext({ baseURL, locale: "de-CH" });
+      const kontext = await browser.newContext({ baseURL, locale: "de-CH", reducedMotion: "reduce" });
       offen.push(kontext);
       const page = await kontext.newPage();
       const { benutzername, passwort } = await personAnmelden(auth, page.request);
+      await hinweiseAus(page);
       await page.goto("/");
       await expect(page.getByRole("heading", { name: `Hallo ${benutzername}` })).toBeVisible();
       return { benutzername, passwort, page };
@@ -119,12 +147,90 @@ export function leiste(page: Page): Locator {
   return page.getByRole("navigation", { name: de["kopf.menue"] });
 }
 
+/**
+ * Der Knopf mit dem Namen eines Ordners, Themas oder einer Notiz. Ticket 309: Daneben heisst "Mehr zu <Name>" ebenso,
+ * er öffnet ein Menü und zählt hier nicht.
+ */
+export function eintrag(bereich: Locator, name: string): Locator {
+  return bereich.getByRole("button", { name }).and(bereich.locator("button:not([aria-haspopup])"));
+}
+
+/**
+ * Legt in der offenen Seitenleiste einen Ordner auf der obersten Ebene an. Ticket 309: Den ersten über den Link der
+ * leeren Leiste (Tickets 480 und 494), sonst über das Plus am letzten Ordner der obersten Ebene.
+ */
+export async function ordnerAnlegen(nav: Locator, name: string): Promise<void> {
+  const oben = nav.locator(".ordner-baum > .leiste-ordner > .zeile");
+  if ((await oben.count()) === 0) {
+    await nav
+      .getByRole("button", { name: de["leiste.neu.ordner"], exact: true })
+      .or(nav.getByRole("button", { name: de["leiste.erster_ordner"], exact: true }))
+      .click();
+  } else await oben.last().getByRole("button", { name: de["leiste.plus_ordner"] }).click();
+  await nav.getByRole("textbox", { name: de["leiste.ordnername"] }).fill(name);
+  await nav.getByRole("button", { name: de["leiste.ordner_anlegen"] }).click();
+  await expect(eintrag(nav, name)).toBeVisible();
+}
+
+/**
+ * Lädt eine Datei über die API als nicht vertraulich hoch und wartet, bis der Worker sie eingelesen hat. `pfad`:
+ * "/api/dokumente" für "Nicht zugeordnet", sonst "/api/themen/<id>/dokumente". Gibt die ID des Dokuments zurück.
+ * Ticket 499: Eine Seite mit nur einem Wort hält der Einleser für ein Bild und beschreibt sie mit dem Modell. Im Test
+ * gibt es dafür keine Antwort, die Seite bleibt beim Einlesen. Darum steht in Testdateien ganzer Text, siehe `TEXTSEITE`.
+ */
+export async function hochladenBisBereit(page: Page, pfad: string, datei: { name: string; buffer: Uint8Array; mimeType?: string }): Promise<string> {
+  const antwort = await page.request.post(pfad, {
+    headers: { origin: new URL(page.url()).origin },
+    multipart: { datei: { name: datei.name, mimeType: datei.mimeType ?? "application/pdf", buffer: Buffer.from(datei.buffer) }, nichtVertraulich: "true" },
+  });
+  if (!antwort.ok()) throw new Error(`Upload gab ${String(antwort.status())}`);
+  const { id } = dokumentHochgeladenSchema.parse(await antwort.json());
+  await expect
+    .poll(async () => dokumentSchema.parse(((await (await page.request.get(`/api/dokumente/${id}`)).json()) as { dokument: unknown }).dokument).status, {
+      timeout: 30_000,
+    })
+    .toBe("bereit");
+  return id;
+}
+
+/** Eine PDF-Seite mit genug Text, dass der Einleser sie als Textseite liest. */
+export const TEXTSEITE = {
+  zeilen: [
+    "Herzinsuffizienz",
+    "Die Nachlast ist der Widerstand, gegen den das Herz sein Blut auswirft. Sie steigt mit dem Blutdruck.",
+    "Die Vorlast ist die Dehnung der Kammer am Ende der Diastole. Sie steigt mit dem venösen Rückstrom zum Herzen.",
+  ],
+};
+
 /** Öffnet die Seitenleiste über ☰ im Kopf. */
 export async function leisteOeffnen(page: Page): Promise<Locator> {
   await page.getByRole("button", { name: de["kopf.menue"], exact: true }).click();
   const nav = leiste(page);
   await expect(nav).toBeVisible();
   return nav;
+}
+
+/** Öffnet über die Lupe im Kopf die Suche im Vollbild (Ticket 248). Nur dort steht der Filter "Nicht zugeordnet" (Ticket 247). */
+export async function sucheImVollbildOeffnen(page: Page): Promise<Locator> {
+  await page.getByRole("banner").getByRole("button", { name: de["kopf.suche"], exact: true }).click();
+  const nav = leiste(page);
+  await expect(nav).toBeVisible();
+  return nav;
+}
+
+/**
+ * Ticket 320: der Chip einer Kategorie der Suche im Vollbild. Sein Name beginnt mit der Kategorie, danach kann die
+ * Anzahl stehen.
+ */
+export function kategorieChip(nav: Locator, name: string): Locator {
+  return nav.locator(".leiste-filter").getByRole("button", { name: new RegExp(`^${name}\\s*\\d*$`) });
+}
+
+/** Ticket 320: öffnet die Kategorien über das Filter-Symbol im Suchfeld, falls sie zu sind, und wählt eine. */
+export async function kategorieWaehlen(nav: Locator, name: string): Promise<void> {
+  const filter = nav.getByRole("button", { name: de["leiste.suche.filter"], exact: true });
+  if ((await filter.getAttribute("aria-expanded")) !== "true") await filter.click();
+  await kategorieChip(nav, name).click();
 }
 
 /** Prüft, dass `namen` in dieser Reihenfolge im sichtbaren Text von `bereich` stehen. Wartet, bis es stimmt. */
@@ -220,20 +326,24 @@ export async function kartenEinfuegen(
 
 /**
  * Ticket 142: legt eine Session namens `name` an und ordnet ihr die Karten zu, als wären sie darin entstanden. So bilden
- * sie beim Wiederholen ein Set. An der Row-Level Security vorbei, wie `kartenEinfuegen`.
+ * sie beim Wiederholen ein Set. Mit `material` gehört die Session zum Thema und hat dieses Dokument eingeschaltet
+ * (Ticket 489). An der Row-Level Security vorbei, wie `kartenEinfuegen`.
  */
-export async function setAnlegen(name: string, karteIds: string[]): Promise<void> {
+export async function setAnlegen(name: string, karteIds: string[], material?: { themaId: string; dokumentId: string }): Promise<void> {
   const client = new pg.Client({ connectionString: umgebung("TURNED_BROWSER_DATENBANK") });
   await client.connect();
   try {
     await client.query(
       `WITH s AS (
-         INSERT INTO session (person_id, name, vorwissen, fokus, tiefe, abfrage_abstand, materialtreue, regler)
-         SELECT person_id, $1, 'erstes_lernen', 'verstehen', 'standard', 'schritt', 'normal', '{}'
-         FROM karteikarte WHERE id = $2 RETURNING id
+         INSERT INTO session (person_id, name, vorwissen, fokus, tiefe, abfrage_abstand, materialtreue, regler, thema_id)
+         SELECT person_id, $1, 'erstes_lernen', 'verstehen', 'standard', 'schritt', 'normal', '{}', $4::uuid
+         FROM karteikarte WHERE id = $2 RETURNING id, person_id
+       ), d AS (
+         INSERT INTO session_dokument (person_id, session_id, dokument_id, nr)
+         SELECT person_id, id, $5::uuid, 1 FROM s WHERE $5::uuid IS NOT NULL
        )
        UPDATE karteikarte SET session_id = (SELECT id FROM s) WHERE id = ANY($3::uuid[])`,
-      [name, karteIds[0], karteIds],
+      [name, karteIds[0], karteIds, material?.themaId ?? null, material?.dokumentId ?? null],
     );
   } finally {
     await client.end();
@@ -263,7 +373,7 @@ export async function sessionMitAntwort(page: Page, text: string, offen?: Gespra
     const gelesen = sessionSchema.parse(
       await (await route.fetch({ method: "GET", url: route.request().url().replace(/\/plan$/, "") })).json(),
     );
-    const plan: PlanSchritt[] = [{ nr: 1, name: "Nachlast", status: "laeuft", voraussetzungen: [], lernziele: [] }];
+    const plan: PlanSchritt[] = [{ nr: 1, name: "Nachlast", status: "laeuft", voraussetzungen: [], gruppe: null, lernziele: [] }];
     await route.fulfill({ status: 201, json: { ...gelesen, plan } });
   });
   const eingefuegt = new Set<string>();
@@ -284,9 +394,23 @@ export async function sessionMitAntwort(page: Page, text: string, offen?: Gespra
   await page.getByRole("menuitem", { name: de["kopf.neu.session"] }).click();
   const dialog = page.getByRole("dialog", { name: de["neue_session.titel"] });
   await dialog.getByRole("textbox", { name: de["neue_session.schwerpunkt"] }).fill("Nachlast");
+  await dialog.getByRole("textbox", { name: de["lernziele.eigenes_platzhalter"] }).fill("Nachlast");
   await dialog.getByRole("button", { name: de["neue_session.weiter"] }).click();
   await dialog.getByRole("button", { name: de["neue_session.plan_erstellen"] }).click();
   await page.getByRole("dialog", { name: de["ablenkung.titel"] }).getByRole("button", { name: de["ablenkung.trotzdem"] }).click();
+}
+
+/**
+ * Ticket 244: Der Viewer zeigt nur, was in der Session liegt. Holt die ältere Notiz `name` über das Plus bei "Quellen" und
+ * die Suche im Vollbild in die offene Session, wie die Person es tut.
+ */
+export async function zurSessionHolen(page: Page, name: string): Promise<void> {
+  await page.getByRole("tab", { name: de["schritt.reiter.viewer"] }).click();
+  await page.getByRole("tabpanel").getByRole("button", { name: de["kontext.hinzufuegen"] }).click();
+  const nav = leiste(page);
+  await nav.getByRole("searchbox", { name: de["leiste.suche"] }).fill(name);
+  await nav.getByRole("button", { name: `${de["leiste.suche.zur_session"]}: ${name}` }).click();
+  await nav.getByRole("button", { name: de["kontext.auswahl.fertig"] }).click();
 }
 
 /**
@@ -301,4 +425,18 @@ export async function imViewerOeffnen(page: Page, name: string): Promise<Locator
   if (await zurueck.isVisible()) await zurueck.click();
   await viewer.getByRole("region").getByRole("button", { name, exact: true }).first().click();
   return viewer;
+}
+
+/** Ticket 309: öffnet in einer Zeile der Seitenleiste das Menü hinter den drei Punkten und wählt einen Punkt. */
+export async function menuePunkt(zeile: Locator, punkt: string): Promise<void> {
+  await zeile.locator('button[aria-haspopup="menu"]').first().click();
+  await zeile.getByRole("menuitem", { name: punkt, exact: true }).click();
+}
+
+/** Ticket 498: öffnet die grosse Ansicht der Liste über das Symbol auf der Übersicht. */
+export async function listeVergroessern(page: Page): Promise<Locator> {
+  await page.getByRole("region", { name: de["start.weitermachen"] }).getByRole("button", { name: de["leiste.suche.gross"] }).click();
+  const liste = page.getByRole("region", { name: de["grosse_liste.titel"] });
+  await expect(liste.getByRole("button", { name: de["leiste.suche.klein"] })).toBeVisible();
+  return liste;
 }

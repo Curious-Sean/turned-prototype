@@ -4,21 +4,28 @@ import { z } from "zod";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import { bewertungspunkt, karteikarte, lernziel, person, thema, versuch } from "./db/schema";
 import { KeinSchluessel, KostenlimitErreicht, type Auftrag, type Gateway, type VerlaufsEintrag } from "./gateway";
-import { idAusPfad, type Angemeldet } from "./http";
+import { type Angemeldet, eingabeLesen, idPflicht } from "./http";
 import { loeschenAntwort } from "./papierkorb";
-import { lageLesen, materialText, modellFehler, rahmenZumThema, type Lage } from "./lernziele";
+import { materialText } from "./material";
+import { modellFehler } from "./modellfehler";
+import { lernzieleAnlegen } from "./lernziele";
+import { lageLesen, rahmenZumThema, type Lage } from "./themenlage";
 import { neueKarte, STUFE_NACH_ERGEBNIS, wiederholt } from "./fsrs";
 import { selbstbewertungFolgen } from "./bewertung";
 import { selbstbewertungFesthalten } from "./versuch";
 import { fehlerGeuebt } from "./fehler";
+import { zahlenRegeln } from "./exakt-werte";
 import { ART_SPALTEN, REGELN_FUER_ALLE, rahmenDerPerson, SACHLICH } from "./turny";
-import { karteAendernSchema, kartenErstellenSchema, wiederholungSchema, type Fehler, type Karteikarte, type KartenFrage, type Sprache } from "../shared/schemas";
+import { eigeneKarteSchema, karteAendernSchema, kartenErstellenSchema, wiederholungSchema, type Fehler, type Karteikarte, type KartenFrage, type Sprache } from "../shared/schemas";
 
 // Karteikarten, Ticket 25, siehe 03-lernablauf.md ("Karteikarten"). Turny schreibt sie auf Wunsch pro Lernziel,
 // die Person bearbeitet sie. Die Fälligkeit rechnet der Code nach FSRS (fsrs.ts).
 
-/** Regeln für das Schreiben. Stehen mit den Regeln für alle im ersten Block, gleich für alle Personen. */
-const KARTEN_REGELN = `Auftrag: Karteikarten schreiben.
+/**
+ * Regeln für das Schreiben. Stehen mit den Regeln für alle im ersten Block, gleich für alle Personen mit derselben
+ * Einstellung zu Zahlen (Ticket 419).
+ */
+const kartenRegeln = (zahlenImZusammenhang: boolean) => `Auftrag: Karteikarten schreiben.
 Wozu: Die Person wiederholt jede Karte allein, sobald sie fällig ist, über Monate immer wieder. Sie liest die Frage, antwortet aus dem Gedächtnis und vergleicht dann mit der Antwort. Die Karte bleibt so, bis die Person sie ändert.
 
 Schreib zu jedem Lernziel unter "Lernziele:" genau eine Karte. Ihre Felder:
@@ -28,19 +35,18 @@ Schreib zu jedem Lernziel unter "Lernziele:" genau eine Karte. Ihre Felder:
 
 Die Frage:
 - verlangt eine Aussage über das Erinnerte, etwa Zweck, Abgrenzung, Folge oder Gründe dagegen. Zählt sie Fakten ab, verlangt sie zu jedem eine Aussage.
-- fragt nach dem Konzept hinter einer Zahl, ausser die Zahl steht im Rahmen unter Exakt-Werte oder der Wunsch der Person verlangt sie.
-- nennt bei einem Fall jede Angabe, die man zum Lösen braucht, mit Messgrösse und Einheit.
+${zahlenImZusammenhang ? `- folgt bei jeder Zahl den Regeln unter "Zahlen".\n` : ""}- nennt bei einem Fall jede Angabe, die man zum Lösen braucht, mit Messgrösse und Einheit.
 - steht für sich: Die Person liest sie Wochen später, ohne Gespräch und ohne Material.
 Die Antwort steht im Material, ausser die Materialtreue im Rahmen ist flexibel.
 
-Unter "Wunsch der Person:" steht, was sie sich für die Karten wünscht. Folge ihm, soweit die Regeln oben es zulassen.
+${zahlenImZusammenhang ? `${zahlenRegeln("die Antwort")}\n\n` : ""}Unter "Wunsch der Person:" steht, was sie sich für die Karten wünscht. Folge ihm, soweit die Regeln oben es zulassen.
 
 Das Material steht im Tag <material>, jede Seite hinter ihrer Marke wie [S. 3].
 
-Fertig bist du, wenn jedes Lernziel der Liste genau eine Karte hat und jede Frage alle Regeln oben erfüllt.
+Fertig bist du, wenn jedes Lernziel der Liste genau eine Karte hat und jede Frage alle Regeln oben erfüllt.`;
 
-Der Code liest deine Antwort als JSON. Antworte nur mit JSON ohne Codeblock, in dieser Form:
-{"karten":[{"lernziel":"L1","frage":"...","antwort":"..."}]}`;
+/** Die Form der Antwort als Beispiel, für Modelle ohne Schema (Ticket 530). */
+const KARTEN_FORM = `{"karten":[{"lernziel":"L1","frage":"...","antwort":"..."}]}`;
 
 /**
  * Regeln für das Umformulieren vor einer Wiederholung. Eine gesperrte Karte kommt nie hierher, ihre Frage zeigt der
@@ -89,7 +95,8 @@ function kartenAuftrag(personId: string, lage: Lage, ziele: ZielKurz[], wunsch: 
   return {
     personId,
     zweck: "karteikarten",
-    regeln: `${REGELN_FUER_ALLE}\n\n${KARTEN_REGELN}`,
+    regeln: `${REGELN_FUER_ALLE}\n\n${kartenRegeln(lage.zahlenImZusammenhang)}`,
+    form: KARTEN_FORM,
     rahmen: rahmenZumThema(lage.sprache, lage.hintergrundPerson, lage.art, lage.thema),
     verlauf,
   };
@@ -149,8 +156,7 @@ export function karteikartenRouten({ db, gateway }: { db: Datenbank; gateway: Ga
   const routen = new Hono<Angemeldet>();
 
   routen.get("/themen/:id/karten", async (c) => {
-    const themaId = idAusPfad(c);
-    if (!themaId) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const themaId = idPflicht(c);
     const liste = await alsPerson(db, c.var.personId, async (tx) => {
       const [t] = await tx.select({ id: thema.id }).from(thema).where(eq(thema.id, themaId));
       return t ? kartenLesen(tx, themaId) : null;
@@ -162,8 +168,7 @@ export function karteikartenRouten({ db, gateway }: { db: Datenbank; gateway: Ga
   // Export nach Anki: alle Karten des Themas nach Lernziel, als Textdatei in UTF-8.
   routen.get("/themen/:id/karten/anki", async (c) => {
     const { personId } = c.var;
-    const themaId = idAusPfad(c);
-    if (!themaId) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const themaId = idPflicht(c);
     const gelesen = await alsPerson(db, personId, async (tx) => {
       const [t] = await tx.select({ name: thema.name }).from(thema).where(eq(thema.id, themaId));
       if (!t) return null;
@@ -181,34 +186,59 @@ export function karteikartenRouten({ db, gateway }: { db: Datenbank; gateway: Ga
     });
   });
 
+  // Ticket 490: Die Person schreibt die Karte selbst, ohne Modellaufruf. Passt kein Lernziel, entsteht mit der Karte ein
+  // neues, beides in einer Transaktion.
+  routen.post("/themen/:id/karten/eigene", async (c) => {
+    const { personId } = c.var;
+    const themaId = idPflicht(c);
+    const { frage, antwort, lernziel: ziel } = await eingabeLesen(c, eigeneKarteSchema);
+    const karte = await alsPerson(db, personId, async (tx) => {
+      const lernzielId =
+        "id" in ziel
+          ? ziel.id
+          : (await lernzieleAnlegen(tx, personId, themaId, [{ wortlaut: ziel.neu, denkstufe: "understand", erkennbarAn: "", grundlagen: [] }]))?.[0];
+      if (!lernzielId) return null;
+      const [l] = await tx
+        .select({ id: lernziel.id })
+        .from(lernziel)
+        .where(and(eq(lernziel.id, lernzielId), eq(lernziel.themaId, themaId)));
+      if (!l) return null;
+      const [zeile] = await tx
+        .insert(karteikarte)
+        .values({ personId, lernzielId, frage, antwort, gesperrt: true, ...neueKarte(new Date()) })
+        .returning();
+      return zeile ? karteMitNummer(tx, zeile) : null;
+    });
+    if (!karte) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    return c.json<Karteikarte>(karte, 201);
+  });
+
   // Turny schreibt zu jedem gewählten Lernziel eine Karte. Karten zu anderen Lernzielen lässt der Code weg,
   // eine zweite zum selben Lernziel auch.
   routen.post("/themen/:id/karten", async (c) => {
     const { personId } = c.var;
-    const themaId = idAusPfad(c);
-    if (!themaId) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
-    const eingabe = kartenErstellenSchema.safeParse(await c.req.json().catch(() => null));
-    if (!eingabe.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
+    const themaId = idPflicht(c);
+    const eingabe = await eingabeLesen(c, kartenErstellenSchema);
     const gelesen = await alsPerson(db, personId, async (tx) => {
       const lage = await lageLesen(tx, personId, themaId);
       if (!lage) return null;
       const ziele = await tx
         .select({ id: lernziel.id, nr: lernziel.nr, wortlaut: lernziel.wortlaut, denkstufe: lernziel.denkstufe })
         .from(lernziel)
-        .where(and(eq(lernziel.themaId, themaId), inArray(lernziel.id, eingabe.data.lernzielIds)))
+        .where(and(eq(lernziel.themaId, themaId), inArray(lernziel.id, eingabe.lernzielIds)))
         .orderBy(asc(lernziel.nr));
       return { lage, ziele };
     });
     if (!gelesen) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
     const { lage, ziele } = gelesen;
-    if (ziele.length !== new Set(eingabe.data.lernzielIds).size) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
+    if (ziele.length !== new Set(eingabe.lernzielIds).size) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
     if (lage.liestEin) return c.json<Fehler>({ code: "material_wird_eingelesen" }, 409);
     let antwort: z.infer<typeof kartenAntwortSchema>;
     try {
-      antwort = await gateway.geformt(kartenAuftrag(personId, lage, ziele, eingabe.data.wunsch), kartenAntwortSchema);
+      antwort = await gateway.geformt(kartenAuftrag(personId, lage, ziele, eingabe.wunsch), kartenAntwortSchema);
     } catch (fehler) {
-      const { code, status } = modellFehler(fehler);
-      return c.json<Fehler>({ code }, status);
+      const { code, status, grund } = modellFehler(fehler);
+      return c.json<Fehler>({ code, grund }, status);
     }
     const zielVon = new Map(ziele.map((l) => [`L${String(l.nr)}`, l]));
     const gesehen = new Set<string>();
@@ -240,15 +270,13 @@ export function karteikartenRouten({ db, gateway }: { db: Datenbank; gateway: Ga
   });
 
   routen.patch("/karten/:id", async (c) => {
-    const id = idAusPfad(c);
-    if (!id) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
-    const eingabe = karteAendernSchema.safeParse(await c.req.json().catch(() => null));
-    if (!eingabe.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
+    const id = idPflicht(c);
+    const eingabe = await eingabeLesen(c, karteAendernSchema);
     const karte = await alsPerson(db, c.var.personId, async (tx) => {
       const [zeile] =
-        Object.keys(eingabe.data).length === 0
+        Object.keys(eingabe).length === 0
           ? await tx.select().from(karteikarte).where(eq(karteikarte.id, id))
-          : await tx.update(karteikarte).set(eingabe.data).where(eq(karteikarte.id, id)).returning();
+          : await tx.update(karteikarte).set(eingabe).where(eq(karteikarte.id, id)).returning();
       return zeile ? karteMitNummer(tx, zeile) : null;
     });
     if (!karte) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
@@ -261,8 +289,7 @@ export function karteikartenRouten({ db, gateway }: { db: Datenbank; gateway: Ga
 
   routen.post("/karten/:id/frage", async (c) => {
     const { personId } = c.var;
-    const id = idAusPfad(c);
-    if (!id) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const id = idPflicht(c);
     const gelesen = await alsPerson(db, personId, async (tx) => {
       const [karte] = await tx.select().from(karteikarte).where(eq(karteikarte.id, id));
       const [p] = await tx.select({ sprache: person.sprache, ...ART_SPALTEN }).from(person).where(eq(person.id, personId));
@@ -294,11 +321,8 @@ export function karteikartenRouten({ db, gateway }: { db: Datenbank; gateway: Ga
   // Die Selbstbewertung beim Wiederholen: Sie schreibt die nächste Fälligkeit nach FSRS fest (Ticket 32) und setzt den Stand
   // des Lernziels wie in der Zwischenfrage. Der Versuch hat keine Session (Ticket 156).
   routen.post("/karten/:id/wiederholung", async (c) => {
-    const id = idAusPfad(c);
-    if (!id) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
-    const eingabe = wiederholungSchema.safeParse(await c.req.json().catch(() => null));
-    if (!eingabe.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
-    const { ergebnis, sicherheit, antwort } = eingabe.data;
+    const id = idPflicht(c);
+    const { ergebnis, sicherheit, antwort } = await eingabeLesen(c, wiederholungSchema);
     const karte = await alsPerson(db, c.var.personId, async (tx) => {
       const [bisher] = await tx.select().from(karteikarte).where(eq(karteikarte.id, id)).for("update");
       if (!bisher) return null;

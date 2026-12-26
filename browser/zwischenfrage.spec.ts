@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { lernzielListeSchema, sessionSchema, themaSchema, type Gespraech, type PlanSchritt, type Zwischenfrage } from "../src/shared/schemas";
-import { de, expect, test } from "./fixtures";
+import { pngBauen } from "../test/png";
+import { de, expect, leisteOeffnen, test } from "./fixtures";
 
 // Tickets 26 und 140: Schreibt Turny länger als 5 Sekunden, erscheint die Zwischenfrage über dem Gespräch, die
 // Energiefrage in Turnys Fenster. Turny, Plan, Gespräch
@@ -46,7 +47,7 @@ async function abfangen(page: Page, zwischenfrage: Zwischenfrage, turnyAntwortet
     const gelesen = sessionSchema.parse(
       await (await route.fetch({ method: "GET", url: route.request().url().replace(/\/plan$/, "") })).json(),
     );
-    const plan: PlanSchritt[] = [{ nr: 1, name: "Der Kreislauf", status: "laeuft", voraussetzungen: [], lernziele: [] }];
+    const plan: PlanSchritt[] = [{ nr: 1, name: "Der Kreislauf", status: "laeuft", voraussetzungen: [], gruppe: null, lernziele: [] }];
     await route.fulfill({ status: 201, json: { ...gelesen, plan } });
   });
   const zeit = new Date().toISOString();
@@ -100,6 +101,7 @@ async function sessionStartenUndAntworten(page: Page) {
   await page.getByRole("dialog", { name: de["ablenkung.titel"] }).getByRole("button", { name: de["ablenkung.trotzdem"] }).click();
   const zug = page.getByRole("tabpanel");
   await zug.getByRole("textbox", { name: de["schritt.eingabe"] }).fill(ANTWORT);
+  await zug.getByRole("slider", { name: de["schritt.sicherheit"] }).click();
   await zug.getByRole("button", { name: de["schritt.senden"] }).click();
 }
 
@@ -252,7 +254,7 @@ test("Karteikarte im Seitenzweig (Ticket 156): Antwort mit Sicherheit, Rückseit
   // Senden bleibt gesperrt, bis die Person eine Sicherheit wählt.
   const senden = karte.getByRole("button", { name: de["zwischenfrage.senden"] });
   await expect(senden).toBeDisabled();
-  await karte.getByRole("slider", { name: de["schritt.sicherheit"] }).fill("4");
+  await karte.getByRole("slider", { name: de["schritt.sicherheit"] }).fill("70");
   await senden.click();
   await expect(karte.getByText("Vasodilatatoren und Diuretika.")).toBeVisible();
   await karte.getByRole("button", { name: de["wiederholen.ergebnis.teilweise"] }).click();
@@ -294,6 +296,8 @@ test("Abfrage als Zwischenfrage (Ticket 86): Karte mit Wiederholung und Lesezeic
   const zeichen = karte.getByRole("button", { name: de["lesezeichen.setzen"] });
   await zeichen.click();
   await expect(zeichen).toHaveAttribute("aria-pressed", "true");
+  // Ticket 503: Die Session hat ein Thema, also kein Hinweis.
+  await expect(karte.getByRole("button", { name: de["lesezeichen.zuordnen"] })).toHaveCount(0);
   await zeichen.click();
   await expect(karte.getByText(de["lesezeichen.zuruecknehmen_frage"])).toBeVisible();
   await expect(zeichen).toHaveAttribute("aria-pressed", "true");
@@ -312,4 +316,152 @@ test("Abfrage als Zwischenfrage (Ticket 86): Karte mit Wiederholung und Lesezeic
   await expect(karte.getByText(de["zwischenfrage.ergebnis.teilweise"], { exact: true })).toBeVisible();
   expect(anfragen.find((a) => a.pfad === "/zwischenfrage/antwort")?.body).toEqual({ versuchId, text: "Gegen die Nachlast", sicherheit: null });
   expect(anfragen.find((a) => a.pfad === "/zwischenfrage/bewertung")?.body).toEqual({ versuchId: ANTWORT_VERSUCH, abgehakt: [1] });
+});
+
+test("Abruf während der Planerstellung (Ticket 356): keine Zwischenfrage bis zum Vormerken, danach die Karteikarte", async ({
+  person: { page },
+}) => {
+  test.setTimeout(60_000);
+  await themaAnlegen(page);
+  const anfragen = await abfangen(page, { art: "karteikarte", karteId: "00000000-0000-4000-8000-0000000000ab", frage: "Was senkt die Nachlast?" });
+  // Der Plan kommt in diesem Test nie: Die Person wartet die ganze Zeit auf ihn.
+  await page.route("**/api/sessions/*/plan", () => undefined);
+  await page.getByRole("button", { name: de["kopf.neu"] }).click();
+  await page.getByRole("menuitem", { name: de["kopf.neu.session"] }).click();
+  const dialog = page.getByRole("dialog", { name: de["neue_session.titel"] });
+  await dialog.getByRole("combobox", { name: de["neue_session.thema"] }).selectOption({ label: "Herzinsuffizienz" });
+  await dialog.getByRole("button", { name: de["neue_session.weiter"] }).click();
+  await dialog.getByRole("button", { name: de["neue_session.plan_erstellen"] }).click();
+  await page.getByRole("dialog", { name: de["ablenkung.titel"] }).getByRole("button", { name: de["ablenkung.trotzdem"] }).click();
+
+  await expect(page.getByText(de["abruf.frage"].replace("{thema}", "Herzinsuffizienz"))).toBeVisible();
+  // Länger als die Wartezeit der Zwischenfrage von 5 Sekunden: Es kommt weder Karteikarte noch Energiefrage.
+  await page.waitForTimeout(6_500);
+  expect(anfragen).toEqual([]);
+  const karte = page.getByRole("dialog", { name: de["zwischenfrage.titel"] });
+  await expect(karte).toHaveCount(0);
+
+  await page.getByRole("textbox", { name: de["schritt.eingabe"] }).fill(ANTWORT);
+  // Ticket 511: Die Tasten springen von Stufe zu Stufe, ein Klick bei 12 % der Schiene wählt 10 %.
+  const regler = page.getByRole("slider", { name: de["schritt.sicherheit"] });
+  await regler.press("ArrowRight");
+  await expect(regler).toHaveValue("70");
+  const breite = (await regler.boundingBox())?.width ?? 0;
+  await regler.click({ position: { x: breite * 0.12, y: 10 } });
+  await expect(regler).toHaveValue("10");
+  await page.getByRole("button", { name: de["schritt.senden"] }).click();
+  await expect(page.getByText(de["abruf.vorgemerkt"])).toBeVisible();
+  await expect(karte.getByText("Was senkt die Nachlast?")).toBeVisible({ timeout: 8_000 });
+});
+
+/** Ticket 366: startet eine neue Session bis zur festen Frage des Abrufs während der Planerstellung. */
+async function abrufStarten(page: Page) {
+  await page.getByRole("button", { name: de["kopf.neu"] }).click();
+  await page.getByRole("menuitem", { name: de["kopf.neu.session"] }).click();
+  const dialog = page.getByRole("dialog", { name: de["neue_session.titel"] });
+  await dialog.getByRole("combobox", { name: de["neue_session.thema"] }).selectOption({ label: "Herzinsuffizienz" });
+  await dialog.getByRole("button", { name: de["neue_session.weiter"] }).click();
+  await dialog.getByRole("button", { name: de["neue_session.plan_erstellen"] }).click();
+  await page.getByRole("dialog", { name: de["ablenkung.titel"] }).getByRole("button", { name: de["ablenkung.trotzdem"] }).click();
+  await expect(page.getByText(de["abruf.frage"].replace("{thema}", "Herzinsuffizienz"))).toBeVisible();
+}
+
+test("Abruf während der Planerstellung (Ticket 366): Wer etwas begonnen hat, behält die feste Frage, auch mit leerem Feld", async ({
+  person: { page },
+}) => {
+  await themaAnlegen(page);
+  await abfangen(page, { art: "karteikarte", karteId: "00000000-0000-4000-8000-0000000000ab", frage: "Was senkt die Nachlast?" });
+  let planFreigeben = () => {};
+  const planDarf = new Promise<void>((fertig) => {
+    planFreigeben = fertig;
+  });
+  await page.route("**/api/sessions/*/plan", async (route) => {
+    await planDarf;
+    await route.fallback();
+  });
+  await abrufStarten(page);
+
+  // Die Person tippt, löscht wieder und denkt nach. Dann wird der Plan fertig.
+  const feld = page.getByRole("textbox", { name: de["schritt.eingabe"] });
+  await feld.fill(ANTWORT);
+  await feld.fill("");
+  planFreigeben();
+  await expect(page.getByText(de["abruf.plan_bereit"])).toBeVisible();
+  await expect(page.getByText(de["abruf.frage"].replace("{thema}", "Herzinsuffizienz"))).toBeVisible();
+  await expect(page.getByText(FRAGE)).toHaveCount(0);
+});
+
+test("Abruf während der Planerstellung (Ticket 406): Senden bleibt gesperrt, bis eine Sicherheit gewählt ist", async ({
+  person: { page },
+}) => {
+  await themaAnlegen(page);
+  await abfangen(page, { art: "karteikarte", karteId: "00000000-0000-4000-8000-0000000000ab", frage: "Was senkt die Nachlast?" });
+  await page.route("**/api/sessions/*/plan", () => undefined);
+  await abrufStarten(page);
+  await page.getByRole("textbox", { name: de["schritt.eingabe"] }).fill(ANTWORT);
+  const senden = page.getByRole("button", { name: de["schritt.senden"] });
+  await expect(senden).toBeDisabled();
+  await page.getByRole("slider", { name: de["schritt.sicherheit"] }).click();
+  await expect(senden).toBeEnabled();
+  await senden.click();
+  await expect(page.getByText(de["abruf.vorgemerkt"])).toBeVisible();
+});
+
+test("Abruf während der Planerstellung (Ticket 412): Enter ohne Sicherheit zeigt den Hinweis beim Regler", async ({
+  person: { page },
+}) => {
+  await themaAnlegen(page);
+  await abfangen(page, { art: "karteikarte", karteId: "00000000-0000-4000-8000-0000000000ab", frage: "Was senkt die Nachlast?" });
+  await page.route("**/api/sessions/*/plan", () => undefined);
+  await abrufStarten(page);
+  const feld = page.getByRole("textbox", { name: de["schritt.eingabe"] });
+  const hinweis = page.getByText(de["schritt.sicherheit_hinweis"], { exact: true });
+  await feld.press("Enter");
+  await expect(hinweis).toHaveCount(0);
+  await feld.fill(ANTWORT);
+  await expect(page.getByRole("button", { name: de["schritt.senden"] })).toHaveAttribute("title", de["schritt.sicherheit_hinweis"]);
+  await feld.press("Enter");
+  await expect(hinweis).toBeVisible();
+  await expect(feld).toHaveValue(ANTWORT);
+  await page.getByRole("slider", { name: de["schritt.sicherheit"] }).click();
+  await expect(hinweis).toHaveCount(0);
+  await feld.press("Enter");
+  await expect(page.getByText(de["abruf.vorgemerkt"])).toBeVisible();
+});
+
+test("Abruf während der Planerstellung (Tickets 366 und 504): Die vorgemerkte Antwort übersteht ein Neuladen, samt Stift und eingefügtem Bild", async ({
+  person: { page },
+}) => {
+  await themaAnlegen(page);
+  await abfangen(page, { art: "karteikarte", karteId: "00000000-0000-4000-8000-0000000000ab", frage: "Was senkt die Nachlast?" });
+  // Der Plan kommt in diesem Test nie.
+  await page.route("**/api/sessions/*/plan", () => undefined);
+  await abrufStarten(page);
+  const feld = page.getByRole("textbox", { name: de["schritt.eingabe"] });
+  await feld.fill(ANTWORT);
+  // Ticket 504: ein Bild mit Strg + V, wie im Gespräch.
+  await feld.evaluate((ziel, bild) => {
+    const daten = new DataTransfer();
+    daten.items.add(new File([Uint8Array.from(atob(bild), (z) => z.charCodeAt(0))], "image.png", { type: "image/png" }));
+    ziel.dispatchEvent(new ClipboardEvent("paste", { clipboardData: daten, bubbles: true, cancelable: true }));
+  }, Buffer.from(pngBauen(400, 300)).toString("base64"));
+  await expect(page.getByRole("group", { name: de["bild.karte"] })).toBeVisible();
+  // Ticket 505: Auch das Foto vom Handy steht hier zur Wahl. Den ganzen Weg prüft foto-vom-handy.spec.ts.
+  await page.getByRole("button", { name: de["handyfoto.titel"] }).click();
+  await expect(page.getByRole("img", { name: de["handyfoto.qr"] })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: de["handyfoto.titel"] })).toBeHidden();
+  const gespeichert = page.waitForResponse((r) => r.url().endsWith("/abruf") && r.request().method() === "PUT");
+  await page.getByRole("slider", { name: de["schritt.sicherheit"] }).click();
+  await page.getByRole("button", { name: de["schritt.senden"] }).click();
+  await expect(page.getByText(de["abruf.vorgemerkt"])).toBeVisible();
+  expect((await gespeichert).status()).toBe(204);
+
+  await page.reload();
+  await (await leisteOeffnen(page)).getByRole("button", { name: "Herzinsuffizienz", exact: true }).click();
+  await page.getByRole("region", { name: de["thema.sessions"] }).getByRole("button", { name: de["thema.fortsetzen"] }).click();
+  await expect(page.getByText(de["abruf.vorgemerkt"])).toBeVisible();
+  await expect(page.getByText(ANTWORT)).toBeVisible();
+  await expect.poll(() => page.getByRole("img", { name: de["skizze.bild"] }).evaluate((b: HTMLImageElement) => b.naturalWidth)).toBeGreaterThan(0);
+  await expect(page.getByRole("button", { name: de["abruf.bearbeiten"] })).toBeVisible();
 });

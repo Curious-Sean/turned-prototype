@@ -1,4 +1,5 @@
 import { wiederholenRouten } from "./wiederholen";
+import { fehlerform, unerwarteterFehler } from "./fehlergrund";
 import { fehlerRouten } from "./fehler";
 import { zwischenfrageRouten } from "./zwischenfrage";
 import { Hono } from "hono";
@@ -6,9 +7,12 @@ import { defineMiddleware } from "hono/handler";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import type { Auth } from "./auth";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
-import { einwilligung, nachricht, person, thema, zugang } from "./db/schema";
-import { type Gateway, type Wochenkosten } from "./gateway";
+import { einwilligung, lernziel, person, thema, zugang } from "./db/schema";
+import { FormFehler, KeineBilder, type Gateway, type Wochenkosten } from "./gateway";
+import { BeispielseiteFehlt, beispieldokumenteLesen, bildkriteriumVorschlagen } from "./dokumente/bildkriterium";
 import { termineRouten } from "./termine";
+import { kalenderExternRouten } from "./kalender-extern";
+import { kalenderAbrufen } from "./kalender-abruf";
 import { todosRouten } from "./todos";
 import { aktivitaetRouten } from "./aktivitaet";
 import { profilRouten } from "./profil";
@@ -16,27 +20,31 @@ import { attrappenRouten } from "./attrappen";
 import { vorbilderRouten } from "./vorbilder";
 import { freundeRouten } from "./freunde";
 import { challengeRouten } from "./challenge";
+import { eLearningRouten } from "./e-learning";
 import { markierungRouten } from "./markierungen";
 import { papierkorbRouten, themaInPapierkorbLegen, themaUmfang } from "./papierkorb";
 import { notizRouten } from "./notizen";
 import { ordnerLesen, ordnerRouten } from "./ordner";
 import { diagrammeRouten } from "./diagramme";
 import { inhalteRouten } from "./inhalte";
+import { mitGroessengrenze } from "./groessengrenze";
 import { skizzenRouten } from "./skizzen";
+import { handyfotoRouten, handyfotosErstellen, handykanalRouten, type Handyfotos, type Handyweg } from "./handyfoto";
+import { mitSicherheitskopf } from "./sicherheitskopf";
 import { themaAusZeile } from "./thema";
-import { ART_SPALTEN, SACHLICH, turnyAuftrag } from "./turny";
 import {
   ersterLoginSchema,
   kontoLoeschenSchema,
   ichAendernSchema,
-  turnyEingabeSchema,
+  bildkriteriumAnfrageSchema,
+  type BildkriteriumVorschlag,
+  type Beispieldokument,
+  uebersichtAusgeblendetLesen,
   themaAnlegenSchema,
+  type Themenkarte,
   themaAendernSchema,
   themaLoeschenWahlSchema,
   type ThemaUmfang,
-  rolleSchema,
-  type Nachricht,
-  type Arbeitsschritt,
   type Thema,
   type ThemenUebersicht,
   zustimmungNachholenSchema,
@@ -47,34 +55,48 @@ import {
 } from "../shared/schemas";
 import { offeneZustimmungen } from "../shared/zustimmungen";
 import { zustimmungenSpeichern } from "./einwilligung";
-import { idAusPfad, istFremdschluesselFehler, type Angemeldet } from "./http";
+import { idAusPfad, istFremdschluesselFehler, type Angemeldet, eingabeLesen, idPflicht } from "./http";
 import type { Ablage } from "./dokumente/ablage";
 import { kontoLoeschen } from "./konto";
 import { exportRouten } from "./datenexport";
 import { linkRouten } from "./notiz-links";
 import { dokumentRouten } from "./dokumente/routen";
+import { probePdfRouten } from "./probe-pdfs";
+import { webfundRouten } from "./webfunde";
 import { karteikartenRouten } from "./karteikarten";
+import { leisteRouten } from "./leiste";
 import { lesezeichenRouten } from "./lesezeichen";
+import { gebremstAnmelden, loginbremseErstellen } from "./loginbremse";
 import { mitschreiberErstellen, mitschriftRouten } from "./mitschrift";
 import { lernzielRouten } from "./lernziele";
+import { modellFehler } from "./modellfehler";
+import { exaktVorschlagRouten } from "./exakt-vorschlag";
 import { lernzielplanRouten } from "./lernzielplan";
+import { pfadRouten } from "./pfad-von-hand";
 import { planRouten } from "./plan";
 import { sessionRouten } from "./sessions";
 import { abschlussRouten } from "./abschluss";
 import { schrittRouten, vorschreiberErstellen, type Vorschreiber } from "./schritt";
 import { sucheRouten } from "./suche";
+import { lernsucheRouten } from "./lernsuche";
+import type { Jev } from "./jev";
+import type { Kostenlimit } from "./gateway/kostenlimit";
 import type { Bedeutung } from "./bedeutung";
 import { entscheiderMitLehrmodell, type Entscheider } from "./entscheider";
 import type { FundstellenEntscheider } from "./quellenpruefung";
 import type { Warteschlange } from "./dokumente/warteschlange";
+import type { ClaudeCodeZugang } from "./claude-code-zugang";
 import { administratorRouten, istAdministrator } from "./administrator";
+import { diensteVonTurnedErstellen, type DiensteVonTurned } from "./dienste-von-turned";
+import type { EinbettenNachholen } from "./einbetten-nachholen";
 import { meldungenRouten } from "./meldungen";
 import type { Modellwahl } from "./modellwahl";
 import type { EigenerSchluessel } from "./eigener-schluessel";
 import { modellzugangRouten } from "./modellzugang";
 import { dienstschluesselRouten, type Dienstschluessel } from "./dienstschluessel";
-import { turnyAntwort } from "./turny-antwort";
 import { umschriftRouten } from "./umschrift";
+import { vorlagenLesen, vorlagenRouten } from "./vorlagen";
+import { websucheRouten, type WebsucheDienst } from "./websuche";
 import { deepgramErstellen, type Umschreiber } from "./deepgram";
 
 /** Einzige Wege von Better Auth, die der Browser erreicht. Alles andere, etwa Registrierung, gibt 404. */
@@ -83,6 +105,9 @@ const ERLAUBTE_AUTH_WEGE = new Set([
   "POST /api/auth/sign-out",
   "GET /api/auth/get-session",
 ]);
+
+/** Was eine Person erreicht, solange ihr Startpasswort gilt. Abmelden läuft über Better Auth. */
+const WEGE_MIT_STARTPASSWORT = new Set(["GET /api/ich", "POST /api/erster-login"]);
 
 /** Offene Zustimmungen der Person, deren Zeilen `tx` sieht. */
 async function offeneLesen(tx: AppDb): Promise<LoginZustimmung[]> {
@@ -105,18 +130,30 @@ async function ichLesen(tx: AppDb, personId: string): Promise<Ich | null> {
     hintergrund: p.hintergrund,
     ablenkungsHinweis: p.ablenkungsHinweis,
     pomodoroPause: p.pomodoroPause,
+    pausenton: p.pausenton,
     countdown: p.countdown,
     countdownSekunden: p.countdownSekunden,
     mitschriftAutomatisch: p.mitschriftAutomatisch,
     zwischenfrage: p.zwischenfrage,
     zwischenfrageSekunden: p.zwischenfrageSekunden,
     karteikartenAlleThemen: p.karteikartenAlleThemen,
+    zahlenImZusammenhang: p.zahlenImZusammenhang,
     xpAnzeigen: p.xpAnzeigen,
+    streakAnzeigen: p.streakAnzeigen,
+    kontextGetrennt: p.kontextGetrennt,
     nachfrageBeiStille: p.nachfrageBeiStille,
     stricken: p.stricken,
     turnyBegeistert: p.turnyBegeistert,
     turnyErmutigend: p.turnyErmutigend,
     turnyEigenerText: p.turnyEigenerText,
+    uebersichtAusgeblendet: uebersichtAusgeblendetLesen(p.uebersichtAusgeblendet),
+    leitlinienWebsites: p.leitlinienWebsites,
+    bildkriterium: p.bildkriterium,
+    tagEndetUm: p.tagEndetUm.slice(0, 5),
+    zeitfaktor: p.zeitfaktor,
+    ressourcen: p.ressourcen,
+    feiern: p.feiern,
+    vorlagen: await vorlagenLesen(tx),
     begruessungGesehen: p.begruessungGesehen,
     administrator: p.administrator,
   };
@@ -126,45 +163,6 @@ async function ichLesen(tx: AppDb, personId: string): Promise<Ich | null> {
 async function personSperren(tx: AppDb, personId: string) {
   const [p] = await tx.select().from(person).where(eq(person.id, personId)).for("update");
   return p ?? null;
-}
-
-/**
- * Das allgemeine Gespräch: alle Nachrichten der Person ausserhalb einer Session, deren Zeilen `tx` sieht, älteste
- * zuerst. Dort schreiben nur Person und Turny.
- */
-async function verlaufLesen(tx: AppDb): Promise<Nachricht[]> {
-  const zeilen = await tx
-    .select({
-      id: nachricht.id,
-      rolle: nachricht.rolle,
-      text: nachricht.text,
-      zeitpunkt: nachricht.zeitpunkt,
-      arbeitsschritte: nachricht.arbeitsschritte,
-    })
-    .from(nachricht)
-    .where(isNull(nachricht.sessionId))
-    .orderBy(asc(nachricht.nr));
-  return zeilen.map(({ arbeitsschritte, ...n }) => ({
-    ...n,
-    rolle: rolleSchema.parse(n.rolle),
-    zeitpunkt: n.zeitpunkt.toISOString(),
-    ...(arbeitsschritte.length > 0 ? { arbeitsschritte } : {}),
-  }));
-}
-
-async function nachrichtSpeichern(
-  tx: AppDb,
-  personId: string,
-  rolle: Nachricht["rolle"],
-  text: string,
-  arbeitsschritte: Arbeitsschritt[] = [],
-): Promise<Nachricht> {
-  const [n] = await tx
-    .insert(nachricht)
-    .values({ personId, rolle, text, arbeitsschritte })
-    .returning({ id: nachricht.id, text: nachricht.text, zeitpunkt: nachricht.zeitpunkt });
-  if (!n) throw new Error("Nachricht nicht gespeichert");
-  return { ...n, rolle, zeitpunkt: n.zeitpunkt.toISOString() };
 }
 
 /** Führt `arbeit` aus. Nennt sie einen Ordner, den es für die Person nicht gibt, kommt `ORDNER_FEHLT` statt des Fehlers. */
@@ -197,13 +195,23 @@ export function appErstellen({
   entscheider = entscheiderMitLehrmodell(gateway),
   modellwahl,
   eigenerSchluessel,
+  claudeCode,
   dienstschluessel,
+  diensteVonTurned,
   umschreiber = deepgramErstellen({ schluessel: null }),
+  websuche,
   fundstellen = entscheiderMitLehrmodell(gateway),
   bedeutung = null,
-  vorschreiber = vorschreiberErstellen({ db, gateway, bedeutung }),
+  einbettenNachholen = null,
+  jev = null,
+  kostenlimit = null,
+  vorschreiber = vorschreiberErstellen({ db, gateway, entscheider, bedeutung }),
+  handyweg = () => Promise.resolve({ adresse: null, ueberCloudflare: false }),
   zeitzone = "Europe/Zurich",
   wochenkosten,
+  jetzt = () => new Date(),
+  handyfotos = handyfotosErstellen(jetzt),
+  kalenderAbruf = (link: string) => kalenderAbrufen(link),
 }: {
   db: Datenbank;
   auth: Auth;
@@ -216,10 +224,16 @@ export function appErstellen({
   modellwahl?: Modellwahl;
   /** Ticket 51: der eigene API-Schlüssel der Person. Ohne ihn gibt es /api/modellzugang nicht. */
   eigenerSchluessel?: EigenerSchluessel;
+  /** Ticket 466: Claude Code als Modellzugang für Administratoren. Ohne gibt es ihn nicht. */
+  claudeCode?: ClaudeCodeZugang;
   /** Tickets 202 und 203: die eigenen Schlüssel der Person für Jev und Deepgram. Ohne sie gibt es /api/dienstschluessel nicht. */
   dienstschluessel?: Dienstschluessel;
+  /** Ticket 261: die Schlüssel von turned für Cohere, Jev und Deepgram auf der Seite "Modelle". Ohne Angabe nur aus keiner Umgebung. */
+  diensteVonTurned?: DiensteVonTurned;
   /** Ticket 203: Umschrift des Mikrofons über Deepgram. Ohne Angabe meldet das Mikrofon "Kein Schlüssel eingerichtet". */
   umschreiber?: Umschreiber;
+  /** Ticket 291: Websuche über einen eigenen Suchdienst. Ohne Angabe gibt es /api/websuche nicht. */
+  websuche?: WebsucheDienst;
   /**
    * Entscheidet bei unklarem Treffer der Quellenprüfung (Ticket 21). Ohne Angabe das Lehrmodell (Ticket 123). null: Dort
    * entscheidet die Regel des Codes, ohne Modell.
@@ -229,20 +243,50 @@ export function appErstellen({
   vorschreiber?: Vorschreiber | null;
   /** Embeddings und Reranker von Cohere für die Suche nach Bedeutung (Ticket 30). Ohne sucht die Suche nur nach Wortlaut. */
   bedeutung?: Bedeutung | null;
+  /** Ticket 279: Dokumente ohne Embeddings auf Zustimmung des Administrators an Cohere schicken. Ohne bietet die Seite nichts an. */
+  einbettenNachholen?: EinbettenNachholen | null;
+  /** Ticket 258: Jev für die Lernsuche der Übersicht. Ohne ihn ordnet die Stichwortsuche. */
+  jev?: Jev | null;
+  /** Ticket 258: Ist das Kostenlimit erreicht, fragt die Lernsuche Jev nicht. */
+  kostenlimit?: Kostenlimit | null;
+  /** Ticket 508: die offenen QR-Codes, geteilt mit der App hinter dem Tunnel. */
+  handyfotos?: Handyfotos;
+  /** Ticket 505: wie das Handy den Server erreicht, für den QR-Code von "Foto vom Handy". */
+  handyweg?: Handyweg;
   /** Ticket 38: Zeitzone der Tage im Profil, dieselbe wie die Woche des Kostenlimits (KOSTENLIMIT_ZEITZONE). */
   zeitzone?: string;
   /** Ticket 38: Limit und Verbrauch der laufenden Woche für den Rest im Profil, aus `kostenlimitAusDatenbank`. */
   wochenkosten: Wochenkosten;
+  /** Ticket 359: die Uhr, nach der Tage für Tages-Todos enden. Tests stellen sie. */
+  jetzt?: () => Date;
+  /** Ticket 393: liest einen iCal-Link, nur von öffentlichen Adressen. Tests setzen eine Attrappe ein. */
+  kalenderAbruf?: (link: string) => Promise<string>;
 }) {
   const app = new Hono();
+  const tagesuhr = { zeitzone, jetzt };
+  const loginbremse = loginbremseErstellen(jetzt);
+  app.use("*", mitSicherheitskopf);
+  // Ticket 333: Jeder Fehler kommt in einer Form zur Oberfläche, mit Herkunft, Wortlaut und ID.
+  app.use("/api/*", fehlerform);
+  app.onError(unerwarteterFehler);
 
   // Prüft die Sitzung. Ohne Anmeldung 401, sonst steht die Person in `c.var.personId`.
   const angemeldet = defineMiddleware<Angemeldet>(async (c, next) => {
     const sitzung = await auth.api.getSession({ headers: c.req.raw.headers });
     if (!sitzung) return c.json<Fehler>({ code: "nicht_angemeldet" }, 401);
+    // Ticket 525: Mit dem Startpasswort geht nur der erste Login. Er verlangt ein eigenes Passwort und die Zustimmungen.
+    if (sitzung.user.mussPasswortWechseln !== false && !WEGE_MIT_STARTPASSWORT.has(`${c.req.method} ${c.req.path}`)) {
+      return c.json<Fehler>({ code: "startpasswort" }, 403);
+    }
     c.set("personId", sitzung.user.id);
     await next();
   });
+
+  // Ticket 505: Fotos vom Handy, ohne Anmeldung. Der Weg steht vor der Prüfung der Herkunft: Er nutzt kein Cookie, eine
+  // fremde Seite kann also nichts im Namen der Person schicken. Es zählt nur das Token im Kopf der Anfrage.
+  app.route("/", handyfotoRouten(handyfotos));
+
+  app.use("/api/*", mitGroessengrenze);
 
   // Schreibende Anfragen an die eigenen Wege nur von vertrauter Herkunft, wie Better Auth es für seine Wege prüft.
   // Fehlt der Kopf Origin, gilt die Anfrage als fremd: Browser schicken ihn bei POST immer mit.
@@ -263,9 +307,20 @@ export function appErstellen({
     await next();
   });
 
-  app.on(["GET", "POST"], "/api/auth/*", (c) => {
+  // Ticket 505: die Seite, die der QR-Code öffnet. Das Token steht hinter dem # der Adresse und kommt so nie zum Server.
+  app.get("/foto", async (c, next) => {
+    await next();
+    c.header("referrer-policy", "no-referrer");
+  });
+
+  app.on(["GET", "POST"], "/api/auth/*", async (c) => {
     if (!ERLAUBTE_AUTH_WEGE.has(`${c.req.method} ${c.req.path}`)) {
       return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    }
+    if (c.req.path === "/api/auth/sign-in/username") return gebremstAnmelden(c, auth, loginbremse);
+    if (c.req.path === "/api/auth/sign-out") {
+      const sitzung = await auth.api.getSession({ headers: c.req.raw.headers });
+      if (sitzung) handyfotos.alleSchliessen(sitzung.user.id);
     }
     return auth.handler(c.req.raw);
   });
@@ -282,10 +337,9 @@ export function appErstellen({
   // Einstellungen der Person ändern, etwa "Dein Hintergrund", das Lernzeitziel (Ticket 38) und das Fenster "Einstellungen" (Ticket 40).
   geschuetzt.patch("/ich", async (c) => {
     const { personId } = c.var;
-    const eingabe = ichAendernSchema.safeParse(await c.req.json().catch(() => null));
-    if (!eingabe.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
+    const eingabe = await eingabeLesen(c, ichAendernSchema);
     const ich = await alsPerson(db, personId, async (tx) => {
-      const { lernzeitziel, ...rest } = eingabe.data;
+      const { lernzeitziel, ...rest } = eingabe;
       await tx
         .update(person)
         .set({
@@ -300,20 +354,36 @@ export function appErstellen({
     return c.json<Ich>(ich);
   });
 
+  // Ticket 345: die PDFs, aus denen die Person Beispielseiten für den Satz zu den Bildern wählt.
+  geschuetzt.get("/bildkriterium/dokumente", async (c) => c.json<Beispieldokument[]>(await beispieldokumenteLesen(db, c.var.personId)));
+
+  // Ticket 345: Vorschlag für den Satz zu den Bildern aus bis zu 3 Beispielseiten, vom günstigen Modell. Speichert nichts.
+  geschuetzt.post("/bildkriterium/vorschlag", async (c) => {
+    const eingabe = await eingabeLesen(c, bildkriteriumAnfrageSchema);
+    try {
+      const satz = await bildkriteriumVorschlagen({ db, ablage: dokumente.ablage, gateway: guenstig }, c.var.personId, eingabe.seiten);
+      return c.json<BildkriteriumVorschlag>({ satz });
+    } catch (fehler) {
+      if (fehler instanceof BeispielseiteFehlt) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+      if (fehler instanceof KeineBilder) return c.json<Fehler>({ code: "modell_ohne_bilder" }, 422);
+      if (fehler instanceof FormFehler) console.warn("Vorschlag zu den Bildern ohne feste Form:", fehler.message);
+      const { code, status, grund } = modellFehler(fehler, "Kein Vorschlag zu den Bildern");
+      return c.json<Fehler>({ code, grund }, status);
+    }
+  });
+
   // "Konto löschen" in den Einstellungen (Ticket 40), nur mit dem Passwort der Person (Ticket 165).
   geschuetzt.delete("/konto", async (c) => {
-    const eingabe = kontoLoeschenSchema.safeParse(await c.req.json().catch(() => null));
-    if (!eingabe.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
-    const ergebnis = await kontoLoeschen(auth, dokumente, c.var.personId, eingabe.data.passwort);
+    const eingabe = await eingabeLesen(c, kontoLoeschenSchema);
+    const ergebnis = await kontoLoeschen(auth, dokumente, c.var.personId, eingabe.passwort);
     if (ergebnis === "falsches_passwort") return c.json<Fehler>({ code: ergebnis }, 403);
+    handyfotos.alleSchliessen(c.var.personId);
     return c.body(null, 204);
   });
 
   geschuetzt.post("/erster-login", async (c) => {
     const { personId } = c.var;
-    const eingabe = ersterLoginSchema.safeParse(await c.req.json().catch(() => null));
-    if (!eingabe.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
-    const { neuesPasswort, sprache } = eingabe.data;
+    const { neuesPasswort, sprache } = await eingabeLesen(c, ersterLoginSchema);
 
     const ctx = await auth.$context;
 
@@ -350,9 +420,7 @@ export function appErstellen({
   // Neue Textfassung: Zustimmung nachholen. Das Passwort bleibt, dafür ist /api/erster-login da.
   geschuetzt.post("/zustimmungen", async (c) => {
     const { personId } = c.var;
-    const eingabe = zustimmungNachholenSchema.safeParse(await c.req.json().catch(() => null));
-    if (!eingabe.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
-    const { arten, sprache } = eingabe.data;
+    const { arten, sprache } = await eingabeLesen(c, zustimmungNachholenSchema);
 
     const ergebnis = await alsPerson(db, personId, async (tx): Promise<"erledigt" | Fehler["code"]> => {
       await personSperren(tx, personId);
@@ -386,40 +454,10 @@ export function appErstellen({
     );
   });
 
-  geschuetzt.get("/turny/verlauf", async (c) => {
-    const verlauf = await alsPerson(db, c.var.personId, verlaufLesen);
-    return c.json<Nachricht[]>(verlauf);
-  });
-
-  // Die Person schreibt, Turny antwortet als SSE-Stream, Stück für Stück.
-  // Ihre Nachricht ist gespeichert, bevor das Modell gerufen wird. Turnys Antwort, sobald sie ganz ist.
-  geschuetzt.post("/turny", async (c) => {
-    const { personId } = c.var;
-    const eingabe = turnyEingabeSchema.safeParse(await c.req.json().catch(() => null));
-    if (!eingabe.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
-
-    const auftrag = await alsPerson(db, personId, async (tx) => {
-      const [p] = await tx.select({ sprache: person.sprache, ...ART_SPALTEN }).from(person).where(eq(person.id, personId));
-      await nachrichtSpeichern(tx, personId, "person", eingabe.data.text);
-      return turnyAuftrag(personId, p?.sprache ?? "de", p ?? SACHLICH, await verlaufLesen(tx));
-    });
-
-    // Kostenlimit erreicht: Turny pausiert bis zur nächsten Woche (S11 Nr. 5). Kein Fehler, sondern eine Meldung.
-    return turnyAntwort(c, gateway, {
-      fehlerText: "Turny konnte nicht antworten",
-      arbeit: async ({ anlauf, arbeitsschritte }) => {
-        const text = await anlauf(auftrag);
-        return alsPerson(db, personId, (tx) => nachrichtSpeichern(tx, personId, "turny", text, arbeitsschritte()));
-      },
-    });
-  });
-
   // Schritte 1 und 2 von "Neues Thema": Name, Zweck und Rahmen.
   geschuetzt.post("/themen", async (c) => {
     const { personId } = c.var;
-    const eingabe = themaAnlegenSchema.safeParse(await c.req.json().catch(() => null));
-    if (!eingabe.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
-    const { name, ordnerId, zweck, rahmen } = eingabe.data;
+    const { name, ordnerId, zweck, rahmen } = await eingabeLesen(c, themaAnlegenSchema);
     const neu = await mitOrdnerPruefung(() =>
       alsPerson(db, personId, async (tx) => {
         const [zeile] = await tx
@@ -447,14 +485,31 @@ export function appErstellen({
     return c.json<ThemenUebersicht>(uebersicht);
   });
 
+  // Ticket 241: die Themenkarten der Übersicht. Row-Level Security lässt nur eigene Themen und Lernziele durch.
+  geschuetzt.get("/themenkarten", async (c) => {
+    const karten = await alsPerson(db, c.var.personId, async (tx): Promise<Themenkarte[]> => {
+      const themen = await tx
+        .select({ id: thema.id, name: thema.name, lernzeitFaktor: thema.lernzeitFaktor, eLearning: thema.eLearning })
+        .from(thema)
+        .orderBy(asc(thema.angelegtAm), asc(thema.id));
+      const ziele = await tx.select({ themaId: lernziel.themaId, stand: lernziel.stand }).from(lernziel);
+      return themen.map(({ eLearning, ...t }) => {
+        const staende: Themenkarte["staende"] = {};
+        for (const z of ziele) if (z.themaId === t.id) staende[z.stand] = (staende[z.stand] ?? 0) + 1;
+        return { ...t, staende, ...(eLearning ? { kopie: true } : {}) };
+      });
+    });
+    return c.json<Themenkarte[]>(karten);
+  });
+
   // Verschiebt ein Thema in einen Ordner oder, mit `ordnerId` null, aus dem Ordner, und ändert Felder des Rahmens.
+  // Ticket 236: auch Name und Zweck.
   geschuetzt.patch("/themen/:id", async (c) => {
-    const id = idAusPfad(c);
-    if (!id) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
-    const eingabe = themaAendernSchema.safeParse(await c.req.json().catch(() => null));
-    if (!eingabe.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
+    const id = idPflicht(c);
+    const eingabe = await eingabeLesen(c, themaAendernSchema);
     // Drizzle lässt Felder mit undefined beim Ändern weg. So ändert sich nur, was die Anfrage nennt.
-    const aenderung = { ordnerId: eingabe.data.ordnerId, rahmenAn: eingabe.data.rahmenAn, ...eingabe.data.rahmen };
+    const { name, zweck, ordnerId, rahmenAn, lernzeitFaktor, rahmen } = eingabe;
+    const aenderung = { name, zweck, ordnerId, rahmenAn, lernzeitFaktor, ...rahmen };
     const geaendert = await mitOrdnerPruefung(() =>
       alsPerson(db, c.var.personId, async (tx) => {
         const [zeile] =
@@ -484,8 +539,7 @@ export function appErstellen({
   });
 
   geschuetzt.get("/themen/:id", async (c) => {
-    const id = idAusPfad(c);
-    if (!id) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const id = idPflicht(c);
     const gefunden = await alsPerson(db, c.var.personId, async (tx) => {
       const [zeile] = await tx.select().from(thema).where(eq(thema.id, id));
       return zeile ? themaAusZeile(zeile) : null;
@@ -495,27 +549,36 @@ export function appErstellen({
   });
 
   geschuetzt.route("/", termineRouten(db));
-  geschuetzt.route("/", todosRouten(db));
+  geschuetzt.route("/", kalenderExternRouten({ db, abrufen: kalenderAbruf, zeitzone, jetzt }));
+  geschuetzt.route("/", todosRouten(db, tagesuhr, guenstig));
   geschuetzt.route("/", dokumentRouten({ db, ...dokumente }));
+  geschuetzt.route("/", probePdfRouten({ db, ablage: dokumente.ablage, bedeutung }));
+  geschuetzt.route("/", webfundRouten({ db, ...dokumente }));
   geschuetzt.route("/", lernzielRouten({ db, gateway, guenstig, bedeutung }));
+  geschuetzt.route("/", exaktVorschlagRouten({ db, guenstig }));
   geschuetzt.route("/", lernzielplanRouten(db));
+  geschuetzt.route("/", pfadRouten(db));
   geschuetzt.route("/", karteikartenRouten({ db, gateway }));
   geschuetzt.route("/", lesezeichenRouten(db));
   geschuetzt.route("/", wiederholenRouten(db));
+  geschuetzt.route("/", vorlagenRouten(db));
   geschuetzt.route("/", fehlerRouten(db));
   geschuetzt.route("/", attrappenRouten(db));
   geschuetzt.route("/", vorbilderRouten(db));
   geschuetzt.route("/", freundeRouten({ db, zeitzone }));
   geschuetzt.route("/", challengeRouten({ db, zeitzone }));
+  geschuetzt.route("/", eLearningRouten({ db, ablage: dokumente.ablage, warteschlange: dokumente.warteschlange }));
   geschuetzt.route("/", aktivitaetRouten(db));
   geschuetzt.route("/", profilRouten({ db, zeitzone, wochenkosten }));
   geschuetzt.route("/", markierungRouten(db));
   geschuetzt.route("/", notizRouten({ db, ablage: dokumente.ablage }));
   geschuetzt.route("/", linkRouten(db));
   geschuetzt.route("/", ordnerRouten({ db, ablage: dokumente.ablage }));
+  geschuetzt.route("/", leisteRouten(db));
   geschuetzt.route("/", exportRouten({ db, ablage: dokumente.ablage, eigenerSchluessel, dienstschluessel }));
   geschuetzt.route("/", skizzenRouten(db));
-  geschuetzt.route("/", inhalteRouten(db));
+  geschuetzt.route("/", handykanalRouten({ db, fotos: handyfotos, weg: handyweg }));
+  geschuetzt.route("/", inhalteRouten(db, tagesuhr));
   geschuetzt.route("/", diagrammeRouten(db));
   geschuetzt.route("/", papierkorbRouten({ db, ablage: dokumente.ablage }));
   geschuetzt.route("/", sessionRouten({ db }));
@@ -526,11 +589,17 @@ export function appErstellen({
   geschuetzt.route("/", mitschriftRouten({ db, mitschreiber }));
   geschuetzt.route("/", abschlussRouten({ db, gateway }));
   geschuetzt.route("/", umschriftRouten({ umschreiber }));
+  if (websuche) geschuetzt.route("/", websucheRouten({ websuche, db }));
   geschuetzt.route("/", sucheRouten(db, bedeutung));
+  geschuetzt.route("/", lernsucheRouten(db, jev, kostenlimit));
   geschuetzt.route("/", zwischenfrageRouten({ db, vorschreiber }));
   geschuetzt.route("/", meldungenRouten({ db }));
-  if (modellwahl) geschuetzt.route("/", administratorRouten({ db, modellwahl }));
-  if (eigenerSchluessel) geschuetzt.route("/", modellzugangRouten(eigenerSchluessel));
+  if (modellwahl) {
+    const ohneDienste: DiensteVonTurned = diensteVonTurned ?? diensteVonTurnedErstellen({ db, umgebung: {}, pruefen: () => Promise.reject(new Error("nicht eingerichtet")) });
+    const ohneNachholen: EinbettenNachholen = { stand: () => Promise.resolve({ offen: 0, laeuft: false, eingebettet: 0 }), starten: () => undefined };
+    geschuetzt.route("/", administratorRouten({ db, modellwahl, dienste: ohneDienste, einbetten: einbettenNachholen ?? ohneNachholen }));
+  }
+  if (eigenerSchluessel) geschuetzt.route("/", modellzugangRouten(eigenerSchluessel, modellwahl, claudeCode));
   if (dienstschluessel) geschuetzt.route("/", dienstschluesselRouten(dienstschluessel));
 
   app.route("/api", geschuetzt);

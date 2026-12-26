@@ -1,59 +1,63 @@
 import { Hono } from "hono";
 import { and, asc, count, eq, inArray, isNotNull, max, sql } from "drizzle-orm";
+import { gefestigtNachfuehren } from "./gefestigt";
 import { z } from "zod";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
-import { bildbeschreibung, dokument, lernziel, person, seite, thema, versuch } from "./db/schema";
+import { dokument, lernziel, thema, versuch } from "./db/schema";
 import { grundlagenIm, themenplanLesen, turnyPlantEin } from "./themenplan";
-import { KeinSchluessel, KostenlimitErreicht, type Auftrag, type Gateway, type VerlaufsEintrag, type Werkzeuge } from "./gateway";
+import type { Auftrag, Gateway, VerlaufsEintrag, Werkzeuge } from "./gateway";
 import type { Bedeutung } from "./bedeutung";
+import { holtSelbst, materialLesen, materialText, mitKuerzel, type MaterialDokument } from "./material";
+import { verzeichnisAlsText } from "./materialtext";
+import { modellFehler } from "./modellfehler";
+import { lageLesen, personLesen, rahmenZumThema } from "./themenlage";
 import { materialWerkzeuge } from "./material-werkzeuge";
-import { vonBesitzer } from "./dokumente/besitz";
-import { idAusPfad, type Angemeldet } from "./http";
+import { waehlbareDokumente } from "./dokumente/besitz";
+import { type Angemeldet, eingabeLesen, idPflicht } from "./http";
+import { loeschenAntwort, mitPapierkorb } from "./papierkorb";
 import { schritteNachHaken } from "./kann-ich";
 import { themaAusZeile } from "./thema";
-import { ART_SPALTEN, REGELN_FUER_ALLE, rahmenDerPerson, SACHLICH, type TurnysArt } from "./turny";
+import { auszuegeIm, probeLernziele } from "./probe-pdfs";
+import { REGELN_FUER_ALLE, rahmenDerPerson, type TurnysArt } from "./turny";
 import {
   denkstufeSchema,
   lernzielAendernSchema,
   lernzieleSpeichernSchema,
-  RAHMEN_TEXTFELDER,
-  type Dokumentart,
+  vorschlagOhneThemaSchema,
   type Fehler,
-  type Inhaltseintrag,
   sicherheitSchema,
   type Lernziel,
   type LernzielVorschlag,
   type SicherheitZahl,
-  type Materialtreue,
-  type RahmenTextfeld,
   type Sprache,
-  type Zweck,
   type Thema,
 } from "../shared/schemas";
-import { seitenAngabe } from "../shared/seitenbereich";
 
 // Schritt 4 von "Neues Thema", siehe 03-lernablauf.md: Turny schlägt aus dem Material Lernziele mit Denkstufe,
 // "erkennbar an" und Grundlagen vor. Das Lehrmodell schreibt sie, der Code prüft die Form und die Grundlagen.
 
-/**
- * Bis so viele Seiten geht das Material ganz in den Kontext (ADR 0004). Darüber das Inhaltsverzeichnis, und Turny holt
- * die Seiten mit "Suche" und "Seiten lesen" (Ticket 55). Die Karteikarten bekommen darüber noch den Anfang.
- */
-export const SEITEN_GANZ = 30;
+/** Nur mit Werkzeugen: Turny holt die Seiten selbst (Ticket 530). */
+const GROSSES_MATERIAL = ` Im Tag <material> steht von jedem Dokument nur das Inhaltsverzeichnis. Die Seiten holst du selbst mit dem Werkzeug "seiten_lesen". Geh das Inhaltsverzeichnis Abschnitt für Abschnitt durch, lies die Seiten jedes Abschnitts und prüfe, ob er ein Lernziel trägt. "suche" findet Stellen, die das Verzeichnis nicht zeigt. Du hast höchstens drei Runden mit Werkzeugen, danach antwortest du: Ruf darum in jeder Runde nebeneinander alle Seiten ab, die du als Nächstes brauchst. Die Fundstelle ist eine Seite, die du gelesen hast, etwa "D2 S. 33". Eine Fundstelle auf einer Seite, die du nicht gelesen hast, streicht der Code.`;
+
+/** Nur wenn das Thema schon Lernziele hat (Ticket 274, 530). */
+const VORHANDENE_LERNZIELE = `
+
+Das Thema hat schon Lernziele, sie stehen im Tag <vorhandene_lernziele>. Die Person ergänzt ihr Thema und braucht von dir nur, was dort fehlt: Schlage die Lernziele vor, deren Zusammenhang kein vorhandenes Lernziel abdeckt. Ein Zusammenhang gilt als abgedeckt, auch wenn das vorhandene Lernziel ihn anders formuliert. Fehlt nichts, bleibt "lernziele" leer. Grundlagen zählen nur in deiner Liste.`;
 
 /**
- * Regeln für den Vorschlag. Stehen mit den Regeln für alle im ersten Block, gleich für alle Personen. Erklären darum
- * auch die Felder des Rahmens, die im zweiten Block nur mit Namen stehen.
+ * Regeln für den Vorschlag. Stehen mit den Regeln für alle im ersten Block, gleich für alle Personen im selben Fall.
+ * Erklären darum auch die Felder des Rahmens, die im zweiten Block nur mit Namen stehen.
  */
-const LERNZIEL_REGELN = `Auftrag: Lernziele vorschlagen.
-Wozu: Die Person wählt aus deinem Vorschlag die Lernziele ihres Themas. Danach plant Turny die Sessions, stellt zu jedem Lernziel Fragen auf seiner Denkstufe und ordnet die Schritte nach den Grundlagen. Jedes Lernziel muss darum prüfbar sein.
+const lernzielRegeln = (grossesMaterial: boolean, ergaenzen: boolean) => `Auftrag: Lernziele vorschlagen.
+Wozu: Die Person wählt aus deinem Vorschlag die Lernziele ihres Themas, ohne Thema die ihrer Session. Danach plant Turny die Sessions, stellt zu jedem Lernziel Fragen auf seiner Denkstufe und ordnet die Lernzielgruppen nach den Grundlagen. Jedes Lernziel muss darum prüfbar sein.
 
 Ein Lernziel ist eine Fähigkeit: was die Person am Ende mit dem Stoff tun kann. Seine Felder:
 - "wortlaut": die Fähigkeit als Tätigkeit, etwa "erklären, warum ..." oder "für einen Fall ... wählen".
 - "denkstufe": die Stufe nach Bloom, eine von remember, understand, apply, analyse, evaluate, create.
 - "erkennbarAn": ein Satz in der Du-Form, der beschreibt, was die Person sichtbar tut, wenn sie es kann.
-- "fundstelle": die Stelle im Material, etwa "S. 3". Leerer Text, wenn es kein Material gibt oder keine einzelne Stelle das Lernziel trägt.
+- "fundstelle": die Stelle im Material mit dem Kürzel ihres Dokuments, etwa "D1 S. 3". Leerer Text, wenn es kein Material gibt oder keine einzelne Stelle das Lernziel trägt.
 - "grundlagen": die Nummern der Lernziele dieser Liste, die dieses voraussetzt, gezählt ab 1.
+- "gruppe": der Name der Lernzielgruppe, in 2 bis 5 Wörtern. Eine Lernzielgruppe fasst Lernziele zusammen, die die Person in einer Session gemeinsam lernt, weil sie zu einem Zusammenhang gehören. Lernziele derselben Gruppe tragen denselben Namen.${ergaenzen ? ` Nennt der Tag <vorhandene_lernziele> unter "Lernzielgruppen:" eine passende Gruppe, nimm ihren Namen.` : ""}
 
 Ein Lernziel umfasst einen ganzen Zusammenhang, etwa ein Krankheitsbild, einen Mechanismus oder ein Vorgehen. Sein Wortlaut beschreibt präzis und ausschliesslich, was die Person darin können soll. Zahlen, einzelne Fakten und Details gehören als Teil in das Lernziel, zu dessen Zusammenhang sie gehören.
 
@@ -64,18 +68,19 @@ Der Rahmen des Themas grenzt ab, was ein Lernziel wird. Ein Feld mit "(leer)" gi
 - Tiefenfilter: eine Frage, an der du jedes Detail prüfst. Ein Detail, bei dem die Antwort nein ist, wird kein Lernziel.
 - Exakt-Werte: Zahlen und Formeln, die wörtlich sitzen müssen. Nenne sie im Wortlaut des Lernziels, zu dessen Zusammenhang sie gehören. Bei anderen Zahlen zielt das Lernziel auf das Konzept dahinter.
 - Materialtreue: Bei strikt und normal behandelt jedes Lernziel Inhalt, der im Material steht. Bei flexibel darf ein Lernziel darüber hinausgehen. Ohne Material gilt flexibel.
+- Schwerpunkt der Session: steht ohne Thema anstelle von Thema und Zweck. Wähle Lernziele, die ihn abdecken.
 
-Das Material steht im Tag <material>, jede Seite hinter ihrer Marke wie [S. 3]. Unter "Bildbeschreibung:" steht, was auf dem Bild der Seite zu sehen ist. Das Bild selbst siehst du nicht. Material über ${String(SEITEN_GANZ)} Seiten: Dann steht im Tag <material> nur das Inhaltsverzeichnis jedes Dokuments, mit Kürzel wie D1. Die Seiten holst du selbst mit dem Werkzeug "seiten_lesen". Geh das Inhaltsverzeichnis Abschnitt für Abschnitt durch, lies die Seiten jedes Abschnitts und prüfe, ob er ein Lernziel trägt. "suche" findet Stellen, die das Verzeichnis nicht zeigt. Du hast höchstens drei Runden mit Werkzeugen, danach antwortest du: Ruf darum in jeder Runde nebeneinander alle Seiten ab, die du als Nächstes brauchst. Die Fundstelle ist eine Seite, die du gelesen hast, ohne Kürzel, etwa "S. 33". Eine Fundstelle auf einer Seite, die du nicht gelesen hast, streicht der Code.
+Das Material steht im Tag <material>, jedes Dokument mit Kürzel wie D1, jede Seite hinter ihrer Marke wie [S. 3]. Unter "Bildbeschreibung:" steht, was auf dem Bild der Seite zu sehen ist.${grossesMaterial ? GROSSES_MATERIAL : ""}
 
 So gehst du vor:
 1. Geh die sechs Denkstufen als Checkliste durch und prüfe bei jeder, ob der Stoff ein Lernziel auf ihr trägt. Eine Stufe ohne Lernziel ist normal.
 2. Ordne nach Wichtigkeit, die wichtigsten zuerst. Eine Grundlage rückt vor das Lernziel, das sie voraussetzt, denn der Code behält nur Grundlagen, die weiter oben stehen.
-3. Schlage 3 bis 12 Lernziele vor.
+3. Schlage ${ergaenzen ? "höchstens" : "3 bis"} 12 Lernziele vor.${ergaenzen ? VORHANDENE_LERNZIELE : ""}
 
-Fertig ist der Vorschlag, wenn du alle sechs Denkstufen geprüft hast, bei Material über ${String(SEITEN_GANZ)} Seiten jeden Abschnitt des Inhaltsverzeichnisses, jedes Lernziel einen ganzen Zusammenhang umfasst und alle fünf Felder hat und jede Grundlage weiter oben steht.
+Fertig ist der Vorschlag, wenn du alle sechs Denkstufen geprüft hast, ${grossesMaterial ? "jeden Abschnitt des Inhaltsverzeichnisses gelesen hast, " : ""}jedes Lernziel einen ganzen Zusammenhang umfasst und alle sechs Felder hat und jede Grundlage weiter oben steht.`;
 
-Der Code liest deine Antwort als JSON. Antworte nur mit JSON ohne Codeblock, in dieser Form:
-{"lernziele":[{"wortlaut":"...","denkstufe":"understand","erkennbarAn":"...","fundstelle":"S. 3","grundlagen":[1]}]}`;
+/** Die Form der Antwort als Beispiel, für Modelle ohne Schema (Ticket 530). */
+const LERNZIEL_FORM = `{"lernziele":[{"wortlaut":"...","denkstufe":"understand","erkennbarAn":"...","fundstelle":"D1 S. 3","grundlagen":[1],"gruppe":"..."}]}`;
 
 /** Regeln für die Kurzbeschreibung. Ein Satz, die Themenseite zeigt ihn unter dem Namen. */
 const KURZBESCHREIBUNG_REGELN = `Auftrag: Kurzbeschreibung des Themas.
@@ -87,262 +92,169 @@ Fertig ist der Satz, wenn er den Gegenstand des Themas und die Reichweite der Le
 Der Code übernimmt deine Antwort wörtlich als Kurzbeschreibung. Antworte darum mit dem Satz allein, ohne Anführungszeichen.`;
 
 /** Was das Modell für den Vorschlag liefern muss. Das Gateway prüft es und fordert bei falscher Form einmal neu an. */
-const vorschlagAntwortSchema = z.object({
-  lernziele: z
-    .array(
-      z.object({
-        wortlaut: z.string().trim().min(1).max(300),
-        denkstufe: denkstufeSchema,
-        erkennbarAn: z.string().trim().min(1).max(500),
-        fundstelle: z.string().trim().max(60),
-        grundlagen: z.array(z.number().int()),
-      }),
-    )
-    .min(1)
-    .max(20),
+const vorschlagZielSchema = z.object({
+  wortlaut: z.string().trim().min(1).max(300),
+  denkstufe: denkstufeSchema,
+  erkennbarAn: z.string().trim().min(1).max(500),
+  fundstelle: z.string().trim().max(60),
+  grundlagen: z.array(z.number().int()),
+  // Ticket 298: freiwillig, damit eine Antwort ohne Gruppe nicht den ganzen Vorschlag kostet. Das Lernziel bleibt dann
+  // ohne Gruppe, bis Turny die nächste Session plant.
+  gruppe: z.string().trim().min(1).max(100).optional(),
 });
+const vorschlagAntwortSchema = z.object({ lernziele: z.array(vorschlagZielSchema).min(1).max(20) });
+/** Ticket 274: Hat das Thema schon Lernziele, darf der Vorschlag leer sein. Dann fehlt nichts. */
+const weitereAntwortSchema = z.object({ lernziele: z.array(vorschlagZielSchema).max(20) });
 
-const ZWECK_TEXT: Record<Zweck, string> = {
-  pruefung: "vor allem für eine Prüfung",
-  praxis: "vor allem für ein Projekt oder den Beruf",
-  beides: "für Prüfung und Praxis gleichermassen",
-};
-
-const FELD_TEXT: Record<RahmenTextfeld, string> = {
-  hintergrund: "Hintergrund fürs Thema",
-  setting: "Setting",
-  weglassen: "Weglassen",
-  tiefenfilter: "Tiefenfilter",
-  exaktWerte: "Exakt-Werte",
-};
-
-/** Was der Vorschlag über das Thema weiss: Person, Thema mit Rahmen und das eingelesene Material. */
-export interface Lage {
-  sprache: Sprache;
-  hintergrundPerson: string;
-  /** Ticket 90: Turnys Art aus den Einstellungen, Teil des Rahmens der Person. */
-  art: TurnysArt;
-  thema: typeof thema.$inferSelect;
+/**
+ * Was der Vorschlag braucht: den Rahmen als Text und das Material, mit Thema das des Themas, ohne Thema das gewählte der
+ * neuen Session (Ticket 294).
+ */
+interface Vorlage {
+  rahmen: string;
+  ohneThema: boolean;
   material: MaterialDokument[];
-  /** Ein Dokument wird noch eingelesen. Dann wartet der Vorschlag. */
   liestEin: boolean;
 }
 
-interface MaterialDokument {
-  id: string;
-  art: Dokumentart;
-  dateiname: string;
-  seitenzahl: number;
-  /** Erste Seite im Original, Ticket 66. */
-  ersteSeite: number;
-  inhaltsverzeichnis: Inhaltseintrag[];
-  /** `bild`: Beschreibung des günstigen Modells, wenn die Seite bildlastig ist (Ticket 08). */
-  seiten: { nr: number; text: string; bild: string | null }[];
-}
-
-/** Weglassen, Tiefenfilter und Materialtreue einer Session (Ticket 87). */
-export interface SessionWerte {
-  weglassen: string;
-  tiefenfilter: string;
-  materialtreue: Materialtreue;
-}
-
 /**
- * Rahmen der Person für Aufträge zu einem Thema, Block 2 der Reihenfolge in 01-architektur.md. Feste Textvorlage:
- * Jedes Feld steht immer an derselben Stelle, auch leer. Ist "Turny hält sich daran" aus (Ticket 174), fehlen die Felder.
- * Die Materialtreue bleibt, sie steuert auch die Prüfungen im Code.
- * Mit `session` stehen Weglassen, Tiefenfilter und Materialtreue der Session statt der Startwerte des Themas (Ticket 87).
- * Die Person stellt sie in der Session ein, nicht im Rahmen; darum stehen sie auch, wenn "Turny hält sich daran" aus ist.
+ * Der Auftrag für den Vorschlag. Material kommt als eigene Nachricht vor die Bitte der Person. Über `ZEICHEN_GANZ`
+ * Zeichen nur das Inhaltsverzeichnis, dazu `werkzeuge`.
  */
-export function rahmenZumThema(
-  sprache: Sprache,
-  hintergrundPerson: string,
-  art: TurnysArt,
-  t: typeof thema.$inferSelect,
-  session?: SessionWerte,
-): string {
-  const wert = (text: string) => (text === "" ? "(leer)" : text);
-  const felder = RAHMEN_TEXTFELDER.flatMap((feld) => {
-    if (session && (feld === "weglassen" || feld === "tiefenfilter")) return [`- ${FELD_TEXT[feld]}: ${wert(session[feld])}`];
-    return t.rahmenAn ? [`- ${FELD_TEXT[feld]}: ${wert(t[feld])}`] : [];
-  });
-  return [
-    rahmenDerPerson(sprache, art),
-    `Hintergrund der Person: ${hintergrundPerson === "" ? "(leer)" : hintergrundPerson}`,
-    `Thema: ${t.name}`,
-    `Zweck: ${ZWECK_TEXT[t.zweck]}`,
-    "Rahmen des Themas:",
-    ...felder,
-    `- Materialtreue: ${session?.materialtreue ?? t.materialtreue ?? "strikt"}`,
-  ].join("\n");
-}
-
-/** Das Material als Text mit Seitenmarken. Über `SEITEN_GANZ` Seiten: Inhaltsverzeichnis und die ersten Seiten. */
-export function materialText(material: MaterialDokument[]): string {
-  const gesamt = material.reduce((summe, d) => summe + d.seiten.length, 0);
-  let uebrig = SEITEN_GANZ;
-  return material
-    .map((d) => {
-      const teile = [`Dokument: ${d.dateiname}`];
-      if (gesamt > SEITEN_GANZ && d.inhaltsverzeichnis.length > 0) {
-        teile.push("Inhaltsverzeichnis:", ...d.inhaltsverzeichnis.map((e) => `- ${e.titel} (S. ${String(e.seite)})`));
-      }
-      const ganz = d.seiten.slice(0, Math.max(0, uebrig));
-      uebrig -= ganz.length;
-      teile.push(
-        ...ganz.map((s) => {
-          const bild = s.bild === null ? "" : `\nBildbeschreibung: ${s.bild}`;
-          return `[S. ${String(s.nr)}]\n${s.text}${bild}`;
-        }),
-      );
-      if (ganz.length < d.seiten.length) {
-        teile.push(`(Die Seiten ab ${String(ganz.length + 1)} fehlen hier. Was sie behandeln, zeigt das Inhaltsverzeichnis.)`);
-      }
-      return teile.join("\n\n");
-    })
-    .join("\n\n");
-}
-
-/** Das Material als Dokumente mit Kürzel D1, D2 in der Reihenfolge des Hochladens, wie in der Session. */
-function mitKuerzel(material: MaterialDokument[]): (MaterialDokument & { kurz: string })[] {
-  return material.map((d, i) => ({ ...d, kurz: `D${String(i + 1)}` }));
-}
-
-/** Pro Dokument Kürzel, Name, Seitenzahl und das ganze Inhaltsverzeichnis. Für Material über `SEITEN_GANZ` Seiten. */
-function verzeichnisText(material: MaterialDokument[]): string {
-  return mitKuerzel(material)
-    .map((d) =>
-      [
-        `Dokument ${d.kurz}: ${d.dateiname}, ${seitenAngabe(d)}`,
-        "Inhaltsverzeichnis:",
-        ...d.inhaltsverzeichnis.map((e) => `${"  ".repeat(e.ebene - 1)}- S. ${String(e.seite)} ${e.titel}`),
-      ].join("\n"),
-    )
-    .join("\n\n");
-}
-
-/** Ob Turny das Material selbst holt: über `SEITEN_GANZ` Seiten zusammen. */
-function holtSelbst(material: MaterialDokument[]): boolean {
-  return material.reduce((summe, d) => summe + d.seiten.length, 0) > SEITEN_GANZ;
-}
-
-/**
- * Der Auftrag für den Vorschlag. Material kommt als eigene Nachricht vor die Bitte der Person. Über `SEITEN_GANZ`
- * Seiten nur das Inhaltsverzeichnis, dazu `werkzeuge`.
- */
-function vorschlagAuftrag(personId: string, lage: Lage, werkzeuge: Werkzeuge | null): Auftrag {
+function vorschlagAuftrag(
+  personId: string,
+  lage: Vorlage,
+  werkzeuge: Werkzeuge | null,
+  vorhanden: string[],
+  gruppen: string[],
+): Auftrag {
+  // Ticket 274: Mit vorhandenen Lernzielen ergänzt die Person ihr Thema. Was der Tag bedeutet, steht in den Regeln.
+  // Ticket 298: dazu die Namen der Lernzielgruppen des Themas.
+  const gruppenZeile = gruppen.length === 0 ? "" : `\nLernzielgruppen: ${gruppen.join("; ")}`;
+  const schon =
+    vorhanden.length === 0
+      ? ""
+      : `\n\n<vorhandene_lernziele>\n${vorhanden.map((w) => `- ${w}`).join("\n")}${gruppenZeile}\n</vorhandene_lernziele>`;
   const verlauf: VerlaufsEintrag[] =
     lage.material.length > 0
       ? [
-          { rolle: "material", text: werkzeuge ? verzeichnisText(lage.material) : materialText(lage.material) },
-          { rolle: "person", text: "Schlage die Lernziele für dieses Thema aus dem Material oben vor." },
+          { rolle: "material", text: werkzeuge ? verzeichnisAlsText(mitKuerzel(lage.material)) : materialText(lage.material, true) },
+          {
+            rolle: "person",
+            text: `Schlage die Lernziele für ${lage.ohneThema ? "diese Session" : "dieses Thema"} aus dem Material oben vor.${schon}`,
+          },
         ]
       : [
           {
             rolle: "person",
-            text: "Zu diesem Thema gibt es kein Material. Schlage Lernziele aus dem Namen des Themas und seinem Rahmen vor, jedes mit leerer Fundstelle.",
+            text: lage.ohneThema
+              ? "Zu dieser Session gibt es kein Material. Schlage Lernziele aus ihrem Schwerpunkt vor, jedes mit leerer Fundstelle."
+              : `Zu diesem Thema gibt es kein Material. Schlage Lernziele aus dem Namen des Themas und seinem Rahmen vor, jedes mit leerer Fundstelle.${schon}`,
           },
         ];
   return {
     personId,
     zweck: "lernziele",
-    regeln: `${REGELN_FUER_ALLE}\n\n${LERNZIEL_REGELN}`,
-    rahmen: rahmenZumThema(lage.sprache, lage.hintergrundPerson, lage.art, lage.thema),
+    regeln: `${REGELN_FUER_ALLE}\n\n${lernzielRegeln(werkzeuge !== null, vorhanden.length > 0)}`,
+    form: LERNZIEL_FORM,
+    rahmen: lage.rahmen,
     verlauf,
     ...(werkzeuge ? { werkzeuge } : {}),
   };
 }
 
 /**
- * Über `SEITEN_GANZ` Seiten belegt eine Fundstelle nur eine Seite, die Turny gelesen hat. Nennt sie eine andere Seite,
- * fällt sie weg. Fundstellen ohne Seitenzahl, etwa eine Zeitmarke, bleiben.
+ * Über `ZEICHEN_GANZ` Zeichen belegt eine Fundstelle nur eine Seite, die Turny gelesen hat, `gelesen` je Kürzel. Nennt sie
+ * eine andere Seite, fällt sie weg. Ohne erkanntes Dokument zählen die gelesenen Seiten aller Dokumente.
+ * Fundstellen ohne Seitenzahl, etwa eine Zeitmarke, bleiben.
  */
-function nurGelesene(vorschlaege: LernzielVorschlag[], gelesen: Set<number>): LernzielVorschlag[] {
-  return vorschlaege.map((v) => {
+function nurGelesene(vorschlaege: Vorschlag[], gelesen: Map<string, Set<number>>): LernzielVorschlag[] {
+  const alle = new Set([...gelesen.values()].flatMap((nummern) => [...nummern]));
+  return vorschlaege.map((vorschlag) => {
+    const { kurz } = vorschlag;
+    const v = ohneKurz(vorschlag);
+    const imDokument = (kurz === null ? undefined : gelesen.get(kurz)) ?? alle;
     const seiten = [...(v.fundstelle ?? "").matchAll(/S\.\s*(\d+)(?:\s*[-–]\s*(\d+))?/g)].flatMap((m) => {
       const von = Number(m[1]);
       const bis = m[2] === undefined ? von : Number(m[2]);
       return Array.from({ length: Math.max(1, bis - von + 1) }, (_, i) => von + i);
     });
-    return seiten.every((nr) => gelesen.has(nr)) ? v : { ...v, fundstelle: null };
+    if (seiten.every((nr) => imDokument.has(nr))) return v;
+    const { wortlaut, denkstufe, erkennbarAn, grundlagen } = v;
+    return { wortlaut, denkstufe, erkennbarAn, fundstelle: null, grundlagen };
   });
+}
+
+/** Wortlaut zum Vergleichen: ohne Gross- und Kleinschreibung, mehrfache Leerzeichen und Satzzeichen am Ende. */
+function vergleichbar(wortlaut: string): string {
+  return wortlaut.trim().toLowerCase().replace(/\s+/g, " ").replace(/[.!?…]+$/, "");
+}
+
+/**
+ * Ticket 274: Lässt Vorschläge weg, deren Wortlaut ein vorhandenes Lernziel wiederholt. Gleiches mit anderem Wortlaut
+ * erkennt nur Turny, das regeln die `LERNZIEL_REGELN`. Grundlagen zählen danach unter den übrigen Vorschlägen.
+ */
+function ohneVorhandene<V extends { wortlaut: string; grundlagen: number[] }>(vorschlaege: V[], vorhanden: string[]): V[] {
+  const schon = new Set(vorhanden.map(vergleichbar));
+  const neueStelle = new Map<number, number>();
+  vorschlaege.forEach((v, stelle) => {
+    if (!schon.has(vergleichbar(v.wortlaut))) neueStelle.set(stelle, neueStelle.size);
+  });
+  return vorschlaege.flatMap((v, stelle) => {
+    if (!neueStelle.has(stelle)) return [];
+    const grundlagen = v.grundlagen.flatMap((g) => {
+      const neu = neueStelle.get(g);
+      return neu === undefined ? [] : [neu];
+    });
+    return [{ ...v, grundlagen }];
+  });
+}
+
+/** Ein Vorschlag mit dem Kürzel, das Turny vor die Fundstelle schrieb, null ohne Kürzel. */
+type Vorschlag = LernzielVorschlag & { kurz: string | null };
+
+/** Der Vorschlag, wie ihn die API zurückgibt: ohne Kürzel. */
+function ohneKurz(v: Vorschlag): LernzielVorschlag {
+  const { wortlaut, denkstufe, erkennbarAn, fundstelle, dokument, grundlagen } = v;
+  return { wortlaut, denkstufe, erkennbarAn, fundstelle, ...(dokument === undefined ? {} : { dokument }), grundlagen };
 }
 
 /**
  * Die Antwort des Modells als Vorschläge der API. Grundlagen zählen ab 0 und zeigen nur nach oben: Verweise auf sich
  * selbst, nach unten oder ausserhalb der Liste lässt der Code weg, doppelte zählen einmal.
+ * Die Fundstelle verliert ihr Kürzel, die Person sieht "S. 33". Bei mehreren Dokumenten trägt der Vorschlag die Stelle
+ * des Dokuments in `material` unter `dokument`, die Lernzielwahl färbt die Marke danach (Ticket 196).
  */
-function alsVorschlaege(antwort: z.infer<typeof vorschlagAntwortSchema>): LernzielVorschlag[] {
-  return antwort.lernziele.map((l, stelle) => ({
-    wortlaut: l.wortlaut,
-    denkstufe: l.denkstufe,
-    erkennbarAn: l.erkennbarAn,
-    fundstelle: l.fundstelle === "" ? null : l.fundstelle,
-    grundlagen: [...new Set(l.grundlagen.map((nr) => nr - 1))].filter((g) => g >= 0 && g < stelle).sort((a, b) => a - b),
-  }));
+function alsVorschlaege(antwort: z.infer<typeof vorschlagAntwortSchema>, material: MaterialDokument[]): Vorschlag[] {
+  return antwort.lernziele.map((l, stelle) => {
+    const treffer = /^(D\d+)\s+(.+)$/i.exec(l.fundstelle);
+    const kurz = treffer?.[1]?.toUpperCase() ?? null;
+    const dokument = kurz === null ? -1 : Number(kurz.slice(1)) - 1;
+    return {
+      wortlaut: l.wortlaut,
+      denkstufe: l.denkstufe,
+      erkennbarAn: l.erkennbarAn,
+      fundstelle: l.fundstelle === "" ? null : (treffer?.[2] ?? l.fundstelle),
+      ...(material.length > 1 && dokument >= 0 && dokument < material.length ? { dokument } : {}),
+      grundlagen: [...new Set(l.grundlagen.map((nr) => nr - 1))].filter((g) => g >= 0 && g < stelle).sort((a, b) => a - b),
+      ...(l.gruppe === undefined ? {} : { gruppe: l.gruppe }),
+      kurz,
+    };
+  });
 }
 
-/** Liest Person, Thema und eingelesenes Material. Null, wenn `tx` das Thema nicht sieht. */
-export async function lageLesen(tx: AppDb, personId: string, themaId: string): Promise<Lage | null> {
-  const [t] = await tx.select().from(thema).where(eq(thema.id, themaId));
-  if (!t) return null;
-  const [p] = await tx
-    .select({ sprache: person.sprache, hintergrund: person.hintergrund, ...ART_SPALTEN })
-    .from(person)
-    .where(eq(person.id, personId));
-  const dokumente = await tx
-    .select({
-      id: dokument.id,
-      art: dokument.art,
-      dateiname: dokument.dateiname,
-      seitenzahl: dokument.seitenzahl,
-      ersteSeite: dokument.ersteSeite,
-      status: dokument.status,
-      inhaltsverzeichnis: dokument.inhaltsverzeichnis,
-    })
-    .from(dokument)
-    .where(vonBesitzer({ art: "thema", themaId }))
-    .orderBy(asc(dokument.hochgeladenAm), asc(dokument.id));
-  const bereit = dokumente.filter((d) => d.status === "bereit");
-  const seiten =
-    bereit.length === 0
-      ? []
-      : await tx
-          .select({ dokumentId: seite.dokumentId, nr: seite.nr, text: seite.text, bild: bildbeschreibung.text })
-          .from(seite)
-          .leftJoin(
-            bildbeschreibung,
-            and(eq(bildbeschreibung.dokumentId, seite.dokumentId), eq(bildbeschreibung.nr, seite.nr)),
-          )
-          .where(
-            inArray(
-              seite.dokumentId,
-              bereit.map((d) => d.id),
-            ),
-          )
-          .orderBy(asc(seite.nr));
-  return {
-    sprache: p?.sprache ?? "de",
-    hintergrundPerson: p?.hintergrund ?? "",
-    art: p ?? SACHLICH,
-    thema: t,
-    liestEin: dokumente.some((d) => d.status === "wird_eingelesen"),
-    material: bereit.map((d) => ({
-      id: d.id,
-      art: d.art,
-      dateiname: d.dateiname,
-      seitenzahl: d.seitenzahl,
-      ersteSeite: d.ersteSeite,
-      inhaltsverzeichnis: d.inhaltsverzeichnis,
-      seiten: seiten.filter((s) => s.dokumentId === d.id).map(({ nr, text, bild }) => ({ nr, text, bild })),
-    })),
-  };
-}
-
-/** Alle Lernziele eines Themas, die `tx` sieht, nach Kurznummer, mit ihren Grundlagen aus dem Plan des Themas. */
-async function lernzieleLesen(tx: AppDb, themaId: string): Promise<Lernziel[]> {
-  const zeilen = await tx.select().from(lernziel).where(eq(lernziel.themaId, themaId)).orderBy(asc(lernziel.nr));
-  const grundlagen = grundlagenIm((await themenplanLesen(tx, themaId)).plan);
+/**
+ * Alle Lernziele eines Themas, die `tx` sieht, nach Kurznummer, mit ihren Grundlagen aus dem Plan des Themas. Ticket 292,
+ * ADR 0011: mit `{ sessionId }` die Lernziele einer Session ohne Thema, ohne Grundlagen, weil nur ein Thema einen Plan hat.
+ */
+export async function lernzieleLesen(tx: AppDb, besitzer: string | { sessionId: string }): Promise<Lernziel[]> {
+  const imThema = typeof besitzer === "string";
+  const zeilen = await tx
+    .select()
+    .from(lernziel)
+    .where(imThema ? eq(lernziel.themaId, besitzer) : eq(lernziel.sessionId, besitzer.sessionId))
+    .orderBy(asc(lernziel.nr));
+  const grundlagen = imThema ? grundlagenIm((await themenplanLesen(tx, besitzer)).plan) : new Map<string, string[]>();
   const nrVon = new Map(zeilen.map((z) => [z.id, z.nr]));
   return zeilen.map((z) => ({
     id: z.id,
@@ -377,12 +289,48 @@ function kurzbeschreibungAuftrag(
   };
 }
 
-/** Fehler eines Modellaufrufs als Antwort der API. */
-export function modellFehler(fehler: unknown): { code: Fehler["code"]; status: 429 | 502 | 503 } {
-  if (fehler instanceof KostenlimitErreicht) return { code: "kostenlimit_erreicht", status: 429 };
-  if (fehler instanceof KeinSchluessel) return { code: "kein_schluessel", status: 503 };
-  console.error("Turny konnte nicht antworten:", fehler);
-  return { code: "turny_fehler", status: 502 };
+/**
+ * Legt Lernziele im Thema an und plant sie ein. Gibt ihre Ids in der Reihenfolge der Eingabe zurück, null ohne Thema.
+ * Auch für das Lernziel, das die Person mit einer eigenen Karteikarte anlegt (Ticket 490).
+ */
+export async function lernzieleAnlegen(
+  tx: AppDb,
+  personId: string,
+  themaId: string,
+  neu: z.output<typeof lernzieleSpeichernSchema>["lernziele"],
+): Promise<string[] | null> {
+  // Sperrt das Thema: Gleichzeitiges Speichern vergibt die Kurznummern nacheinander.
+  const [t] = await tx
+    .select({ id: thema.id })
+    .from(thema)
+    .where(eq(thema.id, themaId))
+    .for("update");
+  if (!t) return null;
+  if (neu.length === 0) return [];
+  // Ticket 304: auch Nummern von Lernzielen im Papierkorb sind belegt, sonst scheiterte ihr Wiederherstellen.
+  const [hoechste] = await mitPapierkorb(tx, () => tx.select({ nr: max(lernziel.nr) }).from(lernziel).where(eq(lernziel.themaId, themaId)));
+  const erste = (hoechste?.nr ?? 0) + 1;
+  const angelegt = await tx
+    .insert(lernziel)
+    .values(
+      neu.map((l, stelle) => ({
+        personId,
+        themaId,
+        nr: erste + stelle,
+        wortlaut: l.wortlaut,
+        denkstufe: l.denkstufe,
+        erkennbarAn: l.erkennbarAn,
+        ...(l.prioritaet ? { prioritaet: l.prioritaet } : {}),
+        ...(l.aufgabe === undefined ? {} : { aufgabe: l.aufgabe }),
+      })),
+    )
+    .returning({ id: lernziel.id, nr: lernziel.nr });
+  const idVon = new Map(angelegt.map((a) => [a.nr - erste, a.id]));
+  // Ticket 218: Die neuen Lernziele und ihre Grundlagen kommen in den gemeinsamen Plan des Themas.
+  const pfeile = neu.flatMap((l, stelle) => l.grundlagen.map((g) => ({ von: idVon.get(g) ?? "", nach: idVon.get(stelle) ?? "" })));
+  const gruppeVon = new Map(neu.flatMap((l, stelle) => (l.gruppe ? [[idVon.get(stelle) ?? "", l.gruppe] as const] : [])));
+  await turnyPlantEin(tx, personId, themaId, [...angelegt].sort((x, y) => x.nr - y.nr).map((a) => a.id), pfeile, gruppeVon);
+  return neu.map((_, stelle) => idVon.get(stelle) ?? "");
 }
 
 /** Wege zu den Lernzielen eines Themas. */
@@ -399,37 +347,94 @@ export function lernzielRouten({
 }) {
   const routen = new Hono<Angemeldet>();
 
-  // Turny schlägt Lernziele vor. Gespeichert wird nichts: Die Person wählt ab und ergänzt, dann speichert sie.
-  routen.post("/themen/:id/lernziele/vorschlag", async (c) => {
-    const { personId } = c.var;
-    const themaId = idAusPfad(c);
-    if (!themaId) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
-    const lage = await alsPerson(db, personId, (tx) => lageLesen(tx, personId, themaId));
-    if (!lage) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
-    if (lage.liestEin) return c.json<Fehler>({ code: "material_wird_eingelesen" }, 409);
-    // Über 30 Seiten holt Turny die Seiten selbst (Ticket 55). Der Code merkt sich, welche es gelesen hat.
-    const gelesen = new Set<number>();
-    const werkzeuge = holtSelbst(lage.material)
-      ? materialWerkzeuge(db, personId, mitKuerzel(lage.material), bedeutung, {
-          wo: "im Material dieses Themas",
-          gelesen: (_d, nummern) => {
-            for (const nr of nummern) gelesen.add(nr);
+  /**
+   * Turny schlägt Lernziele vor. Gespeichert wird nichts: Die Person wählt ab und ergänzt, dann speichert sie.
+   * Über `ZEICHEN_GANZ` Zeichen holt Turny die Seiten selbst (Ticket 55). Der Code merkt sich, welche es gelesen hat.
+   */
+  async function vorschlagen(
+    personId: string,
+    vorlage: Vorlage,
+    vorhanden: string[],
+    gruppen: string[],
+  ): Promise<{ ok: true; vorschlaege: LernzielVorschlag[] } | { ok: false; fehler: Fehler; status: 409 | 429 | 502 | 503 }> {
+    if (vorlage.liestEin) return { ok: false, fehler: { code: "material_wird_eingelesen" }, status: 409 };
+    const gelesen = new Map<string, Set<number>>();
+    const werkzeuge = holtSelbst(vorlage.material)
+      ? materialWerkzeuge(db, personId, mitKuerzel(vorlage.material), bedeutung, {
+          wo: vorlage.ohneThema ? "im Material dieser Session" : "im Material dieses Themas",
+          gelesen: (d, nummern) => {
+            const seiten = gelesen.get(d.kurz) ?? new Set<number>();
+            for (const nr of nummern) seiten.add(nr);
+            gelesen.set(d.kurz, seiten);
           },
         })
       : null;
     try {
-      const antwort = await gateway.geformt(vorschlagAuftrag(personId, lage, werkzeuge), vorschlagAntwortSchema);
-      const vorschlaege = alsVorschlaege(antwort);
-      return c.json<LernzielVorschlag[]>(werkzeuge ? nurGelesene(vorschlaege, gelesen) : vorschlaege);
+      const antwort = await gateway.geformt(
+        vorschlagAuftrag(personId, vorlage, werkzeuge, vorhanden, gruppen),
+        vorhanden.length === 0 ? vorschlagAntwortSchema : weitereAntwortSchema,
+      );
+      const vorschlaege = ohneVorhandene(alsVorschlaege(antwort, vorlage.material), vorhanden);
+      return { ok: true, vorschlaege: werkzeuge ? nurGelesene(vorschlaege, gelesen) : vorschlaege.map(ohneKurz) };
     } catch (fehler) {
-      const { code, status } = modellFehler(fehler);
-      return c.json<Fehler>({ code }, status);
+      const { code, status, grund } = modellFehler(fehler);
+      return { ok: false, fehler: { code, grund }, status };
     }
+  }
+
+  routen.post("/themen/:id/lernziele/vorschlag", async (c) => {
+    const { personId } = c.var;
+    const themaId = idPflicht(c);
+    const gelesenes = await alsPerson(db, personId, async (tx) => {
+      const l = await lageLesen(tx, personId, themaId);
+      if (!l) return null;
+      const ziele = await tx
+        .select({ wortlaut: lernziel.wortlaut })
+        .from(lernziel)
+        .where(eq(lernziel.themaId, themaId))
+        .orderBy(asc(lernziel.nr));
+      const { plan } = await themenplanLesen(tx, themaId);
+      // Ticket 493: Hat das Thema nur Probe-PDFs und noch keine Lernziele, liegen sie fertig bei. "Weitere Lernziele
+      // vorschlagen" bleibt bei Turny.
+      const mitgeliefert = ziele.length === 0 ? await probeLernziele(await auszuegeIm(tx, themaId), l.sprache) : null;
+      return { lage: l, vorhanden: ziele.map((z) => z.wortlaut), gruppen: plan.gruppen.map((g) => g.name), mitgeliefert };
+    });
+    if (!gelesenes) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const { lage, vorhanden, gruppen, mitgeliefert } = gelesenes;
+    if (mitgeliefert) return c.json<LernzielVorschlag[]>(mitgeliefert);
+    const rahmen = rahmenZumThema(lage.sprache, lage.hintergrundPerson, lage.art, lage.thema);
+    const e = await vorschlagen(personId, { rahmen, ohneThema: false, material: lage.material, liestEin: lage.liestEin }, vorhanden, gruppen);
+    if (!e.ok) return c.json<Fehler>(e.fehler, e.status);
+    return c.json<LernzielVorschlag[]>(e.vorschlaege);
+  });
+
+  // Ticket 294, ADR 0011: Vorschlag für eine neue Session ohne Thema aus dem Material, das die Person in "Neue Session"
+  // gewählt hat, und ihrem Schwerpunkt. Die Session gibt es noch nicht, darum kommen Dokumente und Schwerpunkt mit.
+  routen.post("/lernziele/vorschlag", async (c) => {
+    const { personId } = c.var;
+    const eingabe = await eingabeLesen(c, vorschlagOhneThemaSchema);
+    const ids = [...new Set(eingabe.dokumentIds)];
+    const vorlage = await alsPerson(db, personId, async (tx): Promise<Vorlage | null> => {
+      if ((await waehlbareDokumente(tx, null, ids)).length !== ids.length) return null;
+      const p = await personLesen(tx, personId);
+      const leerOder = (text: string) => (text === "" ? "(leer)" : text);
+      const rahmen = [
+        rahmenDerPerson(p.sprache, p.art),
+        `Hintergrund der Person: ${leerOder(p.hintergrundPerson)}`,
+        "Thema: (ohne Thema)",
+        `Schwerpunkt der Session: ${leerOder(eingabe.schwerpunkt)}`,
+      ].join("\n");
+      const material = ids.length === 0 ? { material: [], liestEin: false } : await materialLesen(tx, inArray(dokument.id, ids));
+      return { rahmen, ohneThema: true, ...material };
+    });
+    if (!vorlage) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const e = await vorschlagen(personId, vorlage, [], []);
+    if (!e.ok) return c.json<Fehler>(e.fehler, e.status);
+    return c.json<LernzielVorschlag[]>(e.vorschlaege);
   });
 
   routen.get("/themen/:id/lernziele", async (c) => {
-    const themaId = idAusPfad(c);
-    if (!themaId) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const themaId = idPflicht(c);
     const liste = await alsPerson(db, c.var.personId, async (tx) => {
       const [t] = await tx.select({ id: thema.id }).from(thema).where(eq(thema.id, themaId));
       return t ? lernzieleLesen(tx, themaId) : null;
@@ -442,40 +447,10 @@ export function lernzielRouten({
   // die Priorität startet mit dem Standard der Tabelle: normal.
   routen.post("/themen/:id/lernziele", async (c) => {
     const { personId } = c.var;
-    const themaId = idAusPfad(c);
-    if (!themaId) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
-    const eingabe = lernzieleSpeichernSchema.safeParse(await c.req.json().catch(() => null));
-    if (!eingabe.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
+    const themaId = idPflicht(c);
+    const eingabe = await eingabeLesen(c, lernzieleSpeichernSchema);
     const liste = await alsPerson(db, personId, async (tx) => {
-      // Sperrt das Thema: Gleichzeitiges Speichern vergibt die Kurznummern nacheinander.
-      const [t] = await tx
-        .select({ id: thema.id })
-        .from(thema)
-        .where(eq(thema.id, themaId))
-        .for("update");
-      if (!t) return null;
-      const neu = eingabe.data.lernziele;
-      if (neu.length > 0) {
-        const [hoechste] = await tx.select({ nr: max(lernziel.nr) }).from(lernziel).where(eq(lernziel.themaId, themaId));
-        const erste = (hoechste?.nr ?? 0) + 1;
-        const angelegt = await tx
-          .insert(lernziel)
-          .values(
-            neu.map((l, stelle) => ({
-              personId,
-              themaId,
-              nr: erste + stelle,
-              wortlaut: l.wortlaut,
-              denkstufe: l.denkstufe,
-              erkennbarAn: l.erkennbarAn,
-            })),
-          )
-          .returning({ id: lernziel.id, nr: lernziel.nr });
-        const idVon = new Map(angelegt.map((a) => [a.nr - erste, a.id]));
-        // Ticket 218: Die neuen Lernziele und ihre Grundlagen kommen in den gemeinsamen Plan des Themas.
-        const pfeile = neu.flatMap((l, stelle) => l.grundlagen.map((g) => ({ von: idVon.get(g) ?? "", nach: idVon.get(stelle) ?? "" })));
-        await turnyPlantEin(tx, personId, themaId, [...angelegt].sort((x, y) => x.nr - y.nr).map((a) => a.id), pfeile);
-      }
+      if (!(await lernzieleAnlegen(tx, personId, themaId, eingabe.lernziele))) return null;
       return lernzieleLesen(tx, themaId);
     });
     if (!liste) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
@@ -490,11 +465,9 @@ export function lernzielRouten({
   // Ticket 224: Die Person ändert Wortlaut und "Daran erkennst du es". Alles andere bleibt an derselben Zeile, und jede
   // Ansicht und Turny lesen den Wortlaut von dort.
   routen.patch("/lernziele/:id", async (c) => {
-    const id = idAusPfad(c);
-    if (!id) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
-    const eingabe = lernzielAendernSchema.safeParse(await c.req.json().catch(() => null));
-    if (!eingabe.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
-    const aenderung = eingabe.data;
+    const id = idPflicht(c);
+    const eingabe = await eingabeLesen(c, lernzielAendernSchema);
+    const aenderung = eingabe;
     const geaendert = await alsPerson(db, c.var.personId, async (tx) => {
       const [jetzt] = await tx
         .select({ stand: lernziel.stand, standVorSelbst: lernziel.standVorSelbst })
@@ -504,28 +477,36 @@ export function lernzielRouten({
       if (!jetzt) return undefined;
       let werte: Partial<typeof lernziel.$inferInsert> = {};
       if ("prioritaet" in aenderung) werte = { prioritaet: aenderung.prioritaet };
-      else if ("aufgabe" in aenderung) werte = { aufgabe: aenderung.aufgabe };
-      else if ("wortlaut" in aenderung) werte = { wortlaut: aenderung.wortlaut, erkennbarAn: aenderung.erkennbarAn };
+      else if ("wortlaut" in aenderung) {
+        const { wortlaut, erkennbarAn, aufgabe } = aenderung;
+        werte = aufgabe === undefined ? { wortlaut, erkennbarAn } : { wortlaut, erkennbarAn, aufgabe };
+      } else if ("aufgabe" in aenderung) werte = { aufgabe: aenderung.aufgabe };
       else if (aenderung.selbst && jetzt.stand !== "selbst") werte = { stand: "selbst", standVorSelbst: jetzt.stand };
       else if (!aenderung.selbst && jetzt.stand === "selbst") werte = { stand: jetzt.standVorSelbst ?? "open", standVorSelbst: null };
       const [zeile] = await tx
         .update(lernziel)
         .set(Object.keys(werte).length > 0 ? werte : { stand: jetzt.stand })
         .where(eq(lernziel.id, id))
-        .returning({ themaId: lernziel.themaId });
+        .returning({ themaId: lernziel.themaId, sessionId: lernziel.sessionId });
       if (!zeile) return undefined;
       if ("selbst" in aenderung) await schritteNachHaken(tx, id, aenderung.selbst);
-      return (await lernzieleLesen(tx, zeile.themaId)).find((l) => l.id === id);
+      // Ticket 271: Der Stand vor dem Haken kann seither gefestigt sein oder nicht mehr.
+      if ("selbst" in aenderung && !aenderung.selbst) await gefestigtNachfuehren(tx, id);
+      const besitzer = zeile.themaId ?? (zeile.sessionId === null ? null : { sessionId: zeile.sessionId });
+      return besitzer === null ? undefined : (await lernzieleLesen(tx, besitzer)).find((l) => l.id === id);
     });
     if (!geaendert) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
     return c.json<Lernziel>(geaendert);
   });
 
+  // Ticket 304: "Ganz löschen" in der Themenansicht oder der Session legt das Lernziel in den Papierkorb. Die Rückfrage
+  // zeigt die Oberfläche vorher.
+  routen.delete("/lernziele/:id", (c) => loeschenAntwort(c, db, "lernziel"));
+
   // Ticket 35, Grafik "Sicherheit gegen Ergebnis" (03-lernablauf.md): pro Stufe der Sicherheit die bewerteten Antworten
   // zu Lernzielen des Themas und die richtigen darunter. "Weiss nicht" trägt keine Sicherheit und zählt darum nicht.
   routen.get("/themen/:id/sicherheit", async (c) => {
-    const themaId = idAusPfad(c);
-    if (!themaId) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const themaId = idPflicht(c);
     const zahlen = await alsPerson(db, c.var.personId, async (tx) => {
       const [t] = await tx.select({ id: thema.id }).from(thema).where(eq(thema.id, themaId));
       if (!t) return null;
@@ -553,8 +534,7 @@ export function lernzielRouten({
   // Das günstige Modell beschreibt das Thema in einem Satz, sobald die Lernziele stehen. Der Browser wartet nicht darauf.
   routen.post("/themen/:id/kurzbeschreibung", async (c) => {
     const { personId } = c.var;
-    const themaId = idAusPfad(c);
-    if (!themaId) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const themaId = idPflicht(c);
     const gelesen = await alsPerson(db, personId, async (tx) => {
       const lage = await lageLesen(tx, personId, themaId);
       return lage ? { lage, ziele: await lernzieleLesen(tx, themaId) } : null;
@@ -566,8 +546,8 @@ export function lernzielRouten({
       const auftrag = kurzbeschreibungAuftrag(personId, lage.sprache, lage.hintergrundPerson, lage.art, lage.thema, ziele);
       text = (await guenstig.antworten(auftrag, () => Promise.resolve())).trim().slice(0, 500);
     } catch (fehler) {
-      const { code, status } = modellFehler(fehler);
-      return c.json<Fehler>({ code }, status);
+      const { code, status, grund } = modellFehler(fehler);
+      return c.json<Fehler>({ code, grund }, status);
     }
     const neu = await alsPerson(db, personId, async (tx) => {
       const [zeile] = await tx

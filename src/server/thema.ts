@@ -11,5 +11,8 @@ export function themaAusZeile(t: typeof thema.$inferSelect): Thema {
     rahmen: { ...proTextfeld((feld) => t[feld]), materialtreue: t.materialtreue },
     rahmenAn: t.rahmenAn,
     kurzbeschreibung: t.kurzbeschreibung,
+    lernzeitFaktor: t.lernzeitFaktor,
+    exaktVorschlaege: t.exaktVorschlaege,
+    eLearning: t.eLearning,
   };
 }

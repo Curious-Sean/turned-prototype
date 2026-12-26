@@ -148,6 +148,8 @@ describe("Wunsch zum Plan im Hauptchat", () => {
     ]);
     const g = gespraechSchema.parse(await (await u.anfrage(`/api/sessions/${id}/gespraech`, { cookie })).json());
     expect(g.nachrichten.filter((n) => n.rolle === "person").map((n) => n.text)).toEqual([wunsch]);
+    // Ticket 222: Wunsch und Turnys Antwort gehören ins Nebenfenster.
+    expect(g.nachrichten.slice(-2).map((n) => [n.rolle, n.neben])).toEqual([["person", "plan"], ["turny", "plan"]]);
     expect(g.bewertungen).toEqual([]);
 
     expect((await planmodus(u, cookie, id, false)).planmodus).toBe(false);

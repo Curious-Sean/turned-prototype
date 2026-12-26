@@ -112,6 +112,8 @@ export interface WaehlbaresModell {
   id: string;
   name: string;
   preis: Preis | undefined;
+  /** Ob das Modell Bilder als Eingabe versteht. Ohne Bilder zeigt die Auswahl einen Hinweis (Ticket 264). */
+  bilder: boolean;
 }
 
 /** Wie viele Tokens ein Aufruf haben darf. */
@@ -133,7 +135,8 @@ export interface Modellkatalog {
   preis: (anbieter: Anbieter, modell: string) => Preis | undefined;
   /**
    * Modelle des Anbieters mit den Fähigkeiten, die turned für `art` braucht. Das gute Modell braucht Werkzeugaufrufe
-   * für "Suche" und "Seiten lesen" und Bilder als Eingabe, das günstige Bilder für die Bildbeschreibung.
+   * für "Suche" und "Seiten lesen", das günstige Bilder für die Bildbeschreibung. Gute Modelle ohne Bilder stehen
+   * hinter denen mit Bildern, damit die erste Wahl der Liste Bilder liest (Ticket 264).
    * Im Modus "turned" nur Modelle mit Preis, weil das Kostenlimit den Preis braucht.
    */
   waehlbar: (anbieter: Anbieter, art: Modellart, modus: Modus) => WaehlbaresModell[];
@@ -143,6 +146,8 @@ export interface Modellkatalog {
   werkzeuge: (anbieter: Anbieter, modell: string) => boolean;
   /** Ob das Modell Ton als Eingabe versteht (Ticket 79). Für unbekannte Modelle `false`. */
   ton: (anbieter: Anbieter, modell: string) => boolean;
+  /** Ob das Modell Bilder als Eingabe versteht (Ticket 264). Für unbekannte Modelle `true`: Der Anbieter entscheidet. */
+  bilder: (anbieter: Anbieter, modell: string) => boolean;
   /** Ausgabegrenze und Kontextfenster des Modells. Fehlt eine Angabe oder ist sie 0, gilt der Ersatzwert. */
   grenzen: (anbieter: Anbieter, modell: string) => Grenzen;
 }
@@ -185,12 +190,14 @@ export function katalogAus(daten: Katalogdaten): Modellkatalog {
     },
     waehlbar: (anbieter, art, modus) =>
       Object.values(daten[anbieter].models)
-        .filter((m) => m.modalities.input.includes("image") && (art === "guenstig" || m.tool_call))
-        .map((m) => ({ id: m.id, name: m.name, preis: preisAus(m) }))
-        .filter((m) => modus === "eigenerSchluessel" || m.preis !== undefined),
+        .filter((m) => (art === "gut" ? m.tool_call : m.modalities.input.includes("image")))
+        .map((m) => ({ id: m.id, name: m.name, preis: preisAus(m), bilder: m.modalities.input.includes("image") }))
+        .filter((m) => modus === "eigenerSchluessel" || m.preis !== undefined)
+        .sort((a, b) => Number(b.bilder) - Number(a.bilder)),
     strukturiert: (anbieter, id) => modell(anbieter, id)?.structured_output === true,
     werkzeuge: (anbieter, id) => modell(anbieter, id)?.tool_call === true,
     ton: (anbieter, id) => modell(anbieter, id)?.modalities.input.includes("audio") === true,
+    bilder: (anbieter, id) => modell(anbieter, id)?.modalities.input.includes("image") ?? true,
     grenzen: (anbieter, id) => {
       const limit = modell(anbieter, id)?.limit;
       return {
@@ -317,5 +324,6 @@ export async function katalogStarten({
     werkzeuge: (anbieter, modell) => aktuell.werkzeuge(anbieter, modell),
     grenzen: (anbieter, modell) => aktuell.grenzen(anbieter, modell),
     ton: (anbieter, modell) => aktuell.ton(anbieter, modell),
+    bilder: (anbieter, modell) => aktuell.bilder(anbieter, modell),
   };
 }

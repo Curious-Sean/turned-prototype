@@ -1,15 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { Diagramm as DiagrammDaten, VerlinktVon } from "../shared/schemas";
 import { diagrammAendern, diagrammLaden, inPapierkorbLegen, verlinktVonDiagramm } from "./api";
 import { Loeschen } from "./Loeschen";
-import { useSprache, useT } from "./sprache";
+import { useT } from "./sprache";
 import { Diagramm } from "./TurnyFragen";
 import { Fehlermeldung } from "./Meldefenster";
 import { VerlinktVonAbschnitt } from "./Verlinkt";
 import { Icon } from "./Icon";
-
-/** Wie bei der Notiz: Gespeichert wird kurz nach der letzten Änderung. */
-const SPEICHERN_NACH_MS = 600;
+import { useSelbstspeicher } from "./selbstspeicher";
 
 /**
  * Ein Diagramm unter Inhalte, Diagramme (Ticket 152), wie die Mockup-Ansicht "Notiz" für eine eigene Visualisierung:
@@ -43,39 +41,20 @@ function Editor(props: {
   geloescht: () => void;
 }) {
   const t = useT();
-  const { sprache } = useSprache();
   const { id, herkunft } = props.diagramm;
   const [titel, setTitel] = useState(props.diagramm.titel);
   const [code, setCode] = useState(props.diagramm.mermaid);
   const [stand, setStand] = useState<"gespeichert" | "offen" | "fehler" | null>(null);
-  const offen = useRef<{ titel?: string; mermaid?: string }>({});
-  const uhr = useRef<number | undefined>(undefined);
-
-  const speichern = useCallback(() => {
-    window.clearTimeout(uhr.current);
-    const aenderung = offen.current;
-    if (aenderung.titel === undefined && aenderung.mermaid === undefined) return;
-    offen.current = {};
-    void diagrammAendern(id, aenderung).then((e) => {
-      if (e.ok) {
-        // Kam seither eine Änderung dazu, bleibt sie offen bis zum nächsten Speichern.
-        setStand(Object.keys(offen.current).length > 0 ? "offen" : "gespeichert");
-        return;
-      }
-      offen.current = { ...aenderung, ...offen.current };
-      setStand("fehler");
-    });
-  }, [id]);
-
+  const speicher = useSelbstspeicher<{ titel?: string; mermaid?: string }>(async (aenderung, verlassen) => {
+    const e = await diagrammAendern(id, aenderung, verlassen);
+    // Kam seither eine Änderung dazu, bleibt sie offen bis zum nächsten Speichern.
+    setStand(!e.ok ? "fehler" : speicher.istOffen() ? "offen" : "gespeichert");
+    return e.ok;
+  });
   const vormerken = (aenderung: { titel?: string; mermaid?: string }) => {
-    offen.current = { ...offen.current, ...aenderung };
     setStand("offen");
-    window.clearTimeout(uhr.current);
-    uhr.current = window.setTimeout(speichern, SPEICHERN_NACH_MS);
+    speicher.vormerken(aenderung);
   };
-
-  // Verlässt die Person die Ansicht, geht das Offene sofort weg.
-  useEffect(() => speichern, [speichern]);
 
   // Ticket 220: die Notizen, die das Diagramm einbetten.
   const [verlinkt, setVerlinkt] = useState<VerlinktVon | undefined>(undefined);
@@ -93,13 +72,13 @@ function Editor(props: {
   return (
     <main className="notiz diagrammansicht">
       <div className="notiz-kopf">
-        <span className="notiz-art">{art.toLocaleUpperCase(sprache)}</span>
+        <span className="notiz-art">{art}</span>
         {stand === "gespeichert" && <span className="klein leise">{t("notiz.gespeichert")}</span>}
         {stand === "fehler" && <Fehlermeldung als="span" text={t("notiz.fehler_speichern")} />}
         <Loeschen
           frage="diagramm.loeschen_frage"
-          loeschen={() => {
-            speichern();
+          loeschen={async () => {
+            await speicher.speichern();
             return inPapierkorbLegen("diagramm", id);
           }}
           geloescht={props.geloescht}

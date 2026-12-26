@@ -1,0 +1,39 @@
+# Dependabot schlägt neue Fassungen als Pull Request vor (Ticket 521). Eine neue Fassung wartet erst sieben Tage: Wird sie
+# als schädlich erkannt, geschieht das meist in den ersten Tagen. Für Updates wegen einer Lücke gilt die Wartezeit nicht.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      kleine-updates:
+        update-types: [minor, patch]
+    ignore:
+      # Der PDF-Viewer Lector verlangt PDF.js 5.
+      - dependency-name: pdfjs-dist
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    ignore:
+      # Eine neue Hauptfassung von Postgres liest die alten Daten nicht ohne Umzug.
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]

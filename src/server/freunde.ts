@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { alsPerson, type Datenbank } from "./db/client";
-import { idAusPfad, type Angemeldet } from "./http";
+import { type Angemeldet, eingabeLesen, idPflicht } from "./http";
 import { streakZaehlen } from "./profil";
 import {
   blockierenSchema,
@@ -48,8 +48,7 @@ export function freundeRouten({ db, zeitzone }: { db: Datenbank; zeitzone: strin
   });
 
   geschuetzt.delete("/freunde/einladungen/:id", async (c) => {
-    const id = idAusPfad(c);
-    if (!id) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const id = idPflicht(c);
     const zeile = await alsPerson(db, c.var.personId, async (tx) =>
       (await tx.execute(sql`SELECT freunde_einladung_widerrufen(${id}::uuid) AS ok`)).rows[0],
     );
@@ -89,6 +88,7 @@ export function freundeRouten({ db, zeitzone }: { db: Datenbank; zeitzone: strin
     return c.json<Freund[]>(
       liste.map((f) => ({
         benutzername: f.benutzername,
+        // Ticket 277: "Streak anzeigen" des Freundes ändert daran nichts, der Schalter gilt nur für seine eigenen Ansichten.
         streak: streakZaehlen(new Set(f.lerntage), heute),
         xpWoche: f.xp_tage.slice(7).reduce((a, b) => a + b, 0),
         xpTage: f.xp_tage,
@@ -98,10 +98,9 @@ export function freundeRouten({ db, zeitzone }: { db: Datenbank; zeitzone: strin
   });
 
   geschuetzt.post("/blockieren", async (c) => {
-    const eingabe = blockierenSchema.safeParse(await c.req.json().catch(() => null));
-    if (!eingabe.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
+    const eingabe = await eingabeLesen(c, blockierenSchema);
     const zeile = await alsPerson(db, c.var.personId, async (tx) =>
-      (await tx.execute(sql`SELECT freunde_blockieren(${eingabe.data.benutzername}) AS ok`)).rows[0],
+      (await tx.execute(sql`SELECT freunde_blockieren(${eingabe.benutzername}) AS ok`)).rows[0],
     );
     if (!z.object({ ok: z.boolean() }).parse(zeile).ok) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
     return c.body(null, 204);

@@ -1,24 +1,18 @@
 import type { Page } from "@playwright/test";
 import { dokumentHochgeladenSchema, dokumentSchema, lernzielListeSchema, sessionSchema, themaSchema } from "../src/shared/schemas";
 import { pdfBauen } from "../test/pdf";
-import { de, einlesestatusSetzen, expect, leisteOeffnen, test } from "./fixtures";
+import { de, einlesestatusSetzen, hochladenBisBereit, TEXTSEITE, expect, kategorieChip, kategorieWaehlen, leisteOeffnen, sucheImVollbildOeffnen, test } from "./fixtures";
 
 // Ticket 81: "Nicht zugeordnet". Dokumente, die bei Thema "Keine" hochgeladen sind und keiner gestarteten Session gehören,
-// zeigt seit Ticket 207 die Suche der Seitenleiste mit dem Filter "Nicht zugeordnet" (02-datenmodell.md, "Ordnung",
+// zeigt seit Ticket 247 nur die Suche im Vollbild mit dem Filter "Nicht zugeordnet" (02-datenmodell.md, "Ordnung",
 // 04-oberflaeche.md). Von dort öffnet, löscht und ordnet die Person sie ein. "Neue Session" warnt beim Schliessen, solange ein Upload eingelesen wird.
 
 const ursprung = { origin: process.env.TURNED_BROWSER_URL ?? "" };
 
 /** Lädt ein PDF mit `seiten` Seiten über die API nach `pfad` hoch und wartet, bis der Worker es eingelesen hat. */
 async function hochladenUndWarten(page: Page, pfad: string, name: string, seiten: number): Promise<string> {
-  const daten = pdfBauen(Array.from({ length: seiten }, () => ({ zeilen: ["Herzinsuffizienz"] })));
-  const antwort = await page.request.post(pfad, {
-    headers: ursprung,
-    multipart: { datei: { name, mimeType: "application/pdf", buffer: Buffer.from(daten) }, nichtVertraulich: "true" },
-  });
-  const { id } = dokumentHochgeladenSchema.parse(await antwort.json());
-  await expect.poll(() => einlesestatus(page, id), { timeout: 30_000 }).toBe("bereit");
-  return id;
+  const daten = pdfBauen(Array.from({ length: seiten }, () => TEXTSEITE));
+  return hochladenBisBereit(page, pfad, { name, buffer: daten });
 }
 
 /** Lädt ein PDF über die API unter "Nicht zugeordnet" hoch und wartet, bis der Worker es eingelesen hat. */
@@ -45,10 +39,10 @@ async function themaAnlegen(page: Page, name: string) {
   return { thema, ziel: ziele[0]?.id ?? "" };
 }
 
-/** Öffnet die Seitenleiste mit dem Filter "Nicht zugeordnet" an (Ticket 207). */
+/** Öffnet die Suche im Vollbild mit dem Filter "Nicht zugeordnet" an (Tickets 207 und 247). */
 async function nichtZugeordnetZeigen(page: Page) {
-  const nav = await leisteOeffnen(page);
-  await nav.getByRole("button", { name: de["leiste.nicht_zugeordnet"], exact: true }).click();
+  const nav = await sucheImVollbildOeffnen(page);
+  await kategorieWaehlen(nav, de["leiste.nicht_zugeordnet"]);
   return nav;
 }
 
@@ -66,11 +60,33 @@ test("der Filter Nicht zugeordnet zeigt ein nie gestartetes Dokument, der Reiter
   await expect(nav.getByRole("tab", { name: de["leiste.reiter.ordner"] })).toHaveAttribute("aria-selected", "true");
   await expect(nav.getByText("skript.pdf")).toHaveCount(0);
 
-  const filter = nav.getByRole("button", { name: de["leiste.nicht_zugeordnet"], exact: true });
+  // Ticket 247: Die Suche der Seitenleiste bietet den Filter nicht an, erst die Suche im Vollbild.
+  // Ticket 320: Dort stehen die Kategorien erst nach einem Klick auf das Filter-Symbol, ein Punkt zeigt einen aktiven Filter.
+  const symbol = nav.getByRole("button", { name: de["leiste.suche.filter"], exact: true });
+  const filter = kategorieChip(nav, de["leiste.nicht_zugeordnet"]);
+  await expect(symbol).toHaveCount(0);
+  await nav.getByRole("button", { name: de["leiste.suche.gross"] }).click();
+  await expect(filter).toHaveCount(0);
+  await symbol.click();
+  await expect(symbol).toHaveAttribute("aria-expanded", "true");
   await expect(filter).toHaveAttribute("aria-pressed", "false");
+  await expect(symbol).not.toHaveClass(/punkt/);
   await filter.click();
   await expect(filter).toHaveAttribute("aria-pressed", "true");
+  await expect(symbol).toHaveClass(/punkt/);
   const liste = nav.getByRole("region", { name: de["leiste.nicht_zugeordnet"] });
+  await expect(liste.getByRole("button", { name: "skript.pdf", exact: true })).toBeVisible();
+
+  // Zurück in der schmalen Leiste gilt der Filter nicht mehr, auch nicht beim nächsten Vergrössern.
+  await nav.getByRole("button", { name: de["leiste.suche.klein"] }).click();
+  await expect(symbol).toHaveCount(0);
+  await expect(liste).toHaveCount(0);
+  await expect(nav.getByRole("tab", { name: de["leiste.reiter.ordner"] })).toBeVisible();
+  await nav.getByRole("button", { name: de["leiste.suche.gross"] }).click();
+  await expect(filter).toHaveCount(0);
+  await symbol.click();
+  await expect(filter).toHaveAttribute("aria-pressed", "false");
+  await filter.click();
   await liste.getByRole("button", { name: "skript.pdf", exact: true }).click();
   await expect(nav).toBeHidden();
   await expect(page.getByRole("heading", { level: 1, name: "skript.pdf" })).toBeVisible();
@@ -204,7 +220,7 @@ test("Neue Session schliessen mit fertigem Upload: kurzer Hinweis ohne Rückfrag
 
   await expect(dialog).toBeHidden();
   await expect(page.getByRole("status")).toHaveText(
-    "„notizen.txt“ findest du in der Suche der Seitenleiste mit dem Filter „Nicht zugeordnet“. Du kannst es später einem Thema oder einer Session hinzufügen.",
+    "„notizen.txt“ findest du über die Lupe oben rechts mit dem Filter „Nicht zugeordnet“. Du kannst es später einem Thema oder einer Session hinzufügen.",
   );
   expect(await nichtZugeordnetIds(page)).toEqual([dokument.id]);
 });

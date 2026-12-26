@@ -17,9 +17,9 @@ afterEach(async () => {
 /** Was das günstige Modell in `bildseite-beschreibung.sse` als Beschreibung antwortet. */
 const FRANK_STARLING = "Schema des Frank-Starling-Mechanismus: Mehr Vorlast dehnt die Kammer, das Schlagvolumen steigt.";
 
-/** Seiten 22 bis 24 eines Skripts mit 40 Seiten, auf Seite n steht "Kapitel n", Seite 23 hat ein eigenes Bild. */
+/** Seiten 22 bis 24 eines Skripts mit 40 Seiten, auf Seite n steht "Kapitel n, Herz und Kreislauf", Seite 23 hat ein eigenes Bild. */
 async function seiten22bis24(): Promise<Uint8Array> {
-  const ganz = pdfBauen(Array.from({ length: 40 }, (_, i) => ({ zeilen: [`Kapitel ${String(i + 1)}`], ...(i === 22 ? { bild: true } : {}) })));
+  const ganz = pdfBauen(Array.from({ length: 40 }, (_, i) => ({ zeilen: [`Kapitel ${String(i + 1)}, Herz und Kreislauf`], ...(i === 22 ? { bild: true } : {}) })));
   return pdfSchneiden(ganz, { von: 22, bis: 24 });
 }
 
@@ -40,14 +40,14 @@ describe("Seitenbereich hochladen", () => {
     const inhalt = dokumentInhaltSchema.parse(await (await u.anfrage(`/api/dokumente/${d.id}`, { cookie })).json());
     expect(inhalt.dokument.ersteSeite).toBe(22);
     expect(inhalt.seiten.map((s) => [s.nr, s.text, s.bildlastig])).toEqual([
-      [22, "Kapitel 22", false],
-      [23, "Kapitel 23", true],
-      [24, "Kapitel 24", false],
+      [22, "Kapitel 22, Herz und Kreislauf", false],
+      [23, "Kapitel 23, Herz und Kreislauf", true],
+      [24, "Kapitel 24, Herz und Kreislauf", false],
     ]);
     expect(inhalt.inhaltsverzeichnis.map((e) => [e.titel, e.seite])).toEqual([
-      ["Kapitel 22", 22],
-      ["Kapitel 23", 23],
-      ["Kapitel 24", 24],
+      ["Kapitel 22, Herz und Kreislauf", 22],
+      ["Kapitel 23, Herz und Kreislauf", 23],
+      ["Kapitel 24, Herz und Kreislauf", 24],
     ]);
 
     // Die Bildbeschreibung gehört zu Seite 23 im Original, das Modell sah das Bild der zweiten Seite der Datei.

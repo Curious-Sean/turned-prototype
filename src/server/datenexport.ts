@@ -160,6 +160,12 @@ function tabellenDateien(zeilen: Map<string, unknown[]>, ordner: string): ZipEin
 /** Tabellen mit gespeicherten Schlüsseln. Ihre Zeilen kommen nur ohne den Schlüssel in den Export, siehe `datenExport`. */
 const SCHLUESSELTABELLEN = new Set(["eigener_schluessel", "dienstschluessel"]);
 
+/**
+ * Ticket 393: Spalten mit einem Geheimnis der Person. Die Zeile kommt in den Export, die Spalte nicht: Der iCal-Link
+ * gibt jedem, der ihn hat, Lesezugriff auf den Kalender, wie ein API-Schlüssel (Vorschlag von Fable).
+ */
+const GEHEIME_SPALTEN: Partial<Record<string, string[]>> = { externer_kalender: ["link"] };
+
 /** Die Zeilen jeder Tabelle mit Daten der Person, siehe `datenExport`. Tabellen in `SCHLUESSELTABELLEN` stehen leer darin. */
 async function tabellenLesen(tx: AppDb, personId: string): Promise<Map<string, unknown[]>> {
   const { rows } = await tx.execute<{ tabelle: string; spalten: string[] }>(sql`
@@ -180,7 +186,10 @@ async function tabellenLesen(tx: AppDb, personId: string): Promise<Map<string, u
       ergebnis.set(tabelle, []);
       continue;
     }
-    const auswahl = sql.join(spalten.map((s) => sql.identifier(s)), sql`, `);
+    const auswahl = sql.join(
+      spalten.filter((s) => !(GEHEIME_SPALTEN[tabelle] ?? []).includes(s)).map((s) => sql.identifier(s)),
+      sql`, `,
+    );
     const { rows: gelesen } = await tx.execute<{ zeilen: unknown[] | null }>(sql`
       SELECT coalesce(json_agg(x), '[]'::json) AS zeilen
       FROM (SELECT ${auswahl} FROM ${sql.identifier(tabelle)} WHERE ${sql.identifier(schluessel)} = ${personId}) x`);

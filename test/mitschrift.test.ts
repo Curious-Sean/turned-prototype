@@ -51,12 +51,12 @@ async function antworten(umgebung: Umgebung, cookie: string, id: string, eingabe
   return alleEreignisse(antwort);
 }
 
-/** Bis Turny erklärt hat: neu für mich, Vermutung. Danach steht Turnys Erklärung mit zwei Belegen im Gespräch. */
+/** Bis Turny erklärt hat: weiss nicht, Vermutung. Danach steht Turnys Erklärung mit zwei Belegen im Gespräch. */
 async function bisZurErklaerung(danach: (string | Aufnahme)[]) {
   const umgebung = await umgebungErstellen(["plan.sse", "schritt-vermutung.sse", "schritt-erklaerung.sse", ...danach]);
   const cookie = await personAnmelden(umgebung, "lena");
   const id = await sessionMitPlan(umgebung, cookie);
-  await antworten(umgebung, cookie, id, { text: "Neu für mich", sicherheit: null, neuFuerMich: true });
+  await antworten(umgebung, cookie, id, { text: "Weiss nicht", sicherheit: null });
   await antworten(umgebung, cookie, id, { text: "Weil es weniger drücken muss?", sicherheit: 30 });
   const gespraech = gespraechSchema.parse(await (await umgebung.anfrage(`/api/sessions/${id}/gespraech`, { cookie })).json());
   const erklaerung = gespraech.nachrichten.findLast((n) => n.rolle === "turny");
@@ -99,6 +99,13 @@ async function eintragen(umgebung: Umgebung, cookie: string, id: string, nachric
 
 async function aendern(umgebung: Umgebung, cookie: string, id: string, body: { gesperrt?: boolean; markdown?: string }) {
   return umgebung.anfrage(`/api/sessions/${id}/mitschrift`, { cookie, methode: "PATCH", body });
+}
+
+/** Ticket 263: der Zurück-Knopf, nimmt die jüngste Änderung zurück. */
+async function zurueck(umgebung: Umgebung, cookie: string, id: string): Promise<Mitschrift> {
+  const antwort = await umgebung.anfrage(`/api/sessions/${id}/mitschrift/zurueck`, { cookie, methode: "POST" });
+  expect(antwort.status).toBe(200);
+  return mitschriftSchema.parse(await antwort.json());
 }
 
 /** Der Text der n-ten Anfrage an die API, ab 0. */
@@ -150,8 +157,7 @@ describe("Markierter Text und die zwei Wege (Ticket 186)", () => {
     expect(m.bloecke.map((b) => b.inhalt)).toEqual([eintrag(ERKLAERUNG_BLOCK.inhalt), "senken die Nachlast"]);
     const neu = m.bloecke.at(-1);
     expect(neu).toEqual(expect.objectContaining({ abschnitt: "fakten", angehaengt: true }));
-    const zurueck = await u.anfrage(`/api/sessions/${s.id}/mitschrift/aenderungen/${neu?.aenderungId ?? ""}/rueckgaengig`, { cookie: s.cookie, methode: "POST" });
-    expect(mitschriftSchema.parse(await zurueck.json()).bloecke.map((b) => b.inhalt)).toEqual([eintrag(ERKLAERUNG_BLOCK.inhalt)]);
+    expect((await zurueck(u, s.cookie, s.id)).bloecke.map((b) => b.inhalt)).toEqual([eintrag(ERKLAERUNG_BLOCK.inhalt)]);
   });
 
   test("„Umformuliert“ schickt dem günstigen Modell nur den markierten Text, die Antwort gilt nicht als ganz eingetragen", async () => {
@@ -238,8 +244,8 @@ describe("Bearbeiten und Sperren", () => {
   });
 });
 
-describe("Rückgängig", () => {
-  test("S4 Nr. 6: eine Änderung des Systems an einem Block bekommt ihre Fassung davor zurück, ein neuer Block verschwindet", async () => {
+describe("Zurück (Ticket 263)", () => {
+  test("S4 Nr. 6: ein Klick nimmt alles zurück, was Turny in einem Zug schrieb, der nächste die Änderung davor", async () => {
     const s = await bisZurErklaerung([
       "mitschrift-erklaerung.sse",
       mitschriftAntwort([
@@ -248,39 +254,46 @@ describe("Rückgängig", () => {
       ]),
     ]);
     u = s.umgebung;
+    expect((await mitschriftLesen(u, s.cookie, s.id)).zurueckMoeglich).toBe(false);
     await eintragen(u, s.cookie, s.id, s.erklaerung.id);
     const m = await eintragen(u, s.cookie, s.id, s.erklaerung.id);
-    const [geaendert, neu] = m.bloecke;
-    expect(geaendert?.inhalt).toBe("### Nachlast\n\n- ergänzt");
+    expect(m.bloecke.map((b) => b.inhalt)).toEqual(["### Nachlast\n\n- ergänzt", "### Druck\n\n- ein Fakt"]);
 
-    const zurueck = async (aenderungId: string | null | undefined) =>
-      u?.anfrage(`/api/sessions/${s.id}/mitschrift/aenderungen/${aenderungId ?? ""}/rueckgaengig`, { cookie: s.cookie, methode: "POST" });
-    expect((await zurueck(geaendert?.aenderungId))?.status).toBe(200);
-    expect((await zurueck(neu?.aenderungId))?.status).toBe(200);
+    const einmal = await zurueck(u, s.cookie, s.id);
+    expect(einmal.bloecke.map((b) => b.inhalt)).toEqual([eintrag(ERKLAERUNG_BLOCK.inhalt)]);
+    expect(einmal.zurueckMoeglich).toBe(true);
 
-    const danach = await mitschriftLesen(u, s.cookie, s.id);
-    expect(danach.bloecke.map((b) => b.inhalt)).toEqual([eintrag(ERKLAERUNG_BLOCK.inhalt)]);
-    // Die Fassung davor ist selbst eine Änderung des Systems, das Anlegen. Auch sie lässt sich zurücknehmen.
-    expect((await zurueck(danach.bloecke[0]?.aenderungId))?.status).toBe(200);
-    const leer = await mitschriftLesen(u, s.cookie, s.id);
-    expect(leer.bloecke).toEqual([]);
-    expect(leer.nachrichtIds).toEqual([]);
+    const zweimal = await zurueck(u, s.cookie, s.id);
+    expect(zweimal).toMatchObject({ bloecke: [], nachrichtIds: [], zurueckMoeglich: false });
+    expect((await u.anfrage(`/api/sessions/${s.id}/mitschrift/zurueck`, { cookie: s.cookie, methode: "POST" })).status).toBe(404);
   });
 
-  test("S4 Nr. 6: hat die Person den Block seither geändert, bleibt ihre Fassung und der Server meldet es", async () => {
+  test("nimmt auch zurück, was die Person von Hand schrieb, danach Turnys Eintrag davor", async () => {
     const s = await bisZurErklaerung(["mitschrift-erklaerung.sse"]);
     u = s.umgebung;
-    const m = await eintragen(u, s.cookie, s.id, s.erklaerung.id);
+    await eintragen(u, s.cookie, s.id, s.erklaerung.id);
+    // Zweimal kurz nacheinander gespeichert, wie beim Tippen: eine Änderung.
+    await aendern(u, s.cookie, s.id, { markdown: "## Konzepte\n\n### Nachlast\n- von" });
     await aendern(u, s.cookie, s.id, { markdown: "## Konzepte\n\n### Nachlast\n- von Hand" });
 
-    const antwort = await u.anfrage(`/api/sessions/${s.id}/mitschrift/aenderungen/${m.bloecke[0]?.aenderungId ?? ""}/rueckgaengig`, {
+    expect((await zurueck(u, s.cookie, s.id)).bloecke.map((b) => b.inhalt)).toEqual([eintrag(ERKLAERUNG_BLOCK.inhalt)]);
+    expect((await zurueck(u, s.cookie, s.id)).bloecke).toEqual([]);
+  });
+});
+
+describe("Text von ausserhalb einer Antwort (Ticket 263)", () => {
+  test("Text aus dem PDF steht mit Dokument und Seite in der Mitschrift, die neue Stelle ist genannt", async () => {
+    const s = await bisZurErklaerung([]);
+    u = s.umgebung;
+
+    const antwort = await u.anfrage(`/api/sessions/${s.id}/mitschrift/eintraege`, {
       cookie: s.cookie,
-      methode: "POST",
+      body: { weg: "woertlich", auswahl: "Die Nachlast sinkt.", quelle: { art: "dokument", name: "skript.pdf", seite: 3 } },
     });
 
-    expect(antwort.status).toBe(409);
-    expect(await antwort.json()).toEqual({ code: "mitschrift_geaendert" });
-    expect((await mitschriftLesen(u, s.cookie, s.id)).bloecke[0]?.inhalt).toBe("### Nachlast\n\n- von Hand");
+    const m = mitschriftSchema.parse(await antwort.json());
+    expect(m.bloecke.map((b) => b.inhalt)).toEqual(["Die Nachlast sinkt. [skript.pdf S. 3]"]);
+    expect(m.zuletztGeaendert).toBe(m.bloecke[0]?.id);
   });
 });
 
@@ -300,7 +313,7 @@ describe("Neu gruppieren (Ticket 137)", () => {
     return { datei: "mitschrift-erklaerung.sse", ersetzen: { von: alsText({ bloecke: [ERKLAERUNG_BLOCK] }), durch: alsText(wert) } };
   }
 
-  test("ordnet die Blöcke innerhalb ihres Abschnitts neu, der Inhalt bleibt gleich, jeder verschobene Block ist einzeln rückgängig", async () => {
+  test("ordnet die Blöcke innerhalb ihres Abschnitts neu, der Inhalt bleibt gleich, Zurück nimmt die ganze Neugruppierung zurück", async () => {
     // Das Modell setzt die Folgen der Vorlast neben die Vorlast und nennt einen Fakt im falschen Abschnitt, den der Code überhört.
     const s = await bisZurErklaerung([gruppierAntwort({ konzepte: ["B1", "B3", "B2", "B4"], fakten: ["B4"] })]);
     u = s.umgebung;
@@ -311,16 +324,12 @@ describe("Neu gruppieren (Ticket 137)", () => {
     expect(antwort.status).toBe(200);
     const { mitschrift, aenderungIds } = neuGruppiertSchema.parse(await antwort.json());
     expect(mitschrift.bloecke.map((b) => b.inhalt)).toEqual(["### Vorlast\n- von Hand", "### Vorlast, Folgen\n- Ödeme", "### Nachlast\n- ACE-Hemmer", "### Druck\n- ein Fakt"].map(eintrag));
-    // Verschoben sind nur die Blöcke 2 und 3, nur sie tragen eine Änderung.
+    // Verschoben sind nur die Blöcke 2 und 3.
     expect(aenderungIds).toHaveLength(2);
-    expect(mitschrift.bloecke.map((b) => b.aenderungId !== null)).toEqual([false, true, true, false]);
     // Das Modell sieht die Blöcke mit Marken, nach Abschnitten.
     expect(anfrage(u, 3)).toContain("[B3]\\n### Vorlast, Folgen");
 
-    const nachlast = mitschrift.bloecke[2];
-    const zurueck = await u.anfrage(`/api/sessions/${s.id}/mitschrift/aenderungen/${nachlast?.aenderungId ?? ""}/rueckgaengig`, { cookie: s.cookie, methode: "POST" });
-    expect(zurueck.status).toBe(200);
-    const danach = mitschriftSchema.parse(await zurueck.json());
+    const danach = await zurueck(u, s.cookie, s.id);
     expect(danach.bloecke.map((b) => b.inhalt)).toEqual(["### Vorlast\n- von Hand", "### Nachlast\n- ACE-Hemmer", "### Vorlast, Folgen\n- Ödeme", "### Druck\n- ein Fakt"].map(eintrag));
   });
 
@@ -332,7 +341,7 @@ describe("Neu gruppieren (Ticket 137)", () => {
     const antwort = await u.anfrage(`/api/sessions/${s.id}/mitschrift/neu-gruppieren`, { cookie: s.cookie, methode: "POST" });
 
     expect(antwort.status).toBe(409);
-    expect(await antwort.json()).toEqual({ code: "mitschrift_gesperrt" });
+    expect(await antwort.json()).toMatchObject({ code: "mitschrift_gesperrt" });
     expect(u.api.anfragen).toHaveLength(3);
   });
 });
@@ -483,7 +492,7 @@ describe("Die Mitschrift ist eine Notiz (Ticket 204, ADR 0009)", () => {
     await eintragen(u, s.cookie, s.id, s.erklaerung.id);
     const alt = await speichern(u, s.cookie, s.id, VON_HAND, m.fassung);
     expect(alt.status).toBe(409);
-    expect(await alt.json()).toEqual({ code: "mitschrift_geaendert" });
+    expect(await alt.json()).toMatchObject({ code: "mitschrift_geaendert" });
     expect((await mitschriftLesen(u, s.cookie, s.id)).bloecke).toHaveLength(2);
   });
 
@@ -503,10 +512,7 @@ describe("Die Mitschrift ist eine Notiz (Ticket 204, ADR 0009)", () => {
     expect(m.inhalt.map((b) => b.type)).toEqual(["mitschriftAbschnitt", "mitschriftAbschnitt", "heading", "bulletListItem", "image", "mitschriftAbschnitt"]);
     expect(JSON.stringify(m.inhalt)).not.toContain("bold");
 
-    const eintrag = m.bloecke[0];
-    const zurueck = await u.anfrage(`/api/sessions/${s.id}/mitschrift/aenderungen/${eintrag?.aenderungId ?? ""}/rueckgaengig`, { cookie: s.cookie, methode: "POST" });
-    expect(zurueck.status).toBe(200);
-    expect(mitschriftSchema.parse(await zurueck.json()).inhalt.slice(2, 5)).toEqual(VON_HAND.slice(2, 5));
+    expect((await zurueck(u, s.cookie, s.id)).inhalt.slice(2, 5)).toEqual(VON_HAND.slice(2, 5));
   });
 
   test("ein Link in der Mitschrift steht unter „Verlinkt von“ mit dem Namen der Session, der Export trägt ihn als Dateinamen", async () => {

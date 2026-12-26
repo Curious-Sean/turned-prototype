@@ -19,3 +19,22 @@ export const OBSIDIAN_HEX: Record<HervorhebenFarbe, string> = {
   blue: "#086ddd",
   purple: "#7852ee",
 };
+
+/** Der blasse Grund beim Hervorheben, in Notizen und hinter Fundstellen. */
+export function hervorhebenGrund(farbe: HervorhebenFarbe): string {
+  const [r, g, b] = [1, 3, 5].map((i) => String(parseInt(OBSIDIAN_HEX[farbe].slice(i, i + 2), 16)));
+  return `rgba(${r ?? ""}, ${g ?? ""}, ${b ?? ""}, .28)`;
+}
+
+/** Ticket 255: die Farben der Dokumente in der Reihenfolge, in der sie zur Session kamen. Ab dem siebten von vorn. */
+const DOKUMENT_FARBEN = ["yellow", "orange", "red", "purple", "blue", "green"] as const satisfies readonly HervorhebenFarbe[];
+
+/** Der Grund für Fundstellen des Dokuments an `stelle`, ab 0 gezählt: in der Lernzielwahl und in den Belegen. */
+export function dokumentGrund(stelle: number): string {
+  return hervorhebenGrund(DOKUMENT_FARBEN[stelle % DOKUMENT_FARBEN.length] ?? "yellow");
+}
+
+/** Wie `dokumentGrund`, aus dem Kürzel in der Session: D1 ist das erste Dokument. */
+export function kuerzelGrund(kurz: string): string {
+  return dokumentGrund(Number(kurz.slice(1)) - 1);
+}

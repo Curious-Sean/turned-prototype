@@ -25,7 +25,7 @@ import {
   type BlockTypeSelectItem,
   type DefaultReactSuggestionItem,
 } from "@blocknote/react";
-import { HERVORHEBEN_FARBEN, OBSIDIAN_HEX, type HervorhebenFarbe } from "../shared/hervorheben";
+import { HERVORHEBEN_FARBEN, hervorhebenGrund, OBSIDIAN_HEX, type HervorhebenFarbe } from "../shared/hervorheben";
 import type { Sprache } from "../shared/schemas";
 import { uebersetzen, type Schluessel } from "../shared/woerterbuch";
 import { SuggestionMenu } from "@blocknote/core/extensions";
@@ -35,7 +35,8 @@ import { kuerzen, NotizLinkKontext, notizLinkInline, zielLinkInline } from "./No
 import { skizzeBlock, Skizzenwahl } from "./SkizzeInNotiz";
 import { diagrammEinbettungBlock, mitschriftEinbettungBlock, notizEinbettungBlock, seitenEinbettungBlock } from "./NotizEinbettung";
 import { ABSCHNITT_SCHLUESSEL, abschnittBlock, diagrammBlock } from "./MitschriftBloecke";
-import { mitschriftLaden } from "./api";
+import { mitschriftLaden, notizBildHochladen } from "./api";
+import { de as bnDe, en as bnEn } from "@blocknote/core/locales";
 import { BlockNoteView } from "@blocknote/mantine";
 import { useCreateBlockNote } from "@blocknote/react";
 import type { NotizBlock } from "../shared/schemas";
@@ -81,13 +82,43 @@ export const editorSchema = BlockNoteSchema.create({
 });
 type Editor = typeof editorSchema.BlockNoteEditor;
 
-/** Obsidian-Farben (Standard-Theme hell) als "r, g, b", für den blassen Grund beim Hervorheben. */
-const OBSIDIAN = Object.fromEntries(
-  HERVORHEBEN_FARBEN.map((f) => {
-    const hex = OBSIDIAN_HEX[f];
-    return [f, [1, 3, 5].map((i) => String(parseInt(hex.slice(i, i + 2), 16))).join(", ")];
-  }),
-) as Record<HervorhebenFarbe, string>;
+/** Warum ein Bild nicht hochkam, als Text für die Person. */
+function bildFehlerText(code: string | null): Schluessel {
+  if (code === "format_unbekannt") return "notiz.bild.fehler.format";
+  if (code === "datei_zu_gross") return "notiz.bild.fehler.gross";
+  if (code === "svg_unlesbar") return "notiz.bild.fehler.svg";
+  return "notiz.bild.fehler";
+}
+
+/**
+ * Der Editor zum Schreiben, für die eigene Notiz und die Mitschrift. `notizId`: die Notiz, zu der ein eingefügtes Bild
+ * gehört. `inhalt`: die Blöcke zu Beginn, undefined für eine leere Notiz.
+ */
+export function useNotizEditor(notizId: string, inhalt: NotizBlock[] | undefined, bildFehler: (schluessel: Schluessel) => void) {
+  const t = useT();
+  const { sprache } = useSprache();
+  const bnWoerterbuch = sprache === "en" ? bnEn : bnDe;
+  // Als Ref, weil BlockNote `uploadFile` nur beim Anlegen des Editors übernimmt.
+  const melden = useRef(bildFehler);
+  melden.current = bildFehler;
+  return useCreateBlockNote({
+    schema: editorSchema,
+    dictionary: {
+      ...bnWoerterbuch,
+      placeholders: { ...bnWoerterbuch.placeholders, emptyDocument: t("notiz.platzhalter") },
+      suggestion_menu: { ...bnWoerterbuch.suggestion_menu, no_items_title: t("notiz.menue.leer") },
+    },
+    // BlockNote verlangt mindestens einen Block oder nichts. Die Blöcke stammen aus BlockNote selbst.
+    initialContent: inhalt as never,
+    uploadFile: async (datei) => {
+      const ergebnis = await notizBildHochladen(notizId, datei);
+      if (ergebnis.ok) return ergebnis.wert.url;
+      melden.current(bildFehlerText(ergebnis.code));
+      throw new Error(`Bild nicht hochgeladen: ${String(ergebnis.status)}`);
+    },
+  });
+}
+
 const FARBNAME: Record<HervorhebenFarbe, Schluessel> = {
   red: "notiz.farbe.rot",
   orange: "notiz.farbe.orange",
@@ -96,7 +127,6 @@ const FARBNAME: Record<HervorhebenFarbe, Schluessel> = {
   blue: "notiz.farbe.blau",
   purple: "notiz.farbe.lila",
 };
-const hervorhebenGrund = (farbe: HervorhebenFarbe) => `rgba(${OBSIDIAN[farbe]}, .28)`;
 
 /** Farben, Schrift und Ecken von turned aus `stil.css` und dem Mockup. Menüs weiss mit Rand wie die kleinen Menüs dort. */
 export const notizTheme: Theme = {
@@ -104,20 +134,20 @@ export const notizTheme: Theme = {
     editor: { text: "var(--tinte)", background: "transparent" },
     menu: { text: "var(--tinte)", background: "#fff" },
     // Auch Grund der Symbole im Menü "/": hell wie die Flächen des Mockups, nicht dunkel.
-    tooltip: { text: "var(--tinte)", background: "#efebe1" },
-    hovered: { text: "var(--tinte)", background: "#efebe1" },
-    selected: { text: "#065f46", background: "#e3f1e8" },
-    disabled: { text: "#a9a293", background: "#f7f5ef" },
+    tooltip: { text: "var(--tinte)", background: "var(--flaeche-tief)" },
+    hovered: { text: "var(--tinte)", background: "var(--flaeche-tief)" },
+    selected: { text: "var(--gruen)", background: "var(--gruen-flaeche)" },
+    disabled: { text: "var(--tinte-aus)", background: "var(--flaeche)" },
     shadow: "rgba(0, 0, 0, .15)",
-    border: "#e2ddd0",
-    sideMenu: "#a9a293",
+    border: "var(--linie)",
+    sideMenu: "var(--tinte-aus)",
     // `text` ist die Textfarbe, `background` der Grund beim Hervorheben.
     highlights: Object.fromEntries(
-      HERVORHEBEN_FARBEN.map((f) => [f, { text: `rgb(${OBSIDIAN[f]})`, background: hervorhebenGrund(f) }]),
+      HERVORHEBEN_FARBEN.map((f) => [f, { text: OBSIDIAN_HEX[f], background: hervorhebenGrund(f) }]),
     ),
   },
   borderRadius: 5,
-  fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
+  fontFamily: "var(--schrift)",
 };
 
 /**
@@ -334,7 +364,7 @@ function Formatleiste() {
               if (aktiv) editor.removeStyles({ backgroundColor: farbe });
               else editor.addStyles({ backgroundColor: farbe });
             }}
-            icon={<span className="hervorheben-punkt" style={{ backgroundColor: hervorhebenGrund(farbe), borderColor: `rgb(${OBSIDIAN[farbe]})` }} />}
+            icon={<span className="hervorheben-punkt" style={{ backgroundColor: hervorhebenGrund(farbe), borderColor: OBSIDIAN_HEX[farbe] }} />}
           />
         );
       })}
@@ -530,7 +560,7 @@ export function NotizMenues() {
       ...(einbettend ? [] : andere?.lernziele ?? []).map(
         (l): DefaultReactSuggestionItem => ({
           title: l.wortlaut,
-          subtext: l.thema,
+          subtext: l.thema ?? t("lernziel.ohne_thema"),
           group: t("link.gruppe.lernziele"),
           onItemClick: () => {
             zielEinfuegen({ art: "lernziel", zielId: l.id, seite: 0 });

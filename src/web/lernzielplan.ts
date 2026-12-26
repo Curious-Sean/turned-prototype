@@ -1,5 +1,5 @@
 import { aufloesen } from "../shared/lernzielplan";
-import type { Lernziel, Lernzielplan, Stand } from "../shared/schemas";
+import { sitzt, type Lernziel, type Lernzielplan } from "../shared/schemas";
 
 // Plan der Lernziele auf der Themenseite (Ticket 35, 04-oberflaeche.md "Plangraph mit Grundlagen"). Der Code zeichnet
 // ihn aus den Grundlagen (02-datenmodell.md, "Grundlage von"). Aufbau wie im Mockup: Kästen mit Schrittnummer, ein
@@ -10,8 +10,6 @@ import type { Lernziel, Lernzielplan, Stand } from "../shared/schemas";
 /** Masse der Kästen und Abstände in Pixeln, aus dem Mockup. */
 export const KASTEN = { breite: 150, hoehe: 54, spalte: 40, zeile: 26 } as const;
 
-/** Sitzt: braucht keine Arbeit mehr, wie `SITZT` in `src/server/plan.ts`. */
-const SITZT: Stand[] = ["unaided", "selbst"];
 
 export interface PlanKasten {
   id: string;
@@ -47,7 +45,7 @@ export interface LernzielPlan {
 export function planStand(ziele: Lernziel[], plan: Lernzielplan | null): Lernzielplan {
   return aufloesen(
     ziele.map((z) => z.id),
-    plan ?? { schritte: null, pfeile: ziele.flatMap((z) => z.grundlagen.map((g) => ({ von: g, nach: z.id }))) },
+    plan ?? { schritte: null, pfeile: ziele.flatMap((z) => z.grundlagen.map((g) => ({ von: g, nach: z.id }))), gruppen: [] },
   );
 }
 
@@ -84,7 +82,7 @@ export function lernzielPlan(ziele: Lernziel[], plan: Lernzielplan | null = null
     nr: nrVon(z.id),
     name: z.wortlaut.split(/\s+/).slice(0, 4).join(" "),
     wortlaut: z.wortlaut,
-    status: SITZT.includes(z.stand) ? "erledigt" : "offen",
+    status: sitzt(z.stand) ? "erledigt" : "offen",
     x,
     y,
   });

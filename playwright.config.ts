@@ -22,6 +22,8 @@ export default defineConfig({
   use: {
     ...devices["Desktop Chrome"],
     locale: "de-CH",
+    // Ticket 235: Mit "weniger Bewegung" wartet keine Seite auf Turnys Tanz beim Laden. browser/laden.spec.ts prüft beides.
+    contextOptions: { reducedMotion: "reduce" },
     screenshot: "only-on-failure",
     trace: "retain-on-failure",
   },

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "vitest";
-import { karteikarteListeSchema, lernzielListeSchema, sessionSchema, type SchrittEingabe } from "../src/shared/schemas";
+import { gespraechSchema, karteikarteListeSchema, lernzielListeSchema, sessionSchema, type SchrittEingabe } from "../src/shared/schemas";
 import type { Aufnahme } from "../scripts/aufnahme";
 import { alleEreignisse, hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
 
@@ -50,12 +50,12 @@ async function antworten(umgebung: Umgebung, cookie: string, id: string, eingabe
   return alleEreignisse(antwort);
 }
 
-/** Bis zur Lernzielfrage: neu für mich, Vermutung, Erklärung, Wiedergabe. `danach` folgt in der Wiedergabe. */
+/** Bis zur Lernzielfrage: weiss nicht, Vermutung, Erklärung, Wiedergabe. `danach` folgt in der Wiedergabe. */
 async function bisZurFrage(danach: (string | Aufnahme)[]) {
   const umgebung = await umgebungErstellen(["plan.sse", "schritt-vermutung.sse", "schritt-erklaerung.sse", "schritt-frage.sse", ...danach]);
   const cookie = await personAnmelden(umgebung, "lena");
   const { id, themaId } = await sessionMitPlan(umgebung, cookie);
-  await antworten(umgebung, cookie, id, { text: "Neu für mich", sicherheit: null, neuFuerMich: true });
+  await antworten(umgebung, cookie, id, { text: "Weiss nicht", sicherheit: null });
   await antworten(umgebung, cookie, id, { text: "Weil es weniger drücken muss?", sicherheit: 30 });
   await antworten(umgebung, cookie, id, { text: "Das Herz pumpt gegen weniger Druck.", sicherheit: 70 });
   return { umgebung, cookie, id, themaId };
@@ -91,7 +91,7 @@ describe("Auswahl der Zwischenfrage", () => {
     const { id } = await sessionMitPlan(u, cookie);
     await u.anfrage(`/api/sessions/${id}/befinden`, { cookie, body: { energie: 2, zeit: 15 } });
 
-    await antworten(u, cookie, id, { text: "Neu für mich", sicherheit: null, neuFuerMich: true });
+    await antworten(u, cookie, id, { text: "Weiss nicht", sicherheit: null });
     expect(JSON.stringify(u.api.anfragen[1])).toContain("Sicherheit: weiss nicht\\nBefinden: Energie 2 von 5, Zeit 15 Minuten");
   });
 
@@ -168,6 +168,11 @@ describe("Fällige Karteikarte (Ticket 156)", () => {
 
     const nochmal = await u.anfrage(`/api/sessions/${id}/zwischenfrage/bewertung`, { cookie, body: { versuchId, ergebnis: "falsch" } });
     expect(nochmal.status).toBe(409);
+    // Ticket 222: Die beantwortete Zwischenfrage steht nach dem Neuladen im Nebenfenster, mit Frage, Antwort und Ergebnis.
+    const g = gespraechSchema.parse(await (await u.anfrage(`/api/sessions/${id}/gespraech`, { cookie })).json());
+    expect(g.zwischenfragen?.map(({ frage, antwort, ergebnis }) => ({ frage, antwort, ergebnis }))).toEqual([
+      { frage: l2.frage, antwort: "Er senkt die Nachlast.", ergebnis: "richtig" },
+    ]);
     // Plan und Karten, keine Bewertung durch ein Modell.
     expect(u.api.anfragen).toHaveLength(2);
   });

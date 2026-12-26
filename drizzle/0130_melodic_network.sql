@@ -1,0 +1,1 @@
+ALTER TABLE "nachricht" ADD COLUMN "neben" text;

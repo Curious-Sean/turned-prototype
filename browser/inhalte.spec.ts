@@ -59,7 +59,7 @@ async function planUndGespraechAbfangen(page: Page) {
     const gelesen = sessionSchema.parse(
       await (await route.fetch({ method: "GET", url: route.request().url().replace(/\/plan$/, "") })).json(),
     );
-    const plan: PlanSchritt[] = [{ nr: 1, name: "Ursachen", status: "laeuft", voraussetzungen: [], lernziele: [] }];
+    const plan: PlanSchritt[] = [{ nr: 1, name: "Ursachen", status: "laeuft", voraussetzungen: [], gruppe: null, lernziele: [] }];
     await route.fulfill({ status: 201, json: { ...gelesen, plan } });
   });
   await page.route("**/api/sessions/*/gespraech", async (route) => {
@@ -221,7 +221,7 @@ test("Karten: Tabelle mit Stand und Fällig wie im Mockup, ein Klick öffnet die
   await page.getByRole("button", { name: de["wiederholen.beenden"] }).click();
 
   await page.getByRole("main").getByRole("button", { name: de["inhalte.karten.zur_auswahl"] }).click();
-  await expect(page.getByRole("heading", { name: de["wiederholen.titel"] })).toBeVisible();
+  await expect(page.getByRole("heading", { name: de["grosse_liste.titel"], level: 1 })).toBeVisible();
 });
 
 test("Mitschriften: Raster mit Status, Konzepten und Öffnen wie im Mockup, Suche im Text der Blöcke", async ({ person: { page } }) => {
@@ -312,7 +312,7 @@ test("Diagramme: Raster mit Reitern, Herkunft und Bild, Suche über Titel und Co
   await page.getByRole("main").getByRole("button", { name: de["inhalte.diagramme.eigenes"] }).click();
   const code = page.getByRole("textbox", { name: de["diagrammansicht.code"] });
   await expect(code).toHaveValue("flowchart LR\n  A[Begriff] --> B[Begriff]");
-  await expect(page.getByRole("main")).toContainText(de["diagrammansicht.art.eigen"].toLocaleUpperCase("de"));
+  await expect(page.getByRole("main")).toContainText(de["diagrammansicht.art.eigen"]);
   await expect(page.getByRole("link", { name: de["diagrammansicht.syntax"] })).toHaveAttribute("href", "https://mermaid.js.org/syntax/flowchart.html");
   await page.getByRole("textbox", { name: de["diagrammansicht.titel"] }).fill("Kreislauf");
   await code.fill("flowchart LR\n  Herz --> Lunge");
@@ -406,4 +406,36 @@ test("Sessions: Karten wie Mitschriften mit Status, Thema und Datum, Suche, ein 
 
   await expect(page.getByRole("heading", { level: 1, name: niere.name })).toBeVisible();
   await planGeliefert;
+});
+
+// Ticket 281, entschieden am 20.12.2026 vom Gründer: In jeder Ansicht steht das Suchfeld unter der Überschrift und der
+// Knopf zum Hinzufügen an derselben Stelle, Plus und Beschriftung in einem Kasten.
+const BILDER_281 = process.env.TURNED_BILDER_281;
+
+test("Hinzufügen und Suchfeld stehen in jeder Ansicht gleich, die Beschriftung liegt im Kasten (Ticket 281)", async ({ person: { page } }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const ansichten = [
+    { art: "diagramme", knopf: de["inhalte.diagramme.eigenes"] },
+    { art: "skizzen", knopf: de["inhalte.neue_skizze"] },
+    { art: "notizen", knopf: de["leiste.inhalte.neue_notiz"] },
+    { art: "todos", knopf: de["todo.neu"] },
+  ] as const;
+  const lagen: { rechts: number; oben: number; suche: number; sucheLinks: number }[] = [];
+  for (const a of ansichten) {
+    const seite = await seiteOeffnen(page, de[`leiste.inhalte.${a.art}`]);
+    const titel = await seite.getByRole("heading", { level: 1 }).boundingBox();
+    const suche = await seite.getByRole("searchbox", { name: de[`inhalte.suche.${a.art}`] }).boundingBox();
+    const knopf = seite.getByRole("button", { name: a.knopf });
+    const kasten = await knopf.boundingBox();
+    if (!titel || !suche || !kasten) throw new Error("Überschrift, Suchfeld oder Knopf fehlt");
+    // Das Suchfeld beginnt unter der Überschrift, der Knopf steht auf ihrer Höhe.
+    expect(suche.y).toBeGreaterThanOrEqual(titel.y + titel.height);
+    expect(kasten.y).toBeLessThan(titel.y + titel.height);
+    // Die Beschriftung ist nicht abgeschnitten und der Kasten dunkelgrün.
+    expect(await knopf.evaluate((k) => k.scrollWidth <= k.clientWidth)).toBe(true);
+    await expect(knopf).toHaveCSS("background-color", "rgb(15, 46, 39)");
+    lagen.push({ rechts: Math.round(kasten.x + kasten.width), oben: Math.round(kasten.y), suche: Math.round(suche.y), sucheLinks: Math.round(suche.x) });
+    if (BILDER_281) await page.screenshot({ path: `${BILDER_281}/${a.art}.png` });
+  }
+  for (const lage of lagen) expect(lage).toEqual(lagen[0]);
 });

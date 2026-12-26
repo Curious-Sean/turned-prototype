@@ -1,8 +1,9 @@
 import { z } from "zod";
 import type { Dokumentart, Inhaltseintrag, Seite, Zeitstempelformat, ZeitstempelPosition } from "../../shared/schemas";
 import { seitentext } from "../../shared/seitentext";
-import { seitenAufteilen } from "./seitenumbruch";
+import { seitenAufteilen } from "../../shared/seitenumbruch";
 import { BILDREGELN, bildBefehle, bilderDerSeite, eigeneBilder, type BildAufSeite, type Bildregeln } from "../../shared/pdf-bilder";
+import { liteparseGruende } from "./liteparse";
 
 // Liest hochgeladenes Material: PDFs mit PDF.js, Text und Transkripte als Text. Kennt weder Datenbank noch Warteschlange.
 // `vorpruefen` läuft beim Upload, bestimmt die Lesart und zählt Seiten und Zeitmarken. `einlesen` läuft im Worker
@@ -59,10 +60,20 @@ export type Vorpruefung =
   | { ok: true; lesart: Lesart; seitenzahl: number; woerter: number | null; zeitmarken: number | null }
   | { ok: false; code: "format_unbekannt" | "datei_unlesbar" | "ungueltige_eingabe" };
 
+/** Meldegrund des Skripts `eigeneBilder`: Die Seite hat ein eigenes Bild (`bildlastig`). */
+export const EIGENES_BILD = "eigenes-bild";
+
+/**
+ * Eine eingelesene Seite, wie sie in der Tabelle seite steht. `meldegruende`: warum Schritt 1 der Pipeline zum Einlesen
+ * (01-architektur.md, Ticket 342) die Seite meldet, die Gründe von LiteParse und `EIGENES_BILD`. Leer heisst: nicht
+ * gemeldet, die Seite behält den Text der Textschicht. Bei Text und Transkript immer leer.
+ */
+export type EingeleseneSeite = Seite & { meldegruende: string[] };
+
 /** Was der Worker beim Einlesen zieht. `ohne_textschicht`: Keine Seite hat Text, etwa bei einem gescannten PDF. */
 export interface Einlesung {
   status: "bereit" | "ohne_textschicht";
-  seiten: Seite[];
+  seiten: EingeleseneSeite[];
   inhaltsverzeichnis: Inhaltseintrag[];
 }
 
@@ -152,16 +163,17 @@ export async function einlesen(
   ausschnitt: Ausschnitt = GANZ,
 ): Promise<Einlesung> {
   if (lesart.art !== "pdf") return transkriptEinlesen(dateiname, daten, lesart);
-  const ergebnis = await pdfEinlesen(daten, bildregeln);
+  const [ergebnis, liteparse] = await Promise.all([pdfEinlesen(daten, bildregeln), liteparseGruende(daten)]);
   const { ersteSeite, bildseiten } = ausschnitt;
   const versatz = ersteSeite - 1;
   return {
     ...ergebnis,
-    seiten: ergebnis.seiten.map((s) => ({
-      ...s,
-      nr: s.nr + versatz,
-      bildlastig: bildseiten === null ? s.bildlastig : bildseiten.includes(s.nr + versatz),
-    })),
+    seiten: ergebnis.seiten.map((s) => {
+      const bildlastig = bildseiten === null ? s.bildlastig : bildseiten.includes(s.nr + versatz);
+      // LiteParse zählt die Seiten der Datei, nicht des Originals. Ohne LiteParse gilt nur das Skript.
+      const meldegruende = [...(liteparse?.[s.nr - 1] ?? []), ...(bildlastig ? [EIGENES_BILD] : [])];
+      return { ...s, nr: s.nr + versatz, bildlastig, meldegruende };
+    }),
     inhaltsverzeichnis: ergebnis.inhaltsverzeichnis.map((e) => ({ ...e, seite: e.seite + versatz })),
   };
 }
@@ -180,6 +192,7 @@ function einlesung(seiten: GeleseneSeite[], inhaltsverzeichnis: Inhaltseintrag[]
       zeichen: s.zeichen,
       bilder: s.bilder,
       bildlastig: s.bildlastig,
+      meldegruende: [],
     })),
     inhaltsverzeichnis: inhaltsverzeichnis.length > 0 ? inhaltsverzeichnis : ausErstenZeilen(seiten),
   };

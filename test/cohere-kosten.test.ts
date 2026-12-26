@@ -57,4 +57,21 @@ describe("Kosten von Cohere", () => {
     expect(cohere.anfragen).toEqual([]);
     expect(treffer.map((t) => t.seite)).toEqual([1]);
   });
+
+  // Ticket 332: Mit eigenem Cohere-Schlüssel laufen Upload und Suche darüber und zählen nicht zum Kostenlimit.
+  test("mit eigenem Schlüssel gehen die Aufrufe über ihn, im Modus eigenerSchluessel und trotz erreichtem Limit", async () => {
+    cohere = cohereAttrappe();
+    u = await umgebungErstellen([], undefined, { cohere, startwert: 0 });
+    const cookie = await personAnmelden(u, "ida");
+    const gespeichert = await u.anfrage("/api/dienstschluessel/cohere", { cookie, methode: "PUT", body: { schluessel: "co-eigen-1234" } });
+    expect(gespeichert.status).toBe(200);
+    expect((await hochladen(u, cookie, await themaAnlegen(u, cookie), SKRIPT)).status).toBe(201);
+
+    await suchen(cookie, "Herzschwäche");
+
+    // Prüfaufruf beim Speichern, Einbetten beim Upload, Einbetten und Rerank bei der Suche.
+    expect(cohere.anfragen.map((a) => a.schluessel)).toEqual(["co-eigen-1234", "co-eigen-1234", "co-eigen-1234", "co-eigen-1234"]);
+    const vonCohere = (await verbrauchLesen(u.db, await personVon(cookie))).filter((v) => v.anbieter === "cohere");
+    expect(vonCohere.map((v) => v.modus)).toEqual(["eigenerSchluessel", "eigenerSchluessel", "eigenerSchluessel"]);
+  });
 });

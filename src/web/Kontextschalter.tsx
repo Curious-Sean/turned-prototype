@@ -31,6 +31,7 @@ export function Kontextschalter(props: { an: boolean; name: string; setzen: (an:
           <div className="kontext-knoepfe">
             <button
               type="button"
+              className="neben"
               onClick={() => {
                 setWarnung(false);
               }}

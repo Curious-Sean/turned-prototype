@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Auftrag, Gateway } from "./gateway";
+import { Abgebrochen, KostenlimitErreicht, type Auftrag, type Gateway } from "./gateway";
 import { REGELN_FUER_ALLE } from "./turny";
 import type { Versuch } from "./versuch";
 import type { Entscheider, Jevbewertung } from "./entscheider";
@@ -121,11 +121,16 @@ export function bewertungskarten(versuche: Versuch[], kuerzel: (dokumentId: stri
         : {}),
       punkte: frage.punkte.map((p) => {
         const dokument = p.dokumentId === null ? undefined : kuerzel(p.dokumentId);
+        const weitere = p.weitereBelege.flatMap((b) => {
+          const kurz = kuerzel(b.dokumentId);
+          return kurz === undefined ? [] : [{ dokument: kurz, seite: b.seite, zeitmarke: b.zeitmarke }];
+        });
         return {
           nr: p.nr,
           wortlaut: p.wortlaut,
           urteil: urteil.get(p.wortlaut) ?? p.urteil,
           beleg: dokument === undefined ? null : { dokument, seite: p.seite, zeitmarke: p.zeitmarke },
+          ...(weitere.length > 0 ? { weitereBelege: weitere } : {}),
         };
       }),
       loesungGemeldet: frage.loesungGemeldet,
@@ -178,6 +183,7 @@ function standAus(ergebnis: Ergebnis, hinweise: number, frageArt: VersuchArt, er
 
 function xpAus(stand: Stand, hinweise: number): number {
   switch (stand) {
+    case "retained":
     case "unaided":
     case "selbst":
       return XP_OHNE_HILFE;
@@ -208,10 +214,10 @@ Die Nachricht nennt die Frage, die Bewertungspunkte und die Antwort. Endet sie m
 
 "begruendungFalsch" ist true, wenn die Antwort beim richtigen Ergebnis landet, ihre Begründung aber ganz falsch ist. So ein Ergebnis kann geraten sein. Sonst ist es false.
 
-Fertig ist das Urteil, wenn jeder Bewertungspunkt, den du beurteilst, genau ein Urteil hat, jedes Urteil "falsch" Aussage und Ursache nennt und "begruendungFalsch" dasteht, wenn du die Begründung beurteilst.
+Fertig ist das Urteil, wenn jeder Bewertungspunkt, den du beurteilst, genau ein Urteil hat, jedes Urteil "falsch" Aussage und Ursache nennt und "begruendungFalsch" dasteht, wenn du die Begründung beurteilst.`;
 
-Der Code liest deine Antwort als JSON. Antworte nur mit JSON ohne Codeblock, in dieser Form:
-{"punkte":[{"nr":1,"urteil":"vorhanden"},{"nr":2,"urteil":"falsch","aussage":"...","ursache":"..."}],"begruendungFalsch":false}`;
+/** Die Form der Antwort als Beispiel, für Modelle ohne Schema (Ticket 530). */
+const BEWERTUNG_FORM = `{"punkte":[{"nr":1,"urteil":"vorhanden"},{"nr":2,"urteil":"falsch","aussage":"...","ursache":"..."}],"begruendungFalsch":false}`;
 
 /** Was Turny zum Urteilen bekommt. */
 export interface Bewertungsauftrag {
@@ -223,6 +229,8 @@ export interface Bewertungsauftrag {
   antwort: string;
   /** Ticket 24: das PNG der Skizze, die die Person mit der Antwort schickte. */
   skizze?: Uint8Array;
+  /** Ticket 278: die weiteren eingefügten Bilder der Antwort. */
+  weitereBilder?: Uint8Array[];
   sicherheit: Sicherheit | null;
   /** So viele Hinweise bekam die Person in der Kette bis zu dieser Antwort. */
   hinweise: number;
@@ -233,6 +241,8 @@ export interface Bewertungsauftrag {
   schleife?: { vorherVorhanden: boolean };
   /** Nur bei Multiple Choice (Ticket 23): Optionen, richtige und gewählte Option ab 0. `antwort` ist der Denkweg. */
   mc?: { optionen: string[]; richtig: number; gewaehlt: number | null };
+  /** Ticket 379: Die Person bricht ab. Die Bewertung endet dann mit `Abgebrochen`, ohne ein Urteil. */
+  abbruch?: AbortSignal;
 }
 
 /**
@@ -313,10 +323,10 @@ Die Nachricht nennt die Frage, den falschen Bewertungspunkt und die Antwort. Bei
 - "aussage": die Stelle der Antwort, die dem Punkt widerspricht, im Wortlaut der Person. Widerspricht keine Stelle offen, nimm die, die dem Punkt am nächsten kommt.
 - "ursache": deine Vermutung in einem Satz, woher der Fehler kommt, etwa eine Verwechslung mit einem Nachbarbegriff.
 
-Fertig ist die Antwort, wenn "aussage" wörtlich aus der Antwort stammt und "ursache" ein einzelner Satz ist.
+Fertig ist die Antwort, wenn "aussage" wörtlich aus der Antwort stammt und "ursache" ein einzelner Satz ist.`;
 
-Der Code liest deine Antwort als JSON. Antworte nur mit JSON ohne Codeblock, in dieser Form:
-{"aussage":"...","ursache":"..."}`;
+/** Die Form der Antwort als Beispiel, für Modelle ohne Schema (Ticket 530). */
+const FEHLERANALYSE_FORM = `{"aussage":"...","ursache":"..."}`;
 
 const fehleranalyseSchema = z.object({ aussage: text, ursache: text });
 
@@ -329,12 +339,15 @@ async function fehlerAnalysieren(gateway: Gateway, a: Bewertungsauftrag, punkt: 
         sessionId: a.sessionId,
         zweck: "bewertung",
         regeln: `${REGELN_FUER_ALLE}\n\n${FEHLERANALYSE_REGELN}`,
+        form: FEHLERANALYSE_FORM,
         rahmen: "",
         verlauf: [{ rolle: "person", text: `Frage:\n${a.frage}\n\nFalscher Bewertungspunkt:\n${punkt}\n\n${antwortTeil(a)}` }],
+        ...(a.abbruch ? { abbruch: a.abbruch } : {}),
       },
       fehleranalyseSchema,
     );
   } catch (fehler) {
+    if (fehler instanceof Abgebrochen) throw fehler;
     console.warn("Aussage und Ursache zu Jevs Urteil falsch fehlen, der zweite Aufruf scheiterte:", fehler);
     return null;
   }
@@ -352,14 +365,17 @@ function bewertungAuftrag(a: Bewertungsauftrag, offen: number[], begruendungOffe
     sessionId: a.sessionId,
     zweck: "bewertung",
     regeln: `${REGELN_FUER_ALLE}\n\n${BEWERTUNG_REGELN}`,
+    form: BEWERTUNG_FORM,
     rahmen: "",
     verlauf: [
       {
         rolle: "person",
         text: alles ? bewertungLage(a) : `${bewertungLage(a)}\n\nZu beurteilen: ${teil.join(", ")}`,
         ...(a.skizze ? { bild: { png: a.skizze } } : {}),
+        ...(a.weitereBilder?.length ? { weitereBilder: a.weitereBilder.map((png) => ({ png })) } : {}),
       },
     ],
+    ...(a.abbruch ? { abbruch: a.abbruch } : {}),
   };
 }
 
@@ -378,6 +394,8 @@ async function jevFragen(a: Bewertungsauftrag, entscheider?: Entscheider): Promi
   try {
     return await entscheider.punkteBeurteilen(bewertungLage(a), a.punkte, a);
   } catch (fehler) {
+    // Ticket 436: Ein erreichtes Kostenlimit ist kein Ausfall von Jev, die Bewertung stoppt.
+    if (fehler instanceof KostenlimitErreicht) throw fehler;
     console.warn("Jev konnte die Antwort nicht beurteilen, das Lehrmodell urteilt:", fehler);
     return null;
   }
@@ -403,6 +421,7 @@ function zuEngAnnehmen(a: Bewertungsauftrag, urteile: (Urteil | "nicht_gefragt")
  */
 export async function antwortBewerten(gateway: Gateway, a: Bewertungsauftrag, entscheider?: Entscheider): Promise<Bewertung> {
   const jev = await jevFragen(a, entscheider);
+  if (a.abbruch?.aborted) throw new Abgebrochen();
   const jevPunkte = a.punkte.map((_, i) => jev?.punkte[i] ?? null);
   const offen = jevPunkte.flatMap((p, i) => (p ? [] : [i + 1]));
   const begruendungOffen = !jev?.begruendung;
@@ -425,6 +444,7 @@ export async function antwortBewerten(gateway: Gateway, a: Bewertungsauftrag, en
       return analyse ? { ...p, ...analyse } : p;
     }),
   );
+  if (a.abbruch?.aborted) throw new Abgebrochen();
   const begruendungFalsch = jev?.begruendung ? jev.begruendung.ganzFalsch : (lehrmodell?.begruendungFalsch ?? false);
   const zuEng = zuEngAnnehmen(a, roh.map((p) => p.urteil));
   const punkte = roh.map(

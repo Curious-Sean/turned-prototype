@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Dokument, DokumentEinordnen, InhaltEintrag, NotizKurz, Ordner, SessionKurz, SkizzeKurz, Suchtreffer, ThemaKurz } from "../shared/schemas";
 import { einlesestand } from "../shared/einlesestand";
-import { inhalteFiltern } from "../shared/inhalte-suche";
+import { freitextFiltern } from "../shared/inhalte-suche";
+import { imNamen } from "../shared/freitext";
 import type { Schluessel } from "../shared/woerterbuch";
 import { dokumentEinordnen, dokumenteLaden, dokumentLoeschen, inhalteLaden, notizenLaden, notizVerschieben, offeneSessionsLaden, suchen } from "./api";
 import { lesbar } from "./Dokumente";
 import { SUCHE_WARTET_MS, useZurSession, type ZurSession } from "./Leistensuche";
 import { useT } from "./sprache";
+import { Laufname } from "./Laufname";
 import { Icon } from "./Icon";
 
 /** Meldung, wenn ein Dokument nicht in die Session geht. Andere Fehler melden "fehler.allgemein". */
@@ -16,7 +18,7 @@ const EINORDNEN_FEHLER: Partial<Record<string, Schluessel>> = {
 };
 
 /**
- * Ticket 207: die Suche mit dem Filter "Nicht zugeordnet", in der Seitenleiste und im Vollbild. Sie zeigt die Dokumente
+ * Ticket 207: die Suche mit dem Filter "Nicht zugeordnet", seit Ticket 247 nur im Vollbild. Sie zeigt die Dokumente
  * ohne Thema, Session und Ordner und die eigenen Notizen ohne Thema und Ordner, ohne Anfrage alle. Mit Anfrage ein
  * Dokument, in dessen Namen jedes Wort steht oder in dessen Text die Suche auf dem Server etwas findet, und eine Notiz,
  * in deren Titel oder Text jedes Wort steht, wie unter Inhalte. Ein Dokument mit Treffer im Text öffnet an dessen Stelle.
@@ -34,9 +36,11 @@ export function NichtZugeordnetListe(props: {
   /** Ein Eintrag hat seinen Ort gewechselt oder ist gelöscht. */
   geaendert: () => void;
   melden: (text: string, stoerung?: boolean) => void;
+  /** Ticket 320: meldet, wie viele Zeilen die Liste zu dieser Anfrage zeigt, für den Chip "Nicht zugeordnet". */
+  zahlMelden?: (anfrage: string, zahl: number) => void;
 }) {
   const t = useT();
-  const { anfrage, melden } = props;
+  const { anfrage, melden, zahlMelden } = props;
   const hinzufuegen = useZurSession(props.zurSession, melden);
   const [dokumente, setDokumente] = useState<Dokument[] | null>(null);
   const [notizen, setNotizen] = useState<NotizKurz[]>([]);
@@ -67,16 +71,21 @@ export function NichtZugeordnetListe(props: {
     };
   }, [anfrage]);
 
-  if (dokumente === null || (anfrage !== "" && treffer?.anfrage !== anfrage)) return <div className="leiste-inhalt" />;
-  const woerter = anfrage.toLocaleLowerCase("de").split(/\s+/).filter((w) => w !== "");
+  const bereit = dokumente !== null && (anfrage === "" || treffer?.anfrage === anfrage);
   /** Der beste Treffer im Text pro Dokument. */
   const imText = new Map<string, Suchtreffer>();
   for (const tr of anfrage === "" ? [] : (treffer?.liste ?? [])) if (tr.fundort === "inhalt" && !imText.has(tr.dokumentId)) imText.set(tr.dokumentId, tr);
-  const gefundeneDokumente = dokumente.filter(
-    (d) => imText.has(d.id) || woerter.every((w) => d.dateiname.toLocaleLowerCase("de").includes(w)),
+  const gefundeneDokumente = (dokumente ?? []).filter(
+    (d) => anfrage === "" || imText.has(d.id) || imNamen(d.dateiname, anfrage),
   );
-  const passendeNotizen = new Set(inhalteFiltern(notizTexte, anfrage).map((e) => e.id));
+  const passendeNotizen = new Set(freitextFiltern(notizTexte, anfrage).map((e) => e.id));
   const gefundeneNotizen = notizen.filter((n) => passendeNotizen.has(n.id));
+  const zahl = bereit ? gefundeneDokumente.length + gefundeneNotizen.length : null;
+  useEffect(() => {
+    if (zahl !== null) zahlMelden?.(anfrage, zahl);
+    // zahlMelden ist bei jedem Zeichnen neu; massgeblich ist die Zahl.
+  }, [anfrage, zahl]);
+  if (!bereit) return <div className="leiste-inhalt" />;
   const mitSession = props.zurSession !== undefined;
   const geaendert = () => {
     props.geaendert();
@@ -107,7 +116,7 @@ export function NichtZugeordnetListe(props: {
                           oeffnen(d);
                         }}
                       >
-                        {d.dateiname}
+                        <Laufname>{d.dateiname}</Laufname>
                       </button>
                       {lesbar(d) && hinzufuegen({ art: "dokument", id: d.id, zustand: "an" }, d.dateiname)}
                     </div>
@@ -270,10 +279,10 @@ export function DokumentZeile(props: {
               props.oeffnen(d);
             }}
           >
-            {d.dateiname}
+            <Laufname>{d.dateiname}</Laufname>
           </button>
         ) : (
-          <span className="dokument-name">{d.dateiname}</span>
+          <span className="dokument-name"><Laufname>{d.dateiname}</Laufname></span>
         )}
         <button
           type="button"
@@ -370,7 +379,7 @@ export function NotizKnopf(props: { notiz: NotizKurz; oeffnen: (id: string) => v
         props.oeffnen(props.notiz.id);
       }}
     >
-      {titel === "" ? t("notiz.unbenannt") : titel}
+      <Laufname>{titel === "" ? t("notiz.unbenannt") : titel}</Laufname>
     </button>
   );
 }
@@ -391,7 +400,7 @@ export function SkizzeKnopf(props: { skizze: SkizzeKurz; oeffnen: (id: string) =
       }}
     >
       <Icon name="draw" groesse={15} className="leise-symbol" />{" "}
-      {titel === "" ? t("skizze.unbenannt") : titel}
+      <Laufname>{titel === "" ? t("skizze.unbenannt") : titel}</Laufname>
     </button>
   );
 }

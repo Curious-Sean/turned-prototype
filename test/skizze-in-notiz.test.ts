@@ -2,7 +2,6 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { alsPerson } from "../src/server/db/client";
 import { notiz as notizTabelle } from "../src/server/db/schema";
-import { notizFuerTurny } from "../src/server/notizen";
 import { notizSchema, skizzeSchema } from "../src/shared/schemas";
 import { pngBauen } from "./png";
 import { personAnmelden, skizzeFormular, umgebungErstellen, type Umgebung } from "./umgebung";
@@ -90,16 +89,14 @@ describe("Skizze in einer Notiz", () => {
       skizzenblock("7", a),
     ]);
 
-    const fuerTurny = await alsPerson(u.db, await personId(cookie), (tx) => notizFuerTurny(tx, id));
     expect(await markdown(cookie, id)).toBe(
       "![[Skizze 1]]\n\n![[Herz]]\n\n![[Skizze 2]]\n\n![[Herz (2)]]\n\n![[Skizze 4]]\n\n![[Skizze 3]]\n\n![[Skizze 1]]",
     );
-    expect(fuerTurny?.skizzen.map((s) => s.titel)).toEqual(["Skizze 1", "Herz", "Skizze 2", "Herz (2)", "Skizze 4", "Skizze 3"]);
   });
 
   // Ticket 131: Eine Skizze in zwei Notizen ist dieselbe Zeile. Bearbeitet die Person sie, gilt die neue Fassung in
   // beiden, auch im Markdown für Suche und Turny.
-  test("nach dem Bearbeiten nennt jede Notiz mit der Skizze den neuen Titel und schickt das neue Bild", async () => {
+  test("nach dem Bearbeiten nennt jede Notiz mit der Skizze den neuen Titel", async () => {
     const cookie = await personAnmelden(u, "ada");
     const id = await skizze(cookie, "Herzzyklus");
     const erste = await notizMit(cookie, [skizzenblock("s", id)]);
@@ -110,36 +107,6 @@ describe("Skizze in einer Notiz", () => {
 
     expect(geaendert.status).toBe(200);
     expect([await markdown(cookie, erste), await markdown(cookie, zweite)]).toEqual(["![[Wiggers]]", "Siehe\n\n![[Wiggers]]"]);
-    const fuerTurny = await alsPerson(u.db, await personId(cookie), (tx) => notizFuerTurny(tx, zweite));
-    expect(fuerTurny?.skizzen).toEqual([{ titel: "Wiggers", png: neuesBild }]);
-  });
-});
-
-// Ticket 103 schickt eine Notiz an Turny. Was dabei mitgeht, liefert `notizFuerTurny`: das Markdown und das PNG jeder
-// eingebetteten Skizze, damit Turny zu `![[Titel]]` das Bild sieht.
-describe("Notiz für Turny", () => {
-  test("mit dem Markdown gehen die PNGs der Skizzen mit, in der Reihenfolge der Notiz, jede einmal", async () => {
-    const cookie = await personAnmelden(u, "kim");
-    const nachlast = pngBauen(30, 10);
-    const vorlast = pngBauen(10, 30);
-    const a = await skizze(cookie, "Nachlast", nachlast);
-    const b = await skizze(cookie, "Vorlast", vorlast);
-    const id = await notizMit(cookie, [
-      skizzenblock("1", b),
-      { ...absatz("2", "Listenpunkt"), type: "bulletListItem", children: [skizzenblock("3", a)] },
-      skizzenblock("4", b),
-    ]);
-
-    const fuerTurny = await alsPerson(u.db, await personId(cookie), (tx) => notizFuerTurny(tx, id));
-
-    expect(fuerTurny).toEqual({
-      titel: "Herz",
-      markdown: "![[Vorlast]]\n\n- Listenpunkt\n  ![[Nachlast]]\n\n![[Vorlast]]",
-      skizzen: [
-        { titel: "Vorlast", png: vorlast },
-        { titel: "Nachlast", png: nachlast },
-      ],
-    });
   });
 });
 

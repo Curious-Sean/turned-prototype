@@ -53,7 +53,7 @@ async function alleErledigt(tx: AppDb, schrittId: string, sessionId: string): Pr
   if (lernziele.length === 0) return false;
   const versuche = await versucheIn(tx, sessionId);
   return lernziele.every(
-    (l) => l.stand === "unaided" || anstehendesLernziel([{ kurznummer: `L${String(l.nr)}`, stand: l.stand }], versuche) === null,
+    (l) => l.stand === "unaided" || l.stand === "retained" || anstehendesLernziel([{ kurznummer: `L${String(l.nr)}`, stand: l.stand }], versuche) === null,
   );
 }
 

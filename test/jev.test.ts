@@ -58,4 +58,23 @@ describe("Jev", () => {
 
     await expect(jev.waehlen("x", { a: { anweisung: "?", optionen: { ja: "j", nein: "n" } } }, WER)).rejects.toThrow();
   });
+  test("Ticket 343: eine Wahlfrage zu einem Bild schickt das Bild als Asset mit der Kopfzeile für Bilder und liefert alle Wahrscheinlichkeiten", async () => {
+    const api = jevAttrappe({
+      answers: { frage: { choice: "b", probabilities: { a: 0.2, b: 0.8 }, confidence: 0.6 } },
+    });
+    const jev = jevErstellen({ schluessel: "ts", fetch: api.fetch });
+    const png = new Uint8Array([137, 80, 78, 71]);
+
+    const wahl = await jev.bildWaehlen(png, { anweisung: "Was zeigt `bild`?", optionen: { a: "eins", b: "zwei" } }, WER);
+
+    expect(wahl).toEqual({ wahl: "b", wahrscheinlichkeiten: { a: 0.2, b: 0.8 }, konfidenz: 0.6 });
+    const [anfrage] = api.anfragen;
+    expect(new Headers(anfrage?.init.headers).get("typesafe-danger-zone-images")).toBe("true");
+    expect(JSON.parse(anfrage?.init.body as string)).toEqual({
+      state: { bild: "bild-1" },
+      model: "jev-latest",
+      questions: { frage: { type: "choice", instructions: "Was zeigt `bild`?", criteria: { a: "eins", b: "zwei" } } },
+      assets: { "bild-1": { type: "image", format: "png", data_base64: Buffer.from(png).toString("base64") } },
+    });
+  });
 });

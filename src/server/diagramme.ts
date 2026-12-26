@@ -3,7 +3,7 @@ import { and, desc, eq, inArray, isNotNull, lt, sql } from "drizzle-orm";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import { aenderung, diagramm, mitschrift, nachricht, person, session } from "./db/schema";
 import { alleEintraegeLesen } from "./mitschrift";
-import { idAusPfad, type Angemeldet } from "./http";
+import { type Angemeldet, eingabeLesen, idPflicht } from "./http";
 import { ausPapierkorbHolen, inPapierkorbLegen, loeschenAntwort } from "./papierkorb";
 import { antwortZerlegen } from "../shared/antwort";
 import { uebersetzen } from "../shared/woerterbuch";
@@ -32,9 +32,7 @@ export function diagrammeRouten(db: Datenbank) {
 
   // "Speichern" unter einer Antwort mit Diagramm: ein Diagramm pro Mermaid-Block, in der Reihenfolge der Antwort.
   routen.post("/diagramme/aus-antwort", async (c) => {
-    const eingabe = notizAnlegenSchema.required().safeParse(await c.req.json().catch(() => null));
-    if (!eingabe.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
-    const { nachrichtId } = eingabe.data;
+    const { nachrichtId } = await eingabeLesen(c, notizAnlegenSchema.required());
     const { personId } = c.var;
     const ergebnis = await alsPerson(db, personId, async (tx) => {
       // Ticket 99: Nahm die Person das Speichern zurück, liegen die Diagramme im Papierkorb. Ein neues Speichern holt sie zurück.
@@ -59,8 +57,7 @@ export function diagrammeRouten(db: Datenbank) {
   // Diagramme, die aus der Antwort stammen, in den Papierkorb (Ticket 99). Hat die Person eines seither geändert, gibt es
   // 409 `geaendert`; mit `?bestaetigt=1` hat sie die Warnung bestätigt.
   routen.delete("/diagramme/aus-antwort/:id", async (c) => {
-    const nachrichtId = idAusPfad(c);
-    if (!nachrichtId) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const nachrichtId = idPflicht(c);
     const bestaetigt = c.req.query("bestaetigt") === "1";
     const { personId } = c.var;
     const ergebnis = await alsPerson(db, personId, async (tx) => {
@@ -91,8 +88,7 @@ export function diagrammeRouten(db: Datenbank) {
   routen.delete("/diagramme/:id", (c) => loeschenAntwort(c, db, "diagramm"));
 
   routen.get("/diagramme/:id", async (c) => {
-    const id = idAusPfad(c);
-    if (!id) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const id = idPflicht(c);
     const [gefunden] = await alsPerson(db, c.var.personId, (tx) => diagrammeLesen(tx, [id]));
     if (!gefunden) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
     return c.json<Diagramm>(gefunden);
@@ -100,11 +96,8 @@ export function diagrammeRouten(db: Datenbank) {
 
   // Speichert Titel, Code oder beides. Die Oberfläche ruft das ohne eigenen Knopf auf, kurz nach jeder Änderung.
   routen.patch("/diagramme/:id", async (c) => {
-    const id = idAusPfad(c);
-    if (!id) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
-    const eingabe = diagrammAendernSchema.safeParse(await c.req.json().catch(() => null));
-    if (!eingabe.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
-    const { titel, mermaid } = eingabe.data;
+    const id = idPflicht(c);
+    const { titel, mermaid } = await eingabeLesen(c, diagrammAendernSchema);
     const geaendert = await alsPerson(db, c.var.personId, async (tx) => {
       const zeilen = await tx
         .update(diagramm)

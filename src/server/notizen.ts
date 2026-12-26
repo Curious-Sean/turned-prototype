@@ -4,7 +4,7 @@ import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import { link, nachricht, NOTIZ_BILD_ARTEN, notiz, notizBild, person, session, skizze, thema } from "./db/schema";
 import type { Ablage } from "./dokumente/ablage";
-import { idAusPfad, istFremdschluesselFehler, type Angemeldet } from "./http";
+import { idAusPfad, istFremdschluesselFehler, type Angemeldet, eingabeLesen, idPflicht } from "./http";
 import { notizFuerObsidian } from "./notiz-export";
 import { ausPapierkorbHolen, bilderNachfuehren, inPapierkorbLegen, loeschenAntwort } from "./papierkorb";
 import { linkNamenLesen, linksNachfuehren, notizenZumDokument, verlinktVon, zielNamenLesen } from "./notiz-links";
@@ -64,8 +64,7 @@ export function notizRouten({ db, ablage }: { db: Datenbank; ablage: Ablage }) {
   // (Ticket 99). Hat die Person sie seither geändert, gibt es 409 `geaendert`; mit `?bestaetigt=1` hat sie die Warnung
   // bestätigt.
   routen.delete("/notizen/aus-antwort/:id", async (c) => {
-    const nachrichtId = idAusPfad(c);
-    if (!nachrichtId) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const nachrichtId = idPflicht(c);
     const bestaetigt = c.req.query("bestaetigt") === "1";
     const { personId } = c.var;
     const ergebnis = await alsPerson(db, personId, async (tx) => {
@@ -97,8 +96,7 @@ export function notizRouten({ db, ablage }: { db: Datenbank; ablage: Ablage }) {
   });
 
   routen.get("/notizen/:id", async (c) => {
-    const id = idAusPfad(c);
-    if (!id) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const id = idPflicht(c);
     const gefunden = await alsPerson(db, c.var.personId, (tx) => notizLesen(tx, id));
     if (!gefunden) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
     return c.json<Notiz>(gefunden);
@@ -106,11 +104,8 @@ export function notizRouten({ db, ablage }: { db: Datenbank; ablage: Ablage }) {
 
   // Speichert Titel, Inhalt oder beides. Die Oberfläche ruft das ohne eigenen Knopf auf, kurz nach jeder Änderung.
   routen.patch("/notizen/:id", async (c) => {
-    const id = idAusPfad(c);
-    if (!id) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
-    const eingabe = notizAendernSchema.safeParse(await c.req.json().catch(() => null));
-    if (!eingabe.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
-    const { titel, inhalt, schliessen, ordnerId, themaId } = eingabe.data;
+    const id = idPflicht(c);
+    const { titel, inhalt, schliessen, ordnerId, themaId } = await eingabeLesen(c, notizAendernSchema);
     const { personId } = c.var;
     // Drizzle lässt Felder mit undefined beim Ändern weg. So ändert sich nur, was die Anfrage nennt.
     const ergebnis = await ohneFremdenOrt(() => alsPerson(db, personId, async (tx) => {
@@ -165,15 +160,13 @@ export function notizRouten({ db, ablage }: { db: Datenbank; ablage: Ablage }) {
 
   // Ticket 100: "Verlinkt von" unter der Notiz. Für eine Notiz, die es für die Person nicht gibt, eine leere Liste.
   routen.get("/notizen/:id/verlinkt-von", async (c) => {
-    const id = idAusPfad(c);
-    if (!id) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const id = idPflicht(c);
     return c.json<VerlinktVon>(await alsPerson(db, c.var.personId, (tx) => verlinktVon(tx, id)));
   });
 
   // "Als MD und PNG" (Ticket 107, Name aus Ticket 153): die Notiz als ZIP mit der Markdown-Datei und den Skizzen als PNG.
   routen.get("/notizen/:id/obsidian", async (c) => {
-    const id = idAusPfad(c);
-    if (!id) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const id = idPflicht(c);
     const { personId } = c.var;
     const gelesen = await alsPerson(db, personId, async (tx) => {
       const [p] = await tx.select({ sprache: person.sprache }).from(person).where(eq(person.id, personId));
@@ -193,8 +186,7 @@ export function notizRouten({ db, ablage }: { db: Datenbank; ablage: Ablage }) {
     "/notizen/:id/bilder",
     bodyLimit({ maxSize: GROESSTES_BILD_BYTES, onError: (c) => c.json<Fehler>({ code: "datei_zu_gross" }, 413) }),
     async (c) => {
-      const notizId = idAusPfad(c);
-      if (!notizId) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+      const notizId = idPflicht(c);
       const formular = await c.req.parseBody().catch(() => null);
       const datei = formular?.datei;
       if (!(datei instanceof File)) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
@@ -222,8 +214,7 @@ export function notizRouten({ db, ablage }: { db: Datenbank; ablage: Ablage }) {
   );
 
   routen.get("/notiz-bilder/:id", async (c) => {
-    const id = idAusPfad(c);
-    if (!id) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const id = idPflicht(c);
     const [b] = await alsPerson(db, c.var.personId, (tx) =>
       tx.select({ art: notizBild.art }).from(notizBild).where(eq(notizBild.id, id)),
     );
@@ -324,36 +315,6 @@ async function ausAntwortEntwurf(tx: AppDb, nachrichtId: string) {
   const markdown = antwortAlsMarkdown(n.text, await dokumenteLesen(tx, n.sessionId));
   const inhalt = bloeckeAusMarkdown(markdown);
   return { titel: titelAusMarkdown(markdown), inhalt, markdown: await markdownLesen(tx, inhalt), themaId: n.themaId };
-}
-
-/** Was mit einer eigenen Notiz an Turny geht (Ticket 102): Titel, Markdown und das PNG jeder eingebetteten Skizze. */
-export interface NotizFuerTurny {
-  titel: string;
-  markdown: string;
-  /** In der Reihenfolge der Notiz, jede Skizze einmal. Im Markdown steht jede als `![[Name]]` mit diesem Namen. */
-  skizzen: { titel: string; png: Uint8Array }[];
-}
-
-/**
- * Die Notiz so, wie Turny sie bekommt, wenn die Person sie schickt (Ticket 103). Liest als die Person in `tx`, eine
- * fremde Notiz gibt null. Skizzen, die die Person nicht mehr hat, fehlen wie im Markdown.
- */
-export async function notizFuerTurny(tx: AppDb, notizId: string): Promise<NotizFuerTurny | null> {
-  const [n] = await tx.select({ titel: notiz.titel, inhalt: notiz.inhalt, markdown: notiz.markdown }).from(notiz).where(eq(notiz.id, notizId));
-  if (!n) return null;
-  const ids = skizzenIn(n.inhalt);
-  const zeilen =
-    ids.length === 0
-      ? []
-      : await tx.select({ id: skizze.id, titel: skizze.titel, png: skizze.vorschau }).from(skizze).where(inArray(skizze.id, ids));
-  const nachId = new Map(zeilen.map((z) => [z.id, z]));
-  const namen = skizzenNamen(ids, new Map(zeilen.map((z) => [z.id, z.titel])));
-  const skizzen = ids.flatMap((id) => {
-    const z = nachId.get(id);
-    const name = namen.get(id);
-    return z && name !== undefined ? [{ titel: name, png: z.png }] : [];
-  });
-  return { titel: n.titel, markdown: n.markdown, skizzen };
 }
 
 /**
@@ -467,7 +428,7 @@ export async function inhaltSpeichern(tx: AppDb, personId: string, notizId: stri
 }
 
 /** Erkennt die Bildart an den ersten Bytes der Datei. Null heisst: kein Bild, das turned zeigt. */
-function bildart(daten: Uint8Array): (typeof NOTIZ_BILD_ARTEN)[number] | null {
+export function bildart(daten: Uint8Array): (typeof NOTIZ_BILD_ARTEN)[number] | null {
   const beginnt = (bytes: number[], ab = 0) => bytes.every((b, i) => daten[ab + i] === b);
   const ascii = (text: string) => Array.from(new TextEncoder().encode(text));
   if (beginnt([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return "image/png";

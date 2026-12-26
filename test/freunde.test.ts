@@ -188,6 +188,19 @@ describe("Was Freunde sehen", () => {
     expect(y?.xpTage[12]).toBe(40);
   });
 
+  test("schaltet ein Freund seinen Streak aus, sehen Freunde ihn weiter (Ticket 277)", async () => {
+    const a = await personAnmelden(u, "lio");
+    const b = await personAnmelden(u, "noa");
+    await befreunden(a, b);
+    await gelernt("noa", [1, 2]);
+    const schalten = (an: boolean) => u.anfrage("/api/ich", { cookie: b, methode: "PATCH", body: { streakAnzeigen: an } });
+    expect((await schalten(false)).status).toBe(200);
+    await gelernt("noa", [0]);
+    await versuchAnlegen("noa", 1, 40);
+
+    expect((await freunde(a)).map((f) => [f.benutzername, f.streak, f.xpWoche])).toEqual([["noa", 3, 40]]);
+  });
+
   test("ob das Lernzeitziel erreicht ist, zählt wie bei der Person selbst: heute oder seit Montag", async () => {
     const a = await personAnmelden(u, "ada");
     const b = await personAnmelden(u, "ben");

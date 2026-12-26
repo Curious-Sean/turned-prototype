@@ -29,7 +29,7 @@ export function Transparenzseite() {
         <p>{t("transparenz.anbieter.eigener")}</p>
         <Tabelle
           kopf={["transparenz.anbieter.zweck", "transparenz.anbieter.modell", "transparenz.anbieter.anbieter"]}
-          zeilen={(["lehren", "guenstig", "umschrift", "entscheider", "suche"] as const).map((z) => [
+          zeilen={(["lehren", "guenstig", "einlesen", "umschrift", "entscheider", "suche", "websuche"] as const).map((z) => [
             `transparenz.anbieter.${z}.zweck`,
             `transparenz.anbieter.${z}.modell`,
             `transparenz.anbieter.${z}.anbieter`,
@@ -48,6 +48,8 @@ export function Transparenzseite() {
         <p>{t("transparenz.jev.text")}</p>
         <h3>{t("transparenz.deepgram.titel")}</h3>
         <p>{t("transparenz.deepgram.text")}</p>
+        <h3>{t("transparenz.tavily.titel")}</h3>
+        <p>{t("transparenz.tavily.text")}</p>
         <p>{t("transparenz.weitere.text")}</p>
       </Abschnitt>
 
@@ -66,7 +68,7 @@ export function Transparenzseite() {
       <Abschnitt titel="transparenz.zusagen.titel">
         <Tabelle
           kopf={["transparenz.zusagen.bereich", "transparenz.zusagen.inhalt"]}
-          zeilen={(["speicherung", "loeschung", "herausgabe", "weitergabe", "verkauf", "sichtbarkeit", "messungen"] as const).map((z) => [
+          zeilen={(["speicherung", "loeschung", "herausgabe", "weitergabe", "verkauf", "sichtbarkeit", "messungen", "meldungen"] as const).map((z) => [
             `transparenz.zusagen.${z}`,
             `transparenz.zusagen.${z}_inhalt`,
           ])}

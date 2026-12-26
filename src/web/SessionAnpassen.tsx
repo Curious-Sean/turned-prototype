@@ -4,11 +4,13 @@ import { sessionAnpassen } from "./api";
 import { Info } from "./Rahmenfelder";
 import { MaterialtreueFeld, WeglassenUndFilter, type Sessionwerte } from "./Sessionwerte";
 import { useT } from "./sprache";
-import { Reglerliste, Steuerwahl, type Steuerwerte } from "./Steuerfelder";
+import { Fragearten } from "./Fragearten";
+import { Steuerwahl, type Steuerwerte } from "./Steuerfelder";
 import { Icon } from "./Icon";
+import { DialogHintergrund } from "./DialogHintergrund";
 
 /**
- * "Session anpassen" während der Session, wie im Mockup: Ziel, Tiefe, Abfragen nach und die Fragearten. Die Änderung gilt
+ * "Session anpassen" während der Session, Tiefe, Abfragen nach und die Fragearten samt Hauptziel (Ticket 254). Die Änderung gilt
  * ab der nächsten Frage (Ticket 18). Dazu Materialtreue, Weglassen und Filter wie in "Neue Session", je mit Häkchen
  * "Für alle Sessions dieses Themas", immer vorausgewählt (Ticket 87, Ausnahme vom Mockup laut 00-ueberblick.md).
  * Ohne Material fehlt die Materialtreue, dann gilt flexibel.
@@ -44,7 +46,7 @@ export function SessionAnpassen(props: { session: Session; fertig: (neu: Session
   }
 
   return (
-    <div className="dialog-hintergrund">
+    <DialogHintergrund>
       <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="anpassen-titel">
         <span className="abschnitt-titel">{t("anpassen.laufend")}</span>
         <div className="dialog-kopf">
@@ -65,28 +67,24 @@ export function SessionAnpassen(props: { session: Session; fertig: (neu: Session
         {mitMaterial && <MaterialtreueFeld werte={sessionwerte} aendern={setSessionwerte} />}
         <details className="aufklapp">
           <summary>
+            <Icon name="expand_more" />
             {t("neue_session.weglassen_filter")} <Info text={t("neue_session.weglassen_filter_hilfe")} />
           </summary>
           <WeglassenUndFilter werte={sessionwerte} aendern={setSessionwerte} />
         </details>
-        <div className="feld">
-          <span className="feldname">
-            {t("anpassen.fragearten")} <Info text={t("anpassen.fragearten_hilfe")} />
-          </span>
-          <Reglerliste
-            regler={werte.regler}
-            fokus={werte.fokus}
-            aendern={(regler) => {
-              setWerte({ ...werte, regler });
-            }}
-          />
-        </div>
+        <Fragearten
+          fokus={werte.fokus}
+          regler={werte.regler}
+          aendern={(neu) => {
+            setWerte({ ...werte, ...neu });
+          }}
+        />
         <div className="dialog-fuss rechts">
           <button type="button" className="haupt" disabled={sendet} onClick={() => void uebernehmen()}>
             {t("anpassen.uebernehmen")}
           </button>
         </div>
       </div>
-    </div>
+    </DialogHintergrund>
   );
 }

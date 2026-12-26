@@ -1,4 +1,4 @@
-import type { Lernzielplan } from "./schemas";
+import type { Lernzielgruppe, Lernzielplan } from "./schemas";
 
 // Ticket 218: der gemeinsame Plan der Lernziele eines Themas, wie er gespeichert ist und wie die Person ihn sieht. Der
 // Server löst ihn auf (`src/server/themenplan.ts`), die Themenseite zeichnet ihn (`src/web/lernzielplan.ts`).
@@ -13,6 +13,8 @@ export type Pfeil = Lernzielplan["pfeile"][number];
 export interface Gespeichert {
   schritte: Record<string, number | null> | null;
   pfeile: Pfeil[];
+  /** Ticket 298: die Lernzielgruppen, getrennt vom Pfad. */
+  gruppen: Lernzielgruppe[];
 }
 
 /**
@@ -33,8 +35,8 @@ function reihenfolgeAusPfeilen(ids: string[], pfeile: Pfeil[]): string[] {
 }
 
 /**
- * Der Plan, wie die Person ihn sieht: ein Schritt oder `null` (Zwischenablage) für jedes Lernziel des Themas, Pfeile nur
- * zwischen Lernzielen des Themas. `ids` steht nach Kurznummer.
+ * Der Plan, wie die Person ihn sieht: ein Schritt oder `null` (Zwischenablage) für jedes Lernziel des Themas, Pfeile und
+ * Gruppen nur mit Lernzielen des Themas. Eine leere Gruppe bleibt. `ids` steht nach Kurznummer.
  */
 export function aufloesen(ids: string[], g: Gespeichert): Lernzielplan {
   const da = new Set(ids);
@@ -43,6 +45,7 @@ export function aufloesen(ids: string[], g: Gespeichert): Lernzielplan {
   const schritte = gesetzt
     ? Object.fromEntries(ids.map((id) => [id, gesetzt[id] ?? null]))
     : Object.fromEntries(reihenfolgeAusPfeilen(ids, pfeile).map((id, stelle) => [id, stelle + 1]));
-  return { schritte, pfeile };
+  const gruppen = g.gruppen.map((gr) => ({ ...gr, lernziele: gr.lernziele.filter((id) => da.has(id)) }));
+  return { schritte, pfeile, gruppen };
 }
 

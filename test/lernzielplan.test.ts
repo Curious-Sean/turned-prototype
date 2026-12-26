@@ -102,6 +102,7 @@ describe("Plan der Lernziele bearbeiten", () => {
         { von: l3.id, nach: l1.id },
         { von: l2.id, nach: l1.id },
       ],
+      gruppen: [],
     }, true);
 
     expect(plan.bearbeitet).toBe(true);
@@ -115,7 +116,7 @@ describe("Plan der Lernziele bearbeiten", () => {
   });
 
   test("ein Pfeil zu einem früheren Schritt zeigt rückwärts und schiebt das Lernziel nicht nach rechts", () => {
-    const plan = lernzielPlan([l1, l2], { schritte: { [l1.id]: 1, [l2.id]: 2 }, pfeile: [{ von: l2.id, nach: l1.id }] });
+    const plan = lernzielPlan([l1, l2], { schritte: { [l1.id]: 1, [l2.id]: 2 }, pfeile: [{ von: l2.id, nach: l1.id }], gruppen: [] });
 
     expect(plan.pfeile).toEqual([{ von: l2.id, nach: l1.id, rueckwaerts: true }]);
     expect(plan.kaesten.map((k) => [k.kurznummer, k.x, k.y])).toEqual([
@@ -125,7 +126,7 @@ describe("Plan der Lernziele bearbeiten", () => {
   });
 
   test("ein später angelegtes Lernziel hat im bearbeiteten Plan noch keinen Schritt", () => {
-    const plan = lernzielPlan([l1, l2], { schritte: { [l1.id]: 1 }, pfeile: [] });
+    const plan = lernzielPlan([l1, l2], { schritte: { [l1.id]: 1 }, pfeile: [], gruppen: [] });
 
     expect(plan.kaesten.map((k) => k.kurznummer)).toEqual(["L1"]);
     expect(plan.zwischenablage.map((k) => k.kurznummer)).toEqual(["L2"]);
@@ -135,18 +136,18 @@ describe("Plan der Lernziele bearbeiten", () => {
     const l4 = ziel(4);
     const l5 = ziel(5, [l4.id]);
 
-    expect(planStand([l5, l4], null)).toEqual({ schritte: { [l4.id]: 1, [l5.id]: 2 }, pfeile: [{ von: l4.id, nach: l5.id }] });
+    expect(planStand([l5, l4], null)).toEqual({ schritte: { [l4.id]: 1, [l5.id]: 2 }, pfeile: [{ von: l4.id, nach: l5.id }], gruppen: [] });
   });
 
   test("ein Schritt, den ein anderes Lernziel hat, schickt dieses in die Zwischenablage", () => {
-    const stand = { schritte: { [l1.id]: 1, [l2.id]: 2, [l3.id]: 3 }, pfeile: [] };
+    const stand = { schritte: { [l1.id]: 1, [l2.id]: 2, [l3.id]: 3 }, pfeile: [], gruppen: [] };
 
     expect(schrittSetzen(stand, l3.id, 1).schritte).toEqual({ [l1.id]: null, [l2.id]: 2, [l3.id]: 1 });
     expect(schrittSetzen(stand, l2.id, null).schritte).toEqual({ [l1.id]: 1, [l2.id]: null, [l3.id]: 3 });
   });
 
   test("ein Lernziel auf ein anderes ziehen setzt den Pfeil, ein zweites Mal entfernt ihn; auf sich selbst nichts", () => {
-    const leer = { schritte: { [l1.id]: 1, [l2.id]: 2 }, pfeile: [] };
+    const leer = { schritte: { [l1.id]: 1, [l2.id]: 2 }, pfeile: [], gruppen: [] };
 
     const gesetzt = pfeilUmschalten(leer, l1.id, l2.id);
     expect(gesetzt.pfeile).toEqual([{ von: l1.id, nach: l2.id }]);

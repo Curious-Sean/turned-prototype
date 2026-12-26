@@ -438,3 +438,51 @@ describe("Lernziel-Challenge", () => {
   });
 });
 
+
+// Ticket 273, entschieden am 20.12.2026 vom Gründer: Wer eine Challenge angelegt hat, korrigiert Name, XP-Ziel und letzten
+// Tag, solange keine andere Person beigetreten ist.
+describe("Challenge ändern", () => {
+  const aendern = (cookie: string, id: string, body: unknown) => u.anfrage(`/api/challenges/${id}`, { cookie, methode: "PATCH", body });
+
+  test("XP-Ziel und letzter Tag lassen sich ändern, bis jemand beitritt, und nur von der anlegenden Person", async () => {
+    const a = await personAnmelden(u, "ae_ada");
+    const b = await personAnmelden(u, "ae_ben");
+    const fremd = await personAnmelden(u, "ae_cleo");
+    await befreunden(a, b);
+    const id = await anlegen(a, 500, inTagen(7));
+    await einladen(a, id, "ae_ben");
+
+    // Eine Einladung allein sperrt noch nicht.
+    expect((await aendern(a, id, { zielXp: 50, ende: inTagen(14) })).status).toBe(204);
+    expect((await challenges(a))[0]).toMatchObject({ zielXp: 50, ende: inTagen(14), aenderbar: true });
+
+    expect((await aendern(b, id, { zielXp: 1, ende: inTagen(1) })).status).toBe(404);
+    expect((await aendern(fremd, id, { zielXp: 1, ende: inTagen(1) })).status).toBe(404);
+    expect((await aendern(a, id, { zielXp: 50, ende: inTagen(-1) })).status).toBe(400);
+    expect((await aendern(a, id, { name: "Falsche Art", ende: inTagen(7) })).status).toBe(400);
+
+    await aktion(b, id, "beitreten");
+    const abgelehnt = await aendern(a, id, { zielXp: 900, ende: inTagen(3) });
+    expect(abgelehnt.status).toBe(409);
+    expect(await abgelehnt.json()).toMatchObject({ code: "schon_beigetreten" });
+    expect((await aendern(b, id, { zielXp: 900, ende: inTagen(3) })).status).toBe(404);
+    expect((await challenges(a))[0]).toMatchObject({ zielXp: 50, ende: inTagen(14), aenderbar: false });
+    expect((await challenges(b))[0]).toMatchObject({ zielXp: 50, aenderbar: false });
+  });
+
+  test("der neue Name einer Lernziel-Challenge gilt auch für das eigene Thema, ausser die Person hat es umbenannt", async () => {
+    const a = await personAnmelden(u, "ae_dora");
+    const ids = await eigeneLernziele(a, "Eigenes", ["Eins"]);
+    const id = await lernzielChallengeAnlegen(a, "Drachenkudne", ids);
+
+    expect((await aendern(a, id, { name: "Drachenkunde", ende: inTagen(9) })).status).toBe(204);
+    expect((await challenges(a))[0]).toMatchObject({ name: "Drachenkunde", ende: inTagen(9) });
+    expect(await lernzieleImThema(a, "Drachenkunde")).toHaveLength(1);
+
+    const { themen } = themenUebersichtSchema.parse(await (await u.anfrage("/api/themen", { cookie: a })).json());
+    const thema = themen.find((t) => t.name === "Drachenkunde");
+    expect((await u.anfrage(`/api/themen/${thema?.id ?? ""}`, { cookie: a, methode: "PATCH", body: { name: "Mein Name" } })).status).toBe(200);
+    expect((await aendern(a, id, { name: "Drachen", ende: inTagen(9) })).status).toBe(204);
+    expect(await lernzieleImThema(a, "Mein Name")).toHaveLength(1);
+  });
+});

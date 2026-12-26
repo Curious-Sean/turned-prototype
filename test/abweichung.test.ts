@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "vitest";
 import type { Einordnung } from "../src/server/entscheider";
-import { ueberspringenLesen, versucheLesen } from "../src/server/versuch";
-import { gespraechSchema, lernzielListeSchema, sessionSchema, type Gespraech, type SchrittEingabe } from "../src/shared/schemas";
-import { ANTWORT_MIT_BEGRUENDUNG, alleEreignisse, hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
+import { versucheLesen } from "../src/server/versuch";
+import { gespraechSchema, ichSchema, lernzielListeSchema, sessionSchema, type Gespraech, type SchrittEingabe } from "../src/shared/schemas";
+import { ANTWORT_MIT_BEGRUENDUNG, alleEreignisse, hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung, ueberspringenLesen } from "./umgebung";
 
 // Feinfrage und Reaktion nach der Grobfrage, Ticket 110. Siehe 03-lernablauf.md, "Abweichung". Die Messages-API ist
 // durch Aufnahmen ersetzt, der Entscheider durch eine feste Einordnung.
@@ -22,7 +22,7 @@ const MOTIVATIONAL: Einordnung = {
   konfidenz: null,
 };
 const WOZU = "Wozu brauch ich das überhaupt?";
-const EINSCHAETZUNG = "Wie gut kannst du „Der Kreislauf“ schon? Welche Unterthemen sitzen besser, welche schlechter?";
+const EINSCHAETZUNG = "Schreibe alles auf, was du über „Der Kreislauf“ weisst und wo du dich unsicher fühlst.";
 
 /** Lena startet eine Session zu zwei Lernzielen mit zwei Dokumenten, Turny plant sie mit plan.sse. */
 async function sessionMitPlan(umgebung: Umgebung, cookie: string): Promise<string> {
@@ -124,6 +124,9 @@ test("Feinfrage mit Vermutungen, Zurück, Klick mit dem Ablauf der Gruppe, eigen
     ["person", "Es muss perfekt sitzen"],
     ["turny", "Du hast Angst, Fehler zu machen. Hier darfst du Fehler machen, niemand vergleicht. Woher kommt die Anspannung gerade?"],
   ]);
+  // Ticket 222: Feinfrage, Antwort und Turnys Reaktion gehören ins Nebenfenster, die auslösende Eingabe bleibt im Verlauf.
+  expect(nachKlick.nachrichten.slice(-3).map((n) => n.neben)).toEqual(["abweichung", "abweichung", "abweichung"]);
+  expect(nachKlick.nachrichten.find((n) => n.id === nachrichtId)?.neben).toBeUndefined();
   expect(nachKlick.grobfragen).toEqual([{ nachrichtId, gewaehlt: "angst", feinfrage: null, laeuft: true }]);
   expect(nachKlick.offen).toEqual({ art: "einschaetzung", text: EINSCHAETZUNG });
   expect(nachKlick.bewertungen).toEqual([]);
@@ -136,6 +139,8 @@ test("Feinfrage mit Vermutungen, Zurück, Klick mit dem Ablauf der Gruppe, eigen
   expect(anfrage(u, 4)).not.toContain("angeklickt. Folge");
   const ende = await gespraech(u, cookie, id);
   expect(ende.nachrichten.at(-1)).toMatchObject({ rolle: "turny", text: `Atmen ist ein guter Anker. Dann zurück zur Frage von vorhin.\n\n<frage>${EINSCHAETZUNG}</frage>` });
+  // Ticket 222: Auch Turnys Rückkehr zur offenen Frage steht im Nebenfenster, die Frage selbst in "Deine Antwort".
+  expect(ende.nachrichten.at(-1)?.neben).toBe("abweichung");
   expect(ende.grobfragen).toEqual([{ nachrichtId, gewaehlt: "angst", feinfrage: null, laeuft: false }]);
   expect(ende.offen).toEqual({ art: "einschaetzung", text: EINSCHAETZUNG });
   expect(u.api.anfragen).toHaveLength(5);
@@ -158,7 +163,7 @@ test("eine leichtere Frage ersetzt die offene Lernzielfrage und wird bewertet, d
   );
   const cookie = await personAnmelden(u, "lena");
   const id = await sessionMitPlan(u, cookie);
-  await eingeben(u, cookie, id, { text: "Neu für mich", sicherheit: null, neuFuerMich: true });
+  await eingeben(u, cookie, id, { text: "Weiss nicht", sicherheit: null });
   await eingeben(u, cookie, id, { text: "Weil es weniger drücken muss?", sicherheit: 30 });
   await eingeben(u, cookie, id, { text: "Das Herz pumpt gegen weniger Druck.", sicherheit: 70 });
   const vorher = await gespraech(u, cookie, id);
@@ -190,6 +195,69 @@ test("eine leichtere Frage ersetzt die offene Lernzielfrage und wird bewertet, d
     ["ACE-Hemmer senken die Nachlast", "vorhanden"],
     ["Das Herz pumpt gegen einen tieferen Druck", "vorhanden"],
   ]);
-  expect(await ueberspringenLesen(u.db, personId, id)).toEqual([]);
+  expect(await ueberspringenLesen(u, personId, id)).toEqual([]);
   expect((await gespraech(u, cookie, id)).bewertungen).toHaveLength(1);
+});
+
+test("das Kreuz an der Grobfrage verwirft sie, und die auslösende Eingabe wird als Antwort auf die offene Frage bewertet (Ticket 297)", async () => {
+  u = await umgebungErstellen(
+    ["plan.sse", "schritt-vermutung.sse", "schritt-erklaerung.sse", "schritt-frage.sse", "bewertung-richtig.sse", "schritt-nach-frage.sse"],
+    undefined,
+    { entscheider: () => ({ einordnen: (e) => Promise.resolve(e.text.startsWith("Die Nachlast") ? MOTIVATIONAL : ANTWORT_MIT_BEGRUENDUNG) }) },
+  );
+  const cookie = await personAnmelden(u, "lena");
+  const id = await sessionMitPlan(u, cookie);
+  await eingeben(u, cookie, id, { text: "Weiss nicht", sicherheit: null });
+  await eingeben(u, cookie, id, { text: "Weil es weniger drücken muss?", sicherheit: 30 });
+  await eingeben(u, cookie, id, { text: "Das Herz pumpt gegen weniger Druck.", sicherheit: 70 });
+  const antwort = "Die Nachlast, das Herz pumpt gegen weniger Druck.";
+  const [ereignis] = await eingeben(u, cookie, id, { text: antwort, sicherheit: 70 });
+  const nachrichtId = ereignis?.art === "grobfrage" ? ereignis.nachrichtId : "";
+  expect(nachrichtId).not.toBe("");
+
+  const verworfen = await u.anfrage(`/api/sessions/${id}/grobfragen/${nachrichtId}/verwerfen`, { cookie, methode: "POST" });
+  expect(verworfen.status).toBe(200);
+  expect((await alleEreignisse(verworfen)).at(-1)?.art).toBe("fertig");
+
+  const nachher = await gespraech(u, cookie, id);
+  expect(nachher.grobfragen).toEqual([]);
+  expect(nachher.nachrichten.filter((n) => n.text === antwort)).toHaveLength(1);
+  expect(nachher.bewertungen).toHaveLength(1);
+  const sitzung = await u.auth.api.getSession({ headers: new Headers({ cookie }) });
+  const versuche = await versucheLesen(u.db, sitzung?.user.id ?? "", id);
+  expect(versuche.at(-1)).toMatchObject({ art: "lernzielfrage", antwort, beantwortet: true, ergebnis: "richtig" });
+
+  // Ein zweites Kreuz findet keine wartende Grobfrage mehr.
+  const nochmal = await u.anfrage(`/api/sessions/${id}/grobfragen/${nachrichtId}/verwerfen`, { cookie, methode: "POST" });
+  expect(nochmal.status).toBe(409);
+});
+
+test("Ticket 205: Turny erfährt bei Anspannung, was der Person guttut, und bietet Neues zum Speichern an", async () => {
+  u = await umgebungErstellen(["plan.sse", "abweichung-feinfrage.sse", "abweichung-merken.sse"], undefined, { entscheider: MOTIVATIONAL });
+  const cookie = await personAnmelden(u, "lena");
+  await u.anfrage("/api/ich", { cookie, methode: "PATCH", body: { ressourcen: ["Barfuss laufen"], feiern: ["Schmunzeln"] } });
+  const id = await sessionMitPlan(u, cookie);
+  const [ereignis] = await eingeben(u, cookie, id, { text: WOZU, sicherheit: null });
+  await gruppeWaehlen(u, cookie, id, ereignis?.art === "grobfrage" ? ereignis.nachrichtId : "", "angst");
+  // Vor dem Gespräch bekommt das Modell die Einträge nicht.
+  expect(anfrage(u, 1)).not.toContain("Barfuss laufen");
+
+  await eingeben(u, cookie, id, { text: "Tee hilft mir auch.", sicherheit: null });
+  expect(anfrage(u, 2)).toContain("Das tut der Person gut: „Barfuss laufen“.");
+  expect(anfrage(u, 2)).not.toContain("„Schmunzeln“");
+  const letzte = (await gespraech(u, cookie, id)).nachrichten.at(-1);
+  expect(letzte?.merken).toEqual([{ liste: "ressourcen", text: "Eine Tasse Tee" }]);
+  expect(letzte?.text).toBe("Tee hilft dir, das klingt gut. Soll ich es mir merken?\n\nWas würde dir jetzt helfen?");
+  // Gespeichert wird erst mit dem Klick der Person.
+  const ich = ichSchema.parse(await (await u.anfrage("/api/ich", { cookie })).json());
+  expect(ich.ressourcen).toEqual(["Barfuss laufen"]);
+});
+
+test("Ticket 205: Eine Liste fasst höchstens vier Einträge", async () => {
+  u = await umgebungErstellen([]);
+  const cookie = await personAnmelden(u, "lena");
+  const setzen = (feiern: string[]) => (u as Umgebung).anfrage("/api/ich", { cookie, methode: "PATCH", body: { feiern } });
+  expect((await setzen(["a", "b", "c", "d"])).status).toBe(200);
+  expect((await setzen(["a", "b", "c", "d", "e"])).status).toBe(400);
+  expect(ichSchema.parse(await (await u.anfrage("/api/ich", { cookie })).json()).feiern).toEqual(["a", "b", "c", "d"]);
 });

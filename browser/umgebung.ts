@@ -5,7 +5,8 @@
 // Testlaufs sonst eine Warnung schreibt.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { rmSync } from "node:fs";
+import { chmodSync, copyFileSync, rmSync } from "node:fs";
+import path from "node:path";
 import { freienPortHolen, postgresStarten } from "../scripts/db/embedded";
 import { STANDARD_MODELL } from "../src/server/gateway/anbieter";
 import { testordnerAnlegen } from "../scripts/testablage";
@@ -18,6 +19,10 @@ export interface BrowserUmgebung {
 
 const verzeichnis = testordnerAnlegen("turned-browser-pg-");
 const ablage = testordnerAnlegen("turned-browser-ablage-");
+// Ticket 466: Eine nachgestellte Claude Code CLI vorn im PATH, damit kein Test das Abo dieses Rechners verbraucht.
+const cli = testordnerAnlegen("turned-browser-cli-");
+copyFileSync("test/claude-code-attrappe.js", path.join(cli, "claude"));
+chmodSync(path.join(cli, "claude"), 0o755);
 const pg = await postgresStarten({ verzeichnis, persistent: false });
 const port = await freienPortHolen();
 const adresse = `http://127.0.0.1:${String(port)}`;
@@ -27,6 +32,7 @@ const geheimnis = randomBytes(32).toString("hex");
 const server = spawn(process.execPath, ["--import", "tsx", "src/server/index.ts"], {
   env: {
     ...process.env,
+    PATH: [cli, process.env.PATH ?? ""].join(path.delimiter),
     DATABASE_URL: pg.url,
     BETTER_AUTH_SECRET: geheimnis,
     BASE_URL: adresse,
@@ -57,6 +63,7 @@ function aufraeumen(): Promise<void> {
     await pg.stoppen();
     rmSync(verzeichnis, { recursive: true, force: true });
     rmSync(ablage, { recursive: true, force: true });
+    rmSync(cli, { recursive: true, force: true });
   })();
   return aufgeraeumt;
 }

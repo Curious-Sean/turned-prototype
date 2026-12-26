@@ -33,6 +33,7 @@ async function hinweisOeffnen(page: Page) {
   await page.getByRole("menuitem", { name: de["kopf.neu.session"] }).click();
   const dialog = page.getByRole("dialog", { name: de["neue_session.titel"] });
   await dialog.getByRole("textbox", { name: de["neue_session.schwerpunkt"] }).fill("wie ein EKG entsteht");
+  await dialog.getByRole("textbox", { name: de["lernziele.eigenes_platzhalter"] }).fill("wie ein EKG entsteht");
   await dialog.getByRole("button", { name: de["neue_session.weiter"] }).click();
   await dialog.getByRole("button", { name: de["neue_session.plan_erstellen"] }).click();
   const hinweis = page.getByRole("dialog", { name: de["ablenkung.titel"] });

@@ -107,12 +107,29 @@ describe("Dokumente verschieben", () => {
     expect((await nichtZugeordnet(cookie)).map((d) => d.id)).toEqual([dokument.id]);
   });
 
-  test("das Dokument eines Themas bleibt im Thema, ein fremder Ordner nimmt keines auf", async () => {
+  test("ein Dokument lässt sich aus dem Thema in den Ordner zurücklegen, solange keine Session es nutzt (Ticket 251)", async () => {
+    const cookie = await personAnmelden(u, "undine");
+    const ordner = await ordnerAnlegen(cookie, "Skripte");
+    const themaId = await themaAnlegen(u, cookie, "Herz");
+    const dokument = await dokumentHochladen(cookie, themaId);
+
+    expect((await dokumentVerschieben(cookie, dokument.id, ordner.id)).status).toBe(200);
+    expect((await dokumenteInOrdnern(cookie)).map((d) => [d.id, d.ordnerId, d.themaId])).toEqual([[dokument.id, ordner.id, null]]);
+  });
+
+  test("das Dokument eines Themas bleibt im Thema, sobald eine Session es nutzt, ein fremder Ordner nimmt keines auf", async () => {
     const olga = await personAnmelden(u, "olga3");
     const paul = await personAnmelden(u, "paul3");
     const fremd = await ordnerAnlegen(olga, "Olgas");
     const eigener = await ordnerAnlegen(paul, "Pauls");
-    const imThema = await dokumentHochladen(paul, await themaAnlegen(u, paul));
+    const themaId = await themaAnlegen(u, paul);
+    const imThema = await dokumentHochladen(paul, themaId);
+    const lernziele = await u.anfrage(`/api/themen/${themaId}/lernziele`, {
+      cookie: paul,
+      body: { lernziele: [{ wortlaut: "das EKG beschreiben", denkstufe: "remember", erkennbarAn: "", grundlagen: [] }] },
+    });
+    const lernzielIds = ((await lernziele.json()) as { id: string }[]).map((l) => l.id);
+    expect((await u.anfrage("/api/sessions", { cookie: paul, body: { themaId, lernzielIds, dokumentIds: [imThema.id] } })).status).toBe(201);
     const lose = await dokumentHochladen(paul);
 
     expect((await dokumentVerschieben(paul, imThema.id, eigener.id)).status).toBe(404);

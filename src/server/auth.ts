@@ -35,6 +35,8 @@ function betterAuthBauen(pool: pg.Pool, einstellungen: AuthEinstellungen) {
       additionalFields: {
         kostenlimitDollar: { type: "number", required: false, input: false },
         administrator: { type: "boolean", required: false, input: false, defaultValue: false },
+        // Ticket 525: So steht in jeder Sitzung, ob noch das Startpasswort gilt.
+        mussPasswortWechseln: { type: "boolean", required: false, input: false },
       },
     },
     session: { modelName: "sitzung", fields: { userId: "personId" } },
@@ -42,6 +44,8 @@ function betterAuthBauen(pool: pg.Pool, einstellungen: AuthEinstellungen) {
     verification: { modelName: "verifikation" },
     emailAndPassword: { enabled: true, disableSignUp: true },
     plugins: [username({ displayUsername: false })],
+    // Die Bremse steht in loginbremse.ts (Ticket 523).
+    rateLimit: { enabled: false },
     telemetry: { enabled: false },
   });
 }
@@ -55,8 +59,8 @@ export interface Anmeldung {
 
 /**
  * Better Auth, beschränkt auf die Anmeldung mit Benutzername und Passwort.
- * Keine Registrierung, kein Login über fremde Anbieter. IP-Adresse, Browser und Login-Bremse bleiben
- * in der Voreinstellung von Better Auth, wie bei LLMTutor.
+ * Keine Registrierung, kein Login über fremde Anbieter. IP-Adresse und Browser speichert Better Auth in
+ * seiner Voreinstellung, wie bei LLMTutor. Die Login-Bremse ist eine eigene (loginbremse.ts).
  * `authUrl` meldet sich als turned_auth an. Den Verbindungs-Pool dazu sieht nur Better Auth.
  */
 export function authErstellen(authUrl: string, einstellungen: AuthEinstellungen): Anmeldung {

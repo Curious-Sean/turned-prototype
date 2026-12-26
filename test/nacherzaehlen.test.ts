@@ -4,7 +4,7 @@ import {
   abschlussSchema,
   lernzielListeSchema,
   sessionSchema,
-  wiederholSessionSchema,
+  wiederholSessionEintragSchema,
   type SchrittEingabe,
 } from "../src/shared/schemas";
 import { alleEreignisse, hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
@@ -86,7 +86,7 @@ async function abgeschlosseneSession(nacherzaehlen: boolean, danach: (string | A
   ]);
   const cookie = await personAnmelden(umgebung, "lena");
   const { id, themaId } = await sessionMitPlan(umgebung, cookie);
-  await antworten(umgebung, cookie, id, { text: "Neu für mich", sicherheit: null, neuFuerMich: true });
+  await antworten(umgebung, cookie, id, { text: "Weiss nicht", sicherheit: null });
   await antworten(umgebung, cookie, id, { text: "Weil es weniger drücken muss?", sicherheit: 30 });
   await antworten(umgebung, cookie, id, { text: "Das Herz pumpt gegen weniger Druck.", sicherheit: 70 });
   await antworten(umgebung, cookie, id, { text: "Die Nachlast sinkt.", sicherheit: 70 });
@@ -102,8 +102,16 @@ async function abgeschlosseneSession(nacherzaehlen: boolean, danach: (string | A
 async function sessionsZumNacherzaehlen(umgebung: Umgebung, cookie: string) {
   const antwort = await umgebung.anfrage("/api/wiederholen/sessions", { cookie });
   expect(antwort.status).toBe(200);
-  return wiederholSessionSchema.array().parse(await antwort.json());
+  return wiederholSessionEintragSchema.array().parse(await antwort.json());
 }
+
+/** Turnys Urteil aus nacherzaehlung.sse, aber mit falschem L2: eine von zwei Lernzielgruppen richtig. */
+const HALB_RICHTIG: Aufnahme = {
+  datei: "nacherzaehlung.sse",
+  ersetzen: { von: '{\\"lernziel\\": \\"L2\\", \\"richtig\\": true}', durch: '{\\"lernziel\\": \\"L2\\", \\"richtig\\": false}' },
+};
+/** Ein Urteil, das die verlangte Form verfehlt: L2 kommt nicht vor. */
+const OHNE_FORM: Aufnahme = { datei: "nacherzaehlung.sse", ersetzen: { von: '\\"L2\\"', durch: '\\"L9\\"' } };
 
 /** Die Anfrage an die API als Text, um darin zu suchen. */
 function anfrage(umgebung: Umgebung, nr: number): string {
@@ -131,6 +139,15 @@ describe("Session nacherzählen", () => {
         datum: expect.any(String) as string,
         schritte: ["Der Kreislauf", "Wie ACE-Hemmer wirken"],
         nacherzaehlungOffen: true,
+        // Ticket 482: Übersprungen lässt das Datum, wie es ist. Ohne Nacherzählung ist die Session seit dem Abschluss fällig.
+        abgeschlossenAm: expect.any(String) as string,
+        angelegtAm: expect.any(String) as string,
+        faellig: expect.any(String) as string,
+        // Ticket 394: die Werte für Detailtiefe, Fokus und Lernphase beim Wiederholen.
+        tiefe: expect.stringMatching(/^(ueberblick|standard|detail)$/) as string,
+        zweck: expect.stringMatching(/^(pruefung|praxis|beides)$/) as string,
+        pruefungInTagen: null,
+        zuletztNacherzaehlt: null,
       },
     ]);
     const tom = await personAnmelden(u, "tom");
@@ -166,5 +183,44 @@ describe("Session nacherzählen", () => {
     // Überspringen gibt es beim Wiederholen nicht.
     const ueberspringen = await u.anfrage(`/api/sessions/${id}/nacherzaehlung`, { cookie, body: { ueberspringen: true } });
     expect(ueberspringen.status).toBe(409);
+  });
+});
+
+// Ticket 482, Entscheid 6: Jede Nacherzählung setzt das nächste Datum. Die Stufen selbst prüft nacherzaehlung-faellig.test.ts.
+describe("Fälligkeit der Nacherzählung", () => {
+  const TAG = 24 * 60 * 60 * 1000;
+  const eintrag = async (umgebung: Umgebung, cookie: string) => {
+    const [s] = await sessionsZumNacherzaehlen(umgebung, cookie);
+    if (!s) throw new Error("Session fehlt");
+    return s;
+  };
+  const tageBisFaellig = async (umgebung: Umgebung, cookie: string) =>
+    Math.round((Date.parse((await eintrag(umgebung, cookie)).faellig) - Date.now()) / TAG);
+
+  test("am Ende der Session: alle Lernzielgruppen richtig rückt sie Tage hinaus, die Hälfte einen Tag", async () => {
+    const alle = await abgeschlosseneSession(true, []);
+    u = alle.umgebung;
+    expect(await tageBisFaellig(u, alle.cookie)).toBeGreaterThan(1);
+
+    const zweites = await abgeschlosseneSession(false, [HALB_RICHTIG]);
+    try {
+      await zweites.umgebung.anfrage(`/api/sessions/${zweites.id}/nacherzaehlung`, { cookie: zweites.cookie, body: { text: "Vorlast." } });
+      expect(await tageBisFaellig(zweites.umgebung, zweites.cookie)).toBe(1);
+    } finally {
+      await zweites.umgebung.schliessen();
+    }
+  });
+
+  test("übersprungen ist sie seit dem Abschluss fällig, eine Nacherzählung ohne Bewertung ändert das nicht", async () => {
+    const { umgebung, cookie, id } = await abgeschlosseneSession(false, [OHNE_FORM, OHNE_FORM]);
+    u = umgebung;
+    const vorher = await eintrag(u, cookie);
+    expect(vorher.faellig).toBe(vorher.abgeschlossenAm);
+    expect(Date.parse(vorher.faellig)).toBeLessThanOrEqual(Date.now());
+
+    const antwort = await u.anfrage(`/api/sessions/${id}/nacherzaehlung`, { cookie, body: { text: "Vorlast." } });
+
+    expect(abschlussSchema.parse(await antwort.json()).rueckmeldung).toBeNull();
+    expect((await eintrag(u, cookie)).faellig).toBe(vorher.faellig);
   });
 });

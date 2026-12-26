@@ -13,14 +13,6 @@ afterAll(async () => {
 });
 
 describe("Klick auf eine Attrappe", () => {
-  test("der Reiter Bedeutung im Viewer ist keine Attrappe mehr, er sucht in allen Dokumenten (Ticket 124)", async () => {
-    const cookie = await personAnmelden(u, "ada");
-
-    const antwort = await u.anfrage("/api/attrappen/suche_bedeutung", { cookie, methode: "POST" });
-
-    expect(antwort.status).toBe(404);
-  });
-
   test("eine unbekannte Attrappe gibt es nicht", async () => {
     const cookie = await personAnmelden(u, "dan");
 

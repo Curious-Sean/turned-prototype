@@ -238,6 +238,56 @@ describe("Was Turny in der Session liest", () => {
     expect(anfrage(u, 3)).toContain("Z1 ACE-Hemmer senken die Nachlast.");
   });
 
+  test("Ticket 255: Liegt ein Dokument im Papierkorb, behalten die anderen ihr Kürzel und damit Belege und Farbe", async () => {
+    u = await umgebungErstellen(["plan.sse"]);
+    const cookie = await personAnmelden(u, "lena");
+    const id = await sessionMitPlan(u, cookie);
+    const anderes = await themaAnlegen(u, cookie, "Niere");
+    const hochgeladen = await hochladen(u, cookie, anderes, { name: "niere.txt", daten: "Die Niere filtert das Blut." });
+    const neu = ((await hochgeladen.json()) as { id: string }).id;
+    await schalten(u, cookie, id, { art: "dokument", id: neu, zustand: "an" });
+    const d1 = await erstesDokument(u, cookie, id);
+
+    const geloescht = await u.anfrage(`/api/dokumente/${d1.id}`, { cookie, methode: "DELETE" });
+    expect(geloescht.ok).toBe(true);
+
+    expect((await kontext(u, cookie, id)).dokumente).toMatchObject([{ kurz: "D2", dateiname: "niere.txt" }]);
+  });
+
+  test("Ticket 275: Nach dem endgültigen Löschen behalten die übrigen Dokumente ihr Kürzel, ein neues bekommt ein nie vergebenes", async () => {
+    u = await umgebungErstellen(["plan.sse"]);
+    const cookie = await personAnmelden(u, "lena");
+    const id = await sessionMitPlan(u, cookie);
+    const anderes = await themaAnlegen(u, cookie, "Niere");
+    const dazu = async (name: string) => {
+      const hochgeladen = await hochladen(u as Umgebung, cookie, anderes, { name, daten: `Inhalt von ${name}.` });
+      const neu = ((await hochgeladen.json()) as { id: string }).id;
+      expect((await schalten(u as Umgebung, cookie, id, { art: "dokument", id: neu, zustand: "an" })).ok).toBe(true);
+      return neu;
+    };
+    const endgueltig = async (dokumentId: string) => {
+      expect((await (u as Umgebung).anfrage(`/api/dokumente/${dokumentId}`, { cookie, methode: "DELETE" })).ok).toBe(true);
+      expect((await (u as Umgebung).anfrage("/api/papierkorb", { cookie, methode: "DELETE" })).status).toBe(204);
+    };
+    const d1 = await erstesDokument(u, cookie, id);
+    await dazu("niere.txt");
+    const d3 = await dazu("leber.txt");
+
+    await endgueltig(d1.id);
+    expect((await kontext(u, cookie, id)).dokumente).toMatchObject([
+      { kurz: "D2", dateiname: "niere.txt" },
+      { kurz: "D3", dateiname: "leber.txt" },
+    ]);
+
+    // D3 ist weg. Ein Beleg [D3 S. 1] in einer alten Nachricht darf nicht auf das nächste Dokument zeigen.
+    await endgueltig(d3);
+    await dazu("milz.txt");
+    expect((await kontext(u, cookie, id)).dokumente).toMatchObject([
+      { kurz: "D2", dateiname: "niere.txt" },
+      { kurz: "D4", dateiname: "milz.txt" },
+    ]);
+  });
+
   test("eine eigene Notiz liest Turny in der aktuellen Fassung, bis die Person sie ausschaltet", async () => {
     u = await umgebungErstellen(["plan.sse", "schritt-probe-1.sse", "schritt-probe-2.sse"]);
     const cookie = await personAnmelden(u, "lena");

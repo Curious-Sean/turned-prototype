@@ -35,7 +35,7 @@ export interface Modellwahl {
    */
   geltend: () => Promise<Record<Modellart, TurnyZugang>>;
   /** Die geltende Wahl und die Auswahllisten für die Seite "Modelle". */
-  seite: () => Promise<Modellseite>;
+  seite: () => Promise<Omit<Modellseite, "dienste" | "einbetten">>;
   /**
    * Prüft die Wahl wie beim Start und speichert sie im Namen von `administratorId`. Wirft `UngueltigeWahl`, ohne etwas zu
    * speichern. Die Datenbank nimmt die Wahl nur an, wenn die Person die Rolle Administrator hat (Migration 0038).
@@ -46,6 +46,11 @@ export interface Modellwahl {
    * nächsten Aufruf, ausser die Umgebung nennt einen für denselben Anbieter. Die Datenbank nimmt ihn nur vom Administrator.
    */
   schluesselSpeichern: (administratorId: string, anbieter: Anbieter, schluessel: string) => Promise<void>;
+  /**
+   * Ticket 344: der geltende Schlüssel von turned für `anbieter`, aus der Umgebung, sonst der gespeicherte, sonst null.
+   * Mistral OCR nutzt den Schlüssel des Anbieters Mistral.
+   */
+  anbieterSchluessel: (anbieter: Anbieter) => Promise<string | null>;
   /** Löscht den gespeicherten Schlüssel für `anbieter`. Einer aus der Umgebung bleibt. */
   schluesselLoeschen: (administratorId: string, anbieter: Anbieter) => Promise<void>;
 }
@@ -82,7 +87,11 @@ export function modellwahlErstellen({ db, umgebung: start, katalog }: Modellwahl
 
   /** Die gespeicherten Schlüssel je Anbieter, entschlüsselt. `null`: gespeichert, aber mit diesem Geheimnis unlesbar. */
   async function gespeicherteSchluessel(): Promise<Partial<Record<Anbieter, string | null>>> {
-    const { rows } = await db.pool.query<{ anbieter: Anbieter; schluessel: string }>("SELECT anbieter, schluessel FROM anbieterschluessel");
+    // Ticket 261: Die Tabelle hält auch die Schlüssel der Dienste, sie gehören nicht hierher.
+    const { rows } = await db.pool.query<{ anbieter: Anbieter; schluessel: string }>(
+      "SELECT anbieter, schluessel FROM anbieterschluessel WHERE anbieter = ANY($1)",
+      [anbieterSchema.options],
+    );
     return Object.fromEntries(
       rows.map((z) => {
         if (!verschluesselung) return [z.anbieter, null];
@@ -183,19 +192,18 @@ export function modellwahlErstellen({ db, umgebung: start, katalog }: Modellwahl
       const [{ gut, guenstig }, schluessel] = await Promise.all([geltend(true), schluesselStand()]);
       /** Anbieter mit Schlüssel aus Umgebung oder Datenbank. Nur sie erscheinen in der Auswahl (Tickets 50 und 70). */
       const mitSchluessel = schluessel.filter((s) => s.gilt !== null).map((s) => s.anbieter);
-      const auswahl = (art: Modellart) =>
-        mitSchluessel.map((anbieter: Anbieter) => ({
-          anbieter,
-          modelle: katalog.waehlbar(anbieter, art, "turned").flatMap((m) =>
-            m.preis ? [{ id: m.id, name: m.name, eingabe: m.preis.eingabe, ausgabe: m.preis.ausgabe }] : [],
-          ),
-        }));
+      const modelle = (anbieter: Anbieter, art: Modellart) =>
+        katalog.waehlbar(anbieter, art, "turned").flatMap((m) =>
+          m.preis ? [{ id: m.id, name: m.name, eingabe: m.preis.eingabe, ausgabe: m.preis.ausgabe, bilder: m.bilder }] : [],
+        );
+      const auswahl = (art: Modellart) => mitSchluessel.map((anbieter: Anbieter) => ({ anbieter, modelle: modelle(anbieter, art) }));
       return {
         wahl: {
           gut: { anbieter: gut.anbieter, modell: gut.modell },
           guenstig: { anbieter: guenstig.anbieter, modell: guenstig.modell },
         },
         auswahl: { gut: auswahl("gut"), guenstig: auswahl("guenstig") },
+        modelle: anbieterSchema.options.map((anbieter) => ({ anbieter, gut: modelle(anbieter, "gut"), guenstig: modelle(anbieter, "guenstig") })),
         schluessel,
         festpreise: [
           { aufgabe: "embeddings", anbieter: "cohere", modell: EMBEDDING_MODELL, eingabe: EMBEDDING_PREIS.eingabe },
@@ -224,6 +232,11 @@ export function modellwahlErstellen({ db, umgebung: start, katalog }: Modellwahl
             set: { anbieter: sql`excluded.anbieter`, modell: sql`excluded.modell`, geaendertAm: sql`now()` },
           });
       });
+    },
+
+    anbieterSchluessel: async (anbieter) => {
+      const wert = (await umgebungJetzt())[SCHLUESSEL_VARIABLE[anbieter]];
+      return gesetzt(wert) ? wert.trim() : null;
     },
 
     schluesselSpeichern: async (administratorId, anbieter, schluessel) => {

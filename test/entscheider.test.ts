@@ -30,7 +30,7 @@ const MOTIVATIONAL: Einordnung = {
   konfidenz: null,
 };
 
-const EINSCHAETZUNG = "Wie gut kannst du „Der Kreislauf“ schon? Welche Unterthemen sitzen besser, welche schlechter?";
+const EINSCHAETZUNG = "Schreibe alles auf, was du über „Der Kreislauf“ weisst und wo du dich unsicher fühlst.";
 
 /** Lena startet eine Session zu zwei Lernzielen mit einem Dokument, Turny plant sie mit plan.sse. */
 async function sessionMitPlan(umgebung: Umgebung, cookie: string): Promise<string> {
@@ -173,6 +173,23 @@ describe("Weiterleiten", () => {
     expect(ereignisse).toEqual([{ art: "turny_fragen", weg: "diagramm", text }]);
     expect(u.api.anfragen).toHaveLength(1);
     expect((await gespraech(u, cookie, id)).offen).toEqual({ art: "einschaetzung", text: EINSCHAETZUNG });
+  });
+
+  // Ticket 303, Option A vom 21.12.2026: Turny sucht nie selbst im Web, die Bitte öffnet "Externe Evidenz suchen".
+  test("die Bitte um eine Websuche öffnet das Fenster mit ihrem Text, ohne Turny und ohne Suche", async () => {
+    const text = "Kannst du in PubMed nachschauen, was die Studien sagen?";
+    u = await umgebungErstellen(["plan.sse"], undefined, {
+      entscheider: entscheiderNach({ [text]: { weiterleitung: "websuche", lernhandlung: "ki_denkt", art: "material_erstellen_lassen" } }),
+    });
+    const cookie = await personAnmelden(u, "lena");
+    const id = await sessionMitPlan(u, cookie);
+    const vorher = await gespraech(u, cookie, id);
+
+    const ereignisse = await eingeben(u, cookie, id, { text, sicherheit: null });
+
+    expect(ereignisse).toEqual([{ art: "websuche", text }]);
+    expect(u.api.anfragen).toHaveLength(1);
+    expect((await gespraech(u, cookie, id)).nachrichten).toEqual(vorher.nachrichten);
   });
 
   test("nennt die Bitte die Art, zeichnet Turny gleich diese Art, die Bitte steht im Wortlaut im Gespräch", async () => {
@@ -442,5 +459,32 @@ describe("Weiterleitung erkennt der Entscheider", () => {
     expect(wegDerEingabe(einordnung)).toBe(weg);
     expect(REGELN_ENTSCHEIDER).not.toContain(text);
     expect(JSON.stringify(JEV_EINORDNUNG)).not.toContain(text);
+  });
+});
+
+// Ticket 458: Das Schema des Entscheiders wandelt die Antwort des Modells um. Die Schätzung der Eingabe und der zweite
+// Versuch nach falscher Form brachen daran ab ("Transforms cannot be represented in JSON Schema").
+describe("Lehrmodell mit dem umgewandelten Schema des Entscheiders", () => {
+  async function einordnen(umgebung: Umgebung) {
+    const cookie = await personAnmelden(umgebung, "lena");
+    return entscheiderMitLehrmodell(umgebung.gateway).einordnen({
+      personId: await personVon(umgebung, cookie),
+      sessionId: crypto.randomUUID(),
+      frage: ENTLASTUNG,
+      text: "Was genau ist eigentlich Angiotensin II?",
+    });
+  }
+
+  test("mit strukturierter Ausgabe ordnet es eine Nebenfrage als Nebenfrage ein", async () => {
+    u = await umgebungErstellen(["entscheider-nebenfrage.sse"], undefined, { katalog: { strukturiert: () => true } });
+
+    expect(await einordnen(u)).toMatchObject({ weiterleitung: "nebenfrage", eigenerVersuch: false });
+  });
+
+  test("nach einer Antwort in falscher Form ordnet es im zweiten Versuch ein", async () => {
+    u = await umgebungErstellen(["form-falsch.sse", "entscheider-nebenfrage.sse"]);
+
+    expect(await einordnen(u)).toMatchObject({ weiterleitung: "nebenfrage", eigenerVersuch: false });
+    expect(JSON.stringify(u.api.anfragen[1])).toContain("Antworte nur mit JSON nach diesem Schema");
   });
 });

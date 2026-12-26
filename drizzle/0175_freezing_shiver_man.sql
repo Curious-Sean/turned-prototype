@@ -1,0 +1,1 @@
+ALTER TABLE "dokument" ADD COLUMN "probe_auszug" text;

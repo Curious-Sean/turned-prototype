@@ -28,7 +28,7 @@ test("in einer offenen Session zählt jede Minute ohne Eingabe, auch im Hintergr
   const zaehler = meldungenZaehlen(page);
 
   // Auf "Heute" zählt auch Tippen nicht.
-  await page.getByRole("textbox", { name: de["turny.eingabe"] }).pressSequentially("abc");
+  await page.getByRole("searchbox", { name: de["lernsuche.feld"] }).pressSequentially("abc");
   await page.clock.fastForward("01:00");
   expect(zaehler.anzahl).toBe(0);
 
@@ -45,8 +45,9 @@ test("in einer offenen Session zählt jede Minute ohne Eingabe, auch im Hintergr
   // Die Minute setzt der Server nach seiner echten Uhr, darum können es auch zwei sein.
   await expect.poll(async () => (await minuten(page)).length).toBeGreaterThanOrEqual(1);
 
-  await page.getByRole("button", { name: new RegExp(de["abschluss.unterbrechen"]) }).click();
-  await expect(page.getByRole("button", { name: de["abschluss.fortsetzen"] })).toBeVisible();
+  // Ticket 252: Das Pausezeichen im Pomodoro unterbricht die Session und führt zur Übersicht.
+  await page.getByRole("banner").getByRole("button", { name: de["pomodoro.anhalten"] }).click();
+  await expect(page.getByRole("button", { name: de["start.fortsetzen"] })).toBeVisible();
   await page.clock.fastForward("02:00");
   expect(zaehler.anzahl).toBe(3);
 });

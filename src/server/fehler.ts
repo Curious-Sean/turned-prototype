@@ -5,7 +5,8 @@ import { karteikarte, lernziel, nachricht, session, thema, versuch } from "./db/
 import { istFehlvorstellung } from "./bewertung";
 import { neueKarte } from "./fsrs";
 import { dokumenteLesen } from "./session-dokumente";
-import { idAusPfad, type Angemeldet } from "./http";
+import { type Angemeldet, idPflicht } from "./http";
+import { ausPapierkorbHolen, inPapierkorbLegen } from "./papierkorb";
 import { ARTEN_MIT_PUNKTEN, punkteLesen, versucheIn, type Versuch } from "./versuch";
 import type { Ergebnis, Fehler, MeinFehler, WiederholKarte } from "../shared/schemas";
 
@@ -14,9 +15,9 @@ import type { Ergebnis, Fehler, MeinFehler, WiederholKarte } from "../shared/sch
  * mit ihren Free-Recall-Schleifen ist ein Eintrag. Er erscheint erst, wenn die Frage abgeschlossen ist, denn erst dann
  * sieht die Person die Bewertungspunkte. Ticket 164: nur Antworten aus dem Hauptgespräch, der neueste Fehler zuoberst.
  */
-async function fehlerLesen(tx: AppDb, nurSession?: string): Promise<MeinFehler[]> {
+async function fehlerLesen(tx: AppDb, nurSession?: string, nurLernziel?: string): Promise<MeinFehler[]> {
   // Nur Sessions mit einer bewerteten Antwort, die falsch war oder sicher: Nur dort kann ein Fehler liegen.
-  const hauptgespraech = await antwortenImHauptgespraech(tx);
+  const hauptgespraech = await antwortenImHauptgespraech(tx, nurLernziel);
   if (hauptgespraech.size === 0) return [];
   const kandidaten = await tx
     .selectDistinct({ sessionId: versuch.sessionId })
@@ -24,6 +25,7 @@ async function fehlerLesen(tx: AppDb, nurSession?: string): Promise<MeinFehler[]
     .where(
       and(
         nurSession === undefined ? undefined : eq(versuch.sessionId, nurSession),
+        nurLernziel === undefined ? undefined : eq(versuch.lernzielId, nurLernziel),
         inArray(versuch.id, [...hauptgespraech]),
         isNotNull(versuch.ergebnis),
         inArray(versuch.art, [...ARTEN_MIT_PUNKTEN]),
@@ -75,6 +77,7 @@ async function fehlerLesen(tx: AppDb, nurSession?: string): Promise<MeinFehler[]
       const belegt = erster.punkte.find((p) => p.dokumentId !== null);
       const dokument = dokumente.find((d) => d.id === belegt?.dokumentId);
       const stand = ersteVersuche.get(kette);
+      if (nurLernziel !== undefined && stand?.lernzielId !== nurLernziel) continue;
       const ohneSession = s.name === null ? await themaDesLernziels(tx, stand?.lernzielId ?? null) : null;
       liste.push({
         id: kette,
@@ -101,10 +104,17 @@ async function fehlerLesen(tx: AppDb, nurSession?: string): Promise<MeinFehler[]
         datum: await beantwortetAm(tx, zuletzt.id),
         versuche: bewertet.length + (stand?.geuebt ?? 0),
         kannUeben: stand?.lernzielId !== null && stand?.lernzielId !== undefined,
+        alsKarte: false,
       });
     }
   }
-  return liste.sort((a, b) => b.datum.localeCompare(a.datum));
+  if (liste.length === 0) return liste;
+  const karten = await tx
+    .select({ id: karteikarte.fehlerVersuchId })
+    .from(karteikarte)
+    .where(inArray(karteikarte.fehlerVersuchId, liste.map((f) => f.id)));
+  const alsKarte = new Set(karten.map((k) => k.id));
+  return liste.map((f) => ({ ...f, alsKarte: alsKarte.has(f.id) })).sort((a, b) => b.datum.localeCompare(a.datum));
 }
 
 /**
@@ -112,13 +122,18 @@ async function fehlerLesen(tx: AppDb, nurSession?: string): Promise<MeinFehler[]
  * Die Auswahl nimmt Antworten aus dem Hauptgespräch auf, statt andere Orte wie Zwischenfrage, Karteikarte oder
  * Seitenzweig einzeln auszuschliessen. So erzeugt auch ein künftiger Ort für Antworten keinen Fehler.
  */
-async function antwortenImHauptgespraech(tx: AppDb): Promise<Set<string>> {
+async function antwortenImHauptgespraech(tx: AppDb, nurLernziel?: string): Promise<Set<string>> {
+  const zumLernziel = nurLernziel === undefined ? undefined : eq(versuch.lernzielId, nurLernziel);
   const zeilen = await tx
     .select({ id: versuch.id })
     .from(versuch)
-    .innerJoin(nachricht, and(eq(nachricht.id, versuch.antwortNachrichtId), eq(nachricht.sessionId, versuch.sessionId)));
+    .innerJoin(nachricht, and(eq(nachricht.id, versuch.antwortNachrichtId), eq(nachricht.sessionId, versuch.sessionId)))
+    .where(zumLernziel);
   // Ticket 198: Das Gespräch einer Session im Papierkorb ist verborgen; ob die Antwort dort stand, hält der Versuch fest.
-  const ohneGespraech = await tx.select({ id: versuch.id }).from(versuch).where(eq(versuch.antwortImGespraech, true));
+  const ohneGespraech = await tx
+    .select({ id: versuch.id })
+    .from(versuch)
+    .where(and(eq(versuch.antwortImGespraech, true), zumLernziel));
   return new Set([...zeilen, ...ohneGespraech].map((z) => z.id));
 }
 
@@ -131,6 +146,14 @@ async function themaDesLernziels(tx: AppDb, lernzielId: string | null): Promise<
     .innerJoin(thema, eq(thema.id, lernziel.themaId))
     .where(eq(lernziel.id, lernzielId));
   return z ?? { themaId: null, thema: null };
+}
+
+/**
+ * Ticket 271: ob unter "Meine Fehler" ein offener Eintrag zu diesem Lernziel steht. Dann ist es nicht gefestigt. Liest nur
+ * Versuche dieses Lernziels, darum auch ohne Zeilensicherheit nur Daten seiner Person.
+ */
+export async function offenerFehlerZu(tx: AppDb, lernzielId: string): Promise<boolean> {
+  return (await fehlerLesen(tx, undefined, lernzielId)).some((f) => f.status === "offen");
 }
 
 /** Ticket 198: wie viele Einträge unter "Meine Fehler" aus dieser Session stammen, für die Warnung vor dem Löschen. */
@@ -149,14 +172,15 @@ async function wiederholKarte(tx: AppDb, id: string): Promise<WiederholKarte | n
     .select({ k: karteikarte, nr: lernziel.nr, stand: lernziel.stand, prioritaet: lernziel.prioritaet, t: thema })
     .from(karteikarte)
     .innerJoin(lernziel, eq(lernziel.id, karteikarte.lernzielId))
-    .innerJoin(thema, eq(thema.id, lernziel.themaId))
+    // Ticket 292: Ein Lernziel einer Session ohne Thema hat kein Thema.
+    .leftJoin(thema, eq(thema.id, lernziel.themaId))
     .where(eq(karteikarte.id, id));
   if (!z) return null;
   return {
     id: z.k.id,
     lernzielId: z.k.lernzielId,
-    themaId: z.t.id,
-    thema: z.t.name,
+    themaId: z.t?.id ?? null,
+    thema: z.t?.name ?? null,
     kurznummer: `L${String(z.nr)}`,
     frage: z.k.frage,
     antwort: z.k.antwort,
@@ -169,8 +193,28 @@ async function wiederholKarte(tx: AppDb, id: string): Promise<WiederholKarte | n
   };
 }
 
+/** Die Rückseite der Karte zu einem Fehler: die Bewertungspunkte nummeriert. */
+async function rueckseite(tx: AppDb, id: string): Promise<string> {
+  return (await punkteLesen(tx, id)).map((p) => `${String(p.nr)}. ${p.wortlaut}`).join("\n");
+}
+
 /**
- * Ticket 33: "Nochmal üben" wie im Mockup. Gibt die Karte zum Fehler zurück und legt sie beim ersten Klick an: die Frage
+ * Ticket 488: Der zweite Klick auf "Als Karteikarte speichern" legt die Karte in den Papierkorb. Hat die Person sie
+ * seither wiederholt oder geändert, braucht es wie beim Lesezeichen (Ticket 154) `bestaetigt`.
+ */
+async function karteZuruecknehmen(tx: AppDb, id: string, bestaetigt: boolean): Promise<"nicht_gefunden" | "geaendert" | "entfernt"> {
+  const [karte] = await tx.select().from(karteikarte).where(eq(karteikarte.fehlerVersuchId, id)).for("update");
+  if (!karte) return "nicht_gefunden";
+  if (!bestaetigt) {
+    const [v] = await tx.select({ frage: versuch.frage }).from(versuch).where(eq(versuch.id, id));
+    if (karte.fsrs.reps > 0 || karte.frage !== v?.frage || karte.antwort !== (await rueckseite(tx, id))) return "geaendert";
+  }
+  await inPapierkorbLegen(tx, "karteikarte", karte.id);
+  return "entfernt";
+}
+
+/**
+ * Ticket 33: "Nochmal üben" wie im Mockup, seit Ticket 488 auch "Als Karteikarte speichern". Gibt die Karte zum Fehler zurück und legt sie beim ersten Klick an: die Frage
  * wörtlich, die Bewertungspunkte als Antwort, gesperrt, damit die Wiederholung genau diese Frage stellt. null: Den
  * Fehler gibt es nicht, "ohne_lernziel": Eine Karte braucht ein Lernziel.
  */
@@ -180,10 +224,10 @@ async function karteZumFehler(tx: AppDb, personId: string, id: string): Promise<
     .from(versuch)
     .where(and(eq(versuch.id, id), sql`${versuch.ursprungId} IS NULL`, inArray(versuch.art, [...ARTEN_MIT_PUNKTEN])));
   if (!erster?.ergebnis) return null;
+  await ausPapierkorbHolen(tx, "karteikarte", eq(karteikarte.fehlerVersuchId, id));
   const [vorhanden] = await tx.select({ id: karteikarte.id }).from(karteikarte).where(eq(karteikarte.fehlerVersuchId, id));
   if (vorhanden) return wiederholKarte(tx, vorhanden.id);
   if (!erster.lernzielId) return "ohne_lernziel";
-  const punkte = await punkteLesen(tx, id);
   const { faellig, fsrs } = neueKarte(new Date());
   const [neu] = await tx
     .insert(karteikarte)
@@ -191,7 +235,7 @@ async function karteZumFehler(tx: AppDb, personId: string, id: string): Promise<
       personId,
       lernzielId: erster.lernzielId,
       frage: erster.frage,
-      antwort: punkte.map((p) => `${String(p.nr)}. ${p.wortlaut}`).join("\n"),
+      antwort: await rueckseite(tx, id),
       gesperrt: true,
       faellig,
       fsrs,
@@ -211,6 +255,7 @@ export async function fehlerGeuebt(tx: AppDb, fehlerVersuchId: string | null, er
     .update(versuch)
     .set({ fehlerGeuebt: sql`${versuch.fehlerGeuebt} + 1`, fehlerBehoben: ergebnis === "richtig" })
     .where(eq(versuch.id, fehlerVersuchId));
+  // Ticket 271: Die Karteikarte selbst ist kein Beleg; die Folge für "gefestigt" führt die Selbstbewertung nach.
 }
 
 /** Wege zu "Meine Fehler". */
@@ -220,12 +265,19 @@ export function fehlerRouten(db: Datenbank) {
   routen.get("/fehler", async (c) => c.json<MeinFehler[]>(await alsPerson(db, c.var.personId, fehlerLesen)));
 
   routen.post("/fehler/:id/karte", async (c) => {
-    const id = idAusPfad(c);
-    if (!id) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const id = idPflicht(c);
     const karte = await alsPerson(db, c.var.personId, (tx) => karteZumFehler(tx, c.var.personId, id));
     if (karte === "ohne_lernziel") return c.json<Fehler>({ code: "ungueltige_eingabe" }, 409);
     if (!karte) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
     return c.json<WiederholKarte>(karte);
+  });
+
+  routen.delete("/fehler/:id/karte", async (c) => {
+    const id = idPflicht(c);
+    const ergebnis = await alsPerson(db, c.var.personId, (tx) => karteZuruecknehmen(tx, id, c.req.query("bestaetigt") === "1"));
+    if (ergebnis === "nicht_gefunden") return c.json<Fehler>({ code: ergebnis }, 404);
+    if (ergebnis === "geaendert") return c.json<Fehler>({ code: ergebnis }, 409);
+    return c.body(null, 204);
   });
 
   return routen;

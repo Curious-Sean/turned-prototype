@@ -5,7 +5,8 @@ import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import { person, termin, thema } from "./db/schema";
 import { kalenderDatei } from "./ics";
 import { todosLesen } from "./todos";
-import { terminAnlegenSchema, type Fehler, type Termin } from "../shared/schemas";
+import { terminAendernSchema, terminAnlegenSchema, type Fehler, type Termin } from "../shared/schemas";
+import { eingabeLesen } from "./http";
 
 /** Spalten, aus denen ein Termin der API besteht. */
 const spalten = {
@@ -14,17 +15,41 @@ const spalten = {
   themaName: thema.name,
   name: termin.name,
   art: termin.art,
+  prioritaet: termin.prioritaet,
   datum: termin.datum,
   // Postgres liefert hh:mm:ss, die API zeigt hh:mm.
   uhrzeit: sql<string | null>`to_char(${termin.uhrzeit}, 'HH24:MI')`,
+  endeDatum: termin.endeDatum,
+  endeUhrzeit: sql<string | null>`to_char(${termin.endeUhrzeit}, 'HH24:MI')`,
 };
+
+/** Die Spalten aus einer gültigen Eingabe. Was fehlt, ist leer: PATCH ersetzt alle Angaben. */
+function werte(e: z.output<typeof terminAnlegenSchema>) {
+  return {
+    themaId: e.themaId ?? null,
+    name: e.name,
+    art: e.art,
+    prioritaet: e.prioritaet,
+    datum: e.datum,
+    uhrzeit: e.uhrzeit ?? null,
+    endeDatum: e.endeDatum ?? null,
+    endeUhrzeit: e.endeUhrzeit ?? null,
+  };
+}
+
+/** Ein Thema, das die Person nicht sieht, gibt es für sie nicht. Ohne Thema ist nichts zu prüfen. */
+async function themaSichtbar(tx: AppDb, themaId: string | null): Promise<boolean> {
+  if (themaId === null) return true;
+  const [t] = await tx.select({ id: thema.id }).from(thema).where(eq(thema.id, themaId));
+  return t !== undefined;
+}
 
 /** Alle Termine, die `tx` sieht, frühester zuerst. */
 function alleTermine(tx: AppDb): Promise<Termin[]> {
   return tx
     .select(spalten)
     .from(termin)
-    .innerJoin(thema, eq(thema.id, termin.themaId))
+    .leftJoin(thema, eq(thema.id, termin.themaId))
     .orderBy(asc(termin.datum), asc(termin.angelegtAm), asc(termin.id));
 }
 
@@ -33,13 +58,13 @@ async function einTermin(tx: AppDb, id: string): Promise<Termin | null> {
   const [gelesen] = await tx
     .select(spalten)
     .from(termin)
-    .innerJoin(thema, eq(thema.id, termin.themaId))
+    .leftJoin(thema, eq(thema.id, termin.themaId))
     .where(eq(termin.id, id));
   return gelesen ?? null;
 }
 
 /**
- * Wege für Termine: Termine pro Thema anlegen, löschen und alle Termine der Person lesen.
+ * Wege für Termine: Termine pro Thema anlegen, ändern (Ticket 236), löschen und alle Termine der Person lesen.
  * Row-Level Security lässt nur Termine und Themen der Person durch, die in `personId` steht.
  * Die Anmeldung prüft der Webserver davor, er hängt diese Wege unter /api ein.
  */
@@ -66,18 +91,34 @@ export function termineRouten(db: Datenbank) {
 
   geschuetzt.post("/termine", async (c) => {
     const { personId } = c.var;
-    const eingabe = terminAnlegenSchema.safeParse(await c.req.json().catch(() => null));
-    if (!eingabe.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
+    const eingabe = await eingabeLesen(c, terminAnlegenSchema);
     const neu = await alsPerson(db, personId, async (tx) => {
-      // Ein Thema, das die Person nicht sieht, gibt es für sie nicht.
-      const [t] = await tx.select({ id: thema.id }).from(thema).where(eq(thema.id, eingabe.data.themaId));
-      if (!t) return null;
-      const [zeile] = await tx.insert(termin).values({ personId, ...eingabe.data }).returning({ id: termin.id });
+      const neueWerte = werte(eingabe);
+      if (!(await themaSichtbar(tx, neueWerte.themaId))) return null;
+      const [zeile] = await tx.insert(termin).values({ personId, ...neueWerte }).returning({ id: termin.id });
       if (!zeile) throw new Error("Termin nicht gespeichert");
       return einTermin(tx, zeile.id);
     });
     if (!neu) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
     return c.json<Termin>(neu, 201);
+  });
+  // Ticket 236: ändert alle Angaben. Ticket 389: auch das Thema, so setzt "Ändern" es später.
+  geschuetzt.patch("/termine/:id", async (c) => {
+    const id = z.uuid().safeParse(c.req.param("id"));
+    if (!id.success) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const eingabe = await eingabeLesen(c, terminAendernSchema);
+    const neueWerte = werte(eingabe);
+    const geaendert = await alsPerson(db, c.var.personId, async (tx) => {
+      if (!(await themaSichtbar(tx, neueWerte.themaId))) return null;
+      const [zeile] = await tx
+        .update(termin)
+        .set(neueWerte)
+        .where(eq(termin.id, id.data))
+        .returning({ id: termin.id });
+      return zeile ? einTermin(tx, zeile.id) : null;
+    });
+    if (!geaendert) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    return c.json<Termin>(geaendert);
   });
   geschuetzt.delete("/termine/:id", async (c) => {
     const id = z.uuid().safeParse(c.req.param("id"));

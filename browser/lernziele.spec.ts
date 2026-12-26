@@ -72,3 +72,37 @@ test("ohne Material: Schliessen in Schritt 4 behält das Thema ohne Lernziele", 
   await expect(page.getByRole("heading", { level: 1, name: "Statistik" })).toBeVisible();
   await expect(page.getByRole("region", { name: de["lernziele.titel"] }).getByText(de["lernziele.keine"])).toBeVisible();
 });
+
+test("zwei Dokumente: die Fundstelle trägt eine Farbe je Dokument, ohne Dokument sieht sie aus wie bisher, Ticket 196", async ({
+  person: { page },
+}) => {
+  // "Neues Thema" nimmt eine Datei. Die abgefangene Antwort spielt ein Thema mit zwei Dokumenten.
+  const ziel = (wortlaut: string, dokument?: number) => ({
+    wortlaut,
+    denkstufe: "remember",
+    erkennbarAn: "Du nennst es.",
+    fundstelle: "S. 1",
+    ...(dokument === undefined ? {} : { dokument }),
+    grundlagen: [],
+  });
+  const vorschlag = [ziel("Ursachen nennen", 0), ziel("Stadien nennen", 0), ziel("Digoxin erklären", 1), ziel("Symptome nennen")];
+  await page.route("**/lernziele/vorschlag", (route) => route.fulfill({ json: vorschlag }));
+  await page.getByRole("button", { name: de["kopf.neu"] }).click();
+  await page.getByRole("menuitem", { name: de["kopf.neu.thema"] }).click();
+  const dialog = page.getByRole("dialog", { name: de["neues_thema.titel"] });
+  await dialog.getByRole("textbox", { name: de["neues_thema.name"], exact: true }).fill("Herzinsuffizienz");
+  await dialog.getByRole("button", { name: de["neues_thema.weiter"] }).click();
+  await dialog.getByRole("button", { name: de["neues_thema.weiter"] }).click();
+  await dialog.getByLabel(de["neues_thema.material_datei"]).setInputFiles(SKRIPT);
+  await dialog.getByRole("checkbox", { name: de["zustimmung.nicht_vertraulich.text"] }).check();
+  await dialog.getByRole("button", { name: de["neues_thema.weiter"] }).click();
+
+  const marken = dialog.locator(".lernziel-marke");
+  await expect(marken).toHaveCount(4);
+  await expect(marken).toHaveText(["S. 1", "S. 1", "S. 1", "S. 1"]);
+  const flaechen = await marken.evaluateAll((alle) => alle.map((m) => getComputedStyle(m).backgroundColor));
+  // Ticket 255: die Farben zum Hervorheben in Notizen, zuerst Gelb, dann Orange.
+  const gelb = "rgba(224, 172, 0, 0.28)";
+  const orange = "rgba(236, 117, 0, 0.28)";
+  expect(flaechen).toEqual([gelb, gelb, orange, "rgba(0, 0, 0, 0)"]);
+});

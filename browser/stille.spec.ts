@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import { antwortEinfuegen, de, expect, sessionMitAntwort, test } from "./fixtures";
 
 // Ticket 172: Nachfrage bei Stille (04-oberflaeche.md, "Heatmap"). Schreibt die Person 4 Minuten nichts, fragt Turny nach.
-// Nach 3 Nachfragen ohne Reaktion pausiert die Session wie mit "Unterbrechen". Ist die Nachfrage aus, pausiert sie still
+// Nach 3 Nachfragen ohne Reaktion pausiert die Session wie das Pausezeichen und führt aus ihr hinaus. Ist die Nachfrage aus, pausiert sie still
 // nach 12 Minuten. Turny ist im Browser-Test nicht erreichbar, die Nachfrage liefert eine abgefangene Antwort. Die Uhr
 // der Seite ist gestellt.
 
@@ -25,9 +25,10 @@ async function nachfragenAbfangen(page: Page): Promise<{ anzahl: number }> {
 }
 
 /** Die offene Frage. Ohne sie gibt es keine Nachfrage, die Session pausiert still. */
-const OFFEN = { art: "einschaetzung", text: "Wie gut kannst du „Nachlast“ schon?" } as const;
+const OFFEN = { art: "einschaetzung", text: "Schreibe alles auf, was du über „Nachlast“ weisst und wo du dich unsicher fühlst." } as const;
 
-const pausiert = (page: Page) => page.getByRole("button", { name: de["abschluss.fortsetzen"] });
+/** Ticket 479, entschieden am 24.12.2026 vom Gründer: Die Stille-Pause führt aus der Session, ohne Thema zur Übersicht. */
+const pausiert = (page: Page) => page.getByRole("heading", { name: /^Hallo/ });
 
 test("nach 4 Minuten Stille fragt Turny nach, 4 Minuten nach der dritten Nachfrage pausiert die Session", async ({ person: { page } }) => {
   await page.clock.install();
@@ -80,7 +81,9 @@ test("ist die Nachfrage aus, pausiert die Session ohne Nachfrage nach 12 Minuten
   expect(nachfragen.anzahl).toBe(0);
 });
 
-test("Ticket 227: die Stille-Pause nimmt Turny sein angefangenes Strickstück nicht", async ({ person: { page } }) => {
+// Ticket 479, entschieden am 24.12.2026 vom Gründer: Die Stille-Pause verlässt die Session und kostet Turny die Socke,
+// ersetzt Ticket 227.
+test("die Stille-Pause kostet Turny seine angefangene Socke", async ({ person: { page } }) => {
   expect((await page.request.patch("/api/ich", { headers: ursprung(), data: { nachfrageBeiStille: false } })).ok()).toBe(true);
   await page.clock.install();
   await page.reload();
@@ -89,7 +92,6 @@ test("Ticket 227: die Stille-Pause nimmt Turny sein angefangenes Strickstück ni
 
   await page.clock.runFor("12:00");
   await expect(pausiert(page)).toBeVisible();
-  await expect(page.getByText(de["pomodoro.stueck_weg"])).toHaveCount(0);
-  await page.getByRole("button", { name: de["pomodoro.oeffnen"] }).click();
-  await expect(page.getByRole("progressbar", { name: de["pomodoro.strickstueck"] })).toHaveAttribute("aria-valuenow", /^4\d$/);
+  // Ticket 338: Beim Abbruch geht Turnys Fenster von selbst auf, er sagt es in seiner Sprechblase.
+  await expect(page.getByText(de["pomodoro.blase.weg"])).toBeVisible();
 });

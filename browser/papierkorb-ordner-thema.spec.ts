@@ -1,5 +1,5 @@
 import { notizKurzSchema, notizSchema, ordnerSchema, themaSchema } from "../src/shared/schemas";
-import { de, expect, leisteOeffnen, test } from "./fixtures";
+import { de, expect, leisteOeffnen, test, menuePunkt } from "./fixtures";
 
 // Ticket 190: "Löschen" an einem Thema fragt nach, nennt, was immer mitgeht, und lässt wählen, was sonst mitgeht.
 // × an einem Ordner legt ihn samt Inhalt in den Papierkorb. Im Papierkorb steht nur das Thema oder der Ordner.
@@ -41,14 +41,14 @@ test("× am Ordner legt ihn nach Rückfrage samt Inhalt in den Papierkorb", asyn
   await page.request.post("/api/themen", { headers: ursprung, data: { name: "Herz", ordnerId: ordner.id } });
   await page.reload();
   const nav = await leisteOeffnen(page);
-  const zeile = nav.getByRole("button", { name: /Kardio/ }).locator("xpath=..");
+  const zeile = nav.getByRole("button", { name: /^Kardio/ }).locator("xpath=..");
 
-  await zeile.getByRole("button", { name: de["leiste.ordner_loeschen"] }).click();
+  await menuePunkt(zeile, de["leiste.ordner_loeschen"]);
   const rueckfrage = nav.getByRole("alertdialog", { name: de["leiste.ordner_loeschen"] });
   await expect(rueckfrage).toContainText(de["leiste.ordner_loeschen_frage"].replace("{name}", "Kardio"));
   await rueckfrage.getByRole("button", { name: de["loeschen"] }).click();
 
-  await expect(nav.getByRole("button", { name: /Kardio/ })).toBeHidden();
+  await expect(nav.getByRole("button", { name: /^Kardio/ })).toBeHidden();
   await expect(nav.getByRole("button", { name: "Herz", exact: true })).toBeHidden();
   await nav.getByRole("button", { name: de["papierkorb"] }).click();
   const liste = page.getByRole("main").getByRole("listitem");

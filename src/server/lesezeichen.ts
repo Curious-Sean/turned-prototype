@@ -6,7 +6,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import { karteikarte, versuch } from "./db/schema";
 import { neueKarte } from "./fsrs";
-import { idAusPfad, type Angemeldet } from "./http";
+import { type Angemeldet, idPflicht } from "./http";
 import { ausPapierkorbHolen, inPapierkorbLegen } from "./papierkorb";
 import { punkteLesen } from "./versuch";
 import type { Fehler } from "../shared/schemas";
@@ -46,8 +46,7 @@ export function lesezeichenRouten(db: Datenbank) {
   // Setzt das Lesezeichen: eine gesperrte Karte mit der Frage vorn und den Bewertungspunkten hinten, in der Session der
   // Frage (Ticket 142). Liegt sie im Papierkorb, kommt sie zurück. 201: neu, 200: lag schon vor.
   routen.post("/versuche/:id/lesezeichen", async (c) => {
-    const versuchId = idAusPfad(c);
-    if (!versuchId) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const versuchId = idPflicht(c);
     const { personId } = c.var;
     const ergebnis = await alsPerson(db, personId, async (tx) => {
       const abfrage = await abfrageLesen(tx, versuchId);
@@ -78,8 +77,7 @@ export function lesezeichenRouten(db: Datenbank) {
   // Nimmt das Lesezeichen zurück und legt die Karte in den Papierkorb. Hat die Person sie seither wiederholt oder Frage
   // oder Antwort geändert, gibt es 409 `geaendert`; mit `?bestaetigt=1` hat sie die Warnung bestätigt.
   routen.delete("/versuche/:id/lesezeichen", async (c) => {
-    const versuchId = idAusPfad(c);
-    if (!versuchId) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const versuchId = idPflicht(c);
     const bestaetigt = c.req.query("bestaetigt") === "1";
     const ergebnis = await alsPerson(db, c.var.personId, async (tx) => {
       const karte = await karteZu(tx, versuchId);

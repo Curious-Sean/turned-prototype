@@ -1,0 +1,143 @@
+{
+ "seiten": [
+  {
+   "nr": 1,
+   "zeitmarke": null,
+   "zeitmarken": [],
+   "text": "Sauerteig ansetzen\nMaking a sourdough starter\nAuszug aus / Excerpt from: The Sourdough Framework, Hendrik Kleinwächter\nDeutsch\nAuszug, Buchseiten 21 bis 28, Titelseite ergänzt von Turned. Die Seiten des Buchs\nsind unverändert.\nDas ganze Buch: https://github.com/hendricius/the-sourdough-framework\nLizenz: CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/. Auch dieser\nAuszug samt Titelseite steht unter dieser Lizenz.\nDer Autor hat mit Turned nichts zu tun und unterstützt Turned nicht.\nEnglish\nExcerpt, book pages 21 to 28, title page added by Turned. The pages of the book are\nunchanged.\nThe whole book: https://github.com/hendricius/the-sourdough-framework\nLicence: CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/. This\nexcerpt, including the title page, is under the same licence.\nThe author is not affiliated with Turned and does not endorse it.",
+   "zeichen": 764,
+   "bilder": 0,
+   "bildlastig": false,
+   "meldegruende": []
+  },
+  {
+   "nr": 2,
+   "zeitmarke": null,
+   "zeitmarken": [],
+   "text": "3 Making a sourdough starter\nIngredient Percentage Calculation\nFlour 1000 g 100 % 1000 g of 1000 g is 100 %\nWater 600 g 60 % 600 g of 1000 g is 60 %\nSourdough starter 100 g 10 % 100 g of 1000 g is 10 %\nSalt 20 g 2 % 20 g of 1000 g is 2 %\nTable 3.1: An example table demonstrating how to properly calculate using baker’s math\nIngredient Baker’s math Calculated value\nFlour 100 % 1400× 1 = 1400 g\nWater 60 % 1400× 0.6 = 840 g\nSourdough starter 10 % 1400× 0.1 = 140 g\nSalt 2 % 1400×0.02 = 28 g\nTable 3.2: An example recipe that uses 1400 g as its baseline and is then calculated using baker’s\nmath.\nFor each ingredient we calculate the percentage based on the flour available (1400 g).\nSo for the water we calculate 60 % based on 1400. Open up your calculator and type\nin 1400 × 0.6 and you have the exact value in grams that you should be using. For the\nsecond day, that is 840 g. Proceed to do the same thing for all the other ingredients and\nyou will know your recipe.\nLet’s say you would want to use 50 kg of flour the next day. What would you do? You\nwould simply proceed to calculate the percentages one more time. I like this way of\nwriting recipes a lot. Imagine you wanted to make some pasta. You would like to know\nhow much sauce you should be making. Now rather than making a recipe just for you,\na hungry family arrives. You are tasked with making pasta for 20 people. How would\nyou calculate the amount of sauce you need? You go to the internet and check a recipe\nand then are completely lost when trying to scale it up.\n3.2 The process of making a starter\nMaking a sourdough starter is very easy, all you need is a little bit of patience. It is in\nfact so easy that it can be summarized in a simple Flowchart 3.1 The flour you should\nuse to bootstrap your starter is ideally a whole flour. You could use whole-wheat,\nwhole-rye, whole-spelt or any other flour you have. In fact gluten free flours such as\nrice or corn would also work. Don’t worry, you can always change the flour later. Use\nwhatever whole flour you already have at hand.\n21",
+   "zeichen": 1642,
+   "bilder": 0,
+   "bildlastig": false,
+   "meldegruende": []
+  },
+  {
+   "nr": 3,
+   "zeitmarke": null,
+   "zeitmarken": [],
+   "text": "3 Making a sourdough starter\nFigure 3.1: A very active sourdough starter shown by the bubbles in the dough.\nMix 50 g\nflour + 50 g\nwater, stir\nWait\n24 h Ready?\nFeed the\nmixture >10 feeds? Discard all.\nStart over\nReady to use\nNo\nNo\nYes\nYes\nReady: Mixture has grown, has bubbles, and smells vinegary/yoghurty.\nFeed the mixture: Discard all but 10 g, mix in 50 g flour and 50 g water.\nFlowchart 3.1: The process of making a sourdough starter from scratch.\nYour flour is contaminated with millions of microbes. As explained before in the\nchapter about wild yeast and bacteria, these microbes live on the surface of the plant.\n22",
+   "zeichen": 510,
+   "bilder": 1,
+   "bildlastig": true,
+   "meldegruende": [
+    "vector-text",
+    "eigenes-bild"
+   ]
+  },
+  {
+   "nr": 4,
+   "zeitmarke": null,
+   "zeitmarken": [],
+   "text": "3 Making a sourdough starter\nThat’s why a whole flour works better because you have more natural contamination\nfrom the microbes you are trying to cultivate in your starter. More of them live on the\nhull compared to the endophytes living in the grain.\nStart by measuring approximately 50 g of both flour and water. The measurements\ndon’t have to be exact; you can use less or more, or just eyeball the proportions. These\nvalues are just shown as a reference.\nDon’t use chlorinated water when setting up your starter. Ideally, you should use\nbottled water. In certain regions like Germany, tap water is perfectly fine. Chlorine is\nadded to water as a disinfectant to kill microorganisms; you will not be able to grow a\nstarter with chlorinated water.\nIn this process, the hydration of your starter is 100 %. This means you’re using equal\namount of flour and water. Stir everything together so that all the flour is properly\nhydrated. This step activates the microbial spores in your mixture, drawing them out of\nhibernation and reviving them. Finally, cover your mixture but make sure the covering\nis not airtight. You still want some gas exchange to be possible. I like to use a glass and\nplace another inverted one on top.\nNow an epic battle begins, as visualized in Figure 3.2. In one study [4] scientists have\nidentified more than 150 different yeast species living on a single leaf of a plant. All of\nthe different yeasts and bacteria are trying to get the upper hand in this battle. Other\npathogens such as mold are also being activated as we added water. Only the strongest\nmost adaptable microorganisms will survive.\nBy adding water to the flour the starches start to degrade. The seedling tries to sprout\nbut it no longer can. Essential for this process is the amylase enzyme. The compact\nstarch is broken down to more digestible sugars to fuel plant growth. Glucose is what\nthe plant needs in order to grow. The microorganisms that survive this frenzy are\nadapted to consuming glucose.\nLuckily for us bakers, the yeast and bacteria know very well how to metabolize glucose.\nThis is what they have been fed in the wild by the plants. By forming patches on the\nleaf and protecting the plant from pathogens they received glucose in return for their\nservices. Each of the microbes tries to defeat the other by consuming the food fastest,\nproducing agents to inhibit food uptake by others or by producing bactericides and/or\nfungicides. This early stage of the starter is very interesting as more research could\npossibly reveal new fungicides or antibiotics.\nDepending on where your flour is from, the starting microbes of your starter might\nbe different than the ones from another starter. Some people have also reported how\nthe microbes from your hand or air can influence your starter’s microorganisms. This\nmakes sense to a certain extent. Your hand’s microbes might be good at fermenting\nyour sweat, but probably not so good at metabolizing glucose. The contamination of\nyour hands or air might play a minor role in the initial epic battle. But only the fittest\nmicrobes fitting the sourdough’s niche are going to survive.\n23",
+   "zeichen": 2599,
+   "bilder": 0,
+   "bildlastig": false,
+   "meldegruende": []
+  },
+  {
+   "nr": 5,
+   "zeitmarke": null,
+   "zeitmarken": [],
+   "text": "3 Making a sourdough starter\nFigure 3.2: A simple visualization of the microbial warfare that happens during the making\nof a sourdough starter. The wild spores on the plant and flour become activated\nthe moment flour and water is mixed. Only the most adapted flour-fermenting\nmicrobes will survive. Because of unwanted microbial fermentation it is advised\nto discard the feeding-leftovers of the first days. The surviving yeast and bacteria\ncontinuously try to outcompete each other for resources. New microbes have a hard\ntime entering the starter and are eliminated.\nThis means the microorganisms knowing how to convert maltose or glucose will have\nthe upper hand. Or the microbes fermenting the waste of the other microbes. Ethanol\ncreated by the yeast is metabolized by the bacteria in your sourdough. That’s why a\nsourdough has no alcohol. I can confirm the role of aerial contamination to a certain\n24",
+   "zeichen": 761,
+   "bilder": 2,
+   "bildlastig": true,
+   "meldegruende": [
+    "vector-text",
+    "eigenes-bild"
+   ]
+  },
+  {
+   "nr": 6,
+   "zeitmarke": null,
+   "zeitmarken": [],
+   "text": "3 Making a sourdough starter\nextent, when setting up a new sourdough starter the whole process is quite quick for\nme. After a few days my new starter seems to be quite alive already. This might be\ndue to previous contamination of flour fermenting microbes in my kitchen.\nWait for around 24 hours and observe what happens to your starter. You might see\nsome early signs of fermentation already. Use your nose to smell the dough. Look\nfor bubbles in the dough. Your dough might already have increased in size a little bit.\nWhatever you see and notice is a sign of the first battle.\nSome microbes have already been outperformed. Others have won the first battle.\nAfter around 24 hours most of the starch has been broken down and your microbes\nare hungry for additional sugars. With a spoon take around 10 g from the previous\nday’s mixture and place it in a new container. Again—you could also simply eye ball\nall the quantities. It does not matter that much. Mix the 10 g from the previous day\nwith another 50 g of flour and 50 g of water.\nNote the ratio of 1:5. I very often use 1 part of old culture with 5 parts of flour and\n5 parts of water. This is also very often the same ratio I use when making a dough. A\ndough is nothing else than a giant sourdough starter with slightly different properties.\nI’d always be using around 100 g to 200 g of starter for around 1000 g of flour (baker’s\nmath: 10 % to 20 %).\nHomogenize your new mixture again with a spoon. Then cover the mix again with\na glass or a lid. If you notice the top of your mixture dries out a lot consider using\nanother cover. The dried-out parts will be composted by more adapted microbes such\nas mold. In many user reports, I saw mold being able to damage the starter when the\nstarter itself dried out a lot.\nYou will still have some mixture left from your first day. As this contains possibly\ndangerous pathogens that have been activated make sure you discard this mixture.\nA rule of thumb is to begin keeping the discard, the moment you made your first\nsuccessful bread. At that point your discard is long-fermented flour that is an excellent\naddon used to make crackers, pancakes or delicious hearty sandwich bread…I also\nfrequently dry it and use it as a rolling agent for pizzas that I am making.2\nYou should hopefully again see some bubbles, the starter increasing in size and/or the\nstarter changing its smell. Some people give up after the second or third day, because\nthe signs might no longer be as dominant as they were on day one. The reason for this\nlies in only a few select microbes starting to take over the whole sourdough starter.\n2Discarding starter when preparing a new batch can be frustrating. With experience, bread-making\nbecomes more efficient, and excess discard is rarely produced. It is possible to prepare just the right\namount of starter needed for bread dough. In fact, a fully depleted starter can even be revived using\na small portion of bread dough. Any leftover discard, rich in spores, can also serve as a backup to\ncreate a new sourdough starter. Simply mix the discard with a little flour and water, and it will spring\nback to life. That is a great option if the starter was accidentally depleted. A practical approach is\nto store all discard in a single jar in the fridge, adding new discard on top as needed and using it\nwhenever required.\n25",
+   "zeichen": 2737,
+   "bilder": 0,
+   "bildlastig": false,
+   "meldegruende": []
+  },
+  {
+   "nr": 7,
+   "zeitmarke": null,
+   "zeitmarken": [],
+   "text": "3 Making a sourdough starter\nThe most adaptable ones are going to win, they are very small in quantity and will\ngrow in population with each subsequent feeding. Even if you see no signs of activity\ndirectly, do not worry, there is activity in your starter at a microscopic level.\n24 hours later again we will repeat the same thing again until we see that our sourdough\nstarter is active. More on that in the next section of this book.\n3.3 Determining starter readiness\nFor some people the whole process of setting up a starter takes only 4 days. For others it\ncan take 7 days, for some even 20 days. This depends on several factors including how\ngood your wild microbes are at fermenting flour. Generally speaking, with each feeding\nyour starter becomes more adapted to its environment. Your starter will become better\nat fermenting flour. That’s why a very old and mature starter you receive from a friend\nmight be stronger than your own starter initially. Over time your sourdough starter\nwill catch up. Similarly, modern baking yeast has been isolated like this from century\nold sourdough starters.\nThe key sign to look at is bubbles that you see in your starter jar. This is a sign that the\nyeast is metabolizing your dough and creates CO2. The CO2 is trapped in your dough\nmatrix and then visualized on the edges of the container.\nAlso note the size increase of your dough. The amount the dough increases in size\nis irrelevant. Some bakers claim it doubles, triples or quadruples. The amount of\nsize increase depends on your microbes, but also on the flour that you use to make\nthe starter. Wheat flour contains more gluten and will thus result in a larger size\nincrease. At the same time the microbes are probably not more active compared to\nwhen living in rye sourdough. You could only argue that wheat microbes might be\nbetter at breaking down gluten compared to rye microbes. That’s one of the reasons\nwhy I decided to change the flour of my sourdough starter quite often. I had hoped to\ncreate an all-around starter that can ferment all sorts of different flour.3\nYour nose is also a great tool to determine starter readiness. Depending on your starter’s\nmicrobiome you should notice either the smell of lactic acid or acetic acid. Lactic acid\nhas dairy yogurty notes. The acetic acid has very strong pungent vinegary notes. Some\ndescribe the smell as glue or acetone. Combining the visual clues of size increase and\npockets plus the smell is the best way to determine starter readiness.\nIn rare events your flour might be treated and prevent microbe growth. This can\nhappen if the flour is not organic and a lot of biochemical agents have been used by\n3Whether this is working, I can’t scientifically say. Typically the microbes that have once taken place\nare very strong and won’t allow other microbes to enter. My starter has initially been made with rye\nflour. So chances are that the majority of my microorganisms are from a rye source.\n26",
+   "zeichen": 2437,
+   "bilder": 0,
+   "bildlastig": false,
+   "meldegruende": []
+  },
+  {
+   "nr": 8,
+   "zeitmarke": null,
+   "zeitmarken": [],
+   "text": "3 Making a sourdough starter\nCreate a\nstarter\nStarter last\nfed within\n3 days?\nFeed starter twice:\n48 h before\n6 h to 12 h before\nFeed starter 6 h\nto 12 h before\nmaking dough.\nUse a 1:10:10 ratio:\n10 g starter,\n100 g flour,\n100 g water.\nUse a 1:5:5 ratio:\n10 g starter,\n50 g flour,\n50 g water.\nBubbly?\nIncreased in\nsize?\nVinegary or\nyogurty\nsmell?\nPrepare\ndough\nNo\nYes\nNo\nYes\nNo\nYes\nCheck if starter is ready to be used\nFlowchart 3.2: A flow chart showing you how to determine if your sourdough starter is ready\nto be used. Make sure to wait at least 6 h to 12 h after feeding your starter to\ncheck its readiness. To evaluate it, look at your starter’s size increase, airy texture\nand take note of its smell. All three factors are important to properly evaluate\nyour starter’s activity level. An active starter is an important foundation for a\nsuccessful dough fermentation\nthe farmer. In that case simply try again with different flour. Ten days is a good period\nof time to wait before trying again.\nAnother methodology used by some bakers is the so called float test. The idea is to\ntake a piece of your sourdough starter and place it on top of some water, if the dough\nis full with gas it will float on top of the water. If it’s not ready, it can’t float and will\nsink to the bottom. This test does not work with every flour, rye flour for instance can’t\nretain the gas as well as wheat flour and thus in some cases will not float. That’s why\nI personally don’t use this test and can’t recommend it.\nOnce you see your starter is ready I would recommend giving it one last feeding\nand then you are ready to make your dough in the evening or the next day. For the\ninstructions on how to make your first dough please refer to the next chapters (7 and 8)\nin this book.\nIf your first bread failed, chances are your fermentation hasn’t worked as expected.\nIn many cases the reason is your sourdough starter. Maybe the balance of bacteria\n27",
+   "zeichen": 1567,
+   "bilder": 0,
+   "bildlastig": false,
+   "meldegruende": [
+    "vector-text"
+   ]
+  },
+  {
+   "nr": 9,
+   "zeitmarke": null,
+   "zeitmarken": [],
+   "text": "3 Making a sourdough starter\nand yeast isn’t optimal yet. In that case a good solution is to keep feeding your starter\nonce per day. With each feeding your starter becomes better at fermenting flour. The\nmicrobes will adapt more and more to the environment. Please also consider reading\nthe stiff sourdough starter chapter in this book. The stiff sourdough starter helps to\nboost the yeast part of your sourdough and balance the fermentation.\n3.4 Maintenance\nMake your\nbread dough\nAll starter\nused?\nTake 10 g\nof your\nbread dough\nTake all but\nnot more\nthan 10 g of\nyour starter\nYes\nNo\nFeed using\n1:5:5 ratio\nBake next\nday?\nMake bread\ndough again\nafter 8 h\nto 12 h\nYes\nBaking in\nnext 2\nweeks?\nStore starter\nin fridge at\n4 °C (40 °F)\nYes\nFeed again\nusing 1:5:5\nratio 8 h to\n12 h before\nmaking dough\nNo\nHave a\nfreezer?\nNo\nDry your\nstarter\nFreeze your\nstarter\nNo\nYes\nReactivate\nstarter for 3\ndays with daily\n1:5:5 feedings\nFlowchart 3.3: A full flowchart showing you how to conduct proper sourdough starter mainte-\nnance. You can use a piece of your dough as the next starter. You can also use\nleft-over starter and feed it again. Choose an option that works best for your own\nschedule. The chart assumes that you are using a starter at a 100 % hydration\nlevel. Adjust the water content accordingly when you use a stiff starter.\nYou have made your sourdough starter and your first bread. How do you perform\nmaintenance for your starter? There are countless different maintenance methods out\nthere. Some people go completely crazy about their starter and perform daily feedings\nof the starter. The key to understanding how to properly conduct maintenance is to\n28",
+   "zeichen": 1361,
+   "bilder": 0,
+   "bildlastig": false,
+   "meldegruende": [
+    "vector-text"
+   ]
+  }
+ ],
+ "inhaltsverzeichnis": [
+  {
+   "titel": "The process of making a starter",
+   "seite": 2,
+   "ebene": 2
+  },
+  {
+   "titel": "Determining starter readiness",
+   "seite": 7,
+   "ebene": 2
+  },
+  {
+   "titel": "Maintenance",
+   "seite": 9,
+   "ebene": 2
+  }
+ ],
+ "bilder": [
+  {
+   "nr": 3,
+   "art": "beschreibung",
+   "text": "Figure 3.1, photo of a glass jar with a sourdough starter, headline \"What a beauty!\". Three labels point at the starter: \"Very active fermentation\", \"Beautiful little bubbles\", \"Bubbles are equally distributed throughout the starter\". A cartoon loaf says: \"This is exactly the look we are trying to achieve!\"\n\nFlowchart 3.1, making a sourdough starter from scratch:\n1. Mix 50 g flour + 50 g water, stir.\n2. Wait 24 h.\n3. Ready?\n   - Yes: ready to use.\n   - No: more than 10 feeds?\n     - Yes: discard all, start over.\n     - No: feed the mixture, then back to step 2.\nLegend: \"Ready\" means the mixture has grown, has bubbles, and smells vinegary/yoghurty. \"Feed the mixture\" means discard all but 10 g, mix in 50 g flour and 50 g water."
+  },
+  {
+   "nr": 5,
+   "art": "beschreibung",
+   "text": "Figure 3.2, six panels showing the microbial warfare in a new starter. Small black symbols stand for different microbes, red flames appear between them from day 1 on.\n1. \"Microbes in the wild\": ears of wheat surrounded by microbes.\n2. \"Spores on flour\": a jar of flour surrounded by microbes.\n3. \"Day 1: Microbial war\": a jar of starter, microbes and flames around it.\n4. \"Day 3: Flour fermenting microbes succeed\": the same jar, microbes and flames.\n5. \"Day 7: Only most adapted microbes remain\": the same jar, microbes and flames.\n6. \"Day 7+: New microbes are eliminated\": the jar with two large microbes next to it, a bacterium and a fungus. Two small microbes at the bottom stand between flames."
+  },
+  {
+   "nr": 8,
+   "art": "abschrift",
+   "text": "Flowchart 3.2, is the starter ready to be used:\n1. Create a starter.\n2. Starter last fed within 3 days?\n   - No: feed starter twice, 48 h before and 6 h to 12 h before. Use a 1:10:10 ratio: 10 g starter, 100 g flour, 100 g water. Then go to step 4.\n   - Yes: go to step 3.\n3. Feed starter 6 h to 12 h before making dough. Use a 1:5:5 ratio: 10 g starter, 50 g flour, 50 g water. Then go to step 4.\n4. Bubbly? Increased in size?\n   - No: back to step 3.\n   - Yes: go to step 5.\n5. Vinegary or yogurty smell?\n   - No: back to step 3.\n   - Yes: prepare dough.\nA brace under steps 4 and 5 says: \"Check if starter is ready to be used\"."
+  },
+  {
+   "nr": 9,
+   "art": "abschrift",
+   "text": "Flowchart 3.3, sourdough starter maintenance:\n1. Make your bread dough.\n2. All starter used?\n   - Yes: take 10 g of your bread dough.\n   - No: take all but not more than 10 g of your starter.\n3. Both paths: feed using 1:5:5 ratio.\n4. Bake next day?\n   - Yes: make bread dough again after 8 h to 12 h.\n   - No: go to step 5.\n5. Baking in next 2 weeks?\n   - Yes: store starter in fridge at 4 °C (40 °F), then feed again using 1:5:5 ratio 8 h to 12 h before making dough.\n   - No: go to step 6.\n6. Have a freezer?\n   - No: dry your starter.\n   - Yes: freeze your starter.\n   Both paths: reactivate starter for 3 days with daily 1:5:5 feedings."
+  }
+ ]
+}

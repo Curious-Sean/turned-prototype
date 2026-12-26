@@ -88,6 +88,7 @@ function LinkImText(props: { notizId: string; ueberschriftId: string }) {
         {geloescht || t("notiz.unbenannt")} · {t("link.im_papierkorb")}{" "}
         <button
           type="button"
+          className="link"
           onClick={() => {
             void wiederherstellen(props.notizId);
           }}
@@ -163,6 +164,7 @@ export function ImPapierkorb(props: { text: string; dokumentId: string }) {
       {props.text} · {t("link.im_papierkorb")}{" "}
       <button
         type="button"
+        className="link"
         onClick={() => {
           void dokumentWiederherstellen(props.dokumentId);
         }}

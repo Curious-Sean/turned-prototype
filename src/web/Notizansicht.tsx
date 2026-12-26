@@ -1,24 +1,20 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { BlockNoteView } from "@blocknote/mantine";
-import { useCreateBlockNote } from "@blocknote/react";
-import { de as bnDe, en as bnEn } from "@blocknote/core/locales";
 import "@blocknote/mantine/style.css";
 import type { Notiz, NotizAendern, VerlinktVon } from "../shared/schemas";
-import type { Schluessel } from "../shared/woerterbuch";
-import { inPapierkorbLegen, linkZieleLaden, notizBildHochladen, notizenLaden, papierkorbLaden, wiederherstellen, notizLaden, notizObsidianPfad, notizSpeichern, verlinktVonLaden } from "./api";
+import { inPapierkorbLegen, linkZieleLaden, notizenLaden, papierkorbLaden, wiederherstellen, notizLaden, notizObsidianPfad, notizSpeichern, verlinktVonLaden } from "./api";
 import { inhaltFuerEditor } from "./notiz-inhalt";
 import { ueberschriftenIn, type ZielLink } from "../shared/notiz-links";
 import type { LinkZiele } from "../shared/schemas";
-import { editorSchema, NotizLesen, NotizMenues, notizTheme } from "./NotizEditor";
+import { NotizLesen, NotizMenues, notizTheme, useNotizEditor } from "./NotizEditor";
 import { EinbettungKontext } from "./NotizEinbettung";
 import { type LinkZiel, NotizLinkKontext, type NotizLinks } from "./NotizLink";
-import { useSprache, useT } from "./sprache";
+import { useT } from "./sprache";
 import { Loeschen } from "./Loeschen";
 import { VerlinktKontext } from "./Verlinkt";
 import { Icon } from "./Icon";
-
-/** So lange nach der letzten Änderung speichert die Ansicht. Kurz genug, dass beim Neuladen kaum etwas fehlt. */
-const SPEICHERN_NACH_MS = 500;
+import { Herunterladen } from "./Herunterladen";
+import { useSelbstspeicher } from "./selbstspeicher";
 
 /**
  * Eine eigene Notiz zum Schreiben (Ticket 96), aufgebaut wie die Ansicht "Notiz" im Mockup: Zeile mit Art und Ort,
@@ -26,7 +22,7 @@ const SPEICHERN_NACH_MS = 500;
  * von turned (Ticket 97, `NotizEditor.tsx`). Bilder lädt der Editor beim Einfügen sofort hoch, auch aus der
  * Zwischenablage, und speichert im Text nur ihre Adresse (Ticket 112). Gespeichert wird ohne eigenen Knopf, kurz nach jeder Änderung,
  * und sofort, wenn die Person die Ansicht verlässt oder die Seite neu lädt. "Löschen" aus dem Mockup legt die Notiz
- * nach einer Rückfrage in den Papierkorb (Ticket 99). Export (Ticket 107): "Als PDF" öffnet das Drucken des Browsers, der Druckstil in `stil.css` zeigt
+ * nach einer Rückfrage in den Papierkorb (Ticket 99). Export (Ticket 107), seit Ticket 257 hinter einem Icon mit Wahl: "Als PDF" öffnet das Drucken des Browsers, der Druckstil in `stil.css` zeigt
  * nur die Notiz. "Als MD und PNG" lädt ein ZIP mit Markdown, Skizzen und Bildern. Verlässt die Person die Notiz ohne Titel,
  * vergibt der Server "Unbenannt" mit der nächsten freien Nummer (Ticket 153).
  */
@@ -114,87 +110,25 @@ function Editor(props: {
       window.cancelAnimationFrame(bild);
     };
   }, [props.ueberschriftId]);
-  const { sprache } = useSprache();
   const { id, herkunft } = props.notiz;
   const [titel, setTitel] = useState(props.notiz.titel);
-  const bnWoerterbuch = sprache === "en" ? bnEn : bnDe;
-  // Meldet ein gescheitertes Hochladen. Als Ref, weil BlockNote `uploadFile` nur beim Anlegen des Editors übernimmt.
-  const bildFehler = useRef<(schluessel: Schluessel) => void>(() => undefined);
-  bildFehler.current = (schluessel) => {
-    props.melden(t(schluessel), schluessel === "notiz.bild.fehler");
-  };
-  const editor = useCreateBlockNote({
-    schema: editorSchema,
-    dictionary: {
-      ...bnWoerterbuch,
-      placeholders: { ...bnWoerterbuch.placeholders, emptyDocument: t("notiz.platzhalter") },
-      suggestion_menu: { ...bnWoerterbuch.suggestion_menu, no_items_title: t("notiz.menue.leer") },
+  const editor = useNotizEditor(
+    id,
+    props.notiz.inhalt.length > 0 ? inhaltFuerEditor(props.notiz.inhalt) : undefined,
+    (schluessel) => {
+      props.melden(t(schluessel), schluessel === "notiz.bild.fehler");
     },
-    // BlockNote verlangt mindestens einen Block oder nichts. Die Blöcke stammen aus BlockNote selbst.
-    initialContent: props.notiz.inhalt.length > 0 ? (inhaltFuerEditor(props.notiz.inhalt) as never) : undefined,
-    uploadFile: async (datei) => {
-      const ergebnis = await notizBildHochladen(id, datei);
-      if (ergebnis.ok) return ergebnis.wert.url;
-      const schluessel: Schluessel =
-        ergebnis.code === "format_unbekannt"
-          ? "notiz.bild.fehler.format"
-          : ergebnis.code === "datei_zu_gross"
-            ? "notiz.bild.fehler.gross"
-            : ergebnis.code === "svg_unlesbar"
-              ? "notiz.bild.fehler.svg"
-              : "notiz.bild.fehler";
-      bildFehler.current(schluessel);
-      throw new Error(`Bild nicht hochgeladen: ${String(ergebnis.status)}`);
-    },
-  });
+  );
   const { melden } = props;
-  // Die Meldung als Ref: `t` ist bei jeder Darstellung neu, und das Speichern soll nicht jedes Mal neu entstehen.
-  const fehlerText = useRef("");
-  fehlerText.current = t("notiz.fehler_speichern");
-
-  /** Was seit dem letzten Speichern geändert ist. Leer heisst: alles gespeichert. */
-  const offen = useRef<NotizAendern>({});
-  const uhr = useRef<number | undefined>(undefined);
-
-  /** Speichert das Offene. `keepalive` heisst: Die Person verlässt die Notiz, die Anfrage schliesst sie auch (Ticket 153). */
-  const speichern = useCallback(
-    (keepalive: boolean) => {
-      window.clearTimeout(uhr.current);
-      const aenderung: NotizAendern = keepalive ? { ...offen.current, schliessen: true } : offen.current;
-      if (aenderung.titel === undefined && aenderung.inhalt === undefined && !aenderung.schliessen) return;
-      offen.current = {};
-      void notizSpeichern(id, aenderung, keepalive).then((ergebnis) => {
-        if (ergebnis.ok) return;
-        // Beim nächsten Speichern noch einmal, ohne neuere Änderungen zu überschreiben.
-        offen.current = { titel: aenderung.titel, inhalt: aenderung.inhalt, ...offen.current };
-        if (!keepalive) melden(fehlerText.current, true);
-      });
+  // Beim Verlassen schliesst die Anfrage die Notiz auch, dann vergibt der Server einen fehlenden Titel (Ticket 153).
+  const speicher = useSelbstspeicher<NotizAendern>(
+    async (aenderung, verlassen) => {
+      const ergebnis = await notizSpeichern(id, aenderung, verlassen);
+      if (!ergebnis.ok && !verlassen) melden(t("notiz.fehler_speichern"), true);
+      return ergebnis.ok;
     },
-    [id, melden],
+    { schliessen: true },
   );
-
-  const vormerken = useCallback(
-    (aenderung: NotizAendern) => {
-      offen.current = { ...offen.current, ...aenderung };
-      window.clearTimeout(uhr.current);
-      uhr.current = window.setTimeout(() => {
-        speichern(false);
-      }, SPEICHERN_NACH_MS);
-    },
-    [speichern],
-  );
-
-  // Verlässt die Person die Ansicht oder die Seite, geht das Offene sofort weg, auch beim Neuladen.
-  useEffect(() => {
-    const weg = () => {
-      speichern(true);
-    };
-    window.addEventListener("pagehide", weg);
-    return () => {
-      window.removeEventListener("pagehide", weg);
-      weg();
-    };
-  }, [speichern]);
 
   const { herkunftOeffnen, geloescht } = props;
   // Ticket 106: Die offene Notiz ist die erste Vorfahrin jeder Einbettung darin.
@@ -205,33 +139,25 @@ function Editor(props: {
       {/* Export (Ticket 107) rechts in der Zeile mit Art und Ort, daneben "Löschen" wie im Mockup (Ticket 99). */}
       <div className="notiz-kopf">
         <span className="notiz-art">
-          {props.notiz.thema ? t("notiz.art_im_thema", { thema: props.notiz.thema.name.toLocaleUpperCase(sprache) }) : t("notiz.art")}
+          {props.notiz.thema ? t("notiz.art_im_thema", { thema: props.notiz.thema.name }) : t("notiz.art")}
         </span>
         {/* Eingebettet ohne Export: Der Druckstil zeigt nur eine Notiz als ganze Seite. */}
         {!props.eingebettet && (
           <>
-            <button
-              type="button"
-              className="notiz-export"
-              onClick={() => {
+            <Herunterladen
+              drucken={() => {
                 window.print();
               }}
-            >
-              <Icon name="picture_as_pdf" groesse={16} />
-              {t("notiz.als_pdf")}
-            </button>
-            <a className="notiz-export" href={notizObsidianPfad(id)} download>
-              <Icon name="download" groesse={16} />
-              {t("notiz.als_md_png")}
-            </a>
+              zipPfad={notizObsidianPfad(id)}
+            />
           </>
         )}
         {geloescht && (
           <Loeschen
             frage="notiz.loeschen_frage"
-            loeschen={() => {
+            loeschen={async () => {
               // Erst das Offene speichern, damit es mit der Notiz im Papierkorb liegt und wiederkommt.
-              speichern(false);
+              await speicher.speichern();
               return inPapierkorbLegen("notiz", id);
             }}
             geloescht={geloescht}
@@ -258,7 +184,7 @@ function Editor(props: {
         aria-label={t("notiz.titel")}
         onChange={(e) => {
           setTitel(e.target.value);
-          vormerken({ titel: e.target.value });
+          speicher.vormerken({ titel: e.target.value });
           props.titelGeaendert?.(e.target.value);
         }}
       />
@@ -274,7 +200,7 @@ function Editor(props: {
           slashMenu={false}
           filePanel={false}
           onChange={() => {
-            vormerken({ inhalt: editor.document });
+            speicher.vormerken({ inhalt: editor.document });
           }}
         >
           <NotizMenues />

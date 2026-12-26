@@ -5,7 +5,7 @@ import type { SkizzeSzene, Sprache } from "../shared/schemas";
 
 /**
  * Excalidraw lädt seine Schriften von hier statt von esm.sh. vite.config.ts legt sie unter /excalidraw/fonts/ ab.
- * Fehlt eine Datei dort, fragt Excalidraw doch esm.sh.
+ * Fehlt eine Datei dort, will Excalidraw esm.sh fragen. Das sperrt die Content Security Policy (Ticket 518).
  */
 (window as { EXCALIDRAW_ASSET_PATH?: string }).EXCALIDRAW_ASSET_PATH = "/excalidraw/";
 

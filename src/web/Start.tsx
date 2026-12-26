@@ -1,11 +1,15 @@
+import { KartenErstellenOhneThema } from "./Karteikarten";
+import { Hinweise } from "./Hinweise";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
+  GespeicherteVorlage,
   InhaltArt,
   InhaltEintrag,
+  LernzieleSpeichern,
+  Lerntreffer,
   Profil,
   SessionStarten,
   ThemenUebersicht,
-  Weitermachen as WeitermachenListe,
 } from "../shared/schemas";
 import { Ablenkungen } from "./Ablenkungen";
 import { useLernzeit } from "./aktiveMinuten";
@@ -15,56 +19,81 @@ import {
   type Gezeigt,
 } from "./Dokumentansicht";
 import {
+  diagrammAnlegen,
   einstellungenAendern,
   hintergrundAendern,
+  lernzieleSpeichern,
   notizAnlegen,
   profilLaden,
+  sessionLaden,
   sessionStarten,
   sessionUnterbrechen,
+  wiederholenLaden,
   themenLaden,
-  weitermachenLaden,
 } from "./api";
-import { Gespraech } from "./Gespraech";
+import { useGeoeffnet } from "./TagesTodos";
+import { KaestenWahl } from "./Uebersicht";
+import { GrosseListe } from "./GrosseListe";
+import type { Reiter } from "./Listenkopf";
+import { Uebersichtskaesten } from "./Startkasten";
+import { Randgriff, Spaltengriff } from "./Uebersichtsgriffe";
+import { Erstellen } from "./Erstellen";
+import { EinstellungenAendernKontext } from "./Guttun";
 import { Icon } from "./Icon";
+import { Lernsuche } from "./Lernsuche";
 import { Inhaltsseite } from "./Inhaltsseite";
 import { Kalender } from "./Kalender";
-import { LeistensucheKontext, type ZurSession } from "./Leistensuche";
+import { LeistensucheKontext, type ZumELearning, type ZurSession } from "./Leistensuche";
 import { NeueSession } from "./NeueSession";
 import { NeuesThema } from "./NeuesThema";
+import { Demo } from "./Demo";
 import { Diagrammansicht } from "./Diagrammansicht";
 import { MeldenAnbieter, MeldenKnopf } from "./Meldefenster";
 import { Notizansicht } from "./Notizansicht";
 import { Pomodoro } from "./Pomodoro";
+
+const LETZTE_SESSION_SPEICHER = "turned.pomodoro.letzteSession";
 import {
   EinstellungenKontext,
+  EinstellungenOeffnenKontext,
+  type EinstellungenZiel,
   einstellungenAus,
   Einstellungsfenster,
   type Einstellungen,
 } from "./Einstellungen";
 import { Profilseite, StreakKnopf } from "./Profil";
+import { VorlagenKontext } from "./Filterwahl";
+import { Gluecksrad, heuteEintraegeLaden, RadKnopf } from "./Gluecksrad";
+import { ELearningErstellen } from "./ELearning";
 import { Gemeinsam } from "./Gemeinsam";
 import { VerlinktKontext } from "./Verlinkt";
 import { GespeicherteSkizze } from "./Skizzeneditor";
 import type { ZielLink } from "../shared/notiz-links";
-import type { LinkZiele } from "../shared/schemas";
-import { SessionAnsicht } from "./SessionAnsicht";
+import type { LinkZiele, UebersichtKasten } from "../shared/schemas";
+import { SessionAnsicht, type Sessionsteuerung } from "./SessionAnsicht";
 import { Papierkorb } from "./Papierkorb";
 import { MitschriftSeite } from "./Mitschrift";
-import { Seitenleiste } from "./Seitenleiste";
+import { Seitenleiste, type PlusArt } from "./Seitenleiste";
+import { hochgeladen, HochladenDialog, hochladenMeldungen } from "./Dokumente";
 import { MeineFehler } from "./Fehler";
 import { Transparenzseite } from "./Transparenz";
 import { Impressum } from "./Impressum";
 import { useT } from "./sprache";
-import { TermineAnbieter, TermineHeute } from "./Termine";
+import { TermineAnbieter } from "./Termine";
 import { Themenseite } from "./Themenseite";
 import {
-  Auswahlseite,
   Durchgang,
   SessionNacherzaehlen,
-  WiederholenHeute,
+  planAus,
   type Durchgangsplan,
 } from "./Wiederholen";
-import type { WiederholSession } from "../shared/schemas";
+import type { WiederholSession, WiederholWahl } from "../shared/schemas";
+
+/** Was "Neue Session" zum Starten liefert: die Felder der Session und die neuen Lernziele für das Thema (Ticket 237). */
+interface Startbereit {
+  eingabe: SessionStarten;
+  neueLernziele: LernzieleSpeichern["lernziele"];
+}
 
 type Ansicht =
   | { art: "heute" }
@@ -80,12 +109,17 @@ type Ansicht =
     }
   | { art: "notiz"; id: string; ueberschriftId?: string }
   | { art: "diagramm"; id: string }
-  | { art: "inhalte"; was: InhaltArt; anfrage?: string }
-  | { art: "auswahl" }
+  /** Ticket 350: `neu` öffnet die Seite gleich mit "+ Neue Skizze" oder "+ Neues Todo", aus dem Plus der Seitenleiste. */
+  | { art: "inhalte"; was: InhaltArt; anfrage?: string; neu?: true }
+  /** Ticket 498: die Liste der Übersicht gross. */
+  | { art: "liste" }
   | { art: "durchgang"; plan: Durchgangsplan; zurueck: Ansicht }
   | { art: "streak" }
-  /** Ticket 39: "Gemeinsam lernen" mit der Challenge. */
-  | { art: "gemeinsam" }
+  /** Ticket 39: "Gemeinsam lernen" mit der Challenge. Ticket 42: `link`, ein angeklickter Link zu einem E-Learning. */
+  | { art: "gemeinsam"; link?: string }
+  /** Ticket 42: der Assistent "Neues E-Learning". */
+  /** Ticket 155: mit `id` ändert der Assistent dieses E-Learning und speichert eine neue Fassung. */
+  | { art: "e_learning_neu"; id?: string }
   | { art: "nacherzaehlen"; session: WiederholSession; zurueck: Ansicht }
   /** Ticket 164: `aufgeklappt`, der Fehler aus der Seitenleiste, steht mit Lösung aufgeklappt da. */
   | { art: "fehler"; aufgeklappt?: string }
@@ -95,16 +129,26 @@ type Ansicht =
   | { art: "impressum" };
 
 /**
+ * Wohin es nach einem Durchgang geht, entschieden am 25.12.2026 vom Gründer (Ticket 498): Gehören alle Karten zu einem
+ * Thema, auf dessen Seite. Sonst dorthin zurück, wo der Durchgang begann.
+ */
+function nachDurchgang(plan: Durchgangsplan, beginn: Ansicht): Ansicht {
+  const [erste] = plan.karten;
+  return erste?.themaId && plan.karten.every((k) => k.themaId === erste.themaId) ? { art: "thema", id: erste.themaId } : beginn;
+}
+
+/**
  * Oberfläche nach dem Login, wie im Mockup: obere Leiste mit ☰, Turned, geöffneten Themen als Reiter und +.
  * Das + öffnet ein Menü mit "Neue Session" und "Neues Thema". Nach "Plan erstellen" in "Neue Session" kommt der
  * Ablenkungs-Hinweis, falls die Person ihn nicht abgeschaltet hat. Erst danach startet die Session, und ihre Ansicht
  * öffnet sich mit dem Plan.
  * Die Übersicht zeigt vorerst den Gruss und das Gespräch mit Turny. Weitere Inhalte kommen in späteren Tickets.
  * "Dein Hintergrund" liegt hier, weil "Neues Thema" und jede Themenseite ihn zeigen und ändern.
+ * Rechts im Kopf öffnet die Lupe die Suche im Vollbild (Ticket 248). Abmelden steht in den Einstellungen im Konto.
  * Rechts im Kopf öffnet das Kalendersymbol den Kalender mit den Terminen aller Themen.
  * Ein Dokument unter "Nicht zugeordnet" öffnet die Seitenleiste im Viewer, "Zurück" führt zur Übersicht (Ticket 81).
  * Ebenso ein Treffer der Suche in der Seitenleiste, dann an seiner Stelle (Ticket 14).
- * Der Reiter "Alle Dokumente" im Viewer öffnet die Seitenleiste mit seiner Anfrage (Ticket 124).
+ * Die Seitenleiste öffnet mit einer Anfrage, etwa für "Dokument hinzufügen" (Ticket 200).
  * Eine eigene Notiz öffnet sie zum Schreiben, wie die Ansicht "Notiz" im Mockup; "Turned" führt zurück (Ticket 96).
  */
 export function Start(props: {
@@ -114,26 +158,38 @@ export function Start(props: {
   administrator: boolean;
   /** Ticket 39: gleich die Seite "Streak" öffnen, etwa nach dem Bestätigen einer Einladung. */
   zuFreunden?: boolean;
+  /** Ticket 42: ein angeklickter Link zu einem E-Learning. "Gemeinsam lernen" öffnet ihn im Dialog "Link öffnen". */
+  eLearningLink?: string;
   /** Die Einstellungen der Person beim Laden (Ticket 40). */
   einstellungen: Einstellungen;
+  /** Ticket 484: beim Laden, danach hält `Start` sie. */
+  vorlagen: GespeicherteVorlage[];
   /** "Konto löschen" ist durch, die Person ist abgemeldet (Ticket 40). */
   kontoGeloescht: () => void;
   abmelden: () => void;
 }) {
   const t = useT();
+  /** Ticket 221: zählt, wie oft eine Session in ein anderes Thema zog. Themenseite und Session laden dann neu. */
+  const [umzuege, setUmzuege] = useState(0);
   const [uebersicht, setUebersicht] = useState<ThemenUebersicht>({
     ordner: [],
     themen: [],
   });
   const [ansicht, setAnsicht] = useState<Ansicht>(
-    props.zuFreunden ? { art: "streak" } : { art: "heute" },
+    props.eLearningLink ? { art: "gemeinsam", link: props.eLearningLink } : props.zuFreunden ? { art: "streak" } : { art: "heute" },
   );
+  // Ticket 42: Der Link steht jetzt im Dialog "Link öffnen", die Adresse geht zurück auf "/".
+  useEffect(() => {
+    if (props.eLearningLink) window.history.replaceState(null, "", "/");
+  }, [props.eLearningLink]);
   /** Ticket 27: Die offene Session ist unterbrochen oder fertig, der Pomodoro steht still wie im Mockup. */
   const [sessionRuht, setSessionRuht] = useState(false);
   /** Ticket 172: Der Pomodoro steht in der Pause. Dann fragt Turny bei Stille nicht nach, und die Minuten zählen nicht. */
   const [pomodoroPause, setPomodoroPause] = useState(false);
+  /** Ticket 252: Pause und Abschliessen der offenen Session, für den Pomodoro. */
+  const [sessionsteuerung, setSessionsteuerung] = useState<Sessionsteuerung | null>(null);
   /**
-   * Ticket 227: Abbrüche der Person in einer Session, "Unterbrechen", "Abschliessen" und Verlassen. Jeder kostet Turny
+   * Ticket 227: Abbrüche der Person in einer Session, "Abschliessen" und Verlassen. Jeder kostet Turny
    * sein angefangenes Strickstück, ausser die Batterie ist tief.
    */
   const [abbrueche, setAbbrueche] = useState(0);
@@ -146,6 +202,35 @@ export function Start(props: {
     if (sessionVorher.current !== null && sessionVorher.current !== offeneSession) abbrechen();
     sessionVorher.current = offeneSession;
   }, [offeneSession, abbrechen]);
+  /**
+   * Ticket 327, entschieden am 21.12.2026 vom Gründer: die zuletzt geöffnete Session. Ausserhalb einer Session führt
+   * "Weiter" im Pomodoro dorthin zurück. Eine abgeschlossene oder gelöschte Session vergisst die App.
+   */
+  const [letzteSession, setLetzteSession] = useState<string | null>(() => localStorage.getItem(LETZTE_SESSION_SPEICHER));
+  useEffect(() => {
+    if (offeneSession !== null) setLetzteSession(offeneSession);
+  }, [offeneSession]);
+  useEffect(() => {
+    if (sessionsteuerung?.abgeschlossen) setLetzteSession(null);
+  }, [sessionsteuerung?.abgeschlossen]);
+  // Ticket 388, entschieden am 22.12.2026 vom Gründer: Die Session übersteht den Neustart, im Browser wie der Wert
+  // "Zeit sichtbar" des Pomodoro. Nach dem Neustart prüft die App einmal, ob es sie noch gibt und ob sie offen ist.
+  const [nachNeustart, setNachNeustart] = useState(letzteSession !== null);
+  useEffect(() => {
+    if (offeneSession !== null) setNachNeustart(false);
+  }, [offeneSession]);
+  useEffect(() => {
+    if (letzteSession === null) localStorage.removeItem(LETZTE_SESSION_SPEICHER);
+    else localStorage.setItem(LETZTE_SESSION_SPEICHER, letzteSession);
+  }, [letzteSession]);
+  useEffect(() => {
+    const gemerkt = localStorage.getItem(LETZTE_SESSION_SPEICHER);
+    if (gemerkt === null) return;
+    void sessionLaden(gemerkt).then((r) => {
+      if (!r.ok ? r.status === 404 : r.wert.status === "abgeschlossen") setLetzteSession((s) => (s === gemerkt ? null : s));
+    });
+  }, []);
+  useGeoeffnet();
   useLernzeit(
     (ansicht.art === "session" && !sessionRuht && !pomodoroPause) || ansicht.art === "durchgang",
     ansicht.art === "durchgang",
@@ -157,25 +242,71 @@ export function Start(props: {
   const [leisteAnfrage, setLeisteAnfrage] = useState("");
   /** Ticket 200: Die Leiste öffnet aus dieser Session, mit der Suche im Vollbild. */
   const [leisteZurSession, setLeisteZurSession] = useState<ZurSession | null>(null);
+  /** Ticket 483: Die Leiste öffnet aus "Aus der Suche" im Assistenten zum E-Learning, mit der Suche im Vollbild. */
+  const [leisteZumELearning, setLeisteZumELearning] = useState<ZumELearning | null>(null);
+  /** Tickets 248 und 267: Die Leiste öffnet über den Suchknopf im Kopf oder "In allem suchen" der Übersicht, mit der Suche im Vollbild. */
+  const [leisteVollbild, setLeisteVollbild] = useState(false);
   const [neuesMenue, setNeuesMenue] = useState<{
     links: number;
     oben: number;
   } | null>(null);
   const [neuOffen, setNeuOffen] = useState(false);
+  /** Ticket 309: Das Plus an einem Thema der Seitenleiste legt das neue Thema in dessen Ordner. */
+  const [neuesThemaOrdner, setNeuesThemaOrdner] = useState<string | null>(null);
+  /** Ticket 503: "Neues Thema" aus einer Session heraus. Das Thema geht dann an sie, und ihre Ansicht bleibt offen. */
+  const themaFuerSession = useRef<((thema: { id: string; name: string }) => void) | null>(null);
+  /** Ticket 309: Das Plus an einer Session der Seitenleiste wählt ihr Thema vor, null "Keine". Sonst gilt die Ansicht. */
+  const [sessionVorwahl, setSessionVorwahl] = useState<{ themaId: string | null } | null>(null);
   const [sessionOffen, setSessionOffen] = useState(false);
+  /** Ticket 385: die Karte mit dem Glücksrad über Heute. */
+  const [radOffen, setRadOffen] = useState(false);
+  /** Ticket 314: "Neue Karteikarte" aus der grossen Ansicht der Liste. */
+  const [karteOhneThema, setKarteOhneThema] = useState(false);
+  /** Ticket 498: steigt mit jeder so erstellten Karteikarte, dann lädt die grosse Ansicht neu. */
+  const [kartenfassung, setKartenfassung] = useState(0);
+  /** Ticket 498: Der Reiter bleibt beim Wechsel zwischen Übersicht und grosser Ansicht. */
+  const [listenreiter, setListenreiter] = useState<Reiter>("alles");
+  /** Ticket 350: "Dokument hochladen" aus dem Plus an "Quellen" in der Seitenleiste. */
+  const [hochladenOffen, setHochladenOffen] = useState(false);
+  // Ticket 309: Die Vorwahl aus der Seitenleiste gilt nur für dieses eine Öffnen der Dialoge.
+  useEffect(() => {
+    if (!sessionOffen) setSessionVorwahl(null);
+  }, [sessionOffen]);
+  useEffect(() => {
+    if (neuOffen) return;
+    setNeuesThemaOrdner(null);
+    themaFuerSession.current = null;
+  }, [neuOffen]);
   /** Die Felder aus "Neue Session", solange der Ablenkungs-Hinweis offen ist. */
-  const [startbereit, setStartbereit] = useState<SessionStarten | null>(null);
+  const [startbereit, setStartbereit] = useState<Startbereit | null>(null);
   const [kalenderOffen, setKalenderOffen] = useState(false);
   const [hintergrund, setHintergrund] = useState(props.hintergrund);
   const [einstellungen, setEinstellungen] = useState(props.einstellungen);
-  /** Die Einblendung unten. `stoerung`: eine Störung mit dem Knopf "Melden" (Ticket 72), sie steht länger. */
+  /** Ticket 484: die eigenen und geänderten Vorlagen der Übersicht. */
+  const [vorlagen, setVorlagen] = useState(props.vorlagen);
+  const vorlagenKontext = useMemo(() => ({ gespeichert: vorlagen, setGespeichert: setVorlagen }), [vorlagen]);
+  /**
+   * Die Einblendung unten. `stoerung`: eine Störung mit dem Knopf "Melden" (Ticket 72). `zurueck`: nimmt den gemeldeten
+   * Schritt zurück, mit dem Knopf "Rückgängig" (Ticket 251). Mit einem Knopf steht sie länger.
+   */
   const [meldung, setMeldung] = useState<{
     text: string;
     stoerung: boolean;
+    zurueck?: () => void;
   } | null>(null);
   /** Ticket 38: Streak, XP, Ziel und Verbrauch. Neu geladen, wenn die Übersicht, "Streak" oder "Einstellungen" öffnet. */
   const [profil, setProfil] = useState<Profil | null>(null);
   const [einstellungenOffen, setEinstellungenOffen] = useState(false);
+  /** Ticket 305: die Stelle, an der das Fenster aufgeht, wenn nicht die Seitenleiste es öffnet. */
+  const [einstellungenZiel, setEinstellungenZiel] = useState<EinstellungenZiel | undefined>(undefined);
+  const einstellungenAn = useCallback((ziel: EinstellungenZiel) => {
+    setEinstellungenZiel(ziel);
+    setEinstellungenOffen(true);
+  }, []);
+  // Geschlossen gilt das Ziel nicht mehr: Die Seitenleiste öffnet wieder beim Konto.
+  useEffect(() => {
+    if (!einstellungenOffen) setEinstellungenZiel(undefined);
+  }, [einstellungenOffen]);
   const meldungUhr = useRef<number | undefined>(undefined);
 
   const neuLaden = useCallback(async () => {
@@ -204,6 +335,16 @@ export function Start(props: {
   const leisteSuchen = useCallback((anfrage: string, zurSession?: ZurSession) => {
     setLeisteAnfrage(anfrage);
     setLeisteZurSession(zurSession ?? null);
+    setLeisteZumELearning(null);
+    setLeisteVollbild(zurSession !== undefined);
+    setLeisteOffen(true);
+  }, []);
+
+  const eLearningMaterialSuchen = useCallback((zumELearning: ZumELearning) => {
+    setLeisteAnfrage("");
+    setLeisteZurSession(null);
+    setLeisteZumELearning(zumELearning);
+    setLeisteVollbild(true);
     setLeisteOffen(true);
   }, []);
 
@@ -217,11 +358,42 @@ export function Start(props: {
   // Eine Störung steht 8 Sekunden und läuft nicht ab, solange Maus oder Fokus auf ihr liegen, damit "Melden" erreichbar
   // bleibt (KI-Entscheid, Ticket 72).
   const melden = useCallback(
-    (text: string, stoerung = false) => {
-      setMeldung({ text, stoerung });
-      ausblenden(stoerung ? 8000 : 3000);
+    (text: string, stoerung = false, zurueck?: () => void) => {
+      setMeldung({ text, stoerung, zurueck });
+      ausblenden(stoerung || zurueck ? 8000 : 3000);
     },
     [ausblenden],
+  );
+
+  /**
+   * Ticket 258: Ein Treffer der Lernsuche. Eine Session geht auf, eine pausierte läuft dabei weiter wie über
+   * "Fortsetzen". Ein Kartendeck startet die Abfrage all seiner Karten in der Ansicht "Breit", die auch zeigt, was sitzt.
+   */
+  const trefferOeffnen = useCallback(
+    async (treffer: Lerntreffer) => {
+      if (treffer.art === "session") {
+        if (treffer.status === "unterbrochen" && !(await sessionUnterbrechen(treffer.id, true)).ok) {
+          melden(t("fehler.allgemein"), true);
+          return;
+        }
+        setAnsicht({ art: "session", id: treffer.id });
+        return;
+      }
+      // Alle Karten des Decks, die schon einmal beantwortet sind, wie zuvor die Ansicht "Breit".
+      const alles: WiederholWahl = { tiefe: null, fokus: null, folge: "faellig", markiert: false };
+      const ergebnis = await wiederholenLaden(alles, null, false, { sets: [treffer.id] });
+      if (!ergebnis.ok) {
+        melden(t("fehler.allgemein"), true);
+        return;
+      }
+      const plan = planAus(ergebnis.wert, alles);
+      if (plan.karten.length === 0) {
+        melden(t("lernsuche.deck_leer"));
+        return;
+      }
+      setAnsicht({ art: "durchgang", plan, zurueck: nachDurchgang(plan, { art: "heute" }) });
+    },
+    [melden, t],
   );
 
   /** Ticket 99: nach "Löschen" einer Notiz oder eines Diagramms die Meldung aus dem Mockup und zurück zu heute. */
@@ -239,20 +411,39 @@ export function Start(props: {
 
   /** Ändert Einstellungen sofort in der Ansicht und speichert sie. Scheitert das Speichern, gilt wieder der Stand davor. */
   function einstellungenSpeichern(neu: Partial<Einstellungen>) {
+    // Ticket 324: Bis dahin blieb ein ungespeicherter Wert stehen, bis ein späteres Speichern ihn still zurücksetzte.
+    const davor = Object.fromEntries(Object.keys(neu).map((k) => [k, einstellungen[k as keyof Einstellungen]])) as Partial<Einstellungen>;
     setEinstellungen((alt) => ({ ...alt, ...neu }));
     void einstellungenAendern(neu).then((ergebnis) => {
       if (ergebnis.ok) setEinstellungen(einstellungenAus(ergebnis.wert));
-      else melden(t("fehler.allgemein"), true);
+      else {
+        setEinstellungen((alt) => ({ ...alt, ...davor }));
+        melden(t("fehler.allgemein"), true);
+      }
     });
   }
 
-  async function starten(eingabe: SessionStarten, nichtMehrFragen: boolean) {
+  /** Ticket 290: ob ein Kasten der Übersicht eingeblendet ist. */
+  const sichtbar = (k: UebersichtKasten) => !einstellungen.uebersichtAusgeblendet.includes(k);
+
+  /** Ticket 237: Im Dialog eingetragene Lernziele kommen zuerst ins Thema und in seinen Plan, dann startet die Session mit ihnen. */
+  async function starten({ eingabe, neueLernziele }: Startbereit, nichtMehrFragen: boolean) {
     setStartbereit(null);
     if (nichtMehrFragen) {
       const ergebnis = await einstellungenAendern({ ablenkungsHinweis: false });
       if (ergebnis.ok) setEinstellungen(einstellungenAus(ergebnis.wert));
     }
-    const ergebnis = await sessionStarten(eingabe);
+    let lernzielIds = eingabe.lernzielIds ?? [];
+    if (eingabe.themaId !== null && neueLernziele.length > 0) {
+      const gespeichert = await lernzieleSpeichern(eingabe.themaId, { lernziele: neueLernziele });
+      if (!gespeichert.ok) {
+        melden(t("neue_session.fehler"), true);
+        return;
+      }
+      // Die Antwort steht nach Kurznummer, die eben angelegten sind also die letzten.
+      lernzielIds = [...lernzielIds, ...gespeichert.wert.slice(-neueLernziele.length).map((l) => l.id)];
+    }
+    const ergebnis = await sessionStarten({ ...eingabe, lernzielIds });
     if (!ergebnis.ok) {
       melden(t("neue_session.fehler"), true);
       return;
@@ -268,6 +459,39 @@ export function Start(props: {
       return;
     }
     setAnsicht({ art: "notiz", id: ergebnis.wert.id });
+  }
+
+  /**
+   * Ticket 350: das Plus an einer Art im Reiter "Inhalte" der Seitenleiste. Es tut dasselbe wie der Knopf zum Anlegen an
+   * anderer Stelle: Karten wie "Neue Karteikarte" bei "Wiederholen", Quellen wie "Dokument hochladen" der Übersicht, ohne
+   * Thema. Sessions öffnen "Neue Session" wie das Plus der Kopfleiste, Skizzen und Todos ihre Seite mit offenem Formular.
+   */
+  function neuAnlegen(art: PlusArt) {
+    setLeisteOffen(false);
+    switch (art) {
+      case "karten":
+        setKarteOhneThema(true);
+        return;
+      case "diagramme":
+        void diagrammAnlegen().then((e) => {
+          if (e.ok) setAnsicht({ art: "diagramm", id: e.wert.id });
+          else melden(t("fehler.allgemein"), true);
+        });
+        return;
+      case "quellen":
+        setHochladenOffen(true);
+        return;
+      case "sessions":
+        setSessionOffen(true);
+        return;
+      case "notizen":
+        void notizNeu();
+        return;
+      case "skizzen":
+      case "todos":
+        setAnsicht({ art: "inhalte", was: art, neu: true });
+        return;
+    }
   }
 
   function oeffnen(id: string) {
@@ -321,6 +545,8 @@ export function Start(props: {
     else if (inMitschrift)
       setAnsicht({ art: "session", id: inMitschrift, mitschrift: true });
     else if (eintrag.themaId) oeffnen(eintrag.themaId);
+    // Ticket 292: Ein Lernziel oder eine Karte einer Session ohne Thema öffnet die Session.
+    else if ((art === "lernziele" || art === "karten") && eintrag.sessionId) setAnsicht({ art: "session", id: eintrag.sessionId });
   }
 
   /**
@@ -331,8 +557,14 @@ export function Start(props: {
     if (link.art === "lernziel") {
       const l = ziele.lernziele.find((x) => x.id === link.zielId);
       if (!l) return;
-      setReiter((r) => (r.includes(l.themaId) ? r : [...r, l.themaId]));
-      setAnsicht({ art: "thema", id: l.themaId, lernzielId: l.id });
+      // Ticket 292: Ein Lernziel einer Session ohne Thema steht in seiner Session.
+      if (l.themaId === null) {
+        if (l.sessionId !== null) setAnsicht({ art: "session", id: l.sessionId });
+        return;
+      }
+      const themaId = l.themaId;
+      setReiter((r) => (r.includes(themaId) ? r : [...r, themaId]));
+      setAnsicht({ art: "thema", id: themaId, lernzielId: l.id });
     } else if (link.art === "mitschrift") {
       const m = ziele.mitschriften.find((x) => x.id === link.zielId);
       if (m) setAnsicht({ art: "session", id: m.sessionId, mitschrift: true });
@@ -399,16 +631,42 @@ export function Start(props: {
       setAnsicht({ art: "heute" });
   }
 
+  /** Tickets 385 und 477: Das Glücksrad steht nur im Überblick, in der Reihe mit Streak und XP. */
+  const radEintraege = () =>
+    heuteEintraegeLaden(vorlagen, {
+      session: (id) => {
+        setAnsicht({ art: "session", id });
+      },
+      nacherzaehlen: (session) => {
+        setAnsicht({ art: "nacherzaehlen", session, zurueck: ansicht });
+      },
+      durchgang: (plan) => {
+        setAnsicht({ art: "durchgang", plan, zurueck: ansicht });
+      },
+      thema: (id) => {
+        setAnsicht({ art: "thema", id });
+      },
+    });
+
   const offeneThemen = reiter.flatMap((id) =>
     uebersicht.themen.filter((th) => th.id === id),
   );
 
   return (
-    <TermineAnbieter>
+    <TermineAnbieter themen={uebersicht.themen}>
       <EinstellungenKontext.Provider value={einstellungen}>
+        <EinstellungenOeffnenKontext.Provider value={einstellungenAn}>
+        <EinstellungenAendernKontext.Provider value={einstellungenSpeichern}>
+        <VorlagenKontext.Provider value={vorlagenKontext}>
         <LeistensucheKontext.Provider value={leisteSuchen}>
           <VerlinktKontext value={verlinkt}>
-            <MeldenAnbieter ansicht={ansicht.art} bestaetigen={melden}>
+            <MeldenAnbieter
+              ansicht={ansicht.art}
+              bezug={ansicht.art === "thema" ? { themaId: ansicht.id } : ansicht.art === "session" ? { sessionId: ansicht.id } : {}}
+              bestaetigen={melden}
+            >
+              {/* Ticket 285: das Logo am linken Rand wie im Mockup, auf breitem Bildschirm und ausserhalb der Session. */}
+              {ansicht.art !== "session" && <img className="logo-rand" src="/logo.png" alt="" />}
               <header className="kopf">
                 <button
                   type="button"
@@ -416,6 +674,9 @@ export function Start(props: {
                   onClick={() => {
                     leisteSuchen("");
                   }}
+                  // Ticket 494: ab dem dritten Thema der Hinweis auf den Reiter "Ordner".
+                  data-hinweis={uebersicht.themen.length >= 3 ? "ordner" : undefined}
+                  data-demo="leiste"
                   title={t("kopf.menue")}
                   aria-label={t("kopf.menue")}
                 >
@@ -429,7 +690,8 @@ export function Start(props: {
                   }}
                   title={t("kopf.uebersicht")}
                 >
-                  {t("app.name")}
+                  <img className="logo" src="/logo.png" alt="" />
+                  <span className="marke-name">{t("app.name")}</span>
                 </button>
                 {offeneThemen.map((th) => {
                   const aktiv = ansicht.art === "thema" && ansicht.id === th.id;
@@ -482,23 +744,13 @@ export function Start(props: {
                   }}
                   title={t("kopf.neu")}
                   aria-label={t("kopf.neu")}
+                  data-tour="neu"
                   aria-haspopup="menu"
                   aria-expanded={neuesMenue !== null}
                 >
                   <Icon name="add" groesse={20} />
                 </button>
                 <span className="luecke" />
-                <button
-                  type="button"
-                  className={ansicht.art === "auswahl" ? "symbol hell an" : "symbol hell"}
-                  onClick={() => {
-                    setAnsicht({ art: "auswahl" });
-                  }}
-                  title={t("kopf.auswahl_titel")}
-                  aria-label={t("kopf.auswahl")}
-                >
-                  <Icon name="playlist_play" groesse={22} />
-                </button>
                 <Pomodoro
                   lernt={ansicht.art === "session" && !sessionRuht}
                   sessionId={ansicht.art === "session" ? ansicht.id : null}
@@ -507,7 +759,30 @@ export function Start(props: {
                   melden={melden}
                   pause={setPomodoroPause}
                   abbrueche={abbrueche}
+                  session={ansicht.art === "session" ? sessionsteuerung : null}
+                  zurSessionBeiNull={nachNeustart}
+                  zurSession={
+                    ansicht.art !== "session" && letzteSession !== null
+                      ? () => {
+                          setAnsicht({ art: "session", id: letzteSession });
+                        }
+                      : null
+                  }
                 />
+                {/* Ticket 311, entschieden am 21.12.2026 vom Gründer: Kein Knopf "Auswahl" mehr in der Kopfleiste. Zum
+                    Wiederholen führen die Übersicht und ihre grosse Ansicht (Ticket 498). */}
+                <button
+                  type="button"
+                  className="symbol hell"
+                  onClick={() => {
+                    leisteSuchen("");
+                    setLeisteVollbild(true);
+                  }}
+                  title={t("kopf.suche_titel")}
+                  aria-label={t("kopf.suche")}
+                >
+                  <Icon name="search" groesse={20} />
+                </button>
                 <button
                   type="button"
                   className={kalenderOffen ? "symbol hell an" : "symbol hell"}
@@ -521,21 +796,23 @@ export function Start(props: {
                   <Icon name="calendar_month" groesse={20} />
                 </button>
                 {props.administrator ? (
-                  <a href="/admin" className="rand">
-                    {t("modelle.link")}
+                  <a
+                    href="/admin"
+                    className="symbol hell"
+                    title={t("modelle.link")}
+                    aria-label={t("modelle.link")}
+                  >
+                    <Icon name="admin_panel_settings" groesse={20} />
                   </a>
                 ) : null}
-                <span className="name">{props.benutzername}</span>
-                <button type="button" className="rand" onClick={props.abmelden}>
-                  {t("start.abmelden")}
-                </button>
               </header>
 
               {ansicht.art === "inhalte" ? (
                 <Inhaltsseite
-                  key={`${ansicht.was}-${ansicht.anfrage ?? ""}`}
+                  key={`${ansicht.was}-${ansicht.anfrage ?? ""}-${ansicht.neu ? "neu" : ""}`}
                   art={ansicht.was}
                   anfrage={ansicht.anfrage ?? ""}
+                  neu={ansicht.neu ?? false}
                   neueNotiz={() => void notizNeu()}
                   oeffnen={(eintrag) => {
                     eintragOeffnen(ansicht.was, eintrag);
@@ -543,12 +820,12 @@ export function Start(props: {
                   abfragen={(karte) => {
                     setAnsicht({
                       art: "durchgang",
-                      plan: { ansicht: null, karten: [karte] },
+                      plan: { wahl: null, karten: [karte] },
                       zurueck: ansicht,
                     });
                   }}
                   zurAuswahl={() => {
-                    setAnsicht({ art: "auswahl" });
+                    setAnsicht({ art: "liste" });
                   }}
                   diagrammOeffnen={(id) => {
                     setAnsicht({ art: "diagramm", id });
@@ -600,7 +877,13 @@ export function Start(props: {
                     ? { nachrichtId: ansicht.nachrichtId }
                     : {})}
                   {...(ansicht.mitschrift ? { mitschriftZeigen: true } : {})}
+                  umzuege={umzuege}
                   themen={uebersicht.themen}
+                  neuesThema={(angelegt) => {
+                    themaFuerSession.current = angelegt;
+                    setNeuOffen(true);
+                  }}
+                  zugeordnet={() => void neuLaden()}
                   melden={melden}
                   countdown={
                     einstellungen.countdown
@@ -610,6 +893,10 @@ export function Start(props: {
                   ruht={setSessionRuht}
                   abgebrochen={abbrechen}
                   pomodoroPause={pomodoroPause}
+                  steuern={setSessionsteuerung}
+                  pausiert={(themaId) => {
+                    setAnsicht(themaId ? { art: "thema", id: themaId } : { art: "heute" });
+                  }}
                   einstellungenOeffnen={() => {
                     setEinstellungenOffen(true);
                   }}
@@ -617,6 +904,7 @@ export function Start(props: {
                     setAnsicht({ art: "heute" });
                   }}
                   geloescht={(name) => {
+                    setLetzteSession(null);
                     melden(t("session.geloescht", { name }));
                     setAnsicht({ art: "heute" });
                     void neuLaden();
@@ -638,21 +926,31 @@ export function Start(props: {
                     setAnsicht({ art: "heute" });
                   }}
                 />
-              ) : ansicht.art === "auswahl" ? (
-                <Auswahlseite
+              ) : ansicht.art === "liste" ? (
+                <GrosseListe
+                  // Ticket 516: Nach dem Löschen einer Session in der Seitenleiste liest die Liste neu.
+                  key={umzuege}
+                  themen={uebersicht.themen}
+                  reiter={listenreiter}
+                  setReiter={setListenreiter}
+                  fassung={kartenfassung}
+                  verkleinern={() => {
+                    setAnsicht({ art: "heute" });
+                  }}
+                  neueKarte={() => {
+                    setKarteOhneThema(true);
+                  }}
+                  neueSession={() => {
+                    setSessionOffen(true);
+                  }}
+                  sessionOeffnen={(id) => {
+                    setAnsicht({ art: "session", id });
+                  }}
                   starten={(plan) => {
-                    setAnsicht({
-                      art: "durchgang",
-                      plan,
-                      zurueck: { art: "auswahl" },
-                    });
+                    setAnsicht({ art: "durchgang", plan, zurueck: nachDurchgang(plan, ansicht) });
                   }}
                   nacherzaehlen={(session) => {
-                    setAnsicht({
-                      art: "nacherzaehlen",
-                      session,
-                      zurueck: { art: "auswahl" },
-                    });
+                    setAnsicht({ art: "nacherzaehlen", session, zurueck: ansicht });
                   }}
                   melden={melden}
                 />
@@ -669,7 +967,7 @@ export function Start(props: {
                   ueben={(karte) => {
                     setAnsicht({
                       art: "durchgang",
-                      plan: { ansicht: null, karten: [karte] },
+                      plan: { wahl: null, karten: [karte] },
                       zurueck: { art: "fehler" },
                     });
                   }}
@@ -711,61 +1009,130 @@ export function Start(props: {
                   }}
                   melden={melden}
                   themenGeaendert={() => void neuLaden()}
+                  {...(ansicht.link === undefined ? {} : { link: ansicht.link })}
+                  eLearningErstellen={() => {
+                    setAnsicht({ art: "e_learning_neu" });
+                  }}
+                  eLearningAendern={(id) => {
+                    setAnsicht({ art: "e_learning_neu", id });
+                  }}
+                  eLearningGeoeffnet={(id) => {
+                    void neuLaden();
+                    oeffnen(id);
+                  }}
+                />
+              ) : ansicht.art === "e_learning_neu" ? (
+                <ELearningErstellen
+                  zurueck={() => {
+                    setAnsicht({ art: "gemeinsam" });
+                  }}
+                  melden={melden}
+                  ausDerSuche={eLearningMaterialSuchen}
+                  {...(ansicht.id === undefined ? {} : { aendern: ansicht.id })}
                 />
               ) : ansicht.art === "heute" ? (
                 <main className="start">
-                  <div className="start-kopfzeile">
-                    <StreakKnopf
-                      profil={profil}
-                      oeffnen={() => {
-                        setAnsicht({ art: "streak" });
+                  {/* Ticket 456: zuoberst die Suche, so breit wie der Startkasten darunter, rechts daneben Streak, XP und die Symbole. */}
+                  {/* Die Begrüssung entfällt sichtbar wie im Mockup, Vorleseprogramme lesen sie als Überschrift der Seite. */}
+                  <h1 className="nur-vorlesen">{t("start.hallo", { benutzername: props.benutzername })}</h1>
+                  <div className="start-spalten">
+                    <Lernsuche
+                      neuesThema={() => {
+                        setNeuOffen(true);
+                      }}
+                      oeffnen={(treffer) => void trefferOeffnen(treffer)}
+                      inAllemSuchen={(anfrage) => {
+                        leisteSuchen(anfrage);
+                        setLeisteVollbild(true);
                       }}
                     />
-                    <span className="luecke" />
-                    <button
-                      type="button"
-                      className="gemeinsam-knopf"
-                      onClick={() => {
-                        setAnsicht({ art: "gemeinsam" });
+                    <div className="start-kopfzeile">
+                      <StreakKnopf
+                        profil={profil}
+                        oeffnen={() => {
+                          setAnsicht({ art: "streak" });
+                        }}
+                      />
+                      {/* Ticket 385: das Glücksrad in der Reihe mit Streak und XP, nur solange Turny strickt. */}
+                      {einstellungen.stricken && (
+                        <RadKnopf
+                          besitz={profil?.sockenImBesitz ?? 0}
+                          oeffnen={() => {
+                            setRadOffen(true);
+                          }}
+                        />
+                      )}
+                      <span className="luecke" />
+                      {/* Ticket 385: rechts als Gruppe, so rutschen beide auf dem Handy gemeinsam in die nächste Zeile. */}
+                      <span className="start-kopf-rechts">
+                        <Erstellen
+                          notizNeu={() => void notizNeu()}
+                          diagrammOeffnen={(id) => {
+                            setAnsicht({ art: "diagramm", id });
+                          }}
+                          melden={melden}
+                          hochgeladen={() => void neuLaden()}
+                        />
+                        <button
+                          type="button"
+                          className="gemeinsam-knopf"
+                          onClick={() => {
+                            setAnsicht({ art: "gemeinsam" });
+                          }}
+                          title={t("gemeinsam.oeffnen")}
+                          aria-label={t("gemeinsam.oeffnen")}
+                        >
+                          <Icon name="groups-fill" groesse={26} />
+                        </button>
+                      </span>
+                    </div>
+                    <Uebersichtskaesten
+                      // Ticket 516: Nach dem Löschen einer Session in der Seitenleiste liest die Liste neu.
+                      key={umzuege}
+                      kaestenWahl={
+                        <KaestenWahl
+                          ausgeblendet={einstellungen.uebersichtAusgeblendet}
+                          aendern={(ausgeblendet) => {
+                            einstellungenSpeichern({ uebersichtAusgeblendet: ausgeblendet });
+                          }}
+                        />
+                      }
+                      sichtbar={sichtbar}
+                      themen={uebersicht.themen}
+                      ordner={uebersicht.ordner}
+                      melden={melden}
+                      sessionOeffnen={(id) => {
+                        setAnsicht({ art: "session", id });
                       }}
-                      title={t("gemeinsam.oeffnen")}
-                      aria-label={t("gemeinsam.oeffnen")}
-                    >
-                      <Icon name="groups-fill" groesse={38} />
-                    </button>
+                      themaOeffnen={(id) => {
+                        setAnsicht({ art: "thema", id });
+                      }}
+                      neueSession={(themaId) => {
+                        if (themaId) setSessionVorwahl({ themaId });
+                        setSessionOffen(true);
+                      }}
+                      neuesThema={() => {
+                        setNeuOffen(true);
+                      }}
+                      reiter={listenreiter}
+                      setReiter={setListenreiter}
+                      vergroessern={() => {
+                        setAnsicht({ art: "liste" });
+                      }}
+                      starten={(plan) => {
+                        setAnsicht({ art: "durchgang", plan, zurueck: nachDurchgang(plan, { art: "heute" }) });
+                      }}
+                      nacherzaehlen={(session) => {
+                        setAnsicht({ art: "nacherzaehlen", session, zurueck: { art: "heute" } });
+                      }}
+                    />
+                    <Spaltengriff />
+                    <Randgriff />
                   </div>
-                  <h1>
-                    {t("start.hallo", { benutzername: props.benutzername })}
-                  </h1>
-                  <p className="leise">{t("start.leer")}</p>
-                  <Weitermachen
-                    fortsetzen={(id) => {
-                      setAnsicht({ art: "session", id });
-                    }}
-                  />
-                  <TermineHeute melden={melden} />
-                  <WiederholenHeute
-                    starten={(plan) => {
-                      setAnsicht({
-                        art: "durchgang",
-                        plan,
-                        zurueck: { art: "heute" },
-                      });
-                    }}
-                    nacherzaehlen={(session) => {
-                      setAnsicht({
-                        art: "nacherzaehlen",
-                        session,
-                        zurueck: { art: "heute" },
-                      });
-                    }}
-                    melden={melden}
-                  />
-                  <Gespraech />
                 </main>
               ) : (
                 <Themenseite
-                  key={ansicht.id}
+                  key={`${ansicht.id} ${String(umzuege)}`}
                   id={ansicht.id}
                   {...(ansicht.lernzielId
                     ? { lernzielId: ansicht.lernzielId }
@@ -790,10 +1157,13 @@ export function Start(props: {
                   }}
                   geloescht={(name) => {
                     setReiter((r) => r.filter((x) => x !== ansicht.id));
+                    // Ticket 327: Mit dem Thema gehen seine Sessions, "Weiter" soll in keine gelöschte führen.
+                    setLetzteSession(null);
                     melden(t("thema.geloescht", { name }));
                     setAnsicht({ art: "heute" });
                     void neuLaden();
                   }}
+                  umbenannt={() => void neuLaden()}
                   melden={melden}
                 />
               )}
@@ -801,9 +1171,21 @@ export function Start(props: {
               {leisteOffen && (
                 <Seitenleiste
                   anfrage={leisteAnfrage}
-                  vollbild={leisteZurSession !== null}
+                  vollbild={leisteVollbild}
                   zurSession={leisteZurSession}
+                  zumELearning={leisteZumELearning}
                   uebersicht={uebersicht}
+                  sessionUmgezogen={() => {
+                    setUmzuege((n) => n + 1);
+                  }}
+                  sessionGeloescht={(id, name) => {
+                    setLetzteSession((s) => (s === id ? null : s));
+                    melden(t("session.geloescht", { name }));
+                    // Die offene Session gibt es nicht mehr, jede andere Ansicht bleibt und liest neu.
+                    if (offeneSession === id) setAnsicht({ art: "heute" });
+                    else setUmzuege((n) => n + 1);
+                    void neuLaden();
+                  }}
                   geaendert={() => void neuLaden()}
                   oeffnen={oeffnen}
                   dokumentOeffnen={(dokument) => {
@@ -844,7 +1226,7 @@ export function Start(props: {
                     setAnsicht({ art: "notiz", id });
                     setLeisteOffen(false);
                   }}
-                  neueNotiz={() => void notizNeu()}
+                  neuAnlegen={neuAnlegen}
                   eintragOeffnen={(art, eintrag) => {
                     eintragOeffnen(art, eintrag);
                     setLeisteOffen(false);
@@ -869,9 +1251,15 @@ export function Start(props: {
                     setAnsicht({ art: "papierkorb" });
                     setLeisteOffen(false);
                   }}
-                  neuesThema={() => {
+                  neuesThema={(ordnerId) => {
                     setLeisteOffen(false);
+                    setNeuesThemaOrdner(ordnerId);
                     setNeuOffen(true);
+                  }}
+                  neueSession={(themaId) => {
+                    setLeisteOffen(false);
+                    setSessionVorwahl({ themaId });
+                    setSessionOffen(true);
                   }}
                   einstellungenOeffnen={() => {
                     setLeisteOffen(false);
@@ -910,6 +1298,7 @@ export function Start(props: {
                     <button
                       type="button"
                       role="menuitem"
+                      data-tour="neu-thema"
                       onClick={() => {
                         setNeuesMenue(null);
                         setNeuOffen(true);
@@ -921,10 +1310,22 @@ export function Start(props: {
                   </div>
                 </>
               )}
+              {radOffen && ansicht.art === "heute" && (
+                <Gluecksrad
+                  besitz={profil?.sockenImBesitz ?? 0}
+                  besitzGeaendert={(n) => {
+                    setProfil((p) => (p ? { ...p, sockenImBesitz: n } : p));
+                  }}
+                  schliessen={() => {
+                    setRadOffen(false);
+                  }}
+                  laden={radEintraege}
+                />
+              )}
               {sessionOffen && (
                 <NeueSession
                   themen={uebersicht.themen}
-                  themaId={ansicht.art === "thema" ? ansicht.id : null}
+                  themaId={sessionVorwahl ? sessionVorwahl.themaId : ansicht.art === "thema" ? ansicht.id : null}
                   neuesThema={() => {
                     setSessionOffen(false);
                     setNeuOffen(true);
@@ -933,12 +1334,12 @@ export function Start(props: {
                     setSessionOffen(false);
                   }}
                   melden={melden}
-                  fertig={(eingabe) => {
+                  fertig={(eingabe, neueLernziele) => {
                     // Wie im Mockup schliesst der Dialog zuerst. × im Ablenkungs-Hinweis bricht dann ganz ab.
                     setSessionOffen(false);
                     if (einstellungen.ablenkungsHinweis)
-                      setStartbereit(eingabe);
-                    else void starten(eingabe, false);
+                      setStartbereit({ eingabe, neueLernziele });
+                    else void starten({ eingabe, neueLernziele }, false);
                   }}
                 />
               )}
@@ -955,6 +1356,7 @@ export function Start(props: {
               {neuOffen && (
                 <NeuesThema
                   ordner={uebersicht.ordner}
+                  ordnerId={neuesThemaOrdner}
                   hintergrund={hintergrund}
                   hintergrundSpeichern={hintergrundSpeichern}
                   schliessen={() => {
@@ -962,8 +1364,10 @@ export function Start(props: {
                   }}
                   angelegt={(thema, hinweis) => {
                     setNeuOffen(false);
+                    const fuerSession = themaFuerSession.current;
+                    if (fuerSession) fuerSession(thema);
                     void neuLaden().then(() => {
-                      oeffnen(thema.id);
+                      if (!fuerSession) oeffnen(thema.id);
                     });
                     melden(hinweis ?? t("neues_thema.angelegt"));
                   }}
@@ -979,14 +1383,54 @@ export function Start(props: {
                   }}
                 />
               )}
+              {hochladenOffen && (
+                <HochladenDialog
+                  themaId={null}
+                  ordnerstruktur
+                  schliessen={() => {
+                    setHochladenOffen(false);
+                  }}
+                  fertig={(ergebnisse) => {
+                    const meldung = hochladenMeldungen(ergebnisse, t);
+                    melden(meldung.text, meldung.stoerung);
+                    if (hochgeladen(ergebnisse).length === 0) return;
+                    setHochladenOffen(false);
+                    void neuLaden();
+                  }}
+                />
+              )}
+              {karteOhneThema && (
+                <KartenErstellenOhneThema
+                  schliessen={() => {
+                    setKarteOhneThema(false);
+                  }}
+                  erstellt={(neu) => {
+                    setKarteOhneThema(false);
+                    setKartenfassung((n) => n + 1);
+                    melden(t("karten.erstellt", { anzahl: String(neu.length) }));
+                  }}
+                />
+              )}
+              {/* Ticket 315: Hinweise beim ersten Anblick einer Stelle, statt der Tour aus Ticket 226. */}
+              <Hinweise />
+              {/* Ticket 493: die Demo des Hauptablaufs, aus der Begrüssung oder der Hilfe gestartet. */}
+              <Demo
+                uebersichtOeffnen={() => {
+                  setEinstellungenOffen(false);
+                  setLeisteOffen(false);
+                  setAnsicht({ art: "heute" });
+                }}
+              />
               {einstellungenOffen && (
                 <Einstellungsfenster
+                  {...(einstellungenZiel ? { ziel: einstellungenZiel } : {})}
                   profil={profil}
                   benutzername={props.benutzername}
                   hintergrund={hintergrund}
                   hintergrundSpeichern={hintergrundSpeichern}
                   einstellungen={einstellungen}
                   aendern={einstellungenSpeichern}
+                  abmelden={props.abmelden}
                   kontoGeloescht={props.kontoGeloescht}
                   datenschutzOeffnen={() => {
                     setEinstellungenOffen(false);
@@ -1002,12 +1446,12 @@ export function Start(props: {
                   }}
                 />
               )}
-              {meldung && !meldung.stoerung && (
+              {meldung && !meldung.stoerung && !meldung.zurueck && (
                 <div className="meldung" role="status">
                   {meldung.text}
                 </div>
               )}
-              {meldung?.stoerung && (
+              {meldung && (meldung.stoerung || meldung.zurueck) && (
                 <div
                   className="meldung"
                   role="status"
@@ -1024,7 +1468,21 @@ export function Start(props: {
                     ausblenden(3000);
                   }}
                 >
-                  {meldung.text} <MeldenKnopf fehlertext={meldung.text} />
+                  {meldung.text}{" "}
+                  {meldung.zurueck ? (
+                    <button
+                      type="button"
+                      className="link fehler-melden"
+                      onClick={() => {
+                        setMeldung(null);
+                        meldung.zurueck?.();
+                      }}
+                    >
+                      {t("leiste.abgelegt.zurueck")}
+                    </button>
+                  ) : (
+                    <MeldenKnopf fehlertext={meldung.text} />
+                  )}
                 </div>
               )}
               {offeneSkizze && (
@@ -1037,63 +1495,10 @@ export function Start(props: {
             </MeldenAnbieter>
           </VerlinktKontext>
         </LeistensucheKontext.Provider>
+        </VorlagenKontext.Provider>
+        </EinstellungenAendernKontext.Provider>
+        </EinstellungenOeffnenKontext.Provider>
       </EinstellungenKontext.Provider>
     </TermineAnbieter>
-  );
-}
-
-/**
- * Ticket 27: "Weitermachen" auf der Übersicht. Zuerst die Sessions mit übersprungener Nacherzählung, mit dem Etikett
- * "Nacherzählung offen" und dem Knopf "Nacherzählen" wie im Mockup, dann die unterbrochenen mit "Fortsetzen". "Fortsetzen"
- * setzt die Session wieder auf "läuft" und öffnet sie an derselben Stelle.
- */
-function Weitermachen(props: { fortsetzen: (id: string) => void }) {
-  const t = useT();
-  const [sessions, setSessions] = useState<WeitermachenListe>([]);
-  useEffect(() => {
-    void weitermachenLaden().then((ergebnis) => {
-      if (ergebnis.ok) setSessions(ergebnis.wert);
-    });
-  }, []);
-  if (sessions.length === 0) return null;
-  return (
-    <section className="weitermachen" aria-label={t("start.weitermachen")}>
-      <h2>{t("start.weitermachen")}</h2>
-      <ul>
-        {sessions.map((s) => (
-          <li key={s.id}>
-            <Icon name="forum" groesse={18} className="gruen-symbol" />
-            <span className="wachsen">{s.name}</span>
-            {s.art === "nacherzaehlung" && (
-              <span className="etikett">{t("start.nacherzaehlung_offen")}</span>
-            )}
-            <button
-              type="button"
-              className="haupt"
-              title={
-                s.art === "nacherzaehlung"
-                  ? t("start.nacherzaehlen_hilfe")
-                  : undefined
-              }
-              onClick={() => {
-                if (s.art === "nacherzaehlung") {
-                  props.fortsetzen(s.id);
-                  return;
-                }
-                void sessionUnterbrechen(s.id, true).then((ergebnis) => {
-                  if (ergebnis.ok) props.fortsetzen(s.id);
-                });
-              }}
-            >
-              {t(
-                s.art === "nacherzaehlung"
-                  ? "start.nacherzaehlen"
-                  : "start.fortsetzen",
-              )}
-            </button>
-          </li>
-        ))}
-      </ul>
-    </section>
   );
 }

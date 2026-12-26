@@ -3,7 +3,7 @@ import { dokumentHochgeladenSchema, dokumentSchema, notizSchema } from "../src/s
 import { pdfBauen } from "../test/pdf";
 import { uebersetzen } from "../src/shared/woerterbuch";
 import { en } from "../src/shared/woerterbuch/en";
-import { de, expect, leisteOeffnen, test } from "./fixtures";
+import { de, expect, kategorieWaehlen, leisteOeffnen, test } from "./fixtures";
 
 // Ticket 96: Eigene Notiz anlegen, schreiben, wiederfinden. Die Person legt sie in der Seitenleiste an, schreibt Titel
 // und Text ohne Knopf zum Speichern und findet sie nach neuem Laden mit dem Filter "Nicht zugeordnet" der Suche (Ticket 207)
@@ -41,11 +41,13 @@ test("Neue Notiz anlegen, Titel und Text schreiben, nach neuem Laden wiederfinde
 
   await page.reload();
   const nachher = await leisteOeffnen(page);
-  const filter = nachher.getByRole("button", { name: de["leiste.nicht_zugeordnet"], exact: true });
-  await filter.click();
+  const gross = nachher.getByRole("button", { name: de["leiste.suche.gross"] });
+  const klein = nachher.getByRole("button", { name: de["leiste.suche.klein"] });
+  await gross.click();
+  await kategorieWaehlen(nachher, de["leiste.nicht_zugeordnet"]);
   const nichtZugeordnet = nachher.getByRole("region", { name: de["leiste.nicht_zugeordnet"] });
   await expect(nichtZugeordnet.getByRole("button", { name: "Herzzyklus" })).toBeVisible();
-  await filter.click();
+  await klein.click();
   await nachher.getByRole("tab", { name: de["leiste.reiter.inhalte"] }).click();
   await nachher.getByRole("button", { name: new RegExp(`^${de["leiste.inhalte.notizen"]}`) }).click();
   const notizen = page.getByRole("main").getByRole("list", { name: de["leiste.inhalte.notizen"] });
@@ -71,12 +73,14 @@ test("Notizen ohne Titel heissen nach dem Verlassen Unbenannt und Unbenannt 1", 
 
   await page.reload();
   const nav = await leisteOeffnen(page);
-  const filter = nav.getByRole("button", { name: de["leiste.nicht_zugeordnet"], exact: true });
-  await filter.click();
+  const gross = nav.getByRole("button", { name: de["leiste.suche.gross"] });
+  const klein = nav.getByRole("button", { name: de["leiste.suche.klein"] });
+  await gross.click();
+  await kategorieWaehlen(nav, de["leiste.nicht_zugeordnet"]);
   const nichtZugeordnet = nav.getByRole("region", { name: de["leiste.nicht_zugeordnet"] });
   await expect(nichtZugeordnet.getByRole("button", { name: "Unbenannt", exact: true })).toBeVisible();
   await expect(nichtZugeordnet.getByRole("button", { name: "Unbenannt 1", exact: true })).toBeVisible();
-  await filter.click();
+  await klein.click();
   await nav.getByRole("tab", { name: de["leiste.reiter.inhalte"] }).click();
   await nav.getByRole("button", { name: new RegExp(`^${de["leiste.inhalte.notizen"]}`) }).click();
   const notizen = page.getByRole("main").getByRole("list", { name: de["leiste.inhalte.notizen"] });

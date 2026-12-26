@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import type { Aufnahme } from "../scripts/aufnahme";
 import { meinFehlerSchema, lernzielListeSchema, sessionSchema, sessionUmfangSchema, wiederholKarteSchema, type SchrittEingabe } from "../src/shared/schemas";
 import { papierkorbAufraeumen } from "../src/server/papierkorb";
+import { migrieren } from "../src/server/db/migrieren";
 import { alleEreignisse, hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
 
 // Ticket 33, "Meine Fehler" (03-lernablauf.md): alle Versuche mit Ergebnis falsch und alle Fehlvorstellungen, nach
@@ -23,8 +24,8 @@ const RICHTIG = "Die Nachlast sinkt, das Herz pumpt gegen weniger Druck mit weni
 const PLAN_ZWEI_ZIELE_ZUERST: Aufnahme = {
   datei: "plan.sse",
   ersetzen: {
-    von: '\\"lernziele\\":[\\"L1\\"],\\"voraussetzungen\\":[]},{\\"name\\":\\"Vorlast und Nachlast\\",\\"lernziele\\":[\\"G1\\"],\\"voraussetzungen\\":[1]},{\\"name\\":\\"Wie ACE-Hemmer wirken\\",\\"lernziele\\":[\\"L2\\"],\\"voraussetzungen\\":[1,2]}',
-    durch: '\\"lernziele\\":[\\"L1\\",\\"L2\\"],\\"voraussetzungen\\":[]},{\\"name\\":\\"Vorlast und Nachlast\\",\\"lernziele\\":[\\"G1\\"],\\"voraussetzungen\\":[1]}',
+    von: '\\"fuer\\":[\\"L2\\"]}],\\"schritte\\":[{\\"name\\":\\"Der Kreislauf\\",\\"lernziele\\":[\\"L1\\"],\\"voraussetzungen\\":[]},{\\"name\\":\\"Vorlast und Nachlast\\",\\"lernziele\\":[\\"G1\\"],\\"voraussetzungen\\":[1]},{\\"name\\":\\"Wie ACE-Hemmer wirken\\",\\"lernziele\\":[\\"L2\\"],\\"voraussetzungen\\":[1,2]}',
+    durch: '\\"fuer\\":[]}],\\"schritte\\":[{\\"name\\":\\"Der Kreislauf\\",\\"lernziele\\":[\\"L1\\",\\"L2\\"],\\"voraussetzungen\\":[]},{\\"name\\":\\"Vorlast und Nachlast\\",\\"lernziele\\":[\\"G1\\"],\\"voraussetzungen\\":[1]}',
   },
 };
 
@@ -82,7 +83,7 @@ async function falscheAbfrage(sicherheit: 30 | 90) {
   });
   const { id } = sessionSchema.parse(await gestartet.json());
   await umgebung.anfrage(`/api/sessions/${id}/plan`, { cookie, methode: "POST" });
-  await antworten(umgebung, cookie, id, { text: "Neu für mich", sicherheit: null, neuFuerMich: true });
+  await antworten(umgebung, cookie, id, { text: "Weiss nicht", sicherheit: null });
   await antworten(umgebung, cookie, id, { text: "Weil es weniger drücken muss?", sicherheit: 30 });
   await antworten(umgebung, cookie, id, { text: "Das Herz pumpt gegen weniger Druck.", sicherheit: 70 });
   await antworten(umgebung, cookie, id, { text: RICHTIG, sicherheit: 90 });
@@ -204,7 +205,7 @@ describe("Meine Fehler", () => {
     // Ein zweiter Klick legt keine zweite Karte an.
     const nochmal = wiederholKarteSchema.parse(await (await u.anfrage(`/api/fehler/${fehler.id}/karte`, { cookie, methode: "POST" })).json());
     expect(nochmal.id).toBe(karte.id);
-    const auswahl = (await (await u.anfrage("/api/wiederholen?ansicht=breit&zeit=30", { cookie })).json()) as { gesamt: number };
+    const auswahl = (await (await u.anfrage("/api/wiederholen?tiefe=detail&folge=faellig&zeit=30", { cookie })).json()) as { gesamt: number };
     expect(auswahl.gesamt).toBe(1);
 
     expect((await u.anfrage(`/api/karten/${karte.id}/wiederholung`, { cookie, body: { ergebnis: "richtig", sicherheit: 90 } })).status).toBe(200);
@@ -216,6 +217,83 @@ describe("Meine Fehler", () => {
     // Eine fremde Person kann für den Fehler keine Karte anlegen.
     const tom = await personAnmelden(u, "tom");
     expect((await u.anfrage(`/api/fehler/${fehler.id}/karte`, { cookie: tom, methode: "POST" })).status).toBe(404);
+  });
+});
+
+describe("Als Karteikarte speichern (Ticket 488)", () => {
+  test("die Karte steht am Fehler, ein zweiter Klick entfernt sie, nach dem Wiederholen erst mit Bestätigung", async () => {
+    const { umgebung, cookie } = await falscheAbfrage(90);
+    u = umgebung;
+    const [fehler] = await fehlerListe(u, cookie);
+    if (!fehler) throw new Error("Fehler fehlt");
+    const pfad = `/api/fehler/${fehler.id}/karte`;
+    expect(fehler.alsKarte).toBe(false);
+    expect((await u.anfrage(pfad, { cookie, methode: "DELETE" })).status).toBe(404);
+
+    const karte = wiederholKarteSchema.parse(await (await u.anfrage(pfad, { cookie, methode: "POST" })).json());
+    expect(await fehlerListe(u, cookie)).toMatchObject([{ alsKarte: true, status: "offen", versuche: 1 }]);
+    const tom = await personAnmelden(u, "tom");
+    expect((await u.anfrage(pfad, { cookie: tom, methode: "DELETE" })).status).toBe(404);
+
+    expect((await u.anfrage(pfad, { cookie, methode: "DELETE" })).status).toBe(204);
+    expect(await fehlerListe(u, cookie)).toMatchObject([{ alsKarte: false }]);
+
+    // "Nochmal üben" findet die entfernte Karte wieder, statt an der eindeutigen Spalte zu scheitern.
+    const wieder = await u.anfrage(pfad, { cookie, methode: "POST" });
+    expect(wieder.status).toBe(200);
+    expect(wiederholKarteSchema.parse(await wieder.json()).id).toBe(karte.id);
+
+    await u.anfrage(`/api/karten/${karte.id}/wiederholung`, { cookie, body: { ergebnis: "richtig", sicherheit: 90 } });
+    const gewarnt = await u.anfrage(pfad, { cookie, methode: "DELETE" });
+    expect(gewarnt.status).toBe(409);
+    expect(await gewarnt.json()).toMatchObject({ code: "geaendert" });
+    expect((await u.anfrage(`${pfad}?bestaetigt=1`, { cookie, methode: "DELETE" })).status).toBe(204);
+  });
+});
+
+describe("Gefestigt (Ticket 271)", () => {
+  test("ein offener Fehler hält das Lernziel unter gefestigt, die richtig geübte Karte gibt es frei", async () => {
+    const { umgebung, cookie, themaId } = await falscheAbfrage(30);
+    u = umgebung;
+    // Zwei Abfragen zu L1 ohne Hilfe, zwei Tage auseinander, in der Zukunft der falschen Abfrage.
+    await u.alsVerwaltung(`
+      INSERT INTO versuch (person_id, art, frage, lernziel_id, gestellt_am, beantwortet_am, ergebnis, stand_danach, xp, abgeschlossen)
+        SELECT l.person_id, 'abfrage', 'Frage', l.id, now() + t.tage, now() + t.tage, 'richtig', 'unaided', 10, true
+        FROM lernziel l, (VALUES (interval '1 day'), (interval '3 days')) AS t(tage) WHERE l.nr = 1;
+      UPDATE lernziel SET stand = 'unaided' WHERE nr = 1;
+    `);
+    const standL1 = async () => {
+      const liste = lernzielListeSchema.parse(await (await umgebung.anfrage(`/api/themen/${themaId}/lernziele`, { cookie })).json());
+      return liste.find((l) => l.kurznummer === "L1")?.stand;
+    };
+    await migrieren(u.verwaltungUrl);
+    expect(await standL1()).toBe("unaided");
+
+    const [fehler] = await fehlerListe(u, cookie);
+    if (!fehler) throw new Error("Fehler fehlt");
+    const karte = wiederholKarteSchema.parse(await (await u.anfrage(`/api/fehler/${fehler.id}/karte`, { cookie, methode: "POST" })).json());
+    await u.anfrage(`/api/karten/${karte.id}/wiederholung`, { cookie, body: { ergebnis: "richtig", sicherheit: 90 } });
+
+    expect(await standL1()).toBe("retained");
+  });
+});
+
+describe("Lernziel einer Session ohne Thema (Ticket 292)", () => {
+  test("der Fehler bleibt in der Liste, ohne Thema, und Nochmal üben legt eine Karte ohne Thema an", async () => {
+    const { umgebung, cookie, sessionId } = await falscheAbfrage(90);
+    u = umgebung;
+    // Wie ein Herausziehen aus dem Thema: Session und ihre Lernziele gehören keinem Thema mehr.
+    await u.alsVerwaltung(`
+      UPDATE session SET thema_id = NULL WHERE id = '${sessionId}';
+      UPDATE lernziel SET thema_id = NULL, session_id = '${sessionId}';
+    `);
+    const [fehler] = await fehlerListe(u, cookie);
+    if (!fehler) throw new Error("Fehler fehlt");
+    expect(fehler).toMatchObject({ themaId: null, thema: null });
+
+    const angelegt = await u.anfrage(`/api/fehler/${fehler.id}/karte`, { cookie, methode: "POST" });
+    expect(angelegt.status).toBe(200);
+    expect(wiederholKarteSchema.parse(await angelegt.json())).toMatchObject({ themaId: null, thema: null, kurznummer: "L1", frage: FRAGE });
   });
 });
 

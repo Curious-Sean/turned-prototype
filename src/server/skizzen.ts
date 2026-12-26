@@ -1,11 +1,11 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { bodyLimit } from "hono/body-limit";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import { alsPerson, type Datenbank } from "./db/client";
-import { dokument, nachricht, session, skizze } from "./db/schema";
-import { idAusPfad, type Angemeldet } from "./http";
+import { alsPerson, type AppDb, type Datenbank } from "./db/client";
+import { dokument, nachricht, nebenfrage, session, skizze } from "./db/schema";
+import { type Angemeldet, idPflicht } from "./http";
 import { markdownMitSkizzeErneuern, stehtInNotiz } from "./notizen";
 import { ausPapierkorbHolen, inPapierkorbLegen, loeschenAntwort, mitPapierkorb } from "./papierkorb";
 import {
@@ -66,8 +66,7 @@ export function skizzenRouten(db: Datenbank) {
   // Antwort schickte, die neueste zuerst. `skizze` kennt keine Session, die Nachricht mit der Skizze nennt sie. Eine
   // Skizze aus einer Notiz steht an keiner Antwort; die Bedingung auf `unter_skizzen` hält das auch bei einem Fehler.
   routen.get("/sessions/:id/skizzen", async (c) => {
-    const sessionId = idAusPfad(c);
-    if (!sessionId) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const sessionId = idPflicht(c);
     const liste = await alsPerson(db, c.var.personId, async (tx) => {
       const [gefunden] = await tx.select({ id: session.id }).from(session).where(eq(session.id, sessionId));
       if (!gefunden) return null;
@@ -120,8 +119,7 @@ export function skizzenRouten(db: Datenbank) {
   // ihr folgt dem neuen Titel. Row-Level Security lässt nur
   // Skizzen unter Skizzen ohne Antwort durch, die Skizze einer Antwort ändert sich nie. Sonst 404.
   routen.put("/skizzen/:id", groesse, async (c) => {
-    const id = idAusPfad(c);
-    if (!id) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const id = idPflicht(c);
     const gelesen = await skizzeAusFormular(await c.req.parseBody().catch(() => null));
     if ("code" in gelesen) return c.json<Fehler>({ code: gelesen.code }, 400);
     const geaendert = await alsPerson(db, c.var.personId, async (tx) => {
@@ -140,8 +138,7 @@ export function skizzenRouten(db: Datenbank) {
   // Ticket 36: "Speichern" an einer Skizze aus einer Antwort legt eine Kopie unter Skizzen ab. Die Skizze der Antwort
   // bleibt unverändert; nur die Kopie lässt sich in Notizen einfügen und dort überschreiben (Ticket 131).
   routen.post("/skizzen/:id/speichern", async (c) => {
-    const id = idAusPfad(c);
-    if (!id) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const id = idPflicht(c);
     const { personId } = c.var;
     // Liegt die Skizze schon unter Skizzen oder gibt es ihre Kopie schon, bleibt es bei dieser: 200 statt 201.
     const kopie = await alsPerson(db, personId, async (tx) => {
@@ -171,8 +168,7 @@ export function skizzenRouten(db: Datenbank) {
   // `in_notiz`, wenn die Kopie in einer Notiz steht, `geaendert`, wenn Titel oder Zeichnung von der Antwort abweichen.
   // Mit `?bestaetigt=1` hat die Person die Warnung bestätigt.
   routen.delete("/skizzen/:id/speichern", async (c) => {
-    const id = idAusPfad(c);
-    if (!id) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const id = idPflicht(c);
     const bestaetigt = c.req.query("bestaetigt") === "1";
     const ergebnis = await alsPerson(db, c.var.personId, async (tx) => {
       const vorlage = alias(skizze, "vorlage");
@@ -204,8 +200,7 @@ export function skizzenRouten(db: Datenbank) {
   routen.delete("/skizzen/:id", (c) => loeschenAntwort(c, db, "skizze"));
 
   routen.get("/skizzen/:id", async (c) => {
-    const id = idAusPfad(c);
-    if (!id) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const id = idPflicht(c);
     const gelesen = await alsPerson(db, c.var.personId, async (tx) => {
       const [gefunden] = await tx
         .select({ id: skizze.id, titel: skizze.titel, szene: skizze.szene, dokumentId: skizze.dokumentId, seite: skizze.seite })
@@ -228,8 +223,7 @@ export function skizzenRouten(db: Datenbank) {
   });
 
   routen.get("/skizzen/:id/bild", async (c) => {
-    const id = idAusPfad(c);
-    if (!id) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const id = idPflicht(c);
     const [gefunden] = await alsPerson(db, c.var.personId, (tx) =>
       tx
         .select({
@@ -253,6 +247,60 @@ export function skizzenRouten(db: Datenbank) {
   });
 
   return routen;
+}
+
+/**
+ * Das PNG einer Skizze, die die Person mit einer Eingabe schickt (Tickets 24 und 264). Row-Level Security zeigt fremde
+ * nicht. Ticket 131: Sie ist neu gezeichnet oder eingefügt, also nicht unter Skizzen und noch an keiner Nachricht und
+ * keiner Nebenfrage. Sonst null.
+ */
+export async function neueSkizzeLesen(tx: AppDb, id: string): Promise<{ id: string; png: Uint8Array } | null> {
+  const [gefunden] = await tx
+    .select({ id: skizze.id, png: skizze.vorschau })
+    .from(skizze)
+    .leftJoin(nachricht, or(eq(nachricht.skizzeId, skizze.id), sql`${skizze.id} = ANY(${nachricht.weitereSkizzen})`))
+    .leftJoin(
+      nebenfrage,
+      or(
+        eq(nebenfrage.skizzeId, skizze.id),
+        eq(nebenfrage.gedankeSkizzeId, skizze.id),
+        sql`${skizze.id} = ANY(${nebenfrage.weitereSkizzen})`,
+        sql`${skizze.id} = ANY(${nebenfrage.gedankeWeitereSkizzen})`,
+      ),
+    )
+    .where(and(eq(skizze.id, id), eq(skizze.unterSkizzen, false), isNull(nachricht.id), isNull(nebenfrage.id)));
+  return gefunden ?? null;
+}
+
+/** Die Bilder einer Eingabe: `erste` steht in `skizze_id`, `weitere` in `weitere_skizzen`. */
+export interface Eingabebilder {
+  erste: { id: string; png: Uint8Array } | null;
+  weitere: { id: string; png: Uint8Array }[];
+}
+
+/**
+ * Alle Bilder einer Eingabe, geprüft wie `neueSkizzeLesen` (Ticket 278). null, wenn eines nicht neu ist, doppelt
+ * vorkommt oder weitere Bilder ohne erstes kommen.
+ */
+export async function eingabebilderLesen(tx: AppDb, skizzeId: string | null, weitereIds: string[]): Promise<Eingabebilder | null> {
+  if (skizzeId === null) return weitereIds.length === 0 ? { erste: null, weitere: [] } : null;
+  if (new Set([skizzeId, ...weitereIds]).size !== weitereIds.length + 1) return null;
+  const erste = await neueSkizzeLesen(tx, skizzeId);
+  if (!erste) return null;
+  const weitere: Eingabebilder["weitere"] = [];
+  for (const id of weitereIds) {
+    const bild = await neueSkizzeLesen(tx, id);
+    if (!bild) return null;
+    weitere.push(bild);
+  }
+  return { erste, weitere };
+}
+
+/** Die PNGs der Skizzen `ids` in dieser Reihenfolge. Gelöschte fehlen. */
+export async function skizzenPngs(tx: AppDb, ids: string[]): Promise<{ id: string; png: Uint8Array }[]> {
+  if (ids.length === 0) return [];
+  const zeilen = await tx.select({ id: skizze.id, png: skizze.vorschau }).from(skizze).where(inArray(skizze.id, ids));
+  return ids.flatMap((id) => zeilen.filter((z) => z.id === id));
 }
 
 /** Titel, Szene und PNG aus dem Formular einer Skizze, geprüft. Sonst der Fehlercode für 400. */

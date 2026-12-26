@@ -4,140 +4,49 @@ import { POMODORO_PAUSE_MAX, POMODORO_PAUSE_MIN } from "../shared/schemas";
 import type { Schluessel } from "../shared/woerterbuch";
 import { befindenSenden, strickstueckFertig } from "./api";
 import { useEnergiefrage } from "./energiefrage";
+import { Atemuebung } from "./Atemuebung";
+import { Pausenideen } from "./Guttun";
+import { Icon } from "./Icon";
+import {
+  abbrechen,
+  energieSetzen,
+  LERNBLOCK_MAX,
+  LERNBLOCK_SCHRITT,
+  LERNZEIT_SCHRITT,
+  lernblockAus,
+  lernzeitMoeglich,
+  losgehen,
+  PLAN_START,
+  raetZurPause,
+  sekundeWeiter,
+  standVon,
+  UHR_START,
+  umschalten,
+  vonVorn,
+  type Phase,
+  sekundenSeit,
+} from "./pomodorouhr";
+import { signaltonFreigeben, signaltonSpielen } from "./signalton";
 import { useT } from "./sprache";
+import type { Sessionsteuerung } from "./SessionAnsicht";
+import { TurnyFigur, type Figur } from "./TurnyFigur";
 
 /** Die Pausenlänge, eine Einstellung der Person (Ticket 37). Sie steht auch im Fenster "Einstellungen" (Ticket 40). */
 export interface Zeiteinstellungen {
   pomodoroPause: number;
+  /** Ticket 470: Signalton am Anfang und Ende der Pause. */
+  pausenton: boolean;
   /** Ticket 227: "Turny strickt" in den Einstellungen. */
   stricken: boolean;
 }
 
-// Startwerte und Kurve der Lernzeit-Batterie ohne Evidenz (04-oberflaeche.md, 06-offene-punkte.md), wie im Mockup.
-/** Lernblock in Minuten zu Beginn. Die Person tippt eine andere Zahl in den Timer oder stellt sie mit − und +. */
-const LERNBLOCK_START = 25;
-const LERNBLOCK_MIN = 1;
-const LERNBLOCK_MAX = 120;
-/** Schritt von − und + beim Lernblock im Fenster. */
-const LERNBLOCK_SCHRITT = 5;
-const ENERGIE_START = 80;
-/** Die Batterie sinkt beim Lernen um 0,5 % pro Minute und lädt in der Pause um 2 % pro Minute. */
-const SINKT_PRO_SEKUNDE = 1 / 120;
-const LAEDT_PRO_SEKUNDE = 1 / 30;
-/** Unter diesem Stand rät Turny zur Pause. Erst ab `WIEDER_GUT` rät er beim nächsten Absinken erneut. */
-const TIEF = 25;
-const WIEDER_GUT = 40;
 const STUFEN = [1, 2, 3, 4, 5] as const;
 
-type Phase = "lernen" | "pause";
-
-/** Ticket 228: Lernzeit zu Beginn in Minuten, wie im Mockup. − und + ändern sie um 15 Minuten, bis 4 Stunden. */
-const LERNZEIT_START = 90;
-const LERNZEIT_SCHRITT = 15;
-const LERNZEIT_MAX = 240;
-
-/** Ticket 228: ein Lernblock oder eine Pause der Lernzeit, in Sekunden ab ihrem Anfang. Wie `segsOf` im Mockup. */
-interface Abschnitt {
-  phase: Phase;
-  start: number;
-  laenge: number;
-}
-
-/** Teilt die Lernzeit in Lernblöcke und Pausen. Der letzte Abschnitt endet mit der Lernzeit, auch mitten im Block. */
-function abschnitte(lernzeit: number, lernblock: number, pause: number): Abschnitt[] {
-  const ende = lernzeit * 60;
-  const liste: Abschnitt[] = [];
-  let t = 0;
-  while (t < ende) {
-    const lernen = Math.min(lernblock * 60, ende - t);
-    liste.push({ phase: "lernen", start: t, laenge: lernen });
-    t += lernen;
-    if (t >= ende) break;
-    const p = Math.min(pause * 60, ende - t);
-    liste.push({ phase: "pause", start: t, laenge: p });
-    t += p;
-  }
-  return liste;
-}
-
-function abschnittBei(liste: Abschnitt[], sekunde: number): Abschnitt {
-  return liste.find((a) => sekunde >= a.start && sekunde < a.start + a.laenge) ?? (liste[liste.length - 1] as Abschnitt);
-}
-
-/**
- * Ticket 227: Turnys angefangenes Strickstück. `ziel`: die Restzeit des Lernblocks beim Anfang, in Sekunden. So ist das
- * Stück mit dem Ende des Lernblocks fertig, auch wenn Turny nach einem Abbruch mitten im Block neu angefangen hat.
- */
-interface Stueck {
-  gestrickt: number;
-  ziel: number;
-}
+/** Ticket 239: ob die Zeit oben steht. Die Wahl bleibt in diesem Browser. */
+const ZEIT_SPEICHER = "turned.pomodoro.zeit";
 
 /** Was Turny im Fenster zuletzt mit seinem Strickstück erlebt hat, bis er ein neues anfängt. */
 type Strickstand = "fertig" | "weg" | null;
-
-interface Uhr {
-  /** Ticket 228: abgelaufene Sekunden der Lernzeit. Phase und Restzeit folgen daraus. */
-  vergangen: number;
-  laeuft: boolean;
-  /** Energie in Prozent, 0 bis 100. */
-  energie: number;
-  /** Turny hat zur Pause geraten, seit die Batterie tief ist. */
-  tief: boolean;
-  /** Ticket 227: Turnys angefangenes Strickstück, null ohne. */
-  stueck: Stueck | null;
-  /** Ticket 227: fertige Strickstücke seit dem Laden der Seite. Jede Erhöhung meldet ein Stück an den Server. */
-  fertige: number;
-}
-
-/** Wo die Lernzeit steht: Phase und Sekunden bis zu ihrem Ende. `um`: Die Lernzeit ist abgelaufen. */
-interface Stand {
-  phase: Phase;
-  rest: number;
-  um: boolean;
-  abschnitt: Abschnitt;
-}
-
-function standVon(vergangen: number, liste: Abschnitt[]): Stand {
-  const abschnitt = abschnittBei(liste, vergangen);
-  const ende = abschnitt.start + abschnitt.laenge;
-  const um = vergangen >= ende && abschnitt === liste[liste.length - 1];
-  return { phase: abschnitt.phase, rest: um ? 0 : ende - vergangen, um, abschnitt };
-}
-
-/** Ticket 227: Die Batterie ist tief, und Turny rät zur Pause. Dann behält Turny bei einem Abbruch seine Arbeit. */
-function istTief(u: Uhr): boolean {
-  return u.tief || u.energie < TIEF;
-}
-
-/**
- * Eine Sekunde weiter: Die Batterie sinkt oder lädt, am Ende eines Abschnitts beginnt der nächste, am Ende der Lernzeit
- * hält die Uhr an. Ticket 227: `strickt`, Turny strickt in dieser Sekunde. Endet der Lernblock mit einem angefangenen
- * Stück, ist es fertig.
- */
-function sekundeWeiter(u: Uhr, liste: Abschnitt[], strickt: boolean): Uhr {
-  const jetzt = standVon(u.vergangen, liste);
-  if (jetzt.um) return { ...u, laeuft: false };
-  const vergangen = u.vergangen + 1;
-  const danach = standVon(vergangen, liste);
-  const lernt = jetzt.phase === "lernen";
-  const energie = Math.max(0, Math.min(100, u.energie + (lernt ? -SINKT_PRO_SEKUNDE : LAEDT_PRO_SEKUNDE)));
-  const tief = energie >= WIEDER_GUT ? false : u.tief || (danach.phase === "lernen" && !danach.um && energie < TIEF);
-  const angefangen = strickt && lernt ? (u.stueck ?? { gestrickt: 0, ziel: jetzt.rest }) : u.stueck;
-  const weiter = angefangen && strickt && lernt ? { ...angefangen, gestrickt: angefangen.gestrickt + 1 } : angefangen;
-  // Ohne Stricken, etwa ausserhalb einer Session, endet ein ruhendes Stück mit dem Lernblock still.
-  const blockEnde = lernt && (danach.um || danach.abschnitt !== jetzt.abschnitt);
-  const fertig = weiter !== null && blockEnde && strickt;
-  return {
-    ...u,
-    vergangen,
-    laeuft: !danach.um,
-    energie,
-    tief,
-    stueck: blockEnde ? null : weiter,
-    fertige: u.fertige + (fertig ? 1 : 0),
-  };
-}
 
 function uhrzeit(ms: number): string {
   const d = new Date(ms);
@@ -201,12 +110,16 @@ function fliegen(figur: SVGSVGElement, kopf: SVGSVGElement, richtung: "hin" | "z
 }
 
 function energieFarbe(energie: number): string {
-  if (energie < 20) return "#DC2626";
+  if (energie < 20) return "var(--fehler)";
   if (energie < 40) return "#E0A030";
-  return "#00A676";
+  return "var(--gruen-hell)";
 }
 
 /**
+ * Ticket 252, entschieden am 20.12.2026 vom Gründer: Es gibt einen Pausenknopf. In einer laufenden Session hält das
+ * Pausezeichen den Timer an, unterbricht die Session und führt zu ihrem Thema oder zur Übersicht. "Abschliessen" steht
+ * im Fenster neben "Anhalten", mit Rückfrage. Steht der Timer in einer laufenden Session, pausiert "Session pausieren".
+ *
  * Pomodoro mit Lernzeit-Batterie in der oberen Leiste, Ticket 37 (04-oberflaeche.md, "Timer und Energie"). Der Timer
  * startet, sobald die Person in einer Session lernt (`lernt`), und stoppt beim Verlassen oder Unterbrechen. Solange er
  * nicht läuft, tippt sie die Minuten direkt in den Timer. Ein Klick auf Turnys Kopf öffnet das Fenster wie im Mockup:
@@ -227,40 +140,51 @@ export function Pomodoro(props: {
   /** Ticket 172: true, solange die Pause läuft. Dann fragt Turny bei Stille nicht nach, und keine Minute zählt. */
   pause?: (pause: boolean) => void;
   /**
-   * Ticket 227: zählt jeden Abbruch der Person in einer Session: "Unterbrechen", "Abschliessen" und Verlassen. Jede
+   * Ticket 227: zählt jeden Abbruch der Person in einer Session: "Abschliessen" und Verlassen. Jede
    * Erhöhung kostet Turny sein angefangenes Strickstück, ausser die Batterie ist tief. Das Anhalten mit dem
    * Pausezeichen (Ticket 231) zählt der Pomodoro selbst.
    */
   abbrueche?: number;
+  /**
+   * Ticket 252: die offene Session. Läuft sie, unterbricht das Pausezeichen sie mit dem Timer, und das Fenster zeigt
+   * "Abschliessen". null: keine Session offen, das Pausezeichen hält nur den Timer an.
+   */
+  session?: Sessionsteuerung | null;
+  /**
+   * Ticket 327, entschieden am 21.12.2026 vom Gründer: Ausserhalb einer Session öffnet "Weiter" die zuletzt geöffnete
+   * Session, der Timer läuft dort weiter. null: keine Session, zu der "Weiter" führt.
+   */
+  zurSession?: (() => void) | null;
+  /**
+   * Ticket 388: Nach einem Neustart steht der Timer auf null. Auch dann führt der Start in die gemerkte Session, bis die
+   * Person eine Session öffnet.
+   */
+  zurSessionBeiNull?: boolean;
 }) {
   const t = useT();
   const pause = props.einstellungen.pomodoroPause;
-  const [lernblock, setLernblock] = useState(LERNBLOCK_START);
-  const [lernzeit, setLernzeit] = useState(LERNZEIT_START);
-  const [uhr, setUhr] = useState<Uhr>({
-    vergangen: 0,
-    laeuft: false,
-    energie: ENERGIE_START,
-    tief: false,
-    stueck: null,
-    fertige: 0,
-  });
+  const [lernblock, setLernblock] = useState(PLAN_START.lernblock);
+  const [lernzeit, setLernzeit] = useState(PLAN_START.lernzeit);
+  const [uhr, setUhr] = useState(UHR_START);
   const [strickstand, setStrickstand] = useState<Strickstand>(null);
   // Ticket 227: Turny strickt, solange der Pomodoro in einer Session im Lernblock läuft und das Stricken an ist.
   const strickt = props.einstellungen.stricken && props.lernt;
   const [offen, setOffen] = useState(false);
+  const [zeitSichtbar, setZeitSichtbar] = useState(() => localStorage.getItem(ZEIT_SPEICHER) !== "aus");
   /** Der getippte Text im Timer, solange die Person tippt. */
   const [getippt, setGetippt] = useState<string | null>(null);
   /** Turny stellt im Fenster gerade die Energiefrage, unbeantwortet. */
   const [fragt, setFragt] = useState(false);
+  /** Ticket 252: Die Rückfrage vor dem Abschliessen steht im Fenster. */
+  const [abschlussFrage, setAbschlussFrage] = useState(false);
   /** Die Energiefrage hat das Fenster geöffnet, nicht die Person: Dann schliesst es mit Turnys Antwort. */
   const vonFrageGeoeffnet = useRef(false);
   const fensterRef = useRef<HTMLDivElement>(null);
   const figurRef = useRef<SVGSVGElement>(null);
   const kopfRef = useRef<SVGSVGElement>(null);
   const energiefrage = useEnergiefrage();
-  const liste = abschnitte(lernzeit, lernblock, pause);
-  const stand = standVon(uhr.vergangen, liste);
+  const plan = { lernzeit, lernblock, pause };
+  const stand = standVon(uhr, plan);
 
   // Öffnen wie im Mockup: Das Fenster blendet ein, Turny fliegt aus dem Timer hinein.
   useLayoutEffect(() => {
@@ -277,7 +201,16 @@ export function Pomodoro(props: {
     if (figurRef.current && kopfRef.current) fliegen(figurRef.current, kopfRef.current, "zurueck");
     setOffen(false);
     setFragt(false);
+    setAbschlussFrage(false);
     vonFrageGeoeffnet.current = false;
+  }
+  /**
+   * Ticket 336, entschieden am 21.12.2026 vom Gründer: Schliesst die Person das Fenster selbst, ist Turny beim nächsten
+   * Öffnen nicht mehr traurig. Schliesst die App es, etwa bei der Pause der Session, bleibt er traurig.
+   */
+  function selbstSchliessen() {
+    schliessen();
+    setStrickstand((s) => (s === "weg" ? null : s));
   }
 
   // Die Energiefrage kommt mit der Wartezeit und geht mit Turnys Antwort. Ist das Fenster schon offen, fragt Turny darin.
@@ -297,7 +230,7 @@ export function Pomodoro(props: {
 
   /** Die Person tippt an, wie sie sich fühlt: Das setzt die Batterie und geht in einer Session als Befinden an Turny. */
   function energieAntippen(stufe: (typeof STUFEN)[number]) {
-    setUhr((u) => ({ ...u, energie: stufe * 20, tief: false }));
+    setUhr((u) => energieSetzen(u, stufe * 20));
     setFragt(false);
     vonFrageGeoeffnet.current = false;
     if (props.sessionId) void befindenSenden(props.sessionId, { energie: stufe });
@@ -309,20 +242,31 @@ export function Pomodoro(props: {
   useEffect(() => {
     if (props.lernt === bisher.current) return;
     bisher.current = props.lernt;
-    setUhr((u) => ({ ...u, laeuft: props.lernt, vergangen: props.lernt && standVon(u.vergangen, liste).um ? 0 : u.vergangen }));
+    setUhr((u) => (props.lernt ? losgehen(u, plan) : { ...u, laeuft: false }));
     // Nur der Wechsel von `lernt` zählt.
   }, [props.lernt]);
 
   useEffect(() => {
     if (!uhr.laeuft) return;
+    let letzter = Date.now();
     const takt = window.setInterval(() => {
-      setUhr((u) => sekundeWeiter(u, abschnitte(lernzeit, lernblock, pause), strickt));
+      const jetzt = Date.now();
+      const sekunden = sekundenSeit(letzter, jetzt);
+      // Um ganze Sekunden weiter, so geht der Rest nicht verloren. Nach einer grossen Lücke zählt die Uhr ab jetzt.
+      letzter = jetzt - letzter > (sekunden + 1) * 1000 ? jetzt : letzter + sekunden * 1000;
+      setUhr((u) => {
+        let neu = u;
+        for (let i = 0; i < sekunden; i++) neu = sekundeWeiter(neu, { lernzeit, lernblock, pause }, strickt);
+        return neu;
+      });
     }, 1000);
     return () => {
       window.clearInterval(takt);
     };
   }, [uhr.laeuft, lernzeit, lernblock, pause, strickt]);
 
+  /** Ticket 205: Die Atemübung bleibt offen, wenn die Pause endet, und meldet es. */
+  const [atmen, setAtmen] = useState(false);
   const pauseMelden = props.pause;
   const inPause = uhr.laeuft && stand.phase === "pause";
   useEffect(() => {
@@ -333,10 +277,20 @@ export function Pomodoro(props: {
   const { melden } = props;
   const phase = stand.um ? "um" : stand.phase;
   const phaseVorher = useRef(phase);
+  const ton = useRef(props.einstellungen.pausenton);
+  ton.current = props.einstellungen.pausenton;
+  const laeuft = useRef(uhr.laeuft);
+  laeuft.current = uhr.laeuft;
+  useEffect(() => signaltonFreigeben(), []);
   useEffect(() => {
     const vorher = phaseVorher.current;
     if (phase === vorher) return;
     phaseVorher.current = phase;
+    // Ticket 470: Setzt die Person die Uhr selbst zurück, steht sie, und es bleibt still.
+    if (ton.current && (laeuft.current || phase === "um")) {
+      if (phase === "pause") void signaltonSpielen("pause");
+      else if (vorher === "pause") void signaltonSpielen("lernen");
+    }
     if (phase === "um") melden(t("pomodoro.lernzeit_um_meldung"));
     else if (phase === "pause") melden(t("pomodoro.zeit_fuer_pause", { minuten: String(Math.round(stand.abschnitt.laenge / 60)) }));
     else if (vorher === "pause") melden(t("pomodoro.pause_vorbei"));
@@ -353,14 +307,25 @@ export function Pomodoro(props: {
   useEffect(() => {
     if (uhr.stueck) setStrickstand(null);
   }, [uhr.stueck]);
+  // Ticket 308: Eine andere Session fängt neu an, ohne traurigen Turny. Ticket 336: Die Pause der Session führt zum Thema,
+  // ohne Session. Das ist kein Wechsel, Turny bleibt traurig, bis die Person das Fenster schliesst oder weitermacht.
+  const letzteSession = useRef(props.sessionId ?? null);
+  useEffect(() => {
+    const neu = props.sessionId ?? null;
+    if (neu === null) return;
+    if (letzteSession.current !== null && neu !== letzteSession.current) setStrickstand((s) => (s === "weg" ? null : s));
+    letzteSession.current = neu;
+  }, [props.sessionId]);
 
-  /** Ticket 227: Ein Abbruch vor Ablauf. Bei tiefer Batterie behält Turny seine Arbeit, ausser die Restzeit fängt neu an. */
-  function stueckVerlieren(auchBeiTief: boolean) {
-    if (!uhr.stueck || (!auchBeiTief && istTief(uhr))) return;
+  /** Ticket 227: Ein Abbruch vor Ablauf. `neuAnfangen`: Die Restzeit des Lernblocks fängt neu an, das kostet das Stück immer. */
+  function stueckVerlieren(neuAnfangen: boolean) {
+    if (abbrechen(uhr, plan, neuAnfangen) === uhr) return;
     setUhr((u) => ({ ...u, stueck: null }));
     if (!props.einstellungen.stricken) return;
     setStrickstand("weg");
-    melden(t("pomodoro.stueck_weg"));
+    // Ticket 338, entschieden am 21.12.2026 vom Gründer: Bei jedem Abbruch geht das Fenster auf, und Turny sagt es in
+    // seiner Sprechblase. Die Meldung am unteren Rand fällt weg.
+    setOffen(true);
   }
   const abbrueche = props.abbrueche ?? 0;
   const abbruecheVorher = useRef(abbrueche);
@@ -385,31 +350,55 @@ export function Pomodoro(props: {
 
   /** Ticket 228: Lernzeit wie im Mockup, nie kürzer als die schon abgelaufene Zeit. */
   function lernzeitSetzen(minuten: number) {
-    const mindestens = Math.ceil((uhr.vergangen + 60) / (LERNZEIT_SCHRITT * 60)) * LERNZEIT_SCHRITT;
-    setLernzeit(Math.min(LERNZEIT_MAX, Math.max(LERNZEIT_SCHRITT, mindestens, minuten)));
+    setLernzeit(lernzeitMoeglich(uhr, minuten));
   }
 
   function getipptUebernehmen() {
     if (getippt === null) return;
-    const minuten = Number(getippt.trim().split(":")[0]);
+    const minuten = lernblockAus(getippt);
     setGetippt(null);
-    if (!Number.isInteger(minuten) || minuten < LERNBLOCK_MIN || minuten > LERNBLOCK_MAX) return;
+    if (minuten === null) return;
     // Ticket 228: Die getippten Minuten sind der neue Lernblock, die Lernzeit beginnt damit von vorn.
     stueckVerlieren(true);
     setLernblock(minuten);
-    setUhr((u) => ({ ...u, vergangen: 0 }));
+    setUhr(vonVorn);
   }
 
-  function umschalten() {
+  const session = props.session ?? null;
+  /** Ticket 252: Die Pause führt zum Thema oder zur Übersicht. Das Fenster schliesst, damit es die Seite nicht verdeckt. */
+  function sessionPausieren() {
+    session?.pausieren();
+    if (offen) schliessen();
+  }
+  /**
+   * Das Pausezeichen im Kopf und "Anhalten" im Fenster. Ticket 308, entschieden am 21.12.2026 vom Gründer: Beide wirken
+   * gleich. Strickt Turny, ist das Fenster nach dem Anhalten offen, damit die Person seine Reaktion sieht, auch wenn sie
+   * im Kopf angehalten hat. Startet sie wieder, ist Turny nicht mehr traurig.
+   */
+  function startenAnhalten() {
+    const anhalten = uhr.laeuft;
     // Ticket 231: Anhalten mit dem Pausezeichen vor Ablauf des Lernblocks ist ein Abbruch, ausser die Batterie ist tief.
-    if (uhr.laeuft && stand.phase === "lernen") stueckVerlieren(false);
+    if (anhalten && stand.phase === "lernen") stueckVerlieren(false);
+    // Ticket 252: Das Pausezeichen unterbricht auch die laufende Session und führt zu ihrem Thema oder zur Übersicht.
+    if (anhalten && session?.laeuft) {
+      session.pausieren();
+      if (!props.einstellungen.stricken && offen) schliessen();
+    }
+    if (anhalten && props.einstellungen.stricken && !offen) setOffen(true);
+    if (!anhalten && strickstand === "weg") setStrickstand(null);
     getipptUebernehmen();
-    setUhr((u) => (standVon(u.vergangen, liste).um ? { ...u, vergangen: 0, laeuft: true } : { ...u, laeuft: !u.laeuft }));
+    // Ticket 327: "Weiter" ausserhalb der Session führt zurück in die zuletzt geöffnete. Das Fenster schliesst, damit es
+    // die Session nicht verdeckt, wie bei der Pause.
+    if (!anhalten && !stand.um && (uhr.vergangen > 0 || props.zurSessionBeiNull) && props.zurSession) {
+      props.zurSession();
+      if (offen) schliessen();
+    }
+    setUhr((u) => umschalten(u, plan));
   }
 
   function zuruecksetzen() {
     stueckVerlieren(true);
-    setUhr((u) => ({ ...u, vergangen: 0, laeuft: false }));
+    setUhr((u) => ({ ...vonVorn(u), laeuft: false }));
   }
 
   const istPause = !stand.um && stand.phase === "pause";
@@ -422,7 +411,7 @@ export function Pomodoro(props: {
       const p = t(uhr.laeuft ? "pomodoro.nachricht.pause" : "pomodoro.nachricht.pause_angehalten", minutenNoch);
       return stricken && strickstand === "fertig" ? `${t("pomodoro.blase.fertig")} ${p}` : p;
     }
-    if (uhr.energie < TIEF) return t("pomodoro.tief");
+    if (raetZurPause(uhr)) return t("pomodoro.tief");
     if (stricken && strickstand === "weg") return t("pomodoro.blase.weg");
     if (stricken && strickstand === "fertig") return t("pomodoro.blase.fertig");
     if (stricken && uhr.stueck) return t("pomodoro.strickt");
@@ -431,7 +420,6 @@ export function Pomodoro(props: {
   const blase = blasentext();
   const wortId = "pomodoro-energie-wort";
   const jetzt = Date.now();
-  const naechstePause = !stand.um && stand.phase === "lernen" ? liste.find((a) => a.phase === "pause" && a.start > uhr.vergangen) : undefined;
   const dauer =
     lernzeit >= 60
       ? lernzeit % 60
@@ -456,6 +444,15 @@ export function Pomodoro(props: {
 
   return (
     <>
+      {atmen && (
+        <Atemuebung
+          meldung={istPause ? null : t("pomodoro.pause_vorbei")}
+          weiter={t("planmodus.weiter")}
+          schliessen={() => {
+            setAtmen(false);
+          }}
+        />
+      )}
       <div className="pomodoro">
         <button
           type="button"
@@ -464,7 +461,7 @@ export function Pomodoro(props: {
           title={t(istPause ? "pomodoro.tipp.pause" : "pomodoro.tipp.lernen")}
           aria-expanded={offen}
           onClick={() => {
-            if (offen) schliessen();
+            if (offen) selbstSchliessen();
             else setOffen(true);
           }}
         >
@@ -475,40 +472,46 @@ export function Pomodoro(props: {
             <path d="M51 36 Q60 44 69 36" fill="none" stroke="#0F2E27" strokeWidth="5" strokeLinecap="round" />
           </svg>
         </button>
-        {uhr.laeuft ? (
-          <span className="pomodoro-zeit" role="timer" aria-label={t("pomodoro.timer")}>
-            {mmss(stand.rest)}
-          </span>
-        ) : (
-          <input
-            className="pomodoro-zeit"
-            aria-label={t("pomodoro.minuten")}
-            title={t("pomodoro.minuten")}
-            inputMode="numeric"
-            value={getippt ?? mmss(stand.rest)}
-            onFocus={(e) => {
-              e.currentTarget.select();
-            }}
-            onChange={(e) => {
-              setGetippt(e.target.value);
-            }}
-            onBlur={getipptUebernehmen}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") getipptUebernehmen();
-              if (e.key === "Escape") setGetippt(null);
-            }}
-          />
+        {zeitSichtbar && (
+          <>
+            {uhr.laeuft ? (
+              <span className="pomodoro-zeit" role="timer" aria-label={t("pomodoro.timer")}>
+                {mmss(stand.rest)}
+              </span>
+            ) : (
+              <input
+                className="pomodoro-zeit"
+                aria-label={t("pomodoro.minuten")}
+                title={t("pomodoro.minuten")}
+                inputMode="numeric"
+                value={getippt ?? mmss(stand.rest)}
+                onFocus={(e) => {
+                  e.currentTarget.select();
+                }}
+                onChange={(e) => {
+                  setGetippt(e.target.value);
+                }}
+                onBlur={getipptUebernehmen}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") getipptUebernehmen();
+                  if (e.key !== "Escape") return;
+                  e.stopPropagation();
+                  setGetippt(null);
+                }}
+              />
+            )}
+            {istPause && <span className="pomodoro-pause">{t("pomodoro.pause")}</span>}
+            <button
+              type="button"
+              className="pomodoro-knopf"
+              aria-label={t(uhr.laeuft ? "pomodoro.anhalten" : "pomodoro.starten")}
+              title={uhr.laeuft && session?.laeuft ? t("pomodoro.anhalten_session_hilfe") : t("pomodoro.starten_anhalten")}
+              onClick={startenAnhalten}
+            >
+              {uhr.laeuft ? "❚❚" : "▶"}
+            </button>
+          </>
         )}
-        {istPause && <span className="pomodoro-pause">{t("pomodoro.pause")}</span>}
-        <button
-          type="button"
-          className="pomodoro-knopf"
-          aria-label={t(uhr.laeuft ? "pomodoro.anhalten" : "pomodoro.starten")}
-          title={t("pomodoro.starten_anhalten")}
-          onClick={umschalten}
-        >
-          {uhr.laeuft ? "❚❚" : "▶"}
-        </button>
       </div>
       {offen &&
         createPortal(
@@ -516,10 +519,29 @@ export function Pomodoro(props: {
             <div className="pomodoro-turny">
               <TurnyFigur svgRef={figurRef} zustand={figur} anteil={anteil} beschriftung={figurText} />
               <span className="pomodoro-blase">{blase}</span>
-              <button type="button" className="symbol" aria-label={t("pomodoro.schliessen")} title={t("pomodoro.schliessen")} onClick={schliessen}>
+              <button
+                type="button"
+                className="symbol"
+                aria-label={t(zeitSichtbar ? "pomodoro.zeit_ausblenden" : "pomodoro.zeit_anzeigen")}
+                title={t(zeitSichtbar ? "pomodoro.zeit_ausblenden" : "pomodoro.zeit_anzeigen")}
+                onClick={() => {
+                  localStorage.setItem(ZEIT_SPEICHER, zeitSichtbar ? "aus" : "an");
+                  setZeitSichtbar(!zeitSichtbar);
+                }}
+              >
+                <Icon name={zeitSichtbar ? "visibility_off" : "visibility"} groesse={19} />
+              </button>
+              <button type="button" className="symbol" aria-label={t("pomodoro.schliessen")} title={t("pomodoro.schliessen")} onClick={selbstSchliessen}>
                 ×
               </button>
             </div>
+            {istPause && (
+              <Pausenideen
+                atmen={() => {
+                  setAtmen(true);
+                }}
+              />
+            )}
             <div className="pomodoro-energie">
               <div className="pomodoro-zeile">
                 <span className="pomodoro-marke wachsen" title={t("pomodoro.energie.hilfe")}>
@@ -581,23 +603,23 @@ export function Pomodoro(props: {
                 </button>
               </div>
               <div className="pomodoro-balken" aria-hidden="true">
-                {liste.map((a) => (
+                {stand.abschnitte.map((a) => (
                   <span key={a.start} className={a.phase} style={{ flex: a.laenge }}>
                     <span style={{ width: `${String(Math.max(0, Math.min(1, (uhr.vergangen - a.start) / a.laenge)) * 100)}%` }} />
                   </span>
                 ))}
               </div>
               <div className="pomodoro-zeitmarken">
-                {naechstePause && (
+                {stand.naechstePause && (
                   <span
                     className="pomodoro-zeitmarke"
-                    style={{ left: `${String((naechstePause.start / (lernzeit * 60)) * 100)}%` }}
+                    style={{ left: `${String((stand.naechstePause.start / (lernzeit * 60)) * 100)}%` }}
                     title={t("pomodoro.naechste_pause")}
                   >
                     <span className="strich" />
                     <span className="zeit">
                       <TassenSymbol />
-                      {uhrzeit(jetzt + (naechstePause.start - uhr.vergangen) * 1000)}
+                      {uhrzeit(jetzt + (stand.naechstePause.start - uhr.vergangen) * 1000)}
                     </span>
                   </span>
                 )}
@@ -626,128 +648,84 @@ export function Pomodoro(props: {
                 />
               </div>
             </div>
-            <div className="pomodoro-knoepfe">
-              <button type="button" className="pomodoro-zuruecksetzen" onClick={zuruecksetzen}>
-                <span aria-hidden="true">↺</span>
-                {t("pomodoro.zuruecksetzen")}
+            {strickt && uhr.laeuft && stand.fristRest > 0 && (
+              <span className="pomodoro-frist" role="note">
+                {t("pomodoro.frist", { sekunden: String(stand.fristRest) })}
+              </span>
+            )}
+            {abschlussFrage && session?.abschliessbar ? (
+              <div className="pomodoro-abschluss" role="dialog" aria-label={t("abschluss.frage")}>
+                <strong className="klein">{t("abschluss.frage")}</strong>
+                <span className="klein">{t("abschluss.frage_text")}</span>
+                <div className="pomodoro-knoepfe">
+                  <span className="wachsen" />
+                  <button
+                    type="button"
+                    className="pomodoro-zuruecksetzen"
+                    onClick={() => {
+                      setAbschlussFrage(false);
+                    }}
+                  >
+                    {t("abschluss.zurueck")}
+                  </button>
+                  <button
+                    type="button"
+                    className="pomodoro-abschliessen"
+                    onClick={() => {
+                      session.abschliessen();
+                      schliessen();
+                    }}
+                  >
+                    {t("abschluss.abschliessen")}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className={session?.abschliessbar ? "pomodoro-knoepfe eng" : "pomodoro-knoepfe"}>
+                <button
+                  type="button"
+                  className="pomodoro-zuruecksetzen"
+                  aria-label={t("pomodoro.zuruecksetzen")}
+                  title={t("pomodoro.zuruecksetzen")}
+                  onClick={zuruecksetzen}
+                >
+                  <span aria-hidden="true">↺</span>
+                  {/* Ticket 252: Neben "Abschliessen" bleibt nur das Zeichen, sonst passen die drei Knöpfe nicht in die Zeile. */}
+                  {!session?.abschliessbar && t("pomodoro.zuruecksetzen")}
+                </button>
+                {session?.abschliessbar && (
+                  <button
+                    type="button"
+                    className="pomodoro-abschliessen"
+                    title={t("abschluss.abschliessen_hilfe")}
+                    onClick={() => {
+                      setAbschlussFrage(true);
+                    }}
+                  >
+                    {t("abschluss.abschliessen")}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="pomodoro-start"
+                  title={uhr.laeuft && session?.laeuft ? t("pomodoro.anhalten_session_hilfe") : undefined}
+                  onClick={startenAnhalten}
+                >
+                  <span aria-hidden="true">{uhr.laeuft ? "❚❚" : "▶"}</span>
+                  {t(stand.um ? "pomodoro.neu_starten" : uhr.laeuft ? "pomodoro.anhalten" : uhr.vergangen === 0 ? "pomodoro.starten" : "pomodoro.weiter")}
+                </button>
+              </div>
+            )}
+            {session?.laeuft && !uhr.laeuft && !abschlussFrage && (
+              <button type="button" className="pomodoro-session-pause" title={t("pomodoro.anhalten_session_hilfe")} onClick={sessionPausieren}>
+                <Icon name="pause" groesse={15} />
+                {t("pomodoro.session_pausieren")}
               </button>
-              <button type="button" className="pomodoro-start" onClick={umschalten}>
-                <span aria-hidden="true">{uhr.laeuft ? "❚❚" : "▶"}</span>
-                {t(stand.um ? "pomodoro.neu_starten" : uhr.laeuft ? "pomodoro.anhalten" : uhr.vergangen === 0 ? "pomodoro.starten" : "pomodoro.weiter")}
-              </button>
-            </div>
+            )}
           </div>,
           document.body,
         )}
     </>
-  );
-}
-
-/** Ticket 228: Was Turnys Figur zeigt. "aus": Stricken in den Einstellungen aus, Turny wie im Mockup. */
-type Figur = "aus" | "strickt" | "ruht" | "fertig" | "traurig";
-
-/** Ticket 228: Reihen des Strickstücks, wenn es fertig ist. Jede Reihe ist 8 Einheiten hoch. */
-const REIHEN = 8;
-
-/**
- * Turny mit Kopf und Körper im Fenster, wie `#lbTurny` im Mockup. Den Körper blendet der Flug ein und aus. Ticket 228:
- * Mit dem Stricken wachsen Arme aus dem mittleren Teil und halten zwei Nadeln vor dem Körper, daran hängt das
- * Strickstück. Es wächst mit `anteil` Reihe um Reihe. Ruhend stehen die Nadeln still und gespreizt, fertig hält Turny das
- * ganze Stück und strahlt, traurig hängen die Nadeln leer und eine Träne fällt. Die Figur liefert später der Gründer
- * (04-oberflaeche.md); Arme, Nadeln und Stück sind einfache eigene Formen, damit sie sich leicht ersetzen lassen.
- */
-function TurnyFigur(props: { svgRef: React.Ref<SVGSVGElement>; zustand: Figur; anteil: number; beschriftung: { name: string; stand: string } | null }) {
-  const z = props.zustand;
-  // Ohne angefangenes Stück hält Turny nur die Nadeln, sobald er strickt, hängt die erste Reihe daran.
-  const reihen = z === "fertig" ? REIHEN : z === "strickt" || props.beschriftung ? Math.max(1, Math.round(props.anteil * REIHEN)) : 0;
-  // Ein wachsendes Stück ist für Bildschirmleser ein Fortschritt, sonst ist die Figur Schmuck.
-  const vorlesen = props.beschriftung
-    ? {
-        role: "progressbar",
-        "aria-label": props.beschriftung.name,
-        "aria-valuetext": props.beschriftung.stand,
-        "aria-valuemin": 0,
-        "aria-valuemax": 100,
-        "aria-valuenow": Math.floor(props.anteil * 100),
-      }
-    : { "aria-hidden": true };
-  return (
-    <svg
-      ref={props.svgRef}
-      className={`pomodoro-turny-figur ${z}`}
-      width="42"
-      height="65"
-      viewBox="0 -2 120 186"
-      {...vorlesen}
-    >
-      <path d="M0 0 H120 A60 60 0 0 1 0 0 Z" fill="#00A676" />
-      <circle cx="44" cy="22" r="5.5" fill="#0F2E27" />
-      <circle cx="76" cy="22" r="5.5" fill="#0F2E27" />
-      <circle cx="46" cy="20" r="1.8" fill="#fff" />
-      <circle cx="78" cy="20" r="1.8" fill="#fff" />
-      <circle cx="32" cy="32" r="5" fill="#F4A6A0" opacity=".7" />
-      <circle cx="88" cy="32" r="5" fill="#F4A6A0" opacity=".7" />
-      {z === "traurig" ? (
-        <>
-          <path d="M53 39 Q60 32 67 39" fill="none" stroke="#0F2E27" strokeWidth="3.2" strokeLinecap="round" />
-          <path d="M80 30 Q77 37 80 40 Q83 37 80 30 Z" fill="#7CC4F0" />
-        </>
-      ) : z === "fertig" ? (
-        <path d="M51 33 Q60 45 69 33 Z" fill="#0F2E27" stroke="#0F2E27" strokeWidth="2.5" strokeLinejoin="round" />
-      ) : (
-        <path d="M53 34 Q60 41 67 34" fill="none" stroke="#0F2E27" strokeWidth="3.2" strokeLinecap="round" />
-      )}
-      <g className="pomodoro-koerper">
-        <path d="M0 120 A60 60 0 0 1 120 120 Z" fill="#00A676" />
-        <path d="M0 182 A60 60 0 0 1 120 182 Z" fill="#00A676" />
-        {z !== "aus" && <Strickzeug zustand={z} reihen={reihen} />}
-      </g>
-    </svg>
-  );
-}
-
-/** Nadeln je Zustand: [links, rechts] als Linie von der Hand zur Spitze, in Einheiten der Figur. */
-const NADELN: Record<Exclude<Figur, "aus">, [string, string]> = {
-  strickt: ["M28 134 L78 86", "M92 134 L42 86"],
-  ruht: ["M30 136 L46 82", "M90 136 L74 82"],
-  fertig: ["M30 136 L46 82", "M90 136 L74 82"],
-  traurig: ["M36 116 L26 168", "M84 116 L94 168"],
-};
-
-function Strickzeug(props: { zustand: Exclude<Figur, "aus">; reihen: number }) {
-  const z = props.zustand;
-  const [links, rechts] = NADELN[z];
-  return (
-    <g className="pomodoro-strickzeug">
-      {props.reihen > 0 && (
-        <g className="pomodoro-stueck">
-          <rect x="32" y="102" width="56" height={props.reihen * 8 + 3} rx="3" fill="#E07A5F" />
-          {Array.from({ length: props.reihen }, (_, r) => (
-            <path
-              key={r}
-              d={Array.from({ length: 4 }, (_, m) => `M${String(34 + m * 13)} ${String(104 + r * 8)} l6.5 6 l6.5 -6`).join(" ")}
-              fill="none"
-              stroke="#F6C1A8"
-              strokeWidth="2.6"
-              strokeLinejoin="round"
-            />
-          ))}
-        </g>
-      )}
-      {z === "traurig" && <path d="M60 150 q-6 6 0 12 q6 6 0 12" fill="none" stroke="#E07A5F" strokeWidth="3" strokeLinecap="round" />}
-      <g stroke="#7A4A1F" strokeWidth="6" strokeLinecap="round">
-        <path className="pomodoro-nadel links" d={links} />
-        <path className="pomodoro-nadel rechts" d={rechts} />
-      </g>
-      {/* Die Arme wachsen aus dem mittleren Teil, ein Schatten grenzt sie vom Rumpf ab. */}
-      <g fill="none" strokeLinecap="round">
-        <path d="M8 100 Q18 126 38 124" stroke="#00835C" strokeWidth="16" transform="translate(0 2)" />
-        <path d="M112 100 Q102 126 82 124" stroke="#00835C" strokeWidth="16" transform="translate(0 2)" />
-        <path d="M8 100 Q18 126 38 124" stroke="#12B886" strokeWidth="13" />
-        <path d="M112 100 Q102 126 82 124" stroke="#12B886" strokeWidth="13" />
-      </g>
-      {z === "fertig" && <path d="M104 70 l3 7 l7 3 l-7 3 l-3 7 l-3 -7 l-7 -3 l7 -3 Z" fill="#F2C14E" />}
-    </g>
   );
 }
 

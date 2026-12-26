@@ -295,7 +295,7 @@ async function sessionLesen(umgebung: Umgebung, cookie: string, sessionId: strin
 
 const pdfMitSeiten = (name: string, n: number) => ({
   name,
-  daten: pdfBauen(Array.from({ length: n }, () => ({ zeilen: ["Herz"] }))),
+  daten: pdfBauen(Array.from({ length: n }, () => ({ zeilen: ["Herz und Kreislauf, Text der Seite"] }))),
 });
 
 describe("Nicht zugeordnetes Dokument einer offenen Session hinzufügen", () => {

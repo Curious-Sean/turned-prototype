@@ -1,0 +1,187 @@
+{
+ "_zweck": "Ticket 493: Lernziele zu den Probe-PDFs, von Claude am 25.12.2026 an den Seiten der Auszüge geschrieben, auf Wunsch des Gründers statt vom Modell. Form wie lernzielVorschlagSchema: fundstelle zählt Seiten im Auszug (Titelseite = 1), dokument ist die Stelle des Auszugs in AUSZUEGE, grundlagen sind Stellen in derselben Liste. Gruppen: eine je Auszug, Name = Titel des Auszugs.",
+ "de": [
+  {
+   "wortlaut": "Erklären, warum beim Ansetzen nur bestimmte Mikroben im Sauerteig überleben.",
+   "denkstufe": "understand",
+   "erkennbarAn": "Du erklärst, woher die Mikroben im Mehl stammen, warum Vollkornmehl mehr davon mitbringt und warum am Ende die Mikroben gewinnen, die Glukose und Maltose am besten verwerten.",
+   "fundstelle": "S. 4–5",
+   "dokument": 0,
+   "grundlagen": [],
+   "gruppe": "Sauerteig ansetzen"
+  },
+  {
+   "wortlaut": "Einen Sauerteig von Grund auf ansetzen und füttern.",
+   "denkstufe": "apply",
+   "erkennbarAn": "Du beschreibst die Schritte: 50 g Vollkornmehl mit 50 g Wasser ohne Chlor mischen, luftdurchlässig abdecken, nach 24 Stunden alles bis auf 10 g verwerfen und mit je 50 g Mehl und Wasser füttern, bis er bereit ist.",
+   "fundstelle": "S. 3",
+   "dokument": 0,
+   "grundlagen": [],
+   "gruppe": "Sauerteig ansetzen"
+  },
+  {
+   "wortlaut": "Beurteilen, ob ein Sauerteig bereit zum Backen ist.",
+   "denkstufe": "evaluate",
+   "erkennbarAn": "Du prüfst 6 bis 12 Stunden nach dem Füttern Blasen, Volumenzunahme und einen Geruch nach Essig oder Joghurt und begründest, warum der Schwimmtest nicht für jedes Mehl taugt.",
+   "fundstelle": "S. 7–8",
+   "dokument": 0,
+   "grundlagen": [1],
+   "gruppe": "Sauerteig ansetzen"
+  },
+  {
+   "wortlaut": "Einen Sauerteig je nach nächstem Backtag pflegen und lagern.",
+   "denkstufe": "apply",
+   "erkennbarAn": "Du wählst für einen Backplan das passende Vorgehen: im Verhältnis 1:5:5 füttern, im Kühlschrank bei 4 °C lagern, einfrieren oder trocknen, und sagst, wann du vor dem Backen wieder fütterst.",
+   "fundstelle": "S. 9",
+   "dokument": 0,
+   "grundlagen": [1],
+   "gruppe": "Sauerteig ansetzen"
+  },
+  {
+   "wortlaut": "Die Stufen beim Backen ihren Temperaturen zuordnen.",
+   "denkstufe": "understand",
+   "erkennbarAn": "Du ordnest 60, 75, 100, 105 bis 120 und 170 °C ihren Vorgängen zu: Mikroben sterben, an der Oberfläche bildet sich ein Gel, Wasser verdampft, die Maillard-Reaktion bräunt, Zucker karamellisiert. Du nennst 92 °C im Kern als Zeichen, dass das Brot durch ist.",
+   "fundstelle": "S. 2–4",
+   "dokument": 1,
+   "grundlagen": [],
+   "gruppe": "Brot backen"
+  },
+  {
+   "wortlaut": "Erklären, wie die Backdauer die Säure des Brots verändert.",
+   "denkstufe": "understand",
+   "erkennbarAn": "Du erklärst, warum Essigsäure mit dem Wasserdampf entweicht, Milchsäure aber bleibt, und folgerst, dass länger gebackenes Brot milder schmeckt.",
+   "fundstelle": "S. 3",
+   "dokument": 1,
+   "grundlagen": [4],
+   "gruppe": "Brot backen"
+  },
+  {
+   "wortlaut": "Begründen, wann beim Backen Dampf nötig ist und wann er weg muss.",
+   "denkstufe": "analyse",
+   "erkennbarAn": "Du erklärst, wie Dampf die Oberfläche länger in der Gel-Stufe hält, woran du zu wenig Dampf erkennst und warum der Dampf für die Kruste in der zweiten Phase weg muss. Du nennst zwei Wege zu mehr Dampf.",
+   "fundstelle": "S. 5–6",
+   "dokument": 1,
+   "grundlagen": [4],
+   "gruppe": "Brot backen"
+  },
+  {
+   "wortlaut": "Erklären, warum Brot austrocknet oder schimmelt.",
+   "denkstufe": "understand",
+   "erkennbarAn": "Du erklärst, warum Brot mit mehr Wasser im Teig länger frisch bleibt, warum ein geschlossener Behälter Schimmel fördert und warum Sauerteigbrot später schimmelt als Hefebrot.",
+   "fundstelle": "S. 3",
+   "dokument": 2,
+   "grundlagen": [],
+   "gruppe": "Brot lagern"
+  },
+  {
+   "wortlaut": "Für eine gegebene Zeitspanne die passende Lagerung von Brot wählen.",
+   "denkstufe": "evaluate",
+   "erkennbarAn": "Du wählst zwischen Raumtemperatur, geschlossenem Behälter, Kühlschrank und Gefrierfach, sagst, wie lange das Brot jeweils gut bleibt, und nennst je einen Nachteil.",
+   "fundstelle": "S. 2",
+   "dokument": 2,
+   "grundlagen": [7],
+   "gruppe": "Brot lagern"
+  },
+  {
+   "wortlaut": "Ausgetrocknetes Brot wieder verwerten.",
+   "denkstufe": "apply",
+   "erkennbarAn": "Du beschreibst, wie du es 10 bis 15 Sekunden unter Wasser hältst und noch einmal backst, und nennst Paniermehl als zweiten Weg.",
+   "fundstelle": "S. 3",
+   "dokument": 2,
+   "grundlagen": [],
+   "gruppe": "Brot lagern"
+  }
+ ],
+ "en": [
+  {
+   "wortlaut": "Explain why only certain microbes survive in a new sourdough starter.",
+   "denkstufe": "understand",
+   "erkennbarAn": "You explain where the microbes in flour come from, why whole flour brings more of them and why the microbes that best use glucose and maltose win in the end.",
+   "fundstelle": "S. 4–5",
+   "dokument": 0,
+   "grundlagen": [],
+   "gruppe": "Making a sourdough starter"
+  },
+  {
+   "wortlaut": "Make and feed a sourdough starter from scratch.",
+   "denkstufe": "apply",
+   "erkennbarAn": "You describe the steps: mix 50 g whole flour with 50 g unchlorinated water, cover loosely, after 24 hours discard all but 10 g and feed it 50 g flour and 50 g water, until it is ready.",
+   "fundstelle": "S. 3",
+   "dokument": 0,
+   "grundlagen": [],
+   "gruppe": "Making a sourdough starter"
+  },
+  {
+   "wortlaut": "Judge whether a sourdough starter is ready for baking.",
+   "denkstufe": "evaluate",
+   "erkennbarAn": "6 to 12 hours after feeding, you check for bubbles, growth and a vinegary or yogurty smell, and you explain why the float test does not work with every flour.",
+   "fundstelle": "S. 7–8",
+   "dokument": 0,
+   "grundlagen": [1],
+   "gruppe": "Making a sourdough starter"
+  },
+  {
+   "wortlaut": "Maintain and store a starter depending on the next baking day.",
+   "denkstufe": "apply",
+   "erkennbarAn": "For a baking plan, you choose what to do: feed at 1:5:5, store in the fridge at 4 °C, freeze or dry it, and you say when to feed it again before baking.",
+   "fundstelle": "S. 9",
+   "dokument": 0,
+   "grundlagen": [1],
+   "gruppe": "Making a sourdough starter"
+  },
+  {
+   "wortlaut": "Match the stages of baking to their temperatures.",
+   "denkstufe": "understand",
+   "erkennbarAn": "You match 60, 75, 100, 105 to 120 and 170 °C to what happens: microbes die, a gel forms on the surface, water evaporates, the Maillard reaction browns, sugars caramelize. You name 92 °C in the core as the sign the bread is done.",
+   "fundstelle": "S. 2–4",
+   "dokument": 1,
+   "grundlagen": [],
+   "gruppe": "Baking bread"
+  },
+  {
+   "wortlaut": "Explain how baking time changes the sourness of bread.",
+   "denkstufe": "understand",
+   "erkennbarAn": "You explain why acetic acid leaves with the steam while lactic acid stays, and conclude that bread baked longer tastes milder.",
+   "fundstelle": "S. 3",
+   "dokument": 1,
+   "grundlagen": [4],
+   "gruppe": "Baking bread"
+  },
+  {
+   "wortlaut": "Explain when baking needs steam and when the steam must go.",
+   "denkstufe": "analyse",
+   "erkennbarAn": "You explain how steam keeps the surface in the gel stage longer, how you notice too little steam and why the steam must go in the second stage to build the crust. You name two ways to get more steam.",
+   "fundstelle": "S. 5–6",
+   "dokument": 1,
+   "grundlagen": [4],
+   "gruppe": "Baking bread"
+  },
+  {
+   "wortlaut": "Explain why bread dries out or goes mouldy.",
+   "denkstufe": "understand",
+   "erkennbarAn": "You explain why bread made with more water stays fresh longer, why a sealed container helps mould grow and why sourdough bread moulds later than yeast bread.",
+   "fundstelle": "S. 3",
+   "dokument": 2,
+   "grundlagen": [],
+   "gruppe": "Storing bread"
+  },
+  {
+   "wortlaut": "Choose how to store bread for a given period.",
+   "denkstufe": "evaluate",
+   "erkennbarAn": "You choose between room temperature, a closed container, the fridge and the freezer, say how long the bread keeps in each and name one drawback of each.",
+   "fundstelle": "S. 2",
+   "dokument": 2,
+   "grundlagen": [7],
+   "gruppe": "Storing bread"
+  },
+  {
+   "wortlaut": "Make use of dried-out bread.",
+   "denkstufe": "apply",
+   "erkennbarAn": "You describe holding it under running water for 10 to 15 seconds and baking it again, and you name breadcrumbs as a second option.",
+   "fundstelle": "S. 3",
+   "dokument": 2,
+   "grundlagen": [],
+   "gruppe": "Storing bread"
+  }
+ ]
+}

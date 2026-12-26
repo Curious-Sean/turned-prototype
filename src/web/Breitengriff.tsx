@@ -1,5 +1,6 @@
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { useT } from "./sprache";
+import { Trennlinie } from "./Trennlinie";
 
 // Ticket 216: der Griff zwischen Gespräch und rechtem Bereich der Session, wie im Mockup (`startPanelDrag`).
 // Er steht im rechten Bereich und setzt dessen Breite als CSS-Variable am Raster `.schritt`, dem Elternteil des Bereichs.
@@ -17,83 +18,71 @@ function gespeichert(): number {
   return Number.isFinite(wert) && wert >= MIN ? wert : STANDARD;
 }
 
+// Ticket 403: Die Breite liegt ausserhalb der Komponente, weil auch der Eckgriff am Nebenfenster sie ändert.
+let aktuell = gespeichert();
+const hoerer = new Set<() => void>();
+const abonnieren = (f: () => void) => {
+  hoerer.add(f);
+  return () => hoerer.delete(f);
+};
+
+/** Die grösste Breite, bei der das Gespräch lesbar bleibt. Abstand zwischen den Spalten mitgerechnet. */
+export function breiteHoechstens(r: HTMLElement | null): number {
+  if (!r) return STANDARD;
+  const abstand = parseFloat(getComputedStyle(r).columnGap) || 0;
+  return Math.max(MIN, Math.floor(r.getBoundingClientRect().width - abstand - GESPRAECH_MIN));
+}
+export const BREITE_MIN = MIN;
+export const BREITE_SCHRITT = SCHRITT;
+
+/** Setzt und speichert die Breite des rechten Bereichs, begrenzt wie der Breitengriff. */
+export function breiteSetzen(r: HTMLElement | null, w: number) {
+  aktuell = Math.round(Math.max(MIN, Math.min(breiteHoechstens(r), w)));
+  localStorage.setItem(SPEICHER, String(aktuell));
+  hoerer.forEach((f) => { f(); });
+}
+export function useSeitenbreite(): number {
+  return useSyncExternalStore(abonnieren, () => aktuell);
+}
+
 export function Breitengriff() {
   const t = useT();
-  const griff = useRef<HTMLDivElement>(null);
-  const [breite, setBreite] = useState(gespeichert);
+  const huelle = useRef<HTMLDivElement>(null);
+  const breite = useSeitenbreite();
 
-  const raster = () => griff.current?.parentElement?.parentElement ?? null;
-  /** Die grösste Breite, bei der das Gespräch lesbar bleibt. Abstand zwischen den Spalten mitgerechnet. */
-  const hoechstens = () => {
-    const r = raster();
-    if (!r) return STANDARD;
-    const abstand = parseFloat(getComputedStyle(r).columnGap) || 0;
-    return Math.max(MIN, Math.floor(r.getBoundingClientRect().width - abstand - GESPRAECH_MIN));
-  };
-  const begrenzt = (w: number) => Math.round(Math.max(MIN, Math.min(hoechstens(), w)));
+  const raster = () => huelle.current?.parentElement?.parentElement ?? null;
 
   useLayoutEffect(() => {
     raster()?.style.setProperty("--seitenbreite", `${String(breite)}px`);
   }, [breite]);
 
-  function setzen(w: number) {
-    const neu = begrenzt(w);
-    setBreite(neu);
-    localStorage.setItem(SPEICHER, String(neu));
-  }
-
-  function ziehen(e: PointerEvent<HTMLDivElement>) {
+  function ziehen(clientX: number) {
     const r = raster();
-    if (!r) return;
-    e.preventDefault();
-    const rechts = r.getBoundingClientRect().right;
-    const ziel = e.currentTarget;
-    ziel.setPointerCapture(e.pointerId);
-    document.body.style.cursor = "col-resize";
-    document.body.style.userSelect = "none";
-    const bewegen = (ev: globalThis.PointerEvent) => {
-      setzen(rechts - ev.clientX);
-    };
-    const loslassen = () => {
-      ziel.removeEventListener("pointermove", bewegen);
-      ziel.removeEventListener("pointerup", loslassen);
-      ziel.removeEventListener("pointercancel", loslassen);
-      document.body.style.cursor = "";
-      document.body.style.userSelect = "";
-    };
-    ziel.addEventListener("pointermove", bewegen);
-    ziel.addEventListener("pointerup", loslassen);
-    ziel.addEventListener("pointercancel", loslassen);
+    if (r) breiteSetzen(r, r.getBoundingClientRect().right - clientX);
   }
 
-  function taste(e: KeyboardEvent<HTMLDivElement>) {
+  function taste(key: string): boolean {
     // Der Griff steht links vom Bereich: nach links heisst breiter.
     const neu =
-      e.key === "ArrowLeft" ? breite + SCHRITT
-      : e.key === "ArrowRight" ? breite - SCHRITT
-      : e.key === "Home" ? hoechstens()
-      : e.key === "End" ? MIN
+      key === "ArrowLeft" ? breite + SCHRITT
+      : key === "ArrowRight" ? breite - SCHRITT
+      : key === "Home" ? breiteHoechstens(raster())
+      : key === "End" ? MIN
       : null;
-    if (neu === null) return;
-    e.preventDefault();
-    setzen(neu);
+    if (neu === null) return false;
+    breiteSetzen(raster(), neu);
+    return true;
   }
 
   return (
-    <div
-      ref={griff}
-      className="breitengriff"
-      role="separator"
-      aria-orientation="vertical"
-      aria-label={t("schritt.breite")}
-      aria-valuenow={breite}
-      aria-valuemin={MIN}
-      title={t("schritt.breite_ziehen")}
-      tabIndex={0}
-      onPointerDown={ziehen}
-      onKeyDown={taste}
-    >
-      <span />
+    <div ref={huelle} className="breitengriff">
+      <Trennlinie
+        name={t("schritt.breite")}
+        wert={breite}
+        min={MIN}
+        ziehen={ziehen}
+        taste={taste}
+      />
     </div>
   );
 }

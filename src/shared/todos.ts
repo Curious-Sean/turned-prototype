@@ -57,3 +57,20 @@ export function todosOrdnen(todos: InhaltEintrag[]): InhaltEintrag[] {
   };
   return [...todos].sort((a, b) => erledigt(a) - erledigt(b) || rang(a) - rang(b) || frueher(a, b));
 }
+
+/**
+ * Ticket 360 (04-oberflaeche.md, "Tages-Todos", "Nach dem vierten Zurückholen"): was Turned beim `n`-ten Zurückholen
+ * eines Tages-Todos tut. `anpassen` und `aufteilen_frage` holen es zurück und fragen danach. `aufteilen_pflicht` holt es
+ * nicht zurück: Die Person teilt es in mindestens zwei kleinere Tages-Todos auf, sonst bleibt es grau.
+ */
+export type StufeBeimZurueckholen = "frei" | "anpassen" | "aufteilen_frage" | "aufteilen_pflicht";
+
+/** Ab diesem Zurückholen geht es nur noch über das Aufteilen. */
+export const AUFTEILEN_PFLICHT_AB = 6;
+
+export function stufeBeimZurueckholen(n: number): StufeBeimZurueckholen {
+  if (n >= AUFTEILEN_PFLICHT_AB) return "aufteilen_pflicht";
+  if (n === 5) return "aufteilen_frage";
+  if (n === 4) return "anpassen";
+  return "frei";
+}

@@ -91,14 +91,19 @@ describe("Prüfung mit zod", () => {
 describe("Liste wählbarer Modelle", () => {
   const ids = (liste: { id: string }[]) => liste.map((m) => m.id).sort();
 
-  test("das gute Modell braucht Werkzeugaufrufe und Bilder als Eingabe", () => {
+  test("das gute Modell braucht Werkzeugaufrufe, ohne Bilder ist es wählbar und steht hinten (Ticket 264)", () => {
     // Codestral nimmt keine Bilder, Gemini 3.1 Flash Image ruft keine Werkzeuge, Nemotron nimmt keine Bilder.
-    expect(ids(katalog().waehlbar("mistral", "gut", "eigenerSchluessel"))).toEqual(["mistral-medium-latest"]);
+    expect(katalog().waehlbar("mistral", "gut", "eigenerSchluessel").map((m) => [m.id, m.bilder])).toEqual([
+      ["mistral-medium-latest", true],
+      ["codestral-2508", false],
+    ]);
     expect(ids(katalog().waehlbar("google", "gut", "eigenerSchluessel"))).toEqual(["gemini-flash-latest"]);
     expect(ids(katalog().waehlbar("openrouter", "gut", "turned"))).toEqual([
       "anthropic/claude-haiku-5.5",
       "anthropic/claude-opus-5.5",
       "anthropic/claude-sonnet-5.5",
+      "nvidia/nemotron-3.5-lightning",
+      "nvidia/nemotron-3.5-lightning:free",
       "qwen/qwen3.7-flash",
     ]);
   });
@@ -116,6 +121,7 @@ describe("Liste wählbarer Modelle", () => {
     expect(katalog().waehlbar("anthropic", "gut", "turned")).toContainEqual({
       id: "claude-sonnet-5-5",
       name: "Claude Sonnet 5.5",
+      bilder: true,
       preis: { eingabe: 2, ausgabe: 10, cacheGelesen: 0.1, cacheGeschrieben: 2.5, stufen: [] },
     });
   });

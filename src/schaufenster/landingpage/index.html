@@ -1,0 +1,833 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Turned: Der KI-Tutor, der fragt statt antwortet</title>
+<meta name="description" content="">
+<link rel="canonical" href="https://turned.ch/">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"Turned","url":"https://turned.ch/"}</script>
+<link rel="icon" type="image/png" href="dateien/tab-logo.png">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file: 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' file: data:; font-src 'self' file:; media-src 'self' file:; connect-src 'none'; form-action 'none'">
+<!--
+  Ticket 497: die Landingpage. Papierschnitt am Tag, am Handy zeigen die Blasen im Hauptstock nur den Titel, der Rest kommt auf Druck.
+  Alle Texte liegen in texte.js, deutsch und englisch. Der Laptop führt ins Schaufenster (schaufenster.html).
+-->
+<style>
+@font-face{font-family:"Plus Jakarta Sans";font-weight:200 800;src:url("dateien/schriften/plus-jakarta-sans-latin-wght-normal.woff2") format("woff2")}
+@font-face{font-family:"JetBrains Mono";font-weight:100 800;src:url("dateien/schriften/jetbrains-mono-latin-wght-normal.woff2") format("woff2")}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;font-family:"Plus Jakarta Sans",system-ui,sans-serif;color:#1f1d18;background:#111}
+#buehne{position:fixed;inset:0;overflow:hidden}
+#buehne.zoom{transform:scale(9);transition:transform 1.1s cubic-bezier(.7,0,.9,.5)}
+.rolle{position:absolute;inset:0;overflow-y:auto;overflow-x:hidden;scroll-snap-type:y mandatory;scroll-behavior:smooth;scrollbar-width:none}
+.rolle::-webkit-scrollbar{display:none}
+.stock{position:relative;height:100vh;scroll-snap-align:start;overflow:hidden}
+.stock svg.szene{position:absolute;inset:0;width:100%;height:100%;display:block}
+.laptop,.server{cursor:pointer}
+.puls{animation:puls 2.6s ease-in-out infinite}
+@keyframes puls{0%,100%{opacity:.2}50%{opacity:.85}}
+.blink{animation:puls 1.4s steps(2) infinite}
+
+/* Tür und Eintritt */
+.tuerL,.tuerR,.turnyT{transform-box:view-box;transition:transform 1.9s cubic-bezier(.3,0,.2,1);cursor:pointer}
+.tuerL{transform-origin:620px 500px}.tuerR{transform-origin:980px 500px}.turnyT{transition-duration:1.4s;transition-delay:.3s}
+.auf .tuerL{transform:scaleX(.13) skewY(7deg)}.auf .tuerR{transform:scaleX(.13) skewY(-7deg)}
+.auf .turnyT{transform:translateX(-26px);cursor:default}
+.auf .eintritt{cursor:pointer}
+.stock.hinein svg.aussenSvg{display:none}
+.turnyNach{transform-box:view-box;transform:translate(-380px,30px);opacity:0;transition:transform 1.7s .2s cubic-bezier(.3,0,.2,1),opacity .5s .2s}
+.hinein .turnyNach{transform:none;opacity:1}
+.rolle.zu{overflow:hidden}
+.runter{cursor:pointer}
+
+/* Klickbare Stellen: Licht, Atem und Bücher, die sich anbieten */
+.atmet{transform-box:fill-box;transform-origin:50% 100%;animation:atmen 3.8s ease-in-out infinite}
+@keyframes atmen{50%{transform:scaleY(1.06)}}
+.zz{animation:zz 3.8s ease-in-out infinite}
+@keyframes zz{0%{opacity:0;transform:translateY(8px)}40%{opacity:.9}100%{opacity:0;transform:translateY(-12px)}}
+.zettel{transition:filter .2s}
+.laptop:hover .zettel,.server:hover .zettel{filter:brightness(1.12) saturate(1.3)}
+.server:hover .blink{animation:none;opacity:1}
+.runter:hover{filter:brightness(1.15)}
+.buchnav{cursor:pointer;animation:anbieten 8s ease-in-out infinite}
+@keyframes anbieten{0%,92%,100%{transform:none}96%{transform:translateX(5px)}}
+
+.buchnav:hover{animation:none;transform:translateX(14px);transition:transform .2s}
+
+.bform{pointer-events:none}
+/* Aufgeschlagenes Buch mit den Infotexten */
+#buch{position:fixed;inset:0;z-index:60;background:#1f1d1880;display:none;align-items:center;justify-content:center;padding:20px 20px 80px}
+#buch.offen{display:flex}
+#buch .seiten{animation:auf .25s ease-out;position:relative;display:grid;grid-template-columns:1fr 1fr;width:min(940px,96vw);max-height:100%;background:#fbf3e0;border-radius:6px 14px 14px 6px;box-shadow:0 0 0 10px #6f4a2e,0 24px 60px #0009;font-family:Georgia,"Times New Roman",serif;color:#2b2419}
+#buch .seiten::after{content:"";position:absolute;left:50%;top:0;bottom:0;width:46px;transform:translateX(-50%);background:linear-gradient(90deg,transparent,#0000001f 50%,transparent);pointer-events:none}
+#buch .seite{padding:34px 40px;overflow:auto;font-size:16.5px;line-height:1.55}
+#buch h2{font-weight:400;font-style:italic;font-size:34px;margin:0 0 14px;line-height:1.1}
+#buch small{font-family:"JetBrains Mono",monospace;font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:#1f6a5a}
+#buch p{margin:0 0 12px}
+#buch a{color:#1f6a5a;font-weight:700}
+#buch .zeichen{position:absolute;top:-10px;right:26px;display:flex;gap:8px}#buch .zeichen.li{right:auto;left:26px}#buch .zeichen.li button{background:#5b4a7a}#buch .zeichen.li button:nth-child(2){background:#7a5a3a}
+#buch .zeichen button{font:600 13px "Plus Jakarta Sans",sans-serif;border:0;cursor:pointer;color:#fbf3e0;background:#1f6a5a;padding:14px 10px 20px;clip-path:polygon(0 0,100% 0,100% 100%,50% 82%,0 100%);transition:padding .15s}
+#buch .zeichen button:nth-child(2){background:#c25f3f}#buch .zeichen button:nth-child(3){background:#9a6a44}#buch .zeichen button:nth-child(4){background:#3f7a8a}
+#buch .zeichen button.an{padding-top:26px}#buch .zeichen button:hover{padding-top:22px}
+#buch .zu{font:inherit;font-size:14px;background:none;border:0;text-decoration:underline;cursor:pointer;color:inherit;padding:0;margin-top:6px}
+
+/* Sprechblasen, liegen als HTML im SVG und wachsen mit dem Bild */
+foreignObject{pointer-events:none;overflow:visible}
+.sprech{transition:opacity .5s}
+.b2{opacity:0}.b2 .blase,.bIn .blase{pointer-events:none}.auf .b1{opacity:0}.auf .b1 .blase{pointer-events:none}
+.auf .b2{opacity:1;transition-delay:1.6s}.auf.weg .b2{opacity:0;transition-delay:0s}
+.bIn{opacity:0}.hinein .bIn{opacity:1;transition-delay:1.7s}
+.blase{position:absolute;left:12px;right:12px;bottom:16px;padding:18px 22px;pointer-events:auto;font-size:17px;line-height:1.42}
+.blase small{font-family:"JetBrains Mono",monospace;font-size:11px;letter-spacing:.18em;text-transform:uppercase}
+.blase h2{margin:6px 0 8px;line-height:1.1;font-size:27px}
+.b1 .blase h2{font-size:33px}
+.blase p{margin:0 0 6px}.blase p:last-child{margin-bottom:0}
+.blase .knoepfe{display:flex;flex-wrap:wrap;gap:12px;margin-top:12px;align-items:center}
+.blase button{font:inherit;cursor:pointer;border:0}
+.blase button.leise{background:none;text-decoration:underline;padding:0;color:inherit}
+.blase.F{font-family:Georgia,"Times New Roman",serif;color:#2b2419}
+.blase.F small{color:#1f6a5a}.blase.F h2{font-weight:400;font-style:italic}
+.blase.F button.haupt{background:#1f6a5a;color:#fbf3e0;padding:9px 18px;border-radius:99px;font-family:"Plus Jakarta Sans",sans-serif;font-weight:600}
+
+#licht{position:fixed;width:420px;height:420px;margin:-210px 0 0 -210px;border-radius:50%;pointer-events:none;background:radial-gradient(circle,#ffd96a66 0,#ffd96a26 38%,transparent 68%);z-index:5;left:-999px}
+
+#knoepfe{position:fixed;right:14px;top:14px;z-index:55;display:flex;gap:6px}
+#knoepfe button{font:600 13px "Plus Jakarta Sans",system-ui,sans-serif;color:#1f1d18;background:#fffdf6e6;border:1.5px solid #1f1d18;border-radius:99px;padding:6px 12px;cursor:pointer;white-space:nowrap}
+#knoepfe button[aria-pressed=true]{background:#1f1d18;color:#fffdf6}
+#tBtn{display:flex;align-items:center}
+#knoepfe [role=group]{display:flex;gap:2px}#knoepfe [data-sprache]{padding:6px 9px}
+body.handy #knoepfe{right:8px;top:8px;gap:4px}body.handy #knoepfe button{font-size:12px;padding:5px 9px}
+body.liest #knoepfe{display:none}
+@keyframes auf{from{opacity:0;transform:scale(.96)}}
+/* Buch: Einband, Seitenstapel, Wölbung zum Falz, Leseband */
+#buch .seiten{background:linear-gradient(#7a5233,#5f3e26);padding:16px 22px 20px;border-radius:12px;box-shadow:0 26px 60px #000a,inset 0 0 0 2px #ffffff1c,inset 0 0 0 5px #0000002a}
+#buch .seiten::after{top:16px;bottom:20px;width:70px;background:linear-gradient(90deg,transparent,#3a2a1a33 42%,#3a2a1a66 50%,#3a2a1a33 58%,transparent)}
+#buch .seiten::before{content:"";position:absolute;left:calc(50% + 30px);bottom:-30px;width:15px;height:70px;background:#b8452f;clip-path:polygon(0 0,100% 0,100% 100%,50% 86%,0 100%);z-index:2}
+#buch .seite{position:relative;padding:70px 44px 56px;background:#fbf3e0}
+#buch .seite.l{border-radius:5px 0 0 5px / 5px 0 0 18px;background:linear-gradient(90deg,#f1e6cb,#fbf3e0 10%,#fbf3e0 80%,#e6dabd);box-shadow:-2px 1px 0 #fffaf0,-3px 1px 0 #a99a78,-5px 2px 0 #fffaf0,-6px 2px 0 #a99a78,-8px 3px 0 #fffaf0,-9px 3px 0 #a99a78}
+#buch .seite.r{border-radius:0 5px 5px 0 / 0 5px 18px 0;background:linear-gradient(270deg,#f1e6cb,#fbf3e0 10%,#fbf3e0 80%,#e6dabd);box-shadow:2px 1px 0 #fffaf0,3px 1px 0 #a99a78,5px 2px 0 #fffaf0,6px 2px 0 #a99a78,8px 3px 0 #fffaf0,9px 3px 0 #a99a78}
+#buch .seite.l h2{border-bottom:1px solid #2b241955;padding-bottom:12px}
+#buch .seite.l h2+p::first-letter{float:left;font-size:3.3em;line-height:.82;padding:5px 7px 0 0;color:#1f6a5a;font-style:italic}
+#buch .seite p{text-align:justify;hyphens:auto}
+#buch .nr{position:absolute;bottom:20px;font-size:13px;font-style:italic;color:#2b2419aa}
+#buch .seite.l .nr{left:44px}#buch .seite.r .nr{right:44px}
+#buch .zeichen{top:-8px;right:48px;z-index:3;filter:drop-shadow(0 2px 2px #0004)}#buch .zeichen.li{left:48px}
+/* Buch immer gleich gross, das Lesezeichen der offenen Seite hängt länger heraus */
+#buch .seiten{height:min(580px,100%);grid-template-rows:100%}
+#buch .zeichen{align-items:flex-start}
+#buch .zeichen button{padding:10px 10px 16px;filter:saturate(.45) brightness(.82);opacity:.9;transition:padding .15s,filter .15s}
+#buch .zeichen button:hover{padding-top:16px;filter:saturate(.8) brightness(.95)}
+#buch .zeichen button.an,#buch .zeichen button.an:hover{padding:34px 12px 24px;filter:none;opacity:1;font-weight:800;font-size:14px;cursor:default}
+#buch .zeichen button.an::before{content:"";display:block;width:7px;height:7px;border-radius:50%;background:#fbf3e0;margin:0 auto 6px}
+#buch .seite{padding-top:96px}
+/* Lesezeichen im Falz */
+#buch .seiten::before{display:none}
+#buch .zeichen button{filter:none;opacity:1}
+#buch .zeichen button:hover{filter:brightness(1.12)}
+#buch .zeichen button.an{visibility:hidden}
+#buch .band{position:absolute;left:50%;top:-16px;bottom:-34px;width:34px;margin-left:-17px;z-index:2;clip-path:polygon(0 0,100% 0,100% 100%,50% calc(100% - 14px),0 100%);box-shadow:inset 3px 0 4px #0003,inset -3px 0 4px #0003;display:flex;justify-content:center}
+#buch .band span{writing-mode:vertical-rl;font:800 14px "Plus Jakarta Sans",sans-serif;color:#fbf3e0;padding-top:34px;letter-spacing:.04em;white-space:nowrap}
+#buch{filter:none}
+#buch .zeichen{gap:6px;right:40px}#buch .zeichen.li{left:40px}
+#buch .zeichen button{font-size:12.5px;padding-left:8px;padding-right:8px}
+#buch .band{z-index:4}#buch .band span{padding-top:70px}
+/* Saubere Seitenränder: gleiche Ecken, der Seitenstapel als eigener Streifen */
+#buch .seiten{padding:16px 26px 18px}
+#buch .seite.l,#buch .seite.r{box-shadow:none;overflow:visible}
+#buch .seite.l{border-radius:4px 0 0 4px}#buch .seite.r{border-radius:0 4px 4px 0}
+#buch .seite::before{content:"";position:absolute;top:4px;bottom:4px;width:9px}
+#buch .seite.l::before{left:-9px;border-radius:3px 0 0 3px;background:repeating-linear-gradient(90deg,#b3a482 0 1px,#fbf5e6 1px 3px)}
+#buch .seite.r::before{right:-9px;border-radius:0 3px 3px 0;background:repeating-linear-gradient(270deg,#b3a482 0 1px,#fbf5e6 1px 3px)}
+#buch .seiten::after{top:16px;bottom:18px}
+/* Beim Lesen steht der Hintergrund still */
+body.liest #buehne *{animation-play-state:paused !important}
+body.liest .rolle{overflow:hidden}
+body.liest #licht{display:none}
+.knopfB{transform-box:fill-box;transform-origin:center;animation:knopf 2.6s ease-in-out infinite}
+@keyframes knopf{50%{filter:brightness(1.18)}}
+.laptop:hover .knopfB{animation:none;filter:brightness(1.25);transform:scale(1.05);transition:transform .15s}
+/* Lesezeichen an der Oberkante: alle gleich lang. Das aktuelle liegt auf der Seite, die übrigen stecken dahinter und zeigen nur die Beschriftung */
+#buch .zeichen{top:-32px;z-index:auto;filter:none;align-items:flex-start}
+#buch .seite{z-index:1}#buch .seiten::after{z-index:2}
+#buch .zeichen button,#buch .zeichen button:hover,#buch .zeichen button.an,#buch .zeichen button.an:hover{position:relative;z-index:0;visibility:visible;padding:10px 10px 62px;font-size:13px;font-weight:700;filter:none;opacity:1;transition:transform .15s}
+#buch .zeichen button.an::before{display:none}
+#buch .zeichen button:not(.an):hover{transform:translateY(-5px);filter:brightness(1.1)}
+#buch .zeichen button.an,#buch .zeichen button.an:hover{z-index:3;cursor:default;filter:drop-shadow(0 3px 3px #0005)}
+/* Umblättern: nur die ankommende Seite dreht sich einmal um den Falz */
+#buch .seiten{animation:none;height:min(640px,100%);perspective:2200px}
+#buch .seiten.neu{animation:auf .25s ease-out}
+#buch .seiten.vorw .seite.l{transform-origin:100% 50%;animation:blattL .38s ease-out}
+#buch .seiten.rueck .seite.r{transform-origin:0 50%;animation:blattR .38s ease-out}
+@keyframes blattL{from{transform:rotateY(88deg);filter:brightness(.8)}}
+@keyframes blattR{from{transform:rotateY(-88deg);filter:brightness(.8)}}
+/* Eingeklebtes Bildschirmfoto */
+#buch .foto{margin:14px 0 0;transform:rotate(-1.2deg);width:78%;background:#fff;padding:7px 7px 6px;box-shadow:0 3px 8px #0004;cursor:zoom-in}
+#buch .foto img{display:block;width:100%}
+#buch .foto figcaption{font:500 11.5px/1.35 "Plus Jakarta Sans",sans-serif;color:#2b2419cc;padding-top:6px;text-align:left}
+#buch .zu{position:absolute;left:44px;bottom:18px;margin:0}
+#buch .seite.r .nr{bottom:20px}
+#gross{position:fixed;inset:0;z-index:70;background:#000c;display:none;align-items:center;justify-content:center;cursor:zoom-out;padding:24px}
+#gross.offen{display:flex}#gross img{max-width:100%;max-height:100%;box-shadow:0 10px 40px #000}
+/* Buch öffnen und schliessen: es kommt vom Bücherstapel links unten und geht dorthin zurück. Nur transform und opacity, damit der Browser wenig rechnet */
+#buch.offen{animation:schleier .28s ease-out}
+#buch .seiten.neu{animation:buchAuf .32s cubic-bezier(.2,.8,.3,1)}
+#buch.schliesst{animation:schleier .26s ease-in reverse forwards}
+#buch.schliesst .seiten{animation:buchAuf .26s ease-in reverse forwards}
+@keyframes schleier{from{background-color:transparent}}
+@keyframes buchAuf{from{opacity:0;transform:translate(-34%,22%) scale(.24) rotate(-6deg)}}
+#buch .kreuz{position:absolute;z-index:5;top:-13px;right:-13px;width:28px;height:28px;border-radius:50%;border:0;background:#5f3e26;color:#fbf3e0cc;font:400 19px/1 Georgia,serif;cursor:pointer;box-shadow:0 2px 5px #0005;padding:0 0 2px}
+#buch .kreuz:hover{background:#7a5233;color:#fff}
+/* Buch nutzt fast das ganze Fenster */
+#buch{padding:46px 16px 74px}
+#buch .seiten{width:min(1320px,95vw);height:min(820px,100%)}
+#buch .seite{font-size:clamp(16.5px,1.38vw,20px);line-height:1.6;padding:clamp(84px,11vh,104px) clamp(36px,4.2vw,64px) 56px}
+#buch h2{font-size:clamp(34px,3.1vw,46px)}
+#buch .seite.l .nr{left:clamp(36px,4.2vw,64px)}#buch .seite.r .nr{right:clamp(36px,4.2vw,64px)}
+#buch .foto{width:min(82%,calc((100vh - 470px) * 1.6))}
+#buch .foto figcaption{font-size:13px}
+#buch .foto{width:min(82%,calc((100vh - 575px) * 1.6))}
+@media (max-width:899px) and (max-height:720px){#buch .foto{width:50%!important;margin-top:30px!important}#buch .foto figcaption{font-size:11.5px!important;line-height:1.25!important;padding-top:5px!important}}
+
+/* Runde 7: weniger Einrasten, schwächerer Mausschein */
+.rolle{scroll-snap-type:y proximity}
+#licht{background:radial-gradient(circle,#ffd96a30 0,#ffd96a12 38%,transparent 68%)}
+#rahmen{position:fixed;inset:0;overflow:hidden}
+.stock{height:100%}
+body.handy #licht{display:none}
+body.handy .b1 .blase h2{font-size:27px}
+body.handy .blase h2{font-size:25px}
+/* Eingeklebtes Bild: weisser Fotorand, leicht schief, zwei Klebestreifen über den oberen Ecken */
+#buch .foto{position:relative;transform:rotate(-2.2deg);padding:0;background:none;box-shadow:none;margin-top:26px}
+#buch .foto img{border:7px solid #fffdf7;border-radius:1px;box-shadow:0 1px 2px #0005,0 9px 12px -6px #0007}
+#buch .foto::before,#buch .foto::after{content:"";position:absolute;top:-9px;width:78px;height:24px;background:linear-gradient(#f6e7abcc,#ecd98fcc);box-shadow:0 1px 2px #0003;z-index:1;clip-path:polygon(0 0,4% 50%,0 100%,100% 100%,96% 50%,100% 0)}
+#buch .foto::before{left:-26px;transform:rotate(-37deg)}
+#buch .foto::after{right:-26px;transform:rotate(35deg)}
+#buch .foto figcaption{font:italic 500 13.5px/1.4 Georgia,serif;padding:9px 4px 0;transform:rotate(1deg)}
+/* Hinweise am Laptop */
+.hw{display:none;pointer-events:none}
+.hSchein,.hWelle,.geraet{transform-box:fill-box;transform-origin:center}
+.geraet{transform-origin:50% 100%}
+body[data-hinweis=schein] .hSchein,body[data-hinweis=pulslicht] .hSchein,body[data-hinweis=knopf] .hSchein{display:block;animation:hSchein 2s ease-in-out infinite}
+@keyframes hSchein{0%,100%{opacity:.4;transform:scale(.86)}50%{opacity:1;transform:scale(1.08)}}
+body[data-hinweis=puls] .geraet,body[data-hinweis=pulslicht] .geraet{animation:hPuls 2s ease-in-out infinite}
+@keyframes hPuls{0%,100%{transform:scale(1)}50%{transform:scale(1.07)}}
+body[data-hinweis=knopf] .knopfB{animation:hKnopf 2s ease-in-out infinite}
+@keyframes hKnopf{0%,100%{transform:scale(1)}50%{transform:scale(1.16);filter:brightness(1.2)}}
+body[data-hinweis=welle] .hWelle{display:block;animation:hWelle 2.4s ease-out infinite}
+@keyframes hWelle{0%{transform:scale(.3);opacity:1}100%{transform:scale(1.15);opacity:0}}
+body[data-hinweis=welle] .geraet{animation:hPuls 2.4s ease-out infinite}
+/* Buch am Handy: eine Seite, Blättern mit Wischen oder den Pfeilen */
+body.handy #buch{padding:40px 8px 12px}
+body.handy #buch .seiten{width:100%;height:100%;grid-template-columns:1fr;padding:12px 14px 14px}
+body.handy #buch .seiten::after,body.handy #buch .seite::before{display:none}
+body.handy #buch .seite{font-size:15.5px;line-height:1.5;padding:54px 22px 60px;overflow-y:auto;border-radius:4px;background:#fbf3e0}
+body.handy #buch h2{font-size:27px}
+body.handy #buch .seite .nr{left:0;right:0;text-align:center;bottom:26px}
+body.handy #buch .zeichen.li{left:18px;right:auto;top:-28px;gap:3px}
+body.handy #buch .zeichen button{font-size:11px !important;padding:8px 6px 54px !important}
+body.handy #buch .kreuz{top:-11px;right:-3px}
+@media (max-width:385px){body.handy #buch .zeichen button{font-size:10px !important;padding-left:4px !important;padding-right:4px !important}body.handy #buch .zeichen.li{left:14px;gap:2px}}
+body.handy #buch .foto{width:86%}
+body.handy #buch .seiten.vorw .seite{animation:hVor .26s ease-out;transform-origin:center}
+body.handy #buch .seiten.rueck .seite{animation:hRueck .26s ease-out;transform-origin:center}
+@keyframes hVor{from{opacity:.2;transform:translateX(28px)}}
+@keyframes hRueck{from{opacity:.2;transform:translateX(-28px)}}
+#buch .blatt{position:absolute;z-index:5;bottom:26px;left:26px;width:36px;height:36px;border-radius:50%;border:0;background:#5f3e261f;color:#5f3e26;font:400 25px/1 Georgia,serif;padding:0 0 4px;cursor:pointer}
+#buch .blatt.w{left:auto;right:26px}#buch .blatt:disabled{opacity:.25}
+/* Handy quer: niedriges Fenster, Seiten rollen bei Bedarf */
+@media (max-height:520px){#buch{padding:36px 10px 10px}#buch .seite.l,#buch .seite.r{overflow-y:auto;overflow-x:hidden}#buch .seite{padding-top:54px;font-size:15px}#buch h2{font-size:25px}#buch .foto{width:58%}#buch .seite::before{display:none}}
+#buch .seite ul,#buch .seite ol{margin:0 0 .9em;padding-left:1.25em}#buch .seite li{margin-bottom:.35em}
+#buch .seite small.q{display:block;font:500 13px/1.4 "Plus Jakarta Sans",sans-serif;letter-spacing:0;text-transform:none;color:#2b2419b0}
+/* Runde 10: zwei Bücher, kurze Blasen, Treppe als Klickfläche */
+.blase{position:static;margin:0;padding:18px 22px}
+.stufen{fill:transparent;cursor:pointer}
+.runter:hover .schildB{filter:brightness(1.22)}
+.runter:hover{filter:none}
+.server:hover .kasten{filter:brightness(1.35)}
+.buchnav{animation:none}.buchnav:hover{transform:translateX(10px)}
+#buch .seiten{background:var(--einband)}#buch .kreuz,#buch .kreuz:hover{background:var(--einband)}
+#buch .zeichen button,#buch .zeichen button:hover,#buch .zeichen button.an,#buch .zeichen button.an:hover{font-size:14px;padding-left:16px;padding-right:16px}
+#buch .foto figcaption{max-width:46ch}
+body.handy #buch .zeichen button{font-size:13px !important;padding:8px 11px 54px !important}
+@media (max-width:385px){body.handy #buch .zeichen button{font-size:12px !important;padding-left:8px !important;padding-right:8px !important}}
+body.handy .blase{font-size:16.5px;line-height:1.38;padding:14px 20px 15px}
+body.handy .blase h2,body.handy .b1 .blase h2{font-size:25px;margin:0 0 6px}
+/* Anordnung 3: nur der Titel, der Rest auf Druck */
+.klappt .blase{cursor:pointer}.klappt:not(.offen) .rest{display:none}.klappt.offen .mehr{display:none}
+.mehr{font:600 14px "Plus Jakarta Sans",sans-serif;color:#1f6a5a;text-decoration:underline}
+.klappt .blase h2{margin-bottom:3px}
+#buehne{position:absolute}
+/* Blasen ohne Knopf lassen Klicks durch, damit die Treppe dahinter reagiert */
+.sprech:not(.b1):not(.klappt),.sprech:not(.b1):not(.klappt) *{pointer-events:none}
+.hinein .klappt .blase{pointer-events:auto}
+body.computer .nurHandy{display:none !important}
+/* Handy: ein Lesezeichen, eine Seite. Der Text läuft in .lauf, unten stehen die Nachbarthemen */
+body.handy #buch .seite.eine{display:flex;flex-direction:column;padding-bottom:14px}
+.lauf{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:none;padding-bottom:10px}
+.lauf::-webkit-scrollbar{display:none}
+.lauf.weiter{-webkit-mask-image:linear-gradient(#000 calc(100% - 64px),#0000);mask-image:linear-gradient(#000 calc(100% - 64px),#0000)}
+.fuss{display:flex;justify-content:space-between;border-top:1px solid #2b241933;padding-top:8px;margin-top:6px;min-height:44px}
+body.handy #buch .fuss .blatt{position:static;width:auto;height:36px;border-radius:0;background:none;color:#1f6a5a;font:700 14.5px "Plus Jakarta Sans",sans-serif;padding:0 2px}
+body.handy #buch .fuss .blatt.w{margin-left:auto}
+.nachweis{position:absolute;left:20px;bottom:16px;margin:0;z-index:3;font:500 12.5px/1.3 "Plus Jakarta Sans",sans-serif;color:#f7efd9cc}
+/* Ticket 532: unsichtbar, aber lesbar für Vorleseprogramme und Suchmaschinen */
+#textfassung{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.nachweis a{color:inherit;text-underline-offset:2px}
+body.handy .nachweis{left:0;right:0;bottom:4px;text-align:center;font-size:10.5px}
+body.handy #buch .lauf .foto{width:86% !important;margin:30px auto 14px !important}
+</style>
+</head>
+<body>
+<main id="textfassung"></main>
+<div id="rahmen">
+<div id="buehne"></div>
+<div id="licht" hidden></div>
+
+<div id="buch"></div>
+<div id="gross" onclick="this.classList.remove('offen')"></div>
+</div>
+<nav id="knoepfe">
+  <button id="tBtn" type="button" aria-pressed="false"></button>
+  <span role="group" aria-label="Sprache / Language"><button type="button" data-sprache="de" lang="de" title="Deutsch">DE</button><button type="button" data-sprache="en" lang="en" title="English">EN</button></span>
+</nav>
+
+<script src="texte.js"></script>
+<script>
+/* ---------- Zeichenhilfen ---------- */
+let saat = 1;
+const zufall = () => { saat = (saat * 16807) % 2147483647; return (saat - 1) / 2147483646; };
+const mix = (a, b, t) => '#' + [1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - t) + parseInt(b.slice(i, i + 2), 16) * t).toString(16).padStart(2, '0')).join('');
+const wahl = a => a[Math.floor(zufall() * a.length)];
+const n = v => v.toFixed(1);
+
+function buecher(x, y, w, h, farben, st) {
+  let s = '', cx = x;
+  while (cx < x + w - 7) {
+    const bw = Math.min(8 + zufall() * 14, x + w - cx), bh = h * (0.6 + zufall() * 0.36), f = wahl(farben);
+    if (zufall() < 0.07) { cx += bw; continue; }
+    s += `<rect x="${n(cx)}" y="${n(y - bh)}" width="${n(bw)}" height="${n(bh)}" fill="${f}" ${st}/>`;
+    cx += bw;
+  }
+  return s;
+}
+// Turny wie in der App, unverändert bis auf eine optionale Kontur.
+function turny(x, y, s, strich) {
+  const g = '#00A676', d = '#0F2E27';
+  const st = strich ? `stroke="${strich}" stroke-width="${3.5 / s}" stroke-linejoin="round"` : '';
+  return `<g transform="translate(${x} ${y}) scale(${s})">
+    <path d="M0 182 A60 60 0 0 1 120 182 Z" fill="${g}" ${st}/><path d="M0 120 A60 60 0 0 1 120 120 Z" fill="${g}" ${st}/>
+    <path d="M0 0 H120 A60 60 0 0 1 0 0 Z" fill="${g}" ${st}/>
+    <circle cx="44" cy="22" r="5.5" fill="${d}"/><circle cx="76" cy="22" r="5.5" fill="${d}"/>
+    <circle cx="46" cy="20" r="1.8" fill="#fff"/><circle cx="78" cy="20" r="1.8" fill="#fff"/>
+    <circle cx="32" cy="32" r="5" fill="#F4A6A0" opacity=".7"/><circle cx="88" cy="32" r="5" fill="#F4A6A0" opacity=".7"/>
+    <path d="M53 34 Q60 41 67 34" fill="none" stroke="${d}" stroke-width="3.2" stroke-linecap="round"/></g>`;
+}
+function katze(x, y, s, f) { // schlafend, eingerollt
+  return `<g transform="translate(${x} ${y}) scale(${s})">
+    <ellipse class="atmet" cx="62" cy="50" rx="56" ry="28" fill="${f}"/>
+    <path d="M112 52 Q126 84 70 80 Q36 80 22 70" fill="none" stroke="${f}" stroke-width="10" stroke-linecap="round"/>
+    <circle cx="26" cy="48" r="21" fill="${f}"/><path d="M8 40 L7 18 L24 30Z M30 29 L44 17 L45 40Z" fill="${f}"/>
+    <path d="M13 50 q5 4 10 0 M29 50 q5 4 10 0" fill="none" stroke="#ffd98a" stroke-width="2.4" stroke-linecap="round"/>
+    <text class="zz" x="56" y="4" font-family="JetBrains Mono,monospace" font-size="17" fill="#f7efd9" opacity=".85">z z</text></g>`;
+}
+// Ticket 535: das Schild über der Tür, Logo und Name wie in der Kopfzeile der App
+const torschild = (R, wand) => R(680, 118, 240, 62, wand, 10) + `<image href="dateien/logo.png" x="702" y="131" width="54" height="36"/>
+  <text x="768" y="162" font-family="Plus Jakarta Sans,sans-serif" font-weight="800" font-size="38" fill="#0f2e27">Turned</text>`;
+const bildschirm = (x, y, w, h, knopf) => knopf ? `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#e9e5db"/>
+  <rect x="${x}" y="${y}" width="${w}" height="${h * .14}" fill="#0f2e27"/>
+  <text x="${x + w / 2}" y="${y + h * .46}" text-anchor="middle" font-family="Plus Jakarta Sans,sans-serif" font-weight="800" font-size="${h * .22}" fill="#0f2e27">Turned</text>
+  <g class="knopfB"><rect x="${x + w * .09}" y="${y + h * .6}" width="${w * .82}" height="${h * .27}" rx="${h * .135}" fill="#00a676"/>
+  <text x="${x + w / 2}" y="${y + h * .785}" text-anchor="middle" font-family="Plus Jakarta Sans,sans-serif" font-weight="700" font-size="${h * .15}" fill="#fff">${knopf}</text></g>` : `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#e9e5db"/>
+  <rect x="${x}" y="${y}" width="${w}" height="${h * .16}" fill="#0f2e27"/>
+  <text x="${x + w * .08}" y="${y + h * .5}" font-family="Plus Jakarta Sans,sans-serif" font-weight="800" font-size="${h * .24}" fill="#0f2e27">Turned</text>
+  <rect x="${x + w * .08}" y="${y + h * .66}" width="${w * .5}" height="${h * .2}" rx="${h * .1}" fill="#00a676"/>`;
+
+/* ---------- Sprache: Adresse, dann gemerkte Wahl, sonst Deutsch. Die Sprache des Browsers zählt nicht ---------- */
+const SPEICHER = 'turned-seite-sprache', gueltig = s => TEXTE[s] ? s : null;
+let sprache = gueltig(new URLSearchParams(location.search).get('sprache')) || gueltig((() => { try { return localStorage.getItem(SPEICHER); } catch { return null; } })()) || 'de';
+let X = TEXTE[sprache]; // Texte in der gewählten Sprache
+
+const TUER = 572; // Türschwelle im Handy-Bild
+/* ---------- Der Stil ---------- */
+const STILE = {
+  F: { k: 'F', cap: 'F', bl: ['#fbf3e0', null], name: 'Papierschnitt am Tag', schatten: true, par: 1, licht: true,
+    wand: '#f3e3c3', wand2: '#e7d1a9', boden: '#c99562', platte: '#6b4a33', holz: '#9a6a44', holzD: '#6f4a2e', rahmen: '#5a3a26',
+    buch: ['#2a7a6a', '#3f9a82', '#e9b872', '#d9763f', '#f3ead6', '#1f5a52'], blatt: ['#2a7a5a', '#1f5f48', '#3f9a6a'], vorn: ['#163f33', '#1d4f3f'],
+    fassade: '#e3caa0', sockel: '#a98f6c', stufe: '#c7ad86', tuer: '#1f6a5a', tuerD: '#17544a', teppich: '#c25f3f', teppich2: '#d9805c', kissen: '#e9b872',
+    himmel: ['#bfe4ee', '#f8edcf'], sonne: '#fff3c4', huegel: ['#8fc79a', '#5fa878'], keller: '#55615c', kellerB: '#3f4944', topf: '#c25f3f', stuhl: '#2a7a6a', pulli: '#d9763f', haar: '#3a2a20', haut: '#e9b98f', katze: '#1b2523' },
+};
+// H: 0 Computer, 1 bis 3 Anordnung am Handy
+function szenen(S, H) {
+  saat = 13;
+  const sw = S.sw || 3;
+  const st = S.strich ? `stroke="${S.strich}" stroke-width="${sw}" stroke-linejoin="round" stroke-linecap="round"` : '';
+  const stD = S.strich ? `stroke="${S.strich}" stroke-width="${n(sw * .67)}"` : '';
+  const R = (x, y, w, h, f, rx = 0, e = '') => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}" fill="${f}" ${st} ${e}/>`;
+  const D = (d, f, e = '') => `<path d="${d}" fill="${f}" ${st} ${e}/>`;
+  const E = (cx, cy, rx, ry, f, e = '') => `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="${f}" ${st} ${e}/>`;
+  const L = (t, c, sch = S.schatten) => `<g class="eb" data-t="${t * S.par}" ${sch ? 'filter="url(#sch)"' : ''}>${c}</g>`;
+  const regal = (x, y, w, h, reihen) => { const rh = h / reihen; let s = R(x, y, w, h, S.holzD) + (S.gesims ? R(x - 10, y - 18, w + 20, 18, S.holz) + R(x - 5, y - 26, w + 10, 8, S.holzD) : ''); for (let i = 0; i < reihen; i++) { const by = y + (i + 1) * rh - 7; s += buecher(x + 8, by, w - 16, rh - 16, S.buch, stD) + R(x, by, w, 7, S.holz); } return s; };
+  const blatt = (x, y, r, rot, f) => `<g transform="translate(${n(x)} ${n(y)}) rotate(${n(rot)})"><path d="M0 0 C${n(-r * .9)} ${n(-r * .4)} ${n(-r * .8)} ${n(-r * 1.4)} 0 ${n(-r * 1.7)} C${n(r * .8)} ${n(-r * 1.4)} ${n(r * .9)} ${n(-r * .4)} 0 0Z" fill="${f}" ${stD}/><path d="M0 0 V${n(-r * 1.4)}" stroke="#0003" stroke-width="2"/></g>`;
+  const topf = (x, y, b, h) => D(`M${n(x - b / 2)} ${n(y - h)} h${n(b)} l${n(-b * .14)} ${n(h)} h${n(-b * .72)}Z`, S.topf) + R(n(x - b / 2 - 5), n(y - h - 9), n(b + 10), 12, S.topf, 4);
+  // Gummibaum: ein Stamm, ovale Blätter wechseln die Seite und werden nach oben kleiner
+  const gummi = (x, y, h) => {
+    const tb = h * .3, th = h * .26, y0 = y - th;
+    let s = `<path d="M${x} ${n(y0)} q${n(h * .06)} ${n(-h * .4)} ${n(-h * .02)} ${n(-h * .72)}" fill="none" stroke="${S.blatt[2]}" stroke-width="6" stroke-linecap="round"/>`;
+    for (let i = 0; i < 7; i++) { const t = i / 6, seite = i % 2 ? 1 : -1; s += blatt(x + h * .05 * Math.sin(t * 2.4) - h * .02 * t, y0 - h * .08 - t * h * .6, h * .16 * (1 - .45 * t), seite * (64 - 20 * t) + (zufall() - .5) * 10, S.blatt[i % 3]); }
+    return s + blatt(x - h * .02, y0 - h * .7, h * .1, 0, S.blatt[1]) + topf(x, y, tb, th);
+  };
+  // Bogenhanf: schmale, aufrechte Blätter als Fächer
+  const schwert = (x, y, h) => {
+    const tb = h * .34, th = h * .26, y0 = y - th, z = 7; let s = '';
+    for (let i = 0; i < z; i++) { const a = -30 + 60 * i / (z - 1) + (zufall() - .5) * 8, l = h * (.6 + zufall() * .4), w = h * .07;
+      s += `<g transform="translate(${n(x + (i - (z - 1) / 2) * tb * .09)} ${n(y0)}) rotate(${n(a)})"><path d="M${n(-w)} 0 Q${n(-w * 1.3)} ${n(-l * .6)} 0 ${n(-l)} Q${n(w * 1.3)} ${n(-l * .6)} ${n(w)} 0Z" fill="${S.blatt[i % 3]}" ${stD}/><path d="M0 -6 V${n(-l * .82)}" stroke="#fff3" stroke-width="2"/></g>`; }
+    return s + topf(x, y, tb, th);
+  };
+  // Ranke: hängt von oben, kleine Blätter wechseln die Seite
+  const ranke = (x, len) => {
+    let s = `<path d="M${x} -20 q14 ${n(len * .5)} 0 ${n(len)}" fill="none" stroke="${S.blatt[2]}" stroke-width="4" stroke-linecap="round"/>`;
+    for (let yy = 26, i = 0; yy < len - 6; yy += 30, i++) { const t = yy / len; s += blatt(x + 28 * t * (1 - t), yy - 20, 13, (i % 2 ? 1 : -1) * 118, S.blatt[i % 3]); }
+    return s + blatt(x, len - 22, 13, 180, S.blatt[1]);
+  };
+  const ranken = xs => xs.map(x => ranke(x, 110 + zufall() * 170)).join('');
+  const lampe = (x, y, g = 150) => `<line x1="${x}" y1="-60" x2="${x}" y2="${y}" stroke="${S.rahmen}" stroke-width="3"/><circle cx="${x}" cy="${y + 24}" r="${g}" fill="url(#glut)" pointer-events="none"/>` + D(`M${x - 36} ${y + 24} Q${x} ${y - 32} ${x + 36} ${y + 24}Z`, S.schirm || '#e9b872');
+  // Glied: ein Arm als dicker Strich mit runden Enden
+  const glied = (x1, y1, x2, y2, w, f) => { const d = `d="M${x1} ${y1} L${x2} ${y2}" fill="none" stroke-linecap="round"`;
+    return (S.strich ? `<path ${d} stroke="${S.strich}" stroke-width="${w + sw * 2}"/>` : '') + `<path ${d} stroke="${f}" stroke-width="${w}"/><path ${d} stroke="#00000020" stroke-width="${w}"/>`; };
+  // Tasse mit Henkel und Dampf, y ist die Tischkante
+  const tasse = (x, y) => { const h = `d="M${x + 26} ${y - 24} q15 0 15 9 q0 9 -15 9" fill="none"`;
+    return `<path d="M${x + 8} ${y - 38} q-6 -8 0 -15 q6 -8 0 -15 M${x + 20} ${y - 38} q-6 -8 0 -15 q6 -8 0 -15" fill="none" stroke="${S.rahmen}" stroke-width="2.5" stroke-linecap="round" opacity=".4"/>` +
+      (S.strich ? `<path ${h} stroke="${S.strich}" stroke-width="${5 + sw * 2}"/>` : '') + `<path ${h} stroke="#f7efd9" stroke-width="5"/>` +
+      D(`M${x} ${y - 30} h28 v20 q0 10 -10 10 h-8 q-10 0 -10 -10Z`, '#f7efd9') + `<path d="M${x + 1} ${y - 21} h26" stroke="${S.buch[3]}" stroke-width="4"/>`; };
+  // Wendeltreppe: steht in jedem Stock an derselben Stelle und läuft durch die Decken
+  const TX = 1402;
+  // Schrägsicht von oben: 10 Keilstufen je Umdrehung. Flacher Blickwinkel und hohe Stufen, damit keine Stufe die nächste verdeckt.
+  // hell: helles Holz für dunkle Räume. Jede Stufe hat in jedem Stil eine dunkle Kante.
+  const treppe = (et, ya, ye, h = 45, hell = false) => {
+    const rad = 98, k = .25, gel = 80, dick = 9, sch = Math.PI / 5, w = y => (y + et * 900) / h * sch;
+    const c = hell ? { t: mix(S.holz, '#ffe9c4', .62), s: mix(S.holz, S.holzD, .35), g: mix(S.holz, '#ffe9c4', .5), l: '#1a120c' }
+      : { t: mix(S.holz, '#ffe9c4', .3), s: S.holzD, g: S.rahmen, l: S.strich || mix(S.rahmen, '#000000', .3) };
+    const kont = `stroke="${c.l}" stroke-width="2" stroke-linejoin="round"`;
+    const pt = (a, y, r = rad) => `${n(TX + Math.sin(a) * r)} ${n(y + Math.cos(a) * r * k)}`;
+    const hinten = [], vorn = []; let stabH = '', stabV = '', laufH = '', laufV = '', naht = '';
+    const y0 = Math.ceil((ya + et * 900) / h) * h - et * 900, yn = y0 + Math.floor((ye - y0) / h) * h;
+    for (let y = y0; y <= ye; y += h) {
+      const a = w(y), e = a + sch * 1.1, m = (a + e) / 2, v = Math.cos(m) > 0;
+      const kante = [...Array(13)].map((_, i) => a + (e - a) * i / 12), flaeche = (d, f) => `<path d="${d}" fill="${f}" ${kont}/>`;
+      // Nur Flächen zeichnen, die zum Betrachter zeigen, sonst wirkt die Stufe durchsichtig
+      const seite = t => flaeche(`M${pt(t, y, 9)} L${pt(t, y)} L${pt(t, y + dick)} L${pt(t, y + dick, 9)}Z`, c.s);
+      const rund = kante.filter(t => Math.cos(t) > -.01);
+      const stirn = rund.length > 1 ? flaeche(`M${rund.map(t => pt(t, y)).join(' L')} L${rund.slice().reverse().map(t => pt(t, y + dick)).join(' L')}Z`, c.s) : '';
+      (v ? vorn : hinten).push((Math.sin(a) > 0 ? seite(a) : '') + (Math.sin(e) < 0 ? seite(e) : '') + stirn + flaeche(`M${pt(a, y, 9)} L${kante.map(t => pt(t, y)).join(' L')} L${pt(e, y, 9)}Z`, c.t));
+      const stab = `M${pt(m, y, rad - 4)} L${pt(m, y - gel, rad - 4)}`;
+      if (v) stabV += stab; else stabH += stab;
+    }
+    // Handlauf: eine durchgehende Linie vom ersten bis zum letzten Stab. naht überdeckt die Stellen, wo er von hinten nach vorne wechselt
+    const lauf = [...Array(Math.round((yn - y0) / h * 10) + 1)].map((_, i) => { const y = y0 + h * (.55 + i / 10), a = w(y); return { q: pt(a, y - gel - h * .55, rad - 4), v: Math.cos(a) > 0 }; });
+    lauf.forEach((b, i) => { if (!i) return; const a = lauf[i - 1], d = `M${a.q} L${b.q}`; if (b.v) laufV += d; else laufH += d;
+      if (b.v !== a.v) naht += `M${lauf[Math.max(0, i - 2)].q} L${a.q} L${b.q} L${(lauf[i + 1] || b).q}`; });
+    const linie = (d, b, f = c.g) => `<path d="${d || 'M0 0'}" fill="none" stroke="${f}" stroke-width="${b}" stroke-linecap="round"/>`;
+    const band = (d, b, f) => linie(d, b + 3, c.l) + linie(d, b, f);
+    // Von oben gesehen verdeckt die höhere Stufe die tiefere, darum von unten nach oben zeichnen
+    return hinten.reverse().join('') + linie(stabH, 2.5) + band(laufH, 4.5, c.g) + `<rect x="${TX - 9}" y="${ya - 66}" width="18" height="${ye - ya + 74}" rx="4" fill="${c.g}" ${kont}/>` + vorn.reverse().join('') + linie(stabV, 2.5) + band(laufV, 4.5, c.g) + linie(naht, 4.5);
+  };
+  // Geländer um die Öffnung im obersten Stock, vorne offen
+  const gelaender = (y, ry) => { const q = (t, d) => `${n(TX + Math.sin(t) * 106)} ${n(y - d + Math.cos(t) * ry)}`, w = [...Array(13)].map((_, i) => Math.PI * (.42 + i * 1.16 / 12));
+    return `<path d="${w.map(t => `M${q(t, 0)} L${q(t, 82)}`).join('')}" stroke="${S.rahmen}" stroke-width="4"/><path d="M${w.map(t => q(t, 82)).join(' L')}" fill="none" stroke="${S.rahmen}" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>`; };
+  // Bodenöffnung: ein Oval im Boden. Die Treppe verschwindet hinter seinem vorderen Rand, die Decke bleibt geschlossen
+  const loch = (y, ry = 28) => `<ellipse cx="${TX}" cy="${y}" rx="106" ry="${ry}" fill="#2a1a10"/><ellipse cx="${TX}" cy="${y}" rx="106" ry="${ry}" fill="none" stroke="${S.rahmen}" stroke-width="8"/>`;
+  const treppeLoch = (et, ya, y, ry = 28, h = 45, hell = false) => `<clipPath id="tl${Math.round(et)}"><path d="M${TX - 300} -400 H${TX + 300} V${y} H${TX + 102} A102 ${ry - 4} 0 0 1 ${TX - 102} ${y} H${TX - 300}Z"/></clipPath><g clip-path="url(#tl${Math.round(et)})">${treppe(et, ya, y + 170, h, hell)}</g>`;
+  // Wegweiser am Treppenpfosten, r = -1 zeigt hinauf, 1 hinunter
+  const weiser = (y, text, i, r, y1, y2) => `<g class="runter" data-i="${i}"><title>${r < 0 ? X.hinauf : X.hinunter}: ${text}</title>${stufen(TX - 112, 224, y1, y2)}<g class="schildB" transform="rotate(${r * 5} ${TX} ${y})">` + D(`M${TX + 72} ${y - 17} H${TX - 98} L${TX - 120} ${y} L${TX - 98} ${y + 17} H${TX + 72}Z`, S.holz) +
+    `<text x="${TX - 14}" y="${y + 6}" text-anchor="middle" font-family="Plus Jakarta Sans,sans-serif" font-size="17" font-weight="700" fill="${S.schildT || '#fff6dc'}">${r < 0 ? '&uarr;' : '&darr;'} ${text}</text></g></g>`;
+  // Klebezettel als Etikett einer klickbaren Stelle
+  const zettel = (x, y, text, rot) => { const w = text.length * 9.2 + 28; return `<g class="zettel" transform="rotate(${rot} ${x} ${y})"><rect x="${n(x - w / 2 + 3)}" y="${y - 15}" width="${n(w)}" height="34" fill="#0003"/>` + R(n(x - w / 2), y - 18, n(w), 34, '#ffe9a0') +
+    `<rect x="${x - 16}" y="${y - 25}" width="32" height="12" fill="#fff" opacity=".65"/><text x="${x}" y="${y + 5}" text-anchor="middle" font-family="Plus Jakarta Sans,sans-serif" font-size="16" font-weight="700" fill="#2b2419">${text}</text></g>`; };
+  // Sprechblase: der Text liegt als HTML im Bild, die Form zeichnet blasenFormen() passend zur Texthöhe. Der Zipfel endet über Turnys Mund.
+const kasten = (x, w, y, kante, ax, tx, ty, html, k = '') => `<g class="sprech ${k}" data-z="${[x, w, y, kante, ax, tx, ty]}"><g class="bform" filter="url(#sch)"></g><foreignObject x="${x}" y="${y}" width="${w}" height="500"><div class="blase F">${html}</div></foreignObject></g>`;
+  const blase = (x, y, w, h, ax, tx, ty, html, k) => kasten(x + 12, w - 24, y + h - 16, 'u', ax, tx, ty, html, k);
+  const satz = t => `<h2>${t[0]}</h2>${t[1]}`;
+  // Klickfläche über der Treppe, liegt unsichtbar über Stufen und Geländer
+  const stufen = (x, w, y1, y2) => `<rect class="stufen" x="${x}" y="${y1}" width="${w}" height="${y2 - y1}"/>`;
+
+  const abend = S.abend ? `<rect x="-60" y="-60" width="1720" height="1020" fill="url(#abend)" style="mix-blend-mode:multiply" pointer-events="none"/>` : '';
+  const korn = S.korn ? `<rect x="0" y="0" width="1600" height="900" filter="url(#korn)" opacity="${S.kornO || .5}" style="mix-blend-mode:multiply" pointer-events="none"/>` : '';
+  const schraff = S.schraff ? `<g pointer-events="none" style="mix-blend-mode:multiply"><rect x="0" y="0" width="1600" height="900" fill="url(#schraff)" opacity=".1"/><rect x="0" y="0" width="1600" height="900" fill="url(#schraff2)" opacity=".3" mask="url(#randM)"/></g>` : '';
+  const svg = (c, k = '', extra = '', sk = '') => `<svg class="szene ${sk}" viewBox="0 0 ${H ? 500 : 1600} 900" preserveAspectRatio="xMidYMid slice"><g class="${k}"><g ${S.rauh ? 'filter="url(#rauh)"' : ''}>${c}</g></g><g class="ueber" style="mix-blend-mode:multiply" ${sk ? `mask="url(#loch${H ? 'H' : ''})"` : ''}>${schraff}${abend}${korn}</g>${extra}</svg>`;
+  // Muster auf Wand und Boden: Raster, Quader oder Fischgrat, je nach Stil
+  const muster = (id, y, h) => id ? `<rect x="-600" y="${y}" width="2800" height="${h}" fill="url(#${id})" pointer-events="none"/>` : '';
+  const platte = R(-60, 840, 1720, 120, S.platte) + `<path d="M-60 868 H1660" stroke="#0002" stroke-width="3"/>`;
+  const tuerPfad = 'M620 800 V400 A180 180 0 0 1 980 400 V800Z';
+
+  // gemeinsame Definitionen
+  const defs = `<svg width="0" height="0" style="position:absolute"><defs>
+    <radialGradient id="glut"><stop offset="0" stop-color="#ffe2a0" stop-opacity="${.8 * (S.glut ?? 1)}"/><stop offset=".4" stop-color="#ffc46c" stop-opacity="${.25 * (S.glut ?? 1)}"/><stop offset="1" stop-color="#ffc46c" stop-opacity="0"/></radialGradient>
+    <linearGradient id="himmel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${S.himmel[0]}"/><stop offset="1" stop-color="${S.himmel[1]}"/></linearGradient>
+    <linearGradient id="innen" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe9b0"/><stop offset="1" stop-color="#f2b866"/></linearGradient>
+    <radialGradient id="abend" cx=".5" cy=".55" r=".75"><stop offset="0" stop-color="#fff" stop-opacity="1"/><stop offset=".55" stop-color="#f6d9a8"/><stop offset="1" stop-color="#b9855a"/></radialGradient>
+    <radialGradient id="dunkel" cx=".6" cy=".6" r=".7"><stop offset="0" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".5"/></radialGradient>
+    <radialGradient id="randG" cx=".5" cy=".5" r=".72"><stop offset=".35" stop-color="#000"/><stop offset="1" stop-color="#fff"/></radialGradient>
+    <mask id="randM" maskUnits="userSpaceOnUse" x="0" y="0" width="1600" height="900"><rect width="1600" height="900" fill="url(#randG)"/></mask>
+    <pattern id="schraff" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(38)"><line x1="0" y1="0" x2="0" y2="9" stroke="${S.strich || '#000'}" stroke-width="1.1"/></pattern>
+    <pattern id="schraff2" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(-52)"><line x1="0" y1="0" x2="0" y2="7" stroke="${S.strich || '#000'}" stroke-width="1.1"/></pattern>
+    <mask id="loch" maskUnits="userSpaceOnUse" x="-600" y="-600" width="2800" height="2400"><rect x="-600" y="-600" width="2800" height="2400" fill="#fff"/><path d="${tuerPfad}" fill="#000"/></mask>
+    <mask id="lochH" maskUnits="userSpaceOnUse" x="-60" y="-60" width="700" height="1100"><rect x="-60" y="-60" width="700" height="1100" fill="#fff"/><path d="${tuerPfad}" transform="translate(${250 - 544} ${TUER - 544}) scale(.68)" fill="#000"/></mask>
+    <radialGradient id="warm"><stop offset="0" stop-color="#ffd96a" stop-opacity=".8"/><stop offset=".45" stop-color="#ffd96a" stop-opacity=".3"/><stop offset="1" stop-color="#ffd96a" stop-opacity="0"/></radialGradient>
+    <linearGradient id="kegel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe08a" stop-opacity=".75"/><stop offset="1" stop-color="#ffe08a" stop-opacity="0"/></linearGradient>
+    <clipPath id="fen1"><rect x="200" y="140" width="420" height="380"/></clipPath><clipPath id="fenH"><rect x="62" y="60" width="276" height="560"/></clipPath>
+    <pattern id="raster" width="60" height="60" patternUnits="userSpaceOnUse"><path d="M60 0 H0 V60" fill="none" stroke="${S.musterF || '#0002'}" stroke-width="1.6"/></pattern>
+    <filter id="sch" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="8" stdDeviation="9" flood-color="#3a2410" flood-opacity=".4"/></filter>
+    <filter id="rauh" x="-2%" y="-2%" width="104%" height="104%"><feTurbulence type="fractalNoise" baseFrequency="${S.rauhF || .9}" numOctaves="1" seed="3"/><feDisplacementMap in="SourceGraphic" scale="${S.rauhS || 3}" xChannelSelector="R" yChannelSelector="G"/></filter>
+    <filter id="korn"><feTurbulence type="fractalNoise" baseFrequency=".75" numOctaves="2" seed="8"/><feColorMatrix values="0 0 0 0 .35  0 0 0 0 .25  0 0 0 0 .15  0 0 0 1.1 -.42"/></filter>
+    <clipPath id="rund"><circle cx="800" cy="360" r="200"/></clipPath>
+  </defs></svg>`;
+
+  /* --- Aussen: die Tür. Die Fassade hat ein Loch in Türform, dahinter liegt der Lernraum. --- */
+  let mauer = '';
+  for (let i = 0; i < 26; i++) mauer += `<rect x="${n(zufall() * 1560)}" y="${n(zufall() * 760)}" width="70" height="26" rx="4" fill="#fff" opacity=".07"/>`;
+  const s0 = svg(
+    `<g mask="url(#loch)">` + R(-60, -60, 1720, 1020, S.fassade) + muster(S.wandM, -60, 860) + mauer + R(-60, 800, 1720, 160, S.sockel) + `</g>` +
+    L(.01, D('M1220 640 V430 A95 95 0 0 1 1410 430 V640Z', 'url(#innen)') + buecher(1230, 520, 170, 60, S.buch, '') + buecher(1230, 630, 170, 70, S.buch, '') +
+      `<path d="M1220 640 V430 A95 95 0 0 1 1410 430 V640Z M1315 335 V640 M1220 530 H1410" fill="none" stroke="${S.rahmen}" stroke-width="9"/>` + R(1200, 640, 230, 18, S.stufe)) +
+    L(.015, `<path class="eintritt" d="${tuerPfad}" fill="transparent"><title>${X.eintreten}</title></path>` + 
+      `<g class="tuerL" data-ein="ton">${D('M620 800 V400 A180 180 0 0 1 800 220 V800Z', S.tuer)}${D('M650 770 V420 A150 150 0 0 1 772 262 V770Z', S.tuerD)}<circle cx="776" cy="560" r="9" fill="#e9b872"/></g>` +
+      `<g class="tuerR" data-ein="ton">${D('M980 800 V400 A180 180 0 0 0 800 220 V800Z', S.tuer)}${D('M950 770 V420 A150 150 0 0 0 828 262 V770Z', S.tuerD)}<circle cx="824" cy="560" r="9" fill="#e9b872"/></g>` +
+      `<path d="M620 800 V400 A180 180 0 0 1 980 400 V800" fill="none" stroke="${S.holzD}" stroke-width="18" pointer-events="none"/>`) +
+    L(.02, torschild(R, S.wand) +
+      `<circle cx="540" cy="420" r="90" fill="url(#glut)" pointer-events="none"/><circle cx="1060" cy="420" r="90" fill="url(#glut)" pointer-events="none"/>` + R(526, 396, 28, 44, '#ffe2a0', 6) + R(1046, 396, 28, 44, '#ffe2a0', 6) +
+      R(540, 800, 520, 28, S.stufe) + R(500, 828, 600, 30, S.stufe) + R(460, 858, 680, 60, S.stufe)) +
+    L(.03, gummi(440, 800, 190) + schwert(1160, 800, 170) + `<g class="turnyT" data-ein="ton">${turny(522, 654, .8, S.strich)}</g>`) +
+    L(.05, ranken([50, 170, 300, 430, 1180, 1310, 1440, 1560])),
+    'aussenG',
+    blase(176, 180, 424, 400, 520, 568, 640, satz(X.blasen.tuer) + `<div class="knoepfe"><button class="haupt" data-ein="ton">${X.tuerMusik}</button><button class="leise" data-ein="still">${X.tuerStill}</button></div>`, 'b1'),
+    'aussenSvg');
+
+  /* --- Stock 1: Lernraum, hier wird noch gelesen --- */
+  const s1 = svg(
+    R(-60, -60, 1720, 800, S.wand) + R(-60, 520, 1720, 200, S.wand2) + muster(S.wandM, -60, 760) + R(-60, 700, 1720, 150, S.boden) + muster(S.bodenM, 700, 140) + platte + L(.02, loch(772, 34), false) +
+    L(.01, `<g clip-path="url(#fen1)"><rect x="200" y="140" width="420" height="380" fill="url(#himmel)"/><circle cx="300" cy="230" r="40" fill="${S.sonne}"/><ellipse cx="520" cy="490" rx="130" ry="90" fill="${S.huegel[0]}"/><ellipse cx="360" cy="520" rx="170" ry="70" fill="${S.huegel[1]}"/></g>` +
+      `<path d="M200 140 H620 V520 H200Z M410 140 V520 M200 330 H620" fill="none" stroke="${S.rahmen}" stroke-width="11"/>` + R(180, 520, 460, 20, S.holz)) +
+    L(.02, regal(1040, 120, 230, 580, 5) + R(180, 568, 480, 22, S.holz) + R(200, 590, 18, 110, S.holzD) + R(622, 590, 18, 110, S.holzD) +
+      R(226, 554, 96, 14, S.buch[0]) + R(234, 540, 80, 14, S.buch[1]) + R(230, 526, 88, 14, S.buch[3]) + tasse(516, 568) +
+      `<circle cx="604" cy="500" r="120" fill="url(#glut)" pointer-events="none"/>` + R(582, 560, 44, 8, S.holzD, 3) + `<path d="M604 560 V504" stroke="${S.holzD}" stroke-width="5"/>` + D('M572 508 Q604 458 636 508Z', S.schirm || '#e9b872') +
+      D('M340 566 Q375 550 410 566 Q445 550 480 566 V542 Q445 526 410 542 Q375 526 340 542Z', '#fbf3e0') +
+      '') + L(.02, gelaender(772, 34) + treppeLoch(0, 762, 772, 34, 45, true) + `<path d="M${TX - 9} 796 V626 q0 -4 4 -4 h10 q4 0 4 4 V796" fill="${mix(S.holz, '#ffe9c4', .5)}" stroke="#1a120c" stroke-width="2"/>` + weiser(646, X.stock[1], 1, 1, 600, 830), false) +
+    L(.03, glied(368, 512, 326, 578, 30, S.pulli) + glied(452, 512, 494, 578, 30, S.pulli) +
+      D('M354 672 V544 Q354 494 392 488 H428 Q466 494 466 544 V672Z', S.pulli) + R(398, 456, 24, 36, S.haut) + `<circle cx="410" cy="428" r="44" fill="${S.haar}" ${st}/>` +
+      R(350, 580, 12, 184, S.stuhl, 4) + R(458, 580, 12, 184, S.stuhl, 4) + R(350, 588, 120, 58, S.stuhl, 10) + R(338, 664, 144, 16, S.stuhl, 6) +
+      gummi(996, 716, 190) + `<g class="turnyNach">${turny(722, 600, .8, S.strich)}</g>`) +
+    L(.05, ranken([60, 150])),
+    'innenG',
+    blase(596, 190, 350, 360, 742, 770, 591, satz(X.blasen.lernraum), 'bIn'));
+
+  // Bücherstapel auf einem Beistelltisch: jedes Buch öffnet einen Infotext
+  // Buch liegend, der Rücken zeigt nach vorne
+  const ruecken = (b, x, y, w, h) => `<g class="buchnav" data-buch="${b}"><title>${X.buchAuf}</title>` + R(x, y, w, h, X.buecher[b].f, 7) + `<path d="M${x + 16} ${y} v${h} M${x + 22} ${y} v${h} M${x + w - 16} ${y} v${h} M${x + w - 22} ${y} v${h}" stroke="#e9b872" stroke-width="2.5"/><rect x="${x}" y="${y + h - 7}" width="${w}" height="7" rx="3" fill="#0002"/>` +
+    `<text x="${x + w / 2}" y="${y + h / 2 + 6}" text-anchor="middle" font-family="Plus Jakarta Sans,sans-serif" font-size="18" font-weight="700" fill="#fbf3e0">${X.buecher[b].t}</text></g>`;
+  const stapelB = ruecken(1, 78, 584, 234, 56) + ruecken(0, 90, 528, 214, 56);
+  const stapel = `<g transform="translate(14 0)">` + R(70, 640, 250, 14, S.holz, 4) + R(88, 654, 12, 88, S.holzD) + R(290, 654, 12, 88, S.holzD) + stapelB + `</g>`;
+
+  // Laptop mit den wählbaren Hinweisen: Schein, Lichtkegel, Funken, Zeiger
+  const laptopG = `<g class="laptop"><title>${X.zumSchaufenster}</title><circle cx="800" cy="644" r="150" fill="url(#glut)" pointer-events="none" class="puls"/>
+    <circle class="hw hSchein" cx="800" cy="640" r="270" fill="url(#warm)"/><circle class="hw hWelle" cx="800" cy="640" r="300" fill="url(#warm)"/><circle class="hw hWelle" cx="800" cy="640" r="300" fill="url(#warm)" style="animation-delay:1.2s"/>
+    <g class="geraet"><rect x="708" y="578" width="184" height="124" rx="7" fill="#16211f" ${st}/>${bildschirm(716, 586, 168, 108, X.laptop)}<path d="M694 702 H906 l10 10 H684Z" fill="#d9d3c4" ${st}/></g></g>`;
+
+  /* --- Stock 2: Hauptstock, hier wird abgerufen --- */
+  const s2 = svg(
+    R(-60, -60, 1720, 800, S.wand) + R(-60, 560, 1720, 170, S.wand2) + muster(S.wandM, -60, 780) + R(-60, 720, 1720, 130, S.boden) + muster(S.bodenM, 720, 120) + platte + L(.02, loch(780), false) +
+    L(.008, `<circle cx="800" cy="360" r="200" fill="url(#himmel)"/><g clip-path="url(#rund)"><circle cx="880" cy="270" r="46" fill="${S.sonne}"/><circle cx="880" cy="270" r="90" fill="${S.sonne}" opacity=".25"/>
+      <path d="M560 520 Q680 430 760 500 T1040 480 V600 H560Z" fill="${S.huegel[0]}"/><path d="M560 560 Q740 480 900 540 T1040 520 V600 H560Z" fill="${S.huegel[1]}"/></g>
+      <circle cx="800" cy="360" r="200" fill="none" stroke="${S.rahmen}" stroke-width="18"/><path d="M800 160 V560 M600 360 H1000" stroke="${S.rahmen}" stroke-width="10"/>`) +
+    L(.02, regal(330, 110, 230, 610, 6) + regal(1040, 110, 230, 610, 6) +
+      `<path d="M520 720 L480 150 M566 720 L526 150 ${[0, 1, 2, 3, 4, 5, 6].map(i => `M${n(517 - i * 5.3)} ${670 - i * 76} h46`).join(' ')}" fill="none" stroke="${S.holz}" stroke-width="6"/>` +
+      '') + L(.02, treppeLoch(1, -60, 780) + weiser(424, X.stock[0], 0, -1, -60, 452) + weiser(480, X.stock[2], 2, 1, 452, 830), false) +
+    L(.03, lampe(620, 200, 150) + lampe(990, 170, 130) + ranke(305, 240) + ranke(1155, 90)) +
+    L(.045, E(800, 792, 340, 44, S.teppich) + E(800, 792, 276, 30, S.teppich2) + stapel +
+      turny(545, 620, .95, S.strich) + R(670, 712, 320, 16, S.holz, 4) + R(688, 728, 12, 52, S.holzD) + R(960, 728, 12, 52, S.holzD) +
+      laptopG + tasse(948, 712)),
+    '',
+    blase(352, 190, 356, 396, 572, 602, 611, satz(X.blasen.hauptstock)));
+
+  /* --- Stock 3: Keller, die Katze schläft beim Rechner --- */
+  let stein = '', lichter = '';
+  for (let i = 0; i < 40; i++) stein += `<rect x="${n(zufall() * 1560)}" y="${n(zufall() * 700)}" width="84" height="30" rx="5" fill="#fff" opacity=".06"/>`;
+  for (let r = 0; r < 7; r++) for (let c = 0; c < 4; c++) lichter += `<circle cx="${900 + c * 22}" cy="${352 + r * 52}" r="4.5" fill="${zufall() < .7 ? '#3fe0a0' : '#ffd23f'}" class="blink" style="animation-delay:${n(zufall() * 2)}s"/>`;
+  const serverK = `<g class="kasten">` + R(870, 310, 180, 430, '#16211f', 10) + [0, 1, 2, 3, 4, 5, 6].map(r => `<rect x="884" y="${336 + r * 52}" width="152" height="34" rx="4" fill="#24332f"/>`).join('') + lichter + `</g>`;
+  const s3 = svg(
+    R(-60, -60, 1720, 820, S.keller) + muster(S.wandM === 'quader' ? '' : S.wandM, -60, 800) + stein + R(-60, 740, 1720, 220, S.kellerB) +
+    L(.01, R(-60, 96, 1720, 22, S.holzD) + regal(170, 270, 300, 470, 4)) +
+    L(.02, `<g class="server"><title>${X.code}</title><rect x="856" y="266" width="208" height="484" fill="transparent"/>` + serverK + zettel(960, 712, X.codeZettel.join(' '), -3) +
+      `<text x="960" y="292" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="18" fill="#f7efd9">${X.quellcode}</text></g>`) +
+    L(.035, lampe(1140, 330, 230) + turny(620, 594, .8, S.strich) + schwert(528, 742, 140) +
+      E(1142, 746, 96, 20, S.kissen) + katze(1078, 660, 1.1, S.katze)) +
+    `<rect x="-60" y="-60" width="1720" height="1020" fill="url(#dunkel)" pointer-events="none"/>` + L(.02, treppe(2, -60, 742, 45, true) + weiser(470, X.stock[1], 1, -1, -60, 800), false),
+    '',
+    blase(488, 180, 360, 372, 642, 668, 585, satz(X.blasen.keller)));
+
+  /* ---------- Handy: Bild 500 x 900. Sicher sichtbar sind x 42 bis 458 und y 60 bis 840 ---------- */
+  if (H) {
+    // M verschiebt ein Stück: der Punkt (ax, ay) der Computer-Zeichnung landet auf (nx, ny), s ist die Grösse
+    const M = (c, ax, ay, nx, ny, s = 1) => `<g transform="translate(${n(nx - s * ax)} ${n(ny - s * ay)}) scale(${s})">${c}</g>`;
+    // f: Kante zwischen Wand und Boden, g: Linie, auf der die Möbel stehen. In Anordnung 1 liegt der Raum höher, darunter steht die Blase.
+    const f = H === 1 ? 560 : 750, g = f + 62, m1 = H === 2 ? 455 : H === 1 ? 335 : 380;
+    const TS = .5, TM = 407, T = c => M(c, TX, 0, TM, 0, TS), u = y => y / TS;
+    const boden = (w, w2, b) => R(-60, -60, 1720, f + 62, w) + (w2 ? R(-60, f - 110, 1720, 112, w2) : '') + R(-60, f, 1720, 92, b) + R(-60, f + 90, 1720, 500, S.platte);
+    const schacht = T(loch(u(f + 50), 34));
+    const treppeH = (et, ya, ye, hell) => T(ye ? treppe(et * 2, u(ya), u(ye), 56.25, hell) : treppeLoch(et * 2, u(ya), u(f + 50), 34, 56.25, hell));
+    const schild = (y, text, i, r, y1, y2) => `<g class="runter" data-i="${i}"><title>${r < 0 ? X.hinauf : X.hinunter}: ${text}</title>${stufen(TM - 54, 160, y1, y2)}<g class="schildB">` +
+      D(r > 0 ? `M${TM - 44} ${y - 20} H${TM + 44} V${y + 10} L${TM} ${y + 26} L${TM - 44} ${y + 10}Z` : `M${TM - 44} ${y + 20} H${TM + 44} V${y - 10} L${TM} ${y - 26} L${TM - 44} ${y - 10}Z`, S.holz) +
+      `<text x="${TM}" y="${y + (r > 0 ? 3 : 7)}" text-anchor="middle" font-family="Plus Jakarta Sans,sans-serif" font-size="14" font-weight="700" fill="#fff6dc">${text}</text></g></g>`;
+    // Wandbrett mit Büchern, y ist die Oberkante des Bretts
+    const brett = (x, w, y, bx = x + 8, bw = w - 16) => buecher(bx, y, bw, 62, S.buch, '') + R(x, y, w, 9, S.holz, 2) + R(x + 22, y + 9, 8, 14, S.holzD) + R(x + w - 30, y + 9, 8, 14, S.holzD);
+    /* Blase und Turny je Anordnung
+       1: Turny steht vorne rechts im Raum, die Blase liegt darunter über die ganze Breite
+       2: Blase oben über die ganze Breite, Turny steht erhöht direkt darunter
+       3: nur der Titel neben Turny, der Rest auf Druck */
+    const sprich = (t, k, tx, ty, w3 = 236) => H === 1 ? kasten(46, 408, 838, 'u', tx, tx, 646, satz(t), k) : H === 2 ? kasten(46, 408, 62, 'o', tx, tx, ty - 5, satz(t), k)
+      // nur der Hauptstock klappt ein, die anderen Blasen zeigen am Handy den ganzen Text
+      : t !== X.blasen.hauptstock ? kasten(46, w3, ty - 24, 'u', tx - 4, tx, ty - 5, satz(t), k)
+      : kasten(46, w3, ty - 24, 'u', tx - 4, tx, ty - 5, `<h2>${t[0]}</h2><span class="mehr">${X.mehr}</span><div class="rest">${t[1]}</div>`, k + ' klappt');
+    const vorne = turny(286, 549, .5, S.strich); // Anordnung 1
+
+    /* Tür: in allen Anordnungen gleich, die Blase liegt unter den Stufen */
+    const h0 = svg(
+      M(`<g mask="url(#loch)">` + R(-600, -900, 2800, 2600, S.fassade) + mauer + R(-600, 800, 2800, 1100, S.sockel) + `</g>` +
+        L(.015, `<path class="eintritt" d="${tuerPfad}" fill="transparent"><title>${X.eintreten}</title></path>` +
+          `<g class="tuerL" data-ein="ton">${D('M620 800 V400 A180 180 0 0 1 800 220 V800Z', S.tuer)}${D('M650 770 V420 A150 150 0 0 1 772 262 V770Z', S.tuerD)}<circle cx="776" cy="560" r="9" fill="#e9b872"/></g>` +
+          `<g class="tuerR" data-ein="ton">${D('M980 800 V400 A180 180 0 0 0 800 220 V800Z', S.tuer)}${D('M950 770 V420 A150 150 0 0 0 828 262 V770Z', S.tuerD)}<circle cx="824" cy="560" r="9" fill="#e9b872"/></g>` +
+          `<path d="M620 800 V400 A180 180 0 0 1 980 400 V800" fill="none" stroke="${S.holzD}" stroke-width="18" pointer-events="none"/>`) +
+        L(.02, torschild(R, S.wand) +
+          `<circle cx="560" cy="420" r="90" fill="url(#glut)" pointer-events="none"/><circle cx="1040" cy="420" r="90" fill="url(#glut)" pointer-events="none"/>` + R(546, 396, 28, 44, '#ffe2a0', 6) + R(1026, 396, 28, 44, '#ffe2a0', 6) +
+          R(540, 800, 520, 28, S.stufe) + R(500, 828, 600, 30, S.stufe) + R(460, 858, 680, 60, S.stufe)) +
+        L(.03, schwert(1046, 800, 150) + `<g class="turnyT" data-ein="ton">${turny(552, 654, .8, S.strich)}</g>`), 800, 800, 250, TUER, .68) +
+      L(.05, ranken([24, 110, 408, 478])),
+      'aussenG',
+      kasten(46, 408, 838, 'u', 130, 122, TUER + 6, satz(X.blasen.tuer) + `<div class="knoepfe"><button class="haupt" data-ein="ton">${X.tuerMusik}</button><button class="leise" data-ein="still">${X.tuerStill}</button></div>`, 'b1'),
+      'aussenSvg');
+
+    /* Lernraum: Wandbrett mit Büchern, kleines Fenster, davor der Tisch */
+    const K1 = c => M(c, 420, 764, 196, g, .63), by = H === 2 ? 348 : g - (H === 3 ? 590 : 470);
+    const fx = 82, fw = 226, fy = g - 432, fh = 176;
+    const h1 = svg(
+      boden(S.wand, S.wand2, S.boden) + L(.02, schacht, false) +
+      L(.01, `<svg x="${fx}" y="${fy}" width="${fw}" height="${fh}" viewBox="${fx} ${fy} ${fw} ${fh}"><rect x="${fx}" y="${fy}" width="${fw}" height="${fh}" fill="url(#himmel)"/><circle cx="${fx + 180}" cy="${fy + 44}" r="24" fill="${S.sonne}"/><ellipse cx="${fx + 180}" cy="${fy + fh}" rx="110" ry="54" fill="${S.huegel[0]}"/><ellipse cx="${fx + 50}" cy="${fy + fh + 10}" rx="120" ry="50" fill="${S.huegel[1]}"/></svg>` +
+        `<path d="M${fx} ${fy} h${fw} v${fh} h${-fw}Z M${fx + fw / 2} ${fy} v${fh}" fill="none" stroke="${S.rahmen}" stroke-width="9"/>` + R(fx - 14, fy + fh, fw + 28, 12, S.holz)) +
+      L(.02, (H === 2 ? brett(56, 282, by, 150, 176) : brett(70, 250, by)) + K1(R(180, 568, 480, 22, S.holz) + R(200, 590, 18, 160, S.holzD) + R(622, 590, 18, 160, S.holzD) +
+          `<circle cx="600" cy="500" r="120" fill="url(#glut)" pointer-events="none"/>` + R(578, 560, 44, 8, S.holzD, 3) + `<path d="M600 560 V504" stroke="${S.holzD}" stroke-width="5"/>` + D('M568 508 Q600 458 632 508Z', '#e9b872') +
+          (H === 3 ? '' : R(212, 550, 104, 18, S.buch[0]) + R(222, 532, 88, 18, S.buch[3])) +
+          D('M340 566 Q375 550 410 566 Q445 550 480 566 V542 Q445 526 410 542 Q375 526 340 542Z', '#fbf3e0'))) +
+      L(.02, T(gelaender(u(f + 50), 34)) + treppeH(0, f + 44, 0, true) + `<path d="M${TM - 4.5} ${f + 58} V${f - 48} h9 V${f + 58}" fill="${mix(S.holz, '#ffe9c4', .5)}" stroke="#1a120c"/>` + schild(f - 44, X.stock[1], 1, 1, f - 80, f + 90), false) +
+      L(.03, K1(glied(368, 512, 326, 578, 30, S.pulli) + glied(452, 512, 494, 578, 30, S.pulli) +
+          D('M354 672 V544 Q354 494 392 488 H428 Q466 494 466 544 V672Z', S.pulli) + R(398, 456, 24, 36, S.haut) + `<circle cx="410" cy="428" r="44" fill="${S.haar}"/>` +
+          R(350, 580, 12, 184, S.stuhl, 4) + R(458, 580, 12, 184, S.stuhl, 4) + R(350, 588, 120, 58, S.stuhl, 10) + R(338, 664, 144, 16, S.stuhl, 6)) +
+        `<g class="turnyNach">${H === 1 ? vorne : H === 2 ? turny(72, by - 100, .55, S.strich) : turny(56, g - 230, .59, S.strich)}</g>`) +
+      L(.05, H === 2 ? ranke(438, 340) : ranke(392, H === 1 ? 210 : 330) + ranke(438, H === 1 ? 130 : 250)),
+      'innenG',
+      sprich(X.blasen.lernraum, 'bIn', H === 1 ? 316 : H === 2 ? 105 : 92, H === 2 ? by - 100 : g - 230));
+
+    /* Hauptstock: der Laptop auf dem Tisch, die zwei Bücher darunter */
+    const tp = g - 126, [wy, wr] = H === 1 ? [212, 88] : H === 2 ? [462, 82] : [330, 104];
+    const h2 = svg(
+      boden(S.wand, S.wand2, S.boden) + L(.02, schacht, false) +
+      L(.01, `<svg x="${200 - wr}" y="${wy - wr}" width="${wr * 2}" height="${wr * 2}" viewBox="-100 -100 200 200"><clipPath id="rundH"><circle r="100"/></clipPath><g clip-path="url(#rundH)"><circle r="100" fill="url(#himmel)"/><circle cx="42" cy="-46" r="22" fill="${S.sonne}"/><ellipse cx="46" cy="96" rx="94" ry="54" fill="${S.huegel[0]}"/><ellipse cx="-54" cy="106" rx="94" ry="50" fill="${S.huegel[1]}"/></g></svg>` +
+        `<path d="M200 ${wy - wr} v${wr * 2} M${200 - wr} ${wy} h${wr * 2}" stroke="${S.rahmen}" stroke-width="7"/><circle cx="200" cy="${wy}" r="${wr}" fill="none" stroke="${S.rahmen}" stroke-width="12"/>`) +
+      (H === 2 ? L(.02, brett(56, 282, 348, 150, 176) + turny(72, 248, .55, S.strich)) : '') +
+      L(.045, E(196, g + 6, 156, 18, S.teppich) + E(196, g + 6, 120, 11, S.teppich2) +
+        R(56, tp, 12, 128, S.holzD) + R(324, tp, 12, 128, S.holzD) + M(laptopG, 800, 712, H === 3 ? 234 : 196, tp, .9) + (H === 1 ? M(stapelB, 195, 640, 176, g + 2, .88) : M(stapelB, 195, 640, 196, g + 2, .96)) +
+        (H === 3 ? turny(48, tp - 107, .59, S.strich) : '') + R(42, tp, 308, 14, S.holz, 4) + (H === 1 ? vorne : '')) +
+      // nach dem Laptop, damit sein Schein die Treppe nicht einfärbt
+      L(.02, treppeH(1, -60) + schild(m1 - 36, X.stock[0], 0, -1, -60, m1) + schild(m1 + 36, X.stock[2], 2, 1, m1, f + 90), false),
+      '',
+      sprich(X.blasen.hauptstock, '', H === 1 ? 316 : H === 2 ? 105 : 83, H === 2 ? 248 : tp - 107));
+
+    /* Keller: grosser Server, die Katze schläft darauf oder daneben */
+    const sv = H === 1 ? .86 : H === 2 ? 1 : .84, sx = 48 + 90 * sv, so = g - 430 * sv;
+    const katzeH = H === 1 ? M(katze(1078, 660, 1.1, S.katze), 1146, 748, sx, so + 6, .92) : E(292, g - 4, 62, 13, S.kissen) + M(katze(1078, 660, 1.1, S.katze), 1146, 748, 292, g - 2, .86);
+    const h3 = svg(
+      boden(S.keller, '', S.kellerB) + stein + R(-60, f, 1720, 460, S.kellerB) +
+      L(.02, `<g class="server"><title>${X.code}</title><rect x="42" y="${so - 6}" width="${180 * sv + 12}" height="${430 * sv + 14}" fill="transparent"/>` + M(serverK, 960, 740, sx, g, sv) +
+        `<g class="zettel" transform="rotate(-3 ${sx} ${g - 48})"><rect x="${sx - 58}" y="${g - 74}" width="120" height="54" fill="#0003"/>` + R(sx - 60, g - 77, 120, 54, '#ffe9a0') + `<rect x="${sx - 15}" y="${g - 83}" width="30" height="11" fill="#fff" opacity=".65"/><text text-anchor="middle" font-family="Plus Jakarta Sans,sans-serif" font-size="17" font-weight="700" fill="#2b2419"><tspan x="${sx}" y="${g - 53}">${X.codeZettel[0]}</tspan><tspan x="${sx}" y="${g - 33}">${X.codeZettel[1]}</tspan></text></g></g>`) +
+      L(.035, lampe(284, f - 260, 150) + katzeH + (H === 1 ? vorne : turny(sx - 36, so - 109, .6, S.strich))) +
+      `<rect x="-160" y="-60" width="820" height="1020" fill="url(#dunkel)" opacity=".6" pointer-events="none"/>` + L(.02, treppeH(2, -60, f + 56, true) + schild(m1, X.stock[1], 1, -1, -60, f + 90), false),
+      '',
+      sprich(X.blasen.keller, '', H === 1 ? 316 : sx, so - 109));
+
+    return defs + `<div class="rolle zu" id="rolle">
+      <section class="stock" id="st0" style="background:linear-gradient(${S.wand} 60%,${S.platte} 60%)">${h1}${h0}</section>
+      <section class="stock" id="st1">${h2}</section>
+      <section class="stock" id="st2">${h3}<p class="nachweis">${X.musik}: ${X.werk}</p></section>
+    </div>`;
+  }
+
+  return defs + `<div class="rolle zu" id="rolle">
+    <section class="stock" id="st0" style="background:linear-gradient(${S.wand} 60%,${S.platte} 60%)">${s1}${s0}</section>
+    <section class="stock" id="st1">${s2}</section>
+    <section class="stock" id="st2">${s3}<p class="nachweis">${X.musik}: ${X.werk}</p></section>
+  </div>`;
+}
+
+const $ = q => document.querySelector(q);
+const buehne = $('#buehne'), rahmen = $('#rahmen');
+// Handy: hochkant und schmal. Beim Drehen zeichnet sich die Seite neu.
+const HOCHKANT = matchMedia('(max-width:600px) and (orientation:portrait)');
+let handy = HOCHKANT.matches;
+function geraetSetzen() { document.body.classList.toggle('handy', handy); document.body.classList.toggle('computer', !handy); }
+
+function zeige() {
+  const alt = $('#rolle'), stand = alt ? alt.scrollTop : 0, auf = alt && $('#st0').classList.contains('auf');
+  document.documentElement.lang = sprache; document.title = X.titel;
+  $('#textfassung').innerHTML = TEXTFASSUNG(X); $('meta[name=description]').content = X.beschreibung;
+  document.querySelectorAll('[data-sprache]').forEach(b => b.setAttribute('aria-pressed', b.dataset.sprache === sprache));
+  buehne.classList.remove('zoom');
+  buehne.innerHTML = szenen(STILE.F, handy ? 3 : 0);
+  const r = $('#rolle'); r.style.scrollBehavior = 'auto'; r.scrollTop = stand; r.style.scrollBehavior = '';
+  if (auf) $('#st0').classList.add('auf');
+  zoomSetzen();
+  $('#licht').hidden = false;
+  blasenFormen(); musikText();
+}
+function buchWeg() { $('#buch').classList.remove('offen', 'schliesst'); document.body.classList.remove('liest'); offen = null; }
+document.querySelectorAll('[data-sprache]').forEach(b => { b.onclick = () => {
+  sprache = b.dataset.sprache; X = TEXTE[sprache];
+  try { localStorage.setItem(SPEICHER, sprache); } catch { /* ohne Speicher gilt die Adresse */ }
+  try { history.replaceState(null, '', '?sprache=' + sprache); } catch { /* manche Browser sperren das bei Dateien */ }
+  buchWeg(); zeige();
+}; });
+HOCHKANT.onchange = () => { handy = HOCHKANT.matches; geraetSetzen(); buchWeg(); zeige(); };
+document.body.dataset.hinweis = 'pulslicht'; // Hinweis am Laptop
+geraetSetzen();
+addEventListener('keydown', e => {
+  if (e.target.matches('input,textarea,select,[contenteditable]')) return;
+  const d = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0; if (!d) return;
+  if (offen) blaettern(handy ? d : d * 2);
+});
+
+buehne.addEventListener('click', e => {
+  const ein = e.target.closest('[data-ein]');
+  if (ein && !$('#st0').classList.contains('auf')) { // Turny öffnet die Tür und tritt zur Seite. Hinein geht man danach selbst.
+    if (ein.dataset.ein === 'ton') musikSetzen(true);
+    $('#st0').classList.add('auf'); zoomSetzen();
+    setTimeout(() => zoomZu(1), 3000); // danach geht es von selbst hinein, das Mausrad beschleunigt
+    return;
+  }
+  if ((ein || e.target.closest('.eintritt')) && $('#st0').classList.contains('auf')) { zoomZu(1); return; }
+  const kl = e.target.closest('.klappt'); if (kl) { kl.classList.toggle('offen'); blasenFormen(); return; }
+  const bn = e.target.closest('.buchnav'); if (bn) { buchZeigen(+bn.dataset.buch, 0); return; }
+  const et = e.target.closest('.runter'); if (et) { $('#st' + et.dataset.i).scrollIntoView(); return; }
+  const l = e.target.closest('.laptop');
+  if (l) {
+    const r = l.querySelector('rect').getBoundingClientRect(), f = rahmen.getBoundingClientRect();
+    buehne.style.transformOrigin = `${r.left - f.left + r.width / 2}px ${r.top - f.top + r.height / 2}px`;
+    buehne.classList.add('zoom');
+    setTimeout(() => { location.href = 'schaufenster.html?sprache=' + sprache; }, 800);
+  } else if (e.target.closest('.server')) window.open('https://github.com/Curious-Sean/turned-prototype', '_blank', 'noopener');
+});
+// Mit "Zurück" im Browser steht die Szene wieder da statt des herangezoomten Bildschirms
+addEventListener('pageshow', () => buehne.classList.remove('zoom'));
+
+/* Form der Sprechblasen: abgerundeter Kasten in der Höhe des Textes, der Zipfel läuft als Bogen zu Turnys Mund */
+function blasenFormen() {
+  const S = STILE.F;
+  document.querySelectorAll('.sprech').forEach(g => {
+    const fo = g.querySelector('foreignObject'), hh = fo.firstElementChild.offsetHeight; if (!hh) return;
+    let [x, w, y, kante, ax, tx, ty] = g.dataset.z.split(',').map((v, i) => i === 3 ? v : +v);
+    const T = kante === 'o' ? y : y - hh, B = T + hh, r = handy ? 22 : 28; fo.setAttribute('y', T); fo.setAttribute('height', hh);
+    ax = Math.max(x + r + 18, Math.min(x + w - r - 26, ax)); const m = (B + ty) / 2;
+    const oben = ty < T, mo = (T + ty) / 2;
+    // Zipfel: je weiter Turny weg ist, desto breiter setzt er an und desto stärker biegt er sich
+    const len = Math.abs(ty - (oben ? T : B)), hb = Math.max(11, Math.min(26, len * .26)), bg = Math.min(14, len * .12);
+    const d = oben ? `M${x + r} ${T} H${ax - hb} Q${ax - hb * .2} ${mo} ${tx} ${ty} Q${ax + hb * .7} ${mo - bg} ${ax + hb} ${T} H${x + w - r} A${r} ${r} 0 0 1 ${x + w} ${T + r} V${B - r} A${r} ${r} 0 0 1 ${x + w - r} ${B} H${x + r} A${r} ${r} 0 0 1 ${x} ${B - r} V${T + r} A${r} ${r} 0 0 1 ${x + r} ${T}Z` : `M${x + r} ${T} H${x + w - r} A${r} ${r} 0 0 1 ${x + w} ${T + r} V${B - r} A${r} ${r} 0 0 1 ${x + w - r} ${B} H${ax + hb} Q${ax + hb * .7} ${m + bg} ${tx} ${ty} Q${ax - hb * .2} ${m} ${ax - hb} ${B} H${x + r} A${r} ${r} 0 0 1 ${x} ${B - r} V${T + r} A${r} ${r} 0 0 1 ${x + r} ${T}Z`;
+    g.querySelector('.bform').innerHTML = (S.bl[2] ? `<path d="${d}" transform="translate(6 7)" fill="${S.bl[2]}"/>` : '') + `<path d="${d}" fill="${S.bl[0]}" ${S.bl[1] ? `stroke="${S.bl[1]}" stroke-width="${S.blw || 3}" stroke-linejoin="round"` : ''}/>`;
+  });
+}
+if (document.fonts) document.fonts.ready.then(blasenFormen);
+
+/* Aufgeschlagenes Buch: b Buch, i Kapitel, sn Seite am Handy (0 links, 1 rechts). Lesezeichen stehen für Kapitel */
+const BANDFARBE = [['#1f6a5a', '#c25f3f', '#9a6a44', '#3f7a8a'], ['#5b4a7a', '#a5663a', '#8a3f4a', '#3f7a6a']];
+let offen = null; // { b, p }, p zählt die Seiten eines Buchs ab 0
+function buchZeigen(b, i, sn = 0) {
+  clearTimeout(zuTimer); zuTimer = 0; $('#buch').classList.remove('schliesst');
+  sn = 0;
+  const bu = X.buecher[b], c = bu.k[i], np = i * 2 + sn, wie = !offen ? 'neu' : np > offen.p ? 'vorw' : np < offen.p ? 'rueck' : ''; offen = { b, p: np };
+  const ab = l => l.map(t => /^<[uo]l/.test(t) ? t : `<p>${t}</p>`).join('');
+  const zeichen = `<div class="zeichen ${handy ? 'li' : ''}">${bu.k.map((x, j) => `<button data-kap="${j}" class="${j === i ? 'an' : ''}" style="background:${BANDFARBE[b][j]}">${x.z}</button>`).join('')}</div>`;
+  const li = `<div class="seite l"><small>${bu.t}${c.u ? ', ' + c.u : ''}</small><h2>${c.t}</h2>${ab(c.a)}<span class="nr">${i * 2 + 1}</span></div>`;
+  const re = `<div class="seite r">${ab(c.b)}${c.bild ? `<figure class="foto"><img src="bilder/${c.bild[0]}" alt=""><figcaption>${c.bild[1]} ${X.bildGross}</figcaption></figure>` : ''}<span class="nr">${i * 2 + 2}</span></div>`;
+  // Am Handy ist ein Lesezeichen genau eine Seite. Ist der Text länger als die Seite, scrollt er darin.
+  const nr = /<span class="nr">.*?<\/span>/, innen = h => h.replace(/^<div class="seite .">/, '').replace(nr, '').replace(/<\/div>$/, '');
+  const pf = (j, d) => bu.k[j] ? `<button class="blatt ${d > 0 ? 'w' : ''}" data-d="${d}">${d < 0 ? '&lsaquo; ' : ''}${bu.k[j].z}${d > 0 ? ' &rsaquo;' : ''}</button>` : '';
+  const seiten = handy ? `<div class="seite l eine"><div class="lauf">${innen(li)}${innen(re)}</div><div class="fuss">${pf(i - 1, -1)}${pf(i + 1, 1)}</div></div>` : li + re;
+  // Einband und Lesezeichen bleiben beim Blättern stehen, nur die Seiten werden ausgetauscht
+  let bd = $('#buch .seiten');
+  if (wie === 'neu' || !bd) { $('#buch').innerHTML = `<div class="seiten" style="--einband:${bu.e}">${zeichen}<button class="kreuz" aria-label="${X.buchZu}" title="${X.buchZu}">&times;</button></div>`; bd = $('#buch .seiten'); }
+  bd.className = 'seiten ' + wie; bd.querySelectorAll('.seite').forEach(x => x.remove());
+  bd.querySelector('.zeichen').insertAdjacentHTML('afterend', seiten);
+  bd.querySelectorAll('.zeichen button').forEach((x, j) => x.classList.toggle('an', j === i));
+  const lauf = bd.querySelector('.lauf'); if (lauf) { const m = () => lauf.classList.toggle('weiter', lauf.scrollHeight - lauf.scrollTop - lauf.clientHeight > 8); lauf.onscroll = m; requestAnimationFrame(m); lauf.querySelectorAll('img').forEach(x => { x.onload = m; }); }
+  $('#buch').classList.add('offen'); document.body.classList.add('liest');
+}
+function blaettern(d) { if (!offen) return; const q = offen.p + (handy ? d * 2 : d); if (q >= 0 && q < X.buecher[offen.b].k.length * 2) buchZeigen(offen.b, q >> 1); }
+let wischX = null, wischY = 0; // Wischen am Handy blättert
+$('#buch').addEventListener('touchstart', e => { wischX = e.touches[0].clientX; wischY = e.touches[0].clientY; }, { passive: true });
+$('#buch').addEventListener('touchend', e => { if (wischX === null || !handy) return; const dx = e.changedTouches[0].clientX - wischX; dy = e.changedTouches[0].clientY - wischY; wischX = null; if (Math.abs(dx) > 45 && Math.abs(dx) > 1.5 * Math.abs(dy)) blaettern(dx < 0 ? 1 : -1); }, { passive: true });
+$('#buch').onclick = e => { const f = e.target.closest('.foto img'); if (f) { $('#gross').innerHTML = `<img src="${f.getAttribute('src')}" alt="">`; $('#gross').classList.add('offen'); return; }
+  const bl = e.target.closest('.blatt'); if (bl) { blaettern(+bl.dataset.d); return; }
+  const z = e.target.closest('[data-kap]'); if (z) buchZeigen(offen.b, +z.dataset.kap); else if (e.target.id === 'buch' || e.target.closest('.kreuz')) buchZu(); };
+let zuTimer = 0;
+function buchZu() { // erst zuklappen lassen, dann ausblenden
+  if (!$('#buch').classList.contains('offen') || zuTimer) return;
+  offen = null; $('#gross').classList.remove('offen'); $('#buch').classList.add('schliesst');
+  zuTimer = setTimeout(() => { zuTimer = 0; $('#buch').classList.remove('offen', 'schliesst'); document.body.classList.remove('liest'); }, 260);
+}
+addEventListener('keydown', e => { if (e.key === 'Escape') buchZu(); });
+
+/* Eintreten: p läuft von 0 (vor der Tür) bis 1 (im Raum). Die Fassade wächst um die Tür, der Raum dahinter wächst langsamer und wird scharf. */
+let p = 0, zielP = 0, lauf = 0;
+function zoomSetzen() {
+  const a = $('.aussenG'), i = $('.innenG'), s = $('#st0'); if (!a) return;
+  const drin = p >= 1, as = $('.aussenSvg'), is = i.closest('svg');
+  // Türmitte (800, 560 im Bild) als Bildschirmpunkt, um ihn wachsen beide Bilder
+  const W = rahmen.clientWidth, Hh = rahmen.clientHeight, [vb, tx, ty] = handy ? [500, 250, TUER - 163] : [1600, 800, 560];
+  const m = Math.max(W / vb, Hh / 900), ur = `${W / 2 + (tx - vb / 2) * m}px ${Hh / 2 + (ty - 450) * m}px`;
+  as.style.transformOrigin = is.style.transformOrigin = ur;
+  s.classList.toggle('hinein', drin); s.classList.toggle('weg', zielP > 0);
+  $('#rolle').classList.toggle('zu', !drin);
+  as.style.transform = `scale(${Math.pow(5.6, p).toFixed(4)})`;
+  if (drin) { is.style.transform = ''; is.style.filter = ''; }
+  else { is.style.transform = `scale(${Math.pow(.7, 1 - p).toFixed(4)})`; is.style.filter = `blur(${(6 * (1 - p)).toFixed(2)}px)`; }
+  $('.aussenSvg .ueber').style.opacity = 1 - p;
+}
+let zuletzt = 0;
+function zoomLauf(t) { lauf = 0; const dt = Math.min(60, t - zuletzt || 16); zuletzt = t; p += (zielP - p) * (1 - Math.exp(-dt / 480)); if (Math.abs(zielP - p) < .003) p = zielP; zoomSetzen(); if (p !== zielP) lauf = requestAnimationFrame(zoomLauf); }
+function zoomZu(z) { zielP = Math.max(0, Math.min(1, z)); if (!lauf) zuletzt = 0; if (!lauf) lauf = requestAnimationFrame(zoomLauf); }
+addEventListener('resize', zoomSetzen);
+addEventListener('wheel', e => { const s = $('#st0'); if (!s || !s.classList.contains('auf') || p >= 1) return; zoomZu(zielP + e.deltaY / 1100); }, { passive: true });
+
+addEventListener('mousemove', e => {
+  if (handy || $('#buch').classList.contains('offen')) return; // beim Lesen steht das Bild still
+  const dx = e.clientX / innerWidth - .5, dy = e.clientY / innerHeight - .5;
+  document.querySelectorAll('.eb').forEach(g => { const t = +g.dataset.t; if (t) g.setAttribute('transform', `translate(${(-dx * t * 700).toFixed(1)} ${(-dy * t * 400).toFixed(1)})`); });
+  const li = $('#licht'); li.style.left = e.clientX + 'px'; li.style.top = e.clientY + 'px';
+});
+
+/* Musik: eine Aufnahme, blendet langsam ein. Nachweis (CC BY 4.0) steht im Buch "Für Lernende", Lesezeichen "Prototyp" */
+let musik = null, uhr = 0, spielt = false;
+// Ticket 535: Lautsprecher statt Wort, mit Wellen bei laufender Musik, sonst durchgestrichen
+const lautsprecher = an => `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5Z" fill="currentColor"/>${an ? '<path d="M15.5 9q2 3 0 6M18.5 6.5q4 5.5 0 11"/>' : '<path d="M16 9.5l5 5M21 9.5l-5 5"/>'}</svg>`;
+function musikText() {
+  const b = $('#tBtn');
+  b.innerHTML = lautsprecher(spielt); b.title = spielt ? X.musikAn : X.musikAus;
+  b.setAttribute('aria-label', X.musik); b.setAttribute('aria-pressed', spielt);
+}
+function musikSetzen(an) {
+  clearInterval(uhr);
+  if (!musik) { musik = new Audio('ton/meditation-impromptu-2.mp3'); musik.loop = true; }
+  if (an) { musik.volume = 0; musik.play().catch(() => {}); uhr = setInterval(() => { musik.volume = Math.min(.5, musik.volume + .02); if (musik.volume >= .5) clearInterval(uhr); }, 120); } else musik.pause();
+  spielt = an; musikText();
+}
+$('#tBtn').onclick = () => musikSetzen(!spielt);
+zeige();
+</script>
+</body>
+</html>

@@ -93,6 +93,21 @@ describe("Heatmap", () => {
     expect(heatmap[heute - 2]?.minuten).toBe(0);
     expect(heatmap.length - 1 - heute).toBeLessThan(7);
   });
+
+  test("Ticket 307: zählt fertige Socken pro Tag, eine gemeldete Socke zählt heute", async () => {
+    const cookie = await personAnmelden(u, "sofia");
+    await u.alsVerwaltung(`INSERT INTO socke (person_id, fertig_am) SELECT id, ${zeitpunkt(1)} FROM person WHERE username = 'sofia'`);
+    expect((await u.anfrage("/api/strickstueck", { cookie, methode: "POST", body: {} })).status).toBe(204);
+
+    const { heatmap, sockenTage, strickstuecke } = await profil(cookie);
+
+    const heute = heatmap.findLastIndex((t) => t.minuten !== null);
+    expect(sockenTage[heute]).toBe(1);
+    expect(sockenTage[heute - 1]).toBe(1);
+    expect(sockenTage[heute - 2]).toBe(0);
+    expect(sockenTage[heute + 1] ?? null).toBeNull();
+    expect(strickstuecke).toBe(1);
+  });
 });
 
 describe("XP", () => {
@@ -184,5 +199,38 @@ describe("Turny strickt, Ticket 227", () => {
     expect((await u.anfrage("/api/strickstueck", { cookie, methode: "POST" })).status).toBe(204);
 
     expect(await profil(cookie)).toMatchObject({ strickstuecke: 2 });
+  });
+});
+
+describe("Glücksrad, Ticket 385", () => {
+  test("ein Dreh kostet eine Socke im Besitz, die Heatmap zählt weiter alle gestrickten", async () => {
+    const cookie = await personAnmelden(u, "rad");
+    const dreh = () => u.anfrage("/api/gluecksrad", { cookie, body: { ansicht: "heute", felder: ["Otitis", "Larynx", "Tinnitus"] } });
+
+    expect((await dreh()).status).toBe(409);
+    await u.anfrage("/api/strickstueck", { cookie, methode: "POST" });
+    await u.anfrage("/api/strickstueck", { cookie, methode: "POST" });
+
+    const antwort = await dreh();
+
+    expect(antwort.status).toBe(200);
+    const { ergebnis, sockenImBesitz } = (await antwort.json()) as { ergebnis: number; sockenImBesitz: number };
+    expect([0, 1, 2]).toContain(ergebnis);
+    expect(sockenImBesitz).toBe(1);
+    const p = await profil(cookie);
+    expect(p).toMatchObject({ strickstuecke: 2, sockenImBesitz: 1 });
+    expect(p.sockenTage.reduce<number>((a, n) => a + (n ?? 0), 0)).toBe(2);
+    expect((await dreh()).status).toBe(200);
+    expect((await dreh()).status).toBe(409);
+  });
+
+  // Ticket 386: das Rad steht auch auf Wiederholen, auf Seiten unter Inhalte und auf der Themenseite.
+  test("der Dreh kennt die Ansichten Wiederholen, Inhalte und Thema, aber keine erfundene", async () => {
+    const cookie = await personAnmelden(u, "radansichten");
+    for (let i = 0; i < 3; i++) await u.anfrage("/api/strickstueck", { cookie, methode: "POST" });
+    const dreh = (ansicht: string) => u.anfrage("/api/gluecksrad", { cookie, body: { ansicht, felder: ["Otitis", "Larynx"] } });
+
+    expect((await dreh("session")).status).toBe(400);
+    for (const ansicht of ["wiederholen", "inhalte", "thema"]) expect((await dreh(ansicht)).status, ansicht).toBe(200);
   });
 });

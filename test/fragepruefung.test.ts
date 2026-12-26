@@ -92,15 +92,12 @@ describe("fragePruefen", () => {
     expect(fragePruefen(daten([{ wortlaut: "senkt die Nachlast", fundstelle: "[D1 S. 1]" }], null), ohne).maengel).toEqual([]);
   });
 
-  test("eine Zahl mit Einheit fällt durch, ausser sie steht unter Exakt-Werte", () => {
+  test("Ticket 437: der Code meldet jede Zahl in Ziffern, die nicht unter Exakt-Werte steht, mit oder ohne Einheit", () => {
     const punkt = { wortlaut: "Hypertonie ab 140/90 mmHg", fundstelle: "[D2 00:12:30]" };
-    expect(fragePruefen(daten([punkt]), grundlage()).maengel).toEqual([{ art: "zahl", punkt: 1, zahl: "140/90 mmHg" }]);
+    expect(fragePruefen(daten([punkt]), grundlage()).maengel).toEqual([{ art: "zahl", punkt: 1, zahl: "140/90" }]);
     expect(fragePruefen(daten([punkt]), grundlage({ exaktWerte: "Grenze der Hypertonie 140/90 mmHg" })).maengel).toEqual([]);
-  });
-
-  test("eine Zahl ohne Einheit ist kein Messwert", () => {
-    const punkt = { wortlaut: "Diuretika schwemmen Wasser aus, 2 Wege", fundstelle: "[D1 S. 2]" };
-    expect(fragePruefen(daten([punkt]), grundlage()).maengel).toEqual([]);
+    const ohneEinheit = { wortlaut: "Diuretika schwemmen Wasser aus, 2 Wege", fundstelle: "[D1 S. 2]" };
+    expect(fragePruefen(daten([ohneEinheit]), grundlage()).maengel).toEqual([{ art: "zahl", punkt: 1, zahl: "2" }]);
   });
 
   test("ohne Fundstelle fällt ein Punkt durch, bei Materialtreue flexibel gilt er als unbelegt", () => {
@@ -131,6 +128,49 @@ describe("fragePruefen", () => {
     );
     expect(ergebnis.maengel).toEqual([{ art: "kernwoerter_fehlen", punkt: 2, fundstelle: "[D1 S. 2]" }]);
     expect(ergebnis.punkte.map((p) => p.pruefergebnis)).toEqual(["gestuetzt", "nicht_gestuetzt"]);
+  });
+});
+
+// Ticket 400: Turny schreibt Zeilen auch als Z1-Z7 und nennt mehrere Marken in einem Feld, getrennt durch ";".
+describe("Fundstelle mit mehreren Marken", () => {
+  const zweiSeiten = { wortlaut: "ACE-Hemmer senken die Nachlast, Diuretika schwemmen Wasser aus", fundstelle: "[D1 S. 1 Z1-7; D1 S. 2 Z1-9]" };
+
+  test("Zeilen mit Z vor beiden Zahlen gelten wie Z1-7", () => {
+    const ergebnis = fragePruefen(daten([{ wortlaut: "senkt die Nachlast", fundstelle: "[D1 S. 1 Z1-Z7]" }]), grundlage());
+    expect(ergebnis.maengel).toEqual([]);
+    expect(ergebnis.punkte[0]?.beleg).toEqual({ dokument: "D1", seite: 1, zeitmarke: null, zeilen: { von: 1, bis: 7 } });
+  });
+
+  test("ein Punkt über zwei Seiten ist gestützt, wenn seine Kernwörter auf beiden zusammen stehen", () => {
+    const ergebnis = fragePruefen(daten([zweiSeiten]), grundlage());
+    expect(ergebnis.maengel).toEqual([]);
+    expect(ergebnis.punkte[0]?.pruefergebnis).toBe("gestuetzt");
+    expect(ergebnis.punkte[0]?.belege.map((b) => b.seite)).toEqual([1, 2]);
+  });
+
+  test("auch Marken in eigenen Klammern, getrennt durch Komma, gelten einzeln", () => {
+    const ergebnis = fragePruefen(daten([{ ...zweiSeiten, fundstelle: "[D1 S. 1 Z1-7], [D1 S. 2 Z1-9]" }]), grundlage());
+    expect(ergebnis.maengel).toEqual([]);
+    expect(ergebnis.punkte[0]?.belege.map((b) => b.seite)).toEqual([1, 2]);
+  });
+
+  test("auch Marken in eigenen Klammern, verbunden mit \"und\", gelten einzeln", () => {
+    const ergebnis = fragePruefen(daten([{ ...zweiSeiten, fundstelle: "[D1 S. 1 Z1-Z7] und [D1 S. 2 Z1-Z9]" }]), grundlage());
+    expect(ergebnis.maengel).toEqual([]);
+    expect(ergebnis.punkte[0]?.belege.map((b) => b.seite)).toEqual([1, 2]);
+  });
+
+  test("eine Marke ohne Kürzel gilt im Dokument der Marke davor", () => {
+    const ergebnis = fragePruefen(daten([{ ...zweiSeiten, fundstelle: "[D1 S. 1 Z1-Z7; S. 2 Z1-Z9]" }]), grundlage());
+    expect(ergebnis.maengel).toEqual([]);
+    expect(ergebnis.punkte[0]?.belege.map((b) => [b.dokument, b.seite])).toEqual([["D1", 1], ["D1", 2]]);
+  });
+
+  test("eine Marke auf einer fehlenden Seite fällt durch, auch neben einer gültigen", () => {
+    const fundstelle = "[D1 S. 1 Z1-Z7; D1 S. 9 Z1-Z3]";
+    const ergebnis = fragePruefen(daten([{ wortlaut: "senkt die Nachlast", fundstelle }]), grundlage());
+    expect(ergebnis.maengel).toEqual([{ art: "fundstelle_unbekannt", punkt: 1, fundstelle }]);
+    expect(ergebnis.punkte[0]?.pruefergebnis).toBe("nicht_gestuetzt");
   });
 });
 

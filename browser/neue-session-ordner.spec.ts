@@ -48,8 +48,20 @@ test("Neue Session ohne Thema: Ordner mit Dokumenten stehen zugeklappt unter dem
   await page.getByRole("menuitem", { name: de["kopf.neu.session"] }).click();
   const dialog = page.getByRole("dialog", { name: de["neue_session.titel"] });
 
-  // "Nicht zugeordnet" wie bisher, vorausgewählt. Darunter nur Ordner mit Dokumenten, zugeklappt.
-  await expect(dialog.getByRole("button", { name: /lose\.pdf/ })).toHaveAttribute("aria-pressed", "true");
+  // Ticket 399: "Nicht zugeordnet" steht zuerst als zugeklappte Zeile, nichts ist vorausgewählt.
+  const loseZeile = dialog.getByRole("button", { name: new RegExp(`^${de["leiste.nicht_zugeordnet"]}`) });
+  await expect(loseZeile).toHaveAttribute("aria-expanded", "false");
+  await expect(dialog.getByRole("button", { name: /lose\.pdf/ })).toHaveCount(0);
+  // Das Suchfeld klappt Treffer auf, auch in Ordnern.
+  const suche = dialog.getByRole("searchbox", { name: de["neue_session.material_suche"] });
+  await suche.fill("ekg");
+  await expect(dialog.getByRole("button", { name: /ekg\.pdf/ })).toHaveAttribute("aria-pressed", "false");
+  await expect(dialog.getByRole("button", { name: /lose\.pdf/ })).toHaveCount(0);
+  await suche.fill("lose");
+  await expect(dialog.getByRole("button", { name: /lose\.pdf/ })).toHaveAttribute("aria-pressed", "false");
+  await suche.fill("");
+  await expect(loseZeile).toHaveAttribute("aria-expanded", "false");
+  // Darunter nur Ordner mit Dokumenten, zugeklappt.
   const jahrZeile = dialog.getByRole("button", { name: /^3\. Jahr/ });
   await expect(jahrZeile).toHaveAttribute("aria-expanded", "false");
   await expect(dialog.getByRole("button", { name: /^Leer/ })).toHaveCount(0);
@@ -67,8 +79,8 @@ test("Neue Session ohne Thema: Ordner mit Dokumenten stehen zugeklappt unter dem
 
   await skriptKnopf.click();
   await expect(skriptKnopf).toHaveAttribute("aria-pressed", "true");
-  await dialog.getByRole("button", { name: /lose\.pdf/ }).click();
   await dialog.getByRole("textbox", { name: de["neue_session.schwerpunkt"] }).fill("Herzinsuffizienz");
+  await dialog.getByRole("textbox", { name: de["lernziele.eigenes_platzhalter"] }).fill("Herzinsuffizienz");
   await dialog.getByRole("button", { name: de["neue_session.weiter"] }).click();
   const gestartet = page.waitForResponse((r) => r.url().endsWith("/api/sessions") && r.request().method() === "POST");
   await dialog.getByRole("button", { name: de["neue_session.plan_erstellen"] }).click();

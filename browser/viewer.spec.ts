@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { pdfBauen } from "../test/pdf";
-import { de, expect, leiste, leisteOeffnen, test, themaVorbereiten } from "./fixtures";
+import { de, hochladenBisBereit, expect, leisteOeffnen, test, themaVorbereiten } from "./fixtures";
 
 // Ticket 09: PDF im Viewer Lector, Suche nach Wortlaut im Browser (S12 Nr. 1), Transkript als Textansicht.
 
@@ -30,19 +30,7 @@ async function dokumentVorbereiten(
   const themen = (await (await page.request.get("/api/themen")).json()) as { themen: { id: string; name: string }[] };
   const thema = themen.themen.find((t) => t.name === themaName);
   if (!thema) throw new Error(`Thema ${themaName} fehlt`);
-  const url = new URL(page.url());
-  const antwort = await page.request.post(`/api/themen/${thema.id}/dokumente`, {
-    headers: { origin: url.origin },
-    multipart: { datei, nichtVertraulich: "true" },
-  });
-  if (!antwort.ok()) throw new Error(`Upload gab ${String(antwort.status())}`);
-  const { id } = (await antwort.json()) as { id: string };
-  await expect
-    .poll(async () => ((await (await page.request.get(`/api/dokumente/${id}`)).json()) as { dokument: { status: string } }).dokument.status, {
-      timeout: 15_000,
-    })
-    .toBe("bereit");
-  return id;
+  return hochladenBisBereit(page, `/api/themen/${thema.id}/dokumente`, datei);
 }
 
 /** Thema mit einem Dokument anlegen, Themenseite öffnen und das Dokument anklicken. */
@@ -144,16 +132,17 @@ test("ein Treffer der Suche in der Seitenleiste öffnet den Viewer und markiert 
 });
 
 // Ticket 124: Suchfeld und Trefferliste der Seitenleiste wie im Mockup. Die Werte stehen dort als Inline-Stil am Suchfeld
-// mit placeholder="Suchen …" und an der Liste unter hasResults und noResults.
+// mit dem Platzhalter des Suchfelds und an der Liste unter hasResults und noResults.
 
 test("Suchfeld und Trefferliste der Seitenleiste sehen aus wie im Mockup", async ({ person: { page } }) => {
   await themaVorbereiten(page, "Kardiologie");
   await dokumentVorbereiten(page, "Kardiologie", { name: "zeilen.pdf", mimeType: "application/pdf", buffer: Buffer.from(ZEILEN) });
   const nav = await leisteOeffnen(page);
 
-  const suchfeld = nav.getByRole("searchbox", { name: "Suchen …" });
-  await expect(suchfeld).toHaveAttribute("placeholder", "Suchen …");
-  await expect(suchfeld).toHaveCSS("font-size", "13.5px");
+  // Ticket 448: Das Suchfeld heisst "Suche in Stichworten".
+  const suchfeld = nav.getByRole("searchbox", { name: de["leiste.suche"] });
+  await expect(suchfeld).toHaveAttribute("placeholder", de["leiste.suche"]);
+  await expect(suchfeld).toHaveCSS("font-size", "13px");
   await expect(suchfeld).toHaveCSS("padding", "9px 0px");
   await expect(suchfeld).toHaveCSS("color", "rgb(31, 29, 24)");
   const rahmen = suchfeld.locator("..");
@@ -161,15 +150,16 @@ test("Suchfeld und Trefferliste der Seitenleiste sehen aus wie im Mockup", async
   await expect(rahmen).toHaveCSS("border-radius", "5px");
   await expect(rahmen).toHaveCSS("padding", "0px 6px 0px 10px");
   await expect(rahmen).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  // Ticket 339: ein Grau für Nebentext und 13 px statt 11,5 px, Variante C, entschieden am 21.12.2026 vom Gründer.
   const lupe = rahmen.locator("svg").first();
   await expect(lupe).toHaveCSS("font-size", "18px");
-  await expect(lupe).toHaveCSS("color", "rgb(138, 132, 117)");
+  await expect(lupe).toHaveCSS("color", "rgb(107, 102, 90)");
   await expect(rahmen.locator("..")).toHaveCSS("padding", "12px 14px 8px");
 
   await suchfeld.fill("Pumpschwaeche");
   const leeren = nav.getByRole("button", { name: "Leeren" });
   await expect(leeren).toHaveAttribute("title", "Leeren");
-  await expect(leeren).toHaveCSS("color", "rgb(138, 132, 117)");
+  await expect(leeren).toHaveCSS("color", "rgb(107, 102, 90)");
   await expect(leeren).toHaveCSS("padding", "3px");
   await expect(leeren).toHaveCSS("font-size", "17px");
 
@@ -179,17 +169,17 @@ test("Suchfeld und Trefferliste der Seitenleiste sehen aus wie im Mockup", async
   await expect(treffer).toHaveCount(1);
   await expect(treffer).toHaveCSS("padding", "8px 6px");
   await expect(treffer.locator("..")).toHaveCSS("border-bottom", "1px solid rgb(228, 223, 211)");
-  const [art, titel, unter] = [treffer.locator("span").nth(0), treffer.locator("span").nth(1), treffer.locator("span").nth(2)];
-  await expect(art).toHaveText("Quelle");
-  await expect(art).toHaveCSS("font-size", "11px");
+  const [titel, unter] = [treffer.locator(".treffer-titel"), treffer.locator(".treffer-unter")];
+  // Ticket 320: Die Art steht rechts als grünes Symbol, das Wort nur in title und aria-label.
+  const art = treffer.getByRole("img", { name: "Dokument" });
+  await expect(art).toHaveAttribute("title", "Dokument");
   await expect(art).toHaveCSS("color", "rgb(0, 108, 75)");
-  await expect(art).toHaveCSS("font-weight", "600");
   await expect(titel).toHaveText("zeilen.pdf");
   await expect(titel).toHaveCSS("font-size", "13px");
   await expect(titel).toHaveCSS("color", "rgb(31, 29, 24)");
   await expect(unter).toContainText("Pumpschwaeche");
-  await expect(unter).toHaveCSS("font-size", "11.5px");
-  await expect(unter).toHaveCSS("color", "rgb(138, 132, 117)");
+  await expect(unter).toHaveCSS("font-size", "13px");
+  await expect(unter).toHaveCSS("color", "rgb(107, 102, 90)");
   await expect(unter).toHaveCSS("white-space", "nowrap");
   // Die Zeile darunter ist im Mockup schlichter Text, ohne gelbe Hervorhebung.
   await expect(unter.locator("mark")).toHaveCount(0);
@@ -273,9 +263,9 @@ test("das PDF ist 75 % des Fensters hoch", async ({ person: { page } }) => {
   expect(Math.abs(viewer.height - fenster.height * 0.75)).toBeLessThanOrEqual(2);
 });
 
-// Ticket 124: Der zweite Reiter sucht in allen Dokumenten. Die Anfrage geht an die Seitenleiste und ihre Trefferliste.
+// Ticket 124, geändert mit Ticket 396: Der zweite Reiter sucht in allen Dokumenten und zeigt die Treffer im Viewer.
 
-test("eine Anfrage unter Alle Dokumente öffnet die Seitenleiste mit Treffern, ein Klick markiert die Stelle gelb", async ({
+test("eine Anfrage unter Alle Dokumente listet die Treffer im Viewer, ein Klick öffnet die Stelle gelb im selben Viewer", async ({
   person: { page },
 }) => {
   await dokumentOeffnen(page, { name: "herz.pdf", mimeType: "application/pdf", buffer: Buffer.from(HERZ) });
@@ -289,11 +279,10 @@ test("eine Anfrage unter Alle Dokumente öffnet die Seitenleiste mit Treffern, e
   await suchfeld.fill("Erkrankung");
   await suchfeld.press("Enter");
 
-  // Der Viewer ist zu, die Seitenleiste zeigt die Anfrage und den Treffer im anderen Dokument.
-  await expect(page.getByRole("heading", { level: 1, name: "herz.pdf" })).toBeHidden();
-  const nav = leiste(page);
-  await expect(nav.getByRole("searchbox", { name: de["leiste.suche"] })).toHaveValue("Erkrankung");
-  const treffer = nav.getByRole("list", { name: de["leiste.suche.treffer"] }).getByRole("button");
+  // Der Viewer bleibt offen, die Treffer stehen in seiner Liste, die Seitenleiste bleibt zu.
+  await expect(page.getByRole("heading", { level: 1, name: "herz.pdf" })).toBeVisible();
+  await expect(page.getByRole("searchbox", { name: de["leiste.suche"] })).toBeHidden();
+  const treffer = page.getByRole("list", { name: de["dokument.suche.treffer_liste"] }).getByRole("button");
   await expect(treffer).toHaveCount(1);
   await expect(treffer).toContainText("zeilen.pdf");
   await treffer.click();
@@ -302,6 +291,7 @@ test("eine Anfrage unter Alle Dokumente öffnet die Seitenleiste mit Treffern, e
   const fundstelle = page.locator(".fundstelle");
   await expect(fundstelle).toHaveCount(1);
   await expect(fundstelle).toHaveCSS("background-color", GELB);
+  await expect(page.getByRole("searchbox", { name: de["leiste.suche"] })).toBeHidden();
 });
 
 test("ein Transkript erscheint als Text mit Zeitmarken", async ({ person: { page } }) => {

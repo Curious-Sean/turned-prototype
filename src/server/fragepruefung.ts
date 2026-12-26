@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { belegLesen, type Beleg } from "../shared/antwort";
+import { belegeLesen, type Beleg } from "../shared/antwort";
 import {
   OPTIONEN_HOECHSTENS,
   OPTIONEN_MINDESTENS,
@@ -63,6 +63,8 @@ export interface Pruefgrundlage {
   lernziele: string[];
   /** Das Feld Exakt-Werte aus dem Rahmen des Themas. */
   exaktWerte: string;
+  /** Ticket 419: Die Person hat "Zahlen nur im Zusammenhang abfragen" ausgeschaltet. Dann ist keine Zahl ein Mangel. */
+  jedeZahlErlaubt?: boolean;
   materialtreue: Materialtreue;
   /** Der Text an der Fundstelle: die Seite, bei Transkripten die Seite mit der Zeitmarke. null, wenn es sie nicht gibt. */
   stelleLesen: (beleg: Beleg) => string | null;
@@ -102,7 +104,10 @@ export interface GepruefterPunkt {
   wortlaut: string;
   /** Name des Konzepts. null: Turny nannte keines. */
   konzept: string | null;
+  /** Die erste Marke der Fundstelle. null: ohne Fundstelle oder unlesbar. */
   beleg: Beleg | null;
+  /** Ticket 400: jede Marke der Fundstelle in Turnys Reihenfolge. Leer ohne Fundstelle oder unlesbar. */
+  belege: Beleg[];
   pruefergebnis: Pruefergebnis;
 }
 
@@ -128,7 +133,11 @@ function formatLesen(daten: FrageDaten): Format | null {
   return richtig < 0 ? null : { art: "multiple_choice", optionen, richtig };
 }
 
-/** Prüft den Datensatz einer Frage nach den drei Regeln aus 01-architektur.md und der harten Vorgabe der Steuerung. */
+/**
+ * Prüft den Datensatz einer Frage nach den drei Regeln aus 01-architektur.md und der harten Vorgabe der Steuerung. Der
+ * Mangel "zahl" meldet hier jede Zahl ohne Exakt-Wert. Ob sie für sich allein abgefragt wird, entscheidet danach
+ * `nurZahlenAllein` (Ticket 437).
+ */
 export function fragePruefen(daten: FrageDaten | null, grundlage: Pruefgrundlage): Pruefung {
   if (!daten) return { maengel: [{ art: "datensatz_fehlt" }], punkte: [], format: { art: "free_recall" } };
   const maengel: Mangel[] = [];
@@ -149,23 +158,25 @@ export function fragePruefen(daten: FrageDaten | null, grundlage: Pruefgrundlage
   const punkte = daten.punkte.map((p, i): GepruefterPunkt => {
     const nr = i + 1;
     const konzept = p.konzept ?? null;
-    const zahl = zahlOhneExaktWert(p.wortlaut, grundlage.exaktWerte);
+    const zahl = grundlage.jedeZahlErlaubt ? null : zahlOhneExaktWert(p.wortlaut, grundlage.exaktWerte);
     if (zahl !== null) maengel.push({ art: "zahl", punkt: nr, zahl });
     if (p.fundstelle === null) {
       if (grundlage.materialtreue !== "flexibel") maengel.push({ art: "fundstelle_fehlt", punkt: nr });
-      return { wortlaut: p.wortlaut, konzept, beleg: null, pruefergebnis: "unbelegt" };
+      return { wortlaut: p.wortlaut, konzept, beleg: null, belege: [], pruefergebnis: "unbelegt" };
     }
-    const beleg = belegLesen(p.fundstelle);
-    const stelle = beleg && grundlage.stelleLesen(beleg);
-    if (!beleg || stelle === null) {
+    // Ticket 400: Jede Marke muss es geben. Die Kernwörter dürfen über die Seiten aller Marken verteilt stehen.
+    const belege = belegeLesen(p.fundstelle) ?? [];
+    const beleg = belege[0] ?? null;
+    const stellen = belege.map((b) => grundlage.stelleLesen(b));
+    if (belege.length === 0 || stellen.some((s) => s === null)) {
       maengel.push({ art: "fundstelle_unbekannt", punkt: nr, fundstelle: p.fundstelle });
-      return { wortlaut: p.wortlaut, konzept, beleg, pruefergebnis: "nicht_gestuetzt" };
+      return { wortlaut: p.wortlaut, konzept, beleg, belege, pruefergebnis: "nicht_gestuetzt" };
     }
-    if (!kernwoerterStehenIn(p.wortlaut, stelle)) {
+    if (!kernwoerterStehenIn(p.wortlaut, stellen.join("\n"))) {
       maengel.push({ art: "kernwoerter_fehlen", punkt: nr, fundstelle: p.fundstelle });
-      return { wortlaut: p.wortlaut, konzept, beleg, pruefergebnis: "nicht_gestuetzt" };
+      return { wortlaut: p.wortlaut, konzept, beleg, belege, pruefergebnis: "nicht_gestuetzt" };
     }
-    return { wortlaut: p.wortlaut, konzept, beleg, pruefergebnis: "gestuetzt" };
+    return { wortlaut: p.wortlaut, konzept, beleg, belege, pruefergebnis: "gestuetzt" };
   });
   return { maengel, punkte, format: format ?? { art: "free_recall" } };
 }
@@ -186,7 +197,7 @@ function mangelText(m: Mangel): string {
         case "lernziel_nicht_anstehend":
           return `- Die Vorgabe verlangte eine Frage zu ${m.anstehend}. Deine Frage gehört zu ${m.lernziel}.`;
         case "zahl":
-          return `- Bewertungspunkt ${String(m.punkt)} verlangt die Zahl ${m.zahl}, die nicht unter Exakt-Werte steht.`;
+          return `- Bewertungspunkt ${String(m.punkt)} fragt die Zahl ${m.zahl} für sich allein ab, und sie steht nicht unter Exakt-Werte. Verlang das Konzept, zu dem sie beiträgt.`;
         case "fundstelle_fehlt":
           return `- Bewertungspunkt ${String(m.punkt)} hat keine Fundstelle.`;
         case "fundstelle_unbekannt":
@@ -204,31 +215,15 @@ function mangelText(m: Mangel): string {
       }
 }
 
-/**
- * Einheiten, an denen der Code eine Zahl als Messwert erkennt. Kleingeschrieben. Eine Zahl ohne Einheit, etwa
- * "3 Ursachen", ist kein Messwert.
- */
-const EINHEITEN = [
-  "%", "‰", "°c", "°", "nm", "µm", "μm", "mm", "cm", "dm", "m", "km", "ng", "µg", "μg", "mg", "g", "kg", "µl", "μl",
-  "ml", "dl", "l", "µmol", "μmol", "mmol", "mol", "mval", "meq", "mosm", "mmhg", "cmh2o", "kpa", "pa", "hz", "khz",
-  "db", "ms", "s", "sek", "min", "h", "std", "d", "kcal", "kj", "j", "mv", "v", "w", "ie", "iu", "u", "bpm", "gy",
-  "sv", "jahre", "jahren", "monate", "monaten", "wochen", "tage", "tagen", "stunden", "minuten", "sekunden",
-  "years", "months", "weeks", "days", "hours", "minutes", "seconds",
-];
+/** Eine Zahl in Ziffern, auch als Bereich oder Paar wie "3,5 bis 5,0" und "140/90". Ziffern in einem Namen wie "B12" zählen nicht. */
 const ZAHL = String.raw`\d+(?:[.,]\d+)?`;
-const MESSWERT = new RegExp(
-  String.raw`(?<![\p{L}\d])(${ZAHL}(?:\s*[-–/]\s*${ZAHL})?)\s*(${EINHEITEN.map((e) => e.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![\p{L}\d])`,
-  "giu",
-);
+const ZAHLEN = new RegExp(String.raw`(?<![\p{L}\d])${ZAHL}(?:\s*(?:[-–/]|bis)\s*${ZAHL})?`, "giu");
 
-/** Die erste Zahl mit Einheit in `wortlaut`, deren Zahlen nicht alle unter Exakt-Werte stehen. null: keine. */
+/** Die erste Zahl in `wortlaut`, deren Ziffern nicht alle unter Exakt-Werte stehen, mit oder ohne Einheit. null: keine. */
 function zahlOhneExaktWert(wortlaut: string, exaktWerte: string): string | null {
-  const exakt = new Set((exaktWerte.match(/\d+(?:[.,]\d+)?/g) ?? []).map((z) => z.replace(",", ".")));
-  for (const treffer of wortlaut.matchAll(MESSWERT)) {
-    const zahlen = (treffer[1] ?? "").match(/\d+(?:[.,]\d+)?/g) ?? [];
-    if (!zahlen.every((z) => exakt.has(z.replace(",", ".")))) return treffer[0];
-  }
-  return null;
+  const einzelne = (text: string) => (text.match(/\d+(?:[.,]\d+)?/g) ?? []).map((z) => z.replace(",", "."));
+  const exakt = new Set(einzelne(exaktWerte));
+  return (wortlaut.match(ZAHLEN) ?? []).find((treffer) => !einzelne(treffer).every((z) => exakt.has(z))) ?? null;
 }
 
 /** Wörter ohne eigenen Inhalt. Sie zählen nicht als Kernwörter. */

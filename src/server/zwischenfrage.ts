@@ -10,7 +10,7 @@ import { ergebnisAusCheckliste, selbstbewertungFolgen } from "./bewertung";
 import { ARTEN_IM_SEITENZWEIG, punkteLesen, selbstbewertungFesthalten } from "./versuch";
 import { abfrageAlsZwischenfrage } from "./abfrage";
 import type { Vorschreiber } from "./schritt";
-import { idAusPfad, type Angemeldet } from "./http";
+import { type Angemeldet, eingabeLesen, idPflicht } from "./http";
 import {
   befindenEingabeSchema,
   sicherheitSchema,
@@ -32,15 +32,20 @@ async function sessionLesen(tx: AppDb, sessionId: string) {
 }
 
 /**
- * Die fällige Karteikarte, die zuerst dran ist: Booster vor den anderen, dann die am längsten fällige. `themaId`: nur aus
- * diesem Thema. null: aus allen Themen der Person, Ticket 154.
+ * Die fällige Karteikarte, die zuerst dran ist: Booster vor den anderen, dann die am längsten fällige. `ort`: nur aus
+ * diesem Thema oder, ohne Thema, aus den Lernzielen der Session (Ticket 293). null: aus allen Themen der Person, Ticket 154.
  */
-async function faelligeKarte(tx: AppDb, themaId: string | null) {
+async function faelligeKarte(tx: AppDb, ort: { id: string; themaId: string | null } | null) {
   const [k] = await tx
     .select({ id: karteikarte.id, frage: karteikarte.frage, antwort: karteikarte.antwort, lernzielId: karteikarte.lernzielId })
     .from(karteikarte)
     .innerJoin(lernziel, eq(lernziel.id, karteikarte.lernzielId))
-    .where(and(themaId === null ? undefined : eq(lernziel.themaId, themaId), lte(karteikarte.faellig, new Date())))
+    .where(
+      and(
+        ort === null ? undefined : ort.themaId === null ? eq(lernziel.sessionId, ort.id) : eq(lernziel.themaId, ort.themaId),
+        lte(karteikarte.faellig, new Date()),
+      ),
+    )
     .orderBy(desc(karteikarte.booster), asc(karteikarte.faellig))
     .limit(1);
   return k ?? null;
@@ -68,7 +73,8 @@ export async function befindenText(tx: AppDb, sessionId: string): Promise<string
 /**
  * Wählt die Zwischenfrage, bei jeder Wartezeit in derselben Reihenfolge (Ticket 154): zuerst die Energiefrage, bis die
  * Person sie in dieser Session beantwortet hat. Dann eine Abfrage, die Turny schon vorausgeschrieben hat (Ticket 86),
- * dann eine fällige Karteikarte aus dem Thema der Session, mit "Karteikarten aus allen Themen" aus allen. Eine früher
+ * dann eine fällige Karteikarte aus dem Thema der Session, ohne Thema aus ihren eigenen Lernzielen, mit "Karteikarten aus
+ * allen Themen" aus allen. Eine früher
  * falsch beantwortete Frage kommt nicht, zu kompliziert (03-lernablauf.md, Ticket 140). null: nichts anzubieten.
  */
 async function zwischenfrageWaehlen(tx: AppDb, personId: string, s: { id: string; themaId: string | null }): Promise<Zwischenfrage | null> {
@@ -84,7 +90,7 @@ async function zwischenfrageWaehlen(tx: AppDb, personId: string, s: { id: string
     return { art: "abfrage", versuchId: abfrage.id, frage: abfrage.frage, lesezeichen: karte !== undefined };
   }
   const [p] = await tx.select({ alle: person.karteikartenAlleThemen }).from(person).where(eq(person.id, personId));
-  const karte = p?.alle ? await faelligeKarte(tx, null) : s.themaId === null ? null : await faelligeKarte(tx, s.themaId);
+  const karte = await faelligeKarte(tx, p?.alle ? null : s);
   if (karte) return { art: "karteikarte", karteId: karte.id, frage: karte.frage };
   return null;
 }
@@ -158,8 +164,7 @@ export function zwischenfrageRouten({
   const routen = new Hono<Angemeldet>();
 
   routen.get("/sessions/:id/zwischenfrage", async (c) => {
-    const sessionId = idAusPfad(c);
-    if (!sessionId) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const sessionId = idPflicht(c);
     const gewaehlt = await alsPerson(db, c.var.personId, async (tx) => {
       const s = await sessionLesen(tx, sessionId);
       return s ? { frage: await zwischenfrageWaehlen(tx, c.var.personId, s) } : null;
@@ -172,13 +177,11 @@ export function zwischenfrageRouten({
   // Die Antwort auf die Energiefrage. Turny sieht sie im nächsten Turn in <messwerte>.
   routen.post("/sessions/:id/befinden", async (c) => {
     const { personId } = c.var;
-    const sessionId = idAusPfad(c);
-    if (!sessionId) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
-    const eingabe = befindenEingabeSchema.safeParse(await c.req.json().catch(() => null));
-    if (!eingabe.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
+    const sessionId = idPflicht(c);
+    const eingabe = await eingabeLesen(c, befindenEingabeSchema);
     const gespeichert = await alsPerson(db, personId, async (tx) => {
       if (!(await sessionLesen(tx, sessionId))) return false;
-      await tx.insert(befinden).values({ personId, sessionId, energie: eingabe.data.energie ?? null, zeit: eingabe.data.zeit ?? null });
+      await tx.insert(befinden).values({ personId, sessionId, energie: eingabe.energie ?? null, zeit: eingabe.zeit ?? null });
       return true;
     });
     if (!gespeichert) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
@@ -189,15 +192,13 @@ export function zwischenfrageRouten({
   // Bewertungspunkte oder die Rückseite und bewertet sich selbst.
   routen.post("/sessions/:id/zwischenfrage/antwort", async (c) => {
     const { personId } = c.var;
-    const sessionId = idAusPfad(c);
-    if (!sessionId) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
-    const eingabe = zwischenfrageAntwortEingabeSchema.safeParse(await c.req.json().catch(() => null));
-    if (!eingabe.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
-    const { text, sicherheit } = eingabe.data;
+    const sessionId = idPflicht(c);
+    const eingabe = await eingabeLesen(c, zwischenfrageAntwortEingabeSchema);
+    const { text, sicherheit } = eingabe;
     const neu = await alsPerson(db, personId, async (tx) => {
       if (!(await sessionLesen(tx, sessionId))) return null;
-      if ("versuchId" in eingabe.data) return abfrageBeantworten(tx, sessionId, eingabe.data.versuchId, text, sicherheit);
-      return karteBeantworten(tx, personId, sessionId, eingabe.data.karteId, text, sicherheit);
+      if ("versuchId" in eingabe) return abfrageBeantworten(tx, sessionId, eingabe.versuchId, text, sicherheit);
+      return karteBeantworten(tx, personId, sessionId, eingabe.karteId, text, sicherheit);
     });
     if (!neu) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
     if (neu === "beantwortet") return c.json<Fehler>({ code: "bereits_erledigt" }, 409);
@@ -208,11 +209,9 @@ export function zwischenfrageRouten({
   // nächste Fälligkeit nach FSRS. Jeder Versuch wird einmal bewertet.
   routen.post("/sessions/:id/zwischenfrage/bewertung", async (c) => {
     const { personId } = c.var;
-    const sessionId = idAusPfad(c);
-    if (!sessionId) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
-    const eingabe = zwischenfrageBewertungEingabeSchema.safeParse(await c.req.json().catch(() => null));
-    if (!eingabe.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
-    const e = eingabe.data;
+    const sessionId = idPflicht(c);
+    const eingabe = await eingabeLesen(c, zwischenfrageBewertungEingabeSchema);
+    const e = eingabe;
     const bewertet = await alsPerson(db, personId, async (tx) => {
       const [v] = await tx
         .select()

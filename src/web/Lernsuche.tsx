@@ -1,0 +1,153 @@
+import { useId, useRef, useState, type SyntheticEvent } from "react";
+import type { Lernsuche as Ergebnis, Lerntreffer } from "../shared/schemas";
+import { lernsucheLaden } from "./api";
+import { Icon } from "./Icon";
+import { SuchHinweis } from "./Leistensuche";
+import { Fehlermeldung } from "./Meldefenster";
+import { useT } from "./sprache";
+
+/**
+ * Ticket 289, entschieden am 20.12.2026 vom Gründer: das Suchfeld zuoberst auf der Übersicht. Kein Chat: Sichtbar sind nur
+ * die aktuelle Eingabe, sie bleibt im Feld stehen, und ihr Ergebnis. An Turny geht nichts.
+ * Ticket 272: Die Anfrage geht erst mit Enter oder dem Knopf hinaus, nicht beim Tippen. Jedes Abschicken löst genau eine
+ * Anfrage aus, auch mit derselben Eingabe. Scheitert sie, steht eine Zeile unter dem Feld.
+ */
+export function Lernsuche(props: {
+  /** Ticket 258: öffnet einen Treffer, eine Session oder ein Kartendeck. */
+  oeffnen: (treffer: Lerntreffer) => void;
+  neuesThema: () => void;
+  /** Ticket 267: öffnet die Suche im Vollbild mit dieser Anfrage. */
+  inAllemSuchen: (anfrage: string) => void;
+}) {
+  const t = useT();
+  const hinweisId = useId();
+  const [eingabe, setEingabe] = useState("");
+  /** Zählt jedes Abschicken. Nur die Antwort auf das letzte gilt. */
+  const laufend = useRef(0);
+  const [sucht, setSucht] = useState(false);
+  const [fehler, setFehler] = useState(false);
+  // Solange die Antwort zur neuen Eingabe aussteht, bleibt die letzte Liste stehen, damit nichts springt.
+  const [stand, setStand] = useState<{ anfrage: string; ergebnis: Ergebnis } | null>(null);
+
+  async function absenden(e: SyntheticEvent) {
+    e.preventDefault();
+    const anfrage = eingabe.trim();
+    if (anfrage === "") return;
+    const nr = ++laufend.current;
+    setSucht(true);
+    setFehler(false);
+    const antwort = await lernsucheLaden(anfrage);
+    if (nr !== laufend.current) return;
+    setSucht(false);
+    if (antwort.ok) setStand({ anfrage, ergebnis: antwort.wert });
+    else {
+      setStand(null);
+      setFehler(true);
+    }
+  }
+
+  function leeren() {
+    laufend.current += 1;
+    setEingabe("");
+    setSucht(false);
+    setFehler(false);
+    setStand(null);
+  }
+
+  return (
+    <div className="lernfeld">
+      <form role="search" className="lernfeld-zeile" onSubmit={(e) => void absenden(e)} aria-busy={sucht}>
+        <input
+          type="search"
+          aria-label={t("lernsuche.feld")}
+          placeholder={t("lernsuche.feld")}
+          aria-describedby={hinweisId}
+          value={eingabe}
+          onChange={(e) => {
+            setEingabe(e.target.value);
+          }}
+        />
+        <SuchHinweis id={hinweisId} text="lernsuche.hinweis" />
+        {(eingabe !== "" || stand !== null || fehler) && (
+          <button type="button" className="lernfeld-leeren" onClick={leeren} title={t("lernsuche.leeren")} aria-label={t("lernsuche.leeren")}>
+            <Icon name="close" groesse={18} />
+          </button>
+        )}
+        <button type="submit" className="lernfeld-los" disabled={sucht || eingabe.trim() === ""} title={t("lernsuche.suchen")} aria-label={t("lernsuche.suchen")}>
+          <Icon name="search" groesse={20} />
+        </button>
+      </form>
+      {fehler && <Fehlermeldung text={t("lernsuche.fehler")} klasse="lernfeld-fehler" />}
+      {stand && <Treffer stand={stand} oeffnen={props.oeffnen} neuesThema={props.neuesThema} inAllemSuchen={props.inAllemSuchen} />}
+    </div>
+  );
+}
+
+/**
+ * Ticket 258: Was zur Eingabe passt. Die Sessions und Kartendecks der Person, das Passendste zuoberst mit grünem Rahmen
+ * und "Empfohlen" wie die empfohlene Session im Mockup, ohne Grossbuchstaben (Ticket 351). Die Reihenfolge kommt von Jev, bei einem Ausfall von der
+ * Stichwortsuche. Passt nichts, sagt die Liste das und bietet "Neues Thema" an.
+ * Darunter steht immer "In allem suchen" (Ticket 267): Das Wort kann in einer Folie stehen, ohne dass eine Session so heisst.
+ */
+function Treffer(props: {
+  stand: { anfrage: string; ergebnis: Ergebnis };
+  oeffnen: (treffer: Lerntreffer) => void;
+  neuesThema: () => void;
+  inAllemSuchen: (anfrage: string) => void;
+}) {
+  const t = useT();
+  const { stand } = props;
+  const { treffer } = stand.ergebnis;
+  return (
+    <section className="lernsuche" aria-label={t("lernsuche.titel")}>
+      <span className="lernsuche-titel">{t("lernsuche.titel")}</span>
+      {treffer.length === 0 && (
+        <span className="leise klein" role="status">
+          {t("lernsuche.nichts")}{" "}
+          <button type="button" className="link" onClick={props.neuesThema}>
+            {t("kopf.neu.thema")}
+          </button>
+        </span>
+      )}
+      {treffer.length > 0 && (
+        <ul>
+          {treffer.map((x, i) => (
+            <li key={`${x.art}-${x.id}`}>
+              <button
+                type="button"
+                className={i === 0 ? "lerntreffer empfohlen" : "lerntreffer"}
+                onClick={() => {
+                  props.oeffnen(x);
+                }}
+              >
+                {i === 0 && <span className="lerntreffer-marke">{t("lernsuche.empfohlen")}</span>}
+                <span className="lerntreffer-zeile">
+                  <Icon name={x.art === "deck" ? "style" : "forum"} groesse={18} className="gruen-symbol" />
+                  <span className="lerntreffer-name" title={x.name}>{x.name}</span>
+                  {x.thema && <span className="lerntreffer-thema">{x.thema}</span>}
+                  <span className="lerntreffer-art">
+                    {x.art === "deck"
+                      ? x.karten === 1
+                        ? t("wiederholen.set_eine")
+                        : t("wiederholen.set_karten", { anzahl: String(x.karten) })
+                      : t(`lernsuche.session.${x.status}`)}
+                  </span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <button
+        type="button"
+        className="link lernsuche-alles"
+        onClick={() => {
+          props.inAllemSuchen(stand.anfrage);
+        }}
+      >
+        <Icon name="search" groesse={16} />
+        {t("lernsuche.in_allem")}
+      </button>
+    </section>
+  );
+}

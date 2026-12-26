@@ -19,6 +19,7 @@ export function ThemaLoeschen(props: { id: string; geloescht: () => void }) {
 
   return (
     <Loeschen
+      nurIcon
       frage="thema.loeschen_frage"
       werte={{
         lernziele: String(umfang?.lernziele ?? "…"),

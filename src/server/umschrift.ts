@@ -4,6 +4,7 @@ import { DeepgramFehler, KeinDeepgramSchluessel, type Umschreiber } from "./deep
 import { OhneGeheimnis } from "./eigener-schluessel";
 import { KostenlimitErreicht } from "./gateway";
 import type { Angemeldet } from "./http";
+import { fehlerMelden } from "./fehlergrund";
 import type { Fehler, Umschrift } from "../shared/schemas";
 
 // Ticket 79: Mikrofon im Eingabefeld. Die Person spricht, Deepgram schreibt das Gesprochene um (Ticket 203), der Text
@@ -36,8 +37,8 @@ export function umschriftRouten({ umschreiber }: { umschreiber: Umschreiber }) {
       // Ohne Schlüssel nimmt der Server keinen anderen Anbieter, das Mikrofon zeigt den Fehler.
       if (fehler instanceof KeinDeepgramSchluessel) return c.json<Fehler>({ code: "kein_schluessel" }, 503);
       if (fehler instanceof DeepgramFehler) {
-        console.error("Deepgram konnte die Aufnahme nicht umschreiben:", fehler.message);
-        return c.json<Fehler>({ code: "umschrift_fehler", meldung: fehler.message }, 502);
+        const grund = fehlerMelden("Deepgram konnte die Aufnahme nicht umschreiben", fehler);
+        return c.json<Fehler>({ code: "umschrift_fehler", meldung: grund.wortlaut, grund }, 502);
       }
       // Ein gespeicherter Schlüssel der Person ist nicht lesbar: kein stiller Rückfall auf den Schlüssel von turned.
       if (fehler instanceof OhneGeheimnis) {

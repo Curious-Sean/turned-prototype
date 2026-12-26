@@ -15,9 +15,22 @@ type Stand = { art: "bereit" } | { art: "nimmt_auf"; sekunden: number } | { art:
  * beendet die Aufnahme. Deepgram schreibt sie um (Ticket 203), der Text geht an `beiText`. Die Aufnahme bleibt nur im Speicher,
  * bis der Text da ist. Scheitert etwas, erscheint eine Meldung, und `beiText` wird nicht gerufen.
  */
-export function Mikrofon({ beiText, gesperrt = false }: { beiText: (text: string) => void; gesperrt?: boolean }) {
+export function Mikrofon({
+  beiText,
+  gesperrt = false,
+  beschaeftigt,
+}: {
+  beiText: (text: string) => void;
+  gesperrt?: boolean;
+  /** Ticket 356: meldet, ob das Mikrofon gerade aufnimmt oder umschreibt. */
+  beschaeftigt?: (ja: boolean) => void;
+}) {
   const t = useT();
   const [stand, setStand] = useState<Stand>({ art: "bereit" });
+  const laeuft = stand.art !== "bereit";
+  useEffect(() => {
+    beschaeftigt?.(laeuft);
+  }, [beschaeftigt, laeuft]);
   const [meldung, setMeldung] = useState<string | null>(null);
   // Bei einem Fehler, den die Person nicht selbst beheben kann, steht neben der Meldung der Knopf "Melden".
   const [melden, setMelden] = useState(false);

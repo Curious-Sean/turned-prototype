@@ -13,21 +13,33 @@ export interface SessionDokument extends BelegDokument {
 }
 
 /**
- * Die Dokumente der Session, auch ausgeschaltete und entfernte: Frühere Belege nennen ihr Kürzel. Die Kürzel D1, D2
- * folgen der Reihenfolge, in der die Dokumente zur Session kamen, beim Start der des Hochladens. So ändern sie sich nicht.
+ * Die Dokumente der Session, auch ausgeschaltete und entfernte: Frühere Belege nennen ihr Kürzel. Das Kürzel D1, D2 trägt
+ * die gespeicherte Nummer des Dokuments in der Session (Ticket 275). So behält jedes Dokument Kürzel, Belege und Farbe,
+ * auch wenn ein anderes im Papierkorb liegt (Ticket 255) oder endgültig gelöscht ist. Ein Dokument im Papierkorb fehlt im
+ * Ergebnis.
  */
 export async function dokumenteLesen(tx: AppDb, sessionId: string): Promise<SessionDokument[]> {
   const zeilen = await tx
-    .select({ id: dokument.id, dateiname: dokument.dateiname, art: dokument.art, status: dokument.status, zustand: sessionDokument.zustand, hinzugefuegt: sessionDokument.hinzugefuegt })
+    .select({
+      nr: sessionDokument.nr,
+      id: dokument.id,
+      dateiname: dokument.dateiname,
+      art: dokument.art,
+      webadresse: dokument.webadresse,
+      status: dokument.status,
+      zustand: sessionDokument.zustand,
+      hinzugefuegt: sessionDokument.hinzugefuegt,
+    })
     .from(sessionDokument)
     .innerJoin(dokument, eq(dokument.id, sessionDokument.dokumentId))
     .where(eq(sessionDokument.sessionId, sessionId))
-    .orderBy(asc(sessionDokument.aufgenommenAm), asc(dokument.hochgeladenAm), asc(dokument.id));
-  return zeilen.map((d, i) => ({
-    kurz: `D${String(i + 1)}`,
+    .orderBy(asc(sessionDokument.nr));
+  return zeilen.map((d) => ({
+    kurz: `D${String(d.nr)}`,
     id: d.id,
     dateiname: d.dateiname,
     art: d.art,
+    webadresse: d.webadresse,
     bereit: d.status === "bereit",
     an: d.zustand === "an",
     hinzugefuegt: d.hinzugefuegt,

@@ -5,6 +5,7 @@ import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import type { LanguageModel } from "ai";
 import type { Anbieter } from "../../shared/schemas";
+import { claudeCodeModell } from "./claude-code";
 
 // Die Modellanbieter hinter dem Gateway (Ticket 43). Jeder spricht seine eigene API über ein Paket des AI SDK.
 
@@ -45,12 +46,15 @@ export interface ModellZugang {
   anbieter: Anbieter;
   modell: string;
   schluessel: string;
+  /** Pfad der Claude Code CLI (Ticket 466). Dann läuft der Aufruf über sie, `schluessel` ist leer, `modell` ein Kurzname wie "opus". */
+  claudeCode?: string;
   /** Ersetzt `fetch` für die API des Anbieters. Tests spielen damit Aufnahmen ab. */
   fetch?: (eingabe: string | URL | Request, init?: RequestInit) => Promise<Response>;
 }
 
 /** Das Sprachmodell des eingestellten Anbieters. */
-export function sprachmodell({ anbieter, modell, schluessel, fetch }: ModellZugang): LanguageModel {
+export function sprachmodell({ anbieter, modell, schluessel, claudeCode, fetch }: ModellZugang): LanguageModel {
+  if (claudeCode !== undefined) return claudeCodeModell(claudeCode, modell);
   const zugang = { apiKey: schluessel, ...(fetch ? { fetch } : {}) };
   switch (anbieter) {
     case "anthropic":

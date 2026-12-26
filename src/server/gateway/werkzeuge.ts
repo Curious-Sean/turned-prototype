@@ -10,8 +10,11 @@ import type { Arbeitsschritt } from "../../shared/schemas";
 /** Höchstens so viele Treffer gibt die Suche zurück. Gleich wie für die Person, siehe suche.ts. */
 export const SUCHTREFFER_HOECHSTENS = 10;
 
-/** Höchstens so viele Seiten liest "Seiten lesen" pro Aufruf. Startwert ohne Evidenz. */
-export const SEITEN_PRO_AUFRUF = 5;
+/**
+ * So viele Zeichen Text liefert "Seiten lesen" pro Aufruf, mindestens eine Seite. Startwert aus LearnHarness
+ * (`pdf_extract`), vom Gründer nicht einzeln bestätigt (Ticket 411).
+ */
+export const ZEICHEN_PRO_AUFRUF = 24_000;
 
 /** Eingabe von "Seiten lesen", Seiten ab 1, `bis` eingeschlossen. */
 export interface SeitenWahl {
@@ -35,12 +38,12 @@ export interface Werkzeuge {
   seitenLesen: (wahl: SeitenWahl) => Promise<Werkzeugergebnis>;
 }
 
-const SUCHE = `Sucht im Material der Person nach Wörtern und gibt die besten Stellen zurück, höchstens ${String(SUCHTREFFER_HOECHSTENS)}, die beste zuerst. Jede Stelle steht hinter ihrer Marke wie [D1 S. 33], dazu der Text um das gefundene Wort.
+const SUCHE = `Sucht im Material der Person nach Wörtern und gibt die besten Stellen zurück, höchstens ${String(SUCHTREFFER_HOECHSTENS)}, die beste zuerst. Jede Stelle steht hinter ihrer Marke wie [D1 S. 33 Z4-5], darunter die Trefferzeilen mit je einer Nachbarzeile davor und danach, jede hinter ihrer Nummer. Die Nummern sind dieselben wie bei "seiten_lesen". In Transkripten steht statt der Zeilen der Text um das gefundene Wort.
 Nutze sie, wenn das Inhaltsverzeichnis nicht zeigt, auf welcher Seite steht, was du brauchst.
 Die Suche findet Wortformen und Teile von Wörtern: "insuffizienz" findet "Herzinsuffizienz". Synonyme findet sie nicht. Suche darum nach Fachbegriffen, wie sie im Material stehen, nicht nach ganzen Fragen. Findet "Herzschwäche" nichts, versuche "Herzinsuffizienz".
-Ein Treffer zeigt nur einen Ausschnitt. Lies die Seite mit "seiten_lesen", bevor du sie belegst.`;
+Belege mit den Zeilen eines Treffers direkt, die Marke steht schon da. Lies die Seite mit "seiten_lesen" nur, wenn du mehr von ihr brauchst, und bei Transkripten vor dem Belegen.`;
 
-const SEITEN_LESEN = `Liest Seiten eines Dokuments aus dem Material der Person, höchstens ${String(SEITEN_PRO_AUFRUF)} auf einmal. Gibt den Text jeder Seite hinter ihrer Marke wie [D1 S. 33] zurück, jede Zeile hinter ihrer Nummer wie Z2, bei Seiten mit Bildern dazu eine Beschreibung der Bilder.
+const SEITEN_LESEN = `Liest Seiten eines Dokuments aus dem Material der Person, so viele Seiten des Bereichs, wie in ${String(ZEICHEN_PRO_AUFRUF)} Zeichen passen, mindestens eine. Reicht das nicht für den ganzen Bereich, nennt die Antwort die Seite, ab der du weiterliest. Gibt den Text jeder Seite hinter ihrer Marke wie [D1 S. 33] zurück, jede Zeile hinter ihrer Nummer wie Z2, bei Seiten mit Bildern dazu eine Beschreibung der Bilder.
 Belege eine Aussage nur mit Zeilen einer Seite, die du gelesen hast.`;
 
 /**

@@ -1,30 +1,51 @@
 import type { Context } from "hono";
 import { streamSSE } from "hono/streaming";
-import { KeinSchluessel, KostenlimitErreicht, type Auftrag, type Gateway } from "./gateway";
+import { Abgebrochen, BilderAbgelehnt, KeinSchluessel, KostenlimitErreicht, type Auftrag, type Gateway } from "./gateway";
+import { fehlerMelden } from "./fehlergrund";
 import { arbeitsschrittAnhaengen, type Arbeitsschritt, type Nachricht, type TurnyEreignis } from "../shared/schemas";
 
 // Turnys Antwort als SSE-Stream (01-architektur.md, "Ein Turn durch die Zwischenschicht"). Jede Route, die Turny im
 // Gespräch antworten lässt, geht hier durch. Die Route liefert, was nur sie weiss: den Auftrag, die Gründe für einen
 // weiteren Anlauf und was mit der fertigen Antwort zu speichern ist.
 
+/** Was eine Route an Turnys Antwort geprüft hat. */
+export interface Befund {
+  /** Die Zeilen, mit denen Turny neu antworten soll, je Grund eine. Leer: Die Antwort gilt. */
+  neu: string[];
+}
+
 /** Turny antwortet auf einen Auftrag. Die Person sieht den sichtbaren Teil, Stück für Stück. */
 export interface Anlaeufe {
   /** Der erste Anlauf. Gibt Turnys ganzen Text zurück, mit den Tags, die die Person nicht sieht. */
   anlauf: (auftrag: Auftrag) => Promise<string>;
-  /** Ein weiterer Anlauf: Das Ereignis "neu" verwirft im Browser, was bisher kam, dann antwortet Turny von vorn. */
-  neuerAnlauf: (auftrag: Auftrag) => Promise<string>;
+  /**
+   * Turny antwortet, und `pruefen` liest die Antwort. Nennt der Befund Gründe, antwortet Turny genau einmal neu, mit den
+   * Gründen am Ende von <sitzung>: Das Ereignis "neu" verwirft im Browser, was bisher kam. Die zweite Antwort gilt auch
+   * mit Mängeln. Der Befund gehört zu der Antwort, die gilt. `bisher` prüft eine Antwort, die Turny schon gab.
+   */
+  gepruefterAnlauf: <B extends Befund>(
+    auftrag: Auftrag,
+    pruefen: (antwort: string) => B | Promise<B>,
+    bisher?: string,
+  ) => Promise<{ antwort: string; befund: B; anlaeufe: number }>;
   /**
    * Turnys Arbeitsschritte aller Anläufe bis jetzt (Ticket 77). Die Route speichert sie mit Turnys Nachricht in der
    * Spalte `arbeitsschritte`, nie im Text: So gehen sie nicht an das Modell.
    */
   arbeitsschritte: () => Arbeitsschritt[];
+  /**
+   * Ticket 379: Das Signal der Person, die abbricht. Wer neben `anlauf` selbst das Modell ruft, etwa für eine Bewertung,
+   * gibt es dem Auftrag mit. `abgebrochen()` prüft es, bevor eine Route etwas festhält, was der Abbruch verhindern soll.
+   */
+  abbruch: AbortSignal;
 }
 
 /**
  * Antwortet mit einem Stream. `arbeit` lässt Turny antworten, speichert und gibt die Nachricht zurück, wie die Person
  * sie sieht. Sie geht als "fertig" hinaus, mit Turnys Arbeitsschritten. Jeder Arbeitsschritt geht zudem sofort als
  * "arbeitsschritt" hinaus (Ticket 77). Wirft `arbeit`, endet der Stream mit einem Ereignis statt mit einem Fehler:
- * "pausiert" am Kostenlimit (S11 Nr. 5), "fehler" mit "kein_schluessel" ohne API-Schlüssel (Ticket 70), sonst "fehler",
+ * "pausiert" am Kostenlimit (S11 Nr. 5), "fehler" mit "kein_schluessel" ohne API-Schlüssel (Ticket 70), "fehler" mit
+ * "bilder_abgelehnt", wenn der Anbieter die Bilder ablehnt (Ticket 278), sonst "fehler",
  * und der Grund steht mit `fehlerText` im Server-Log.
  */
 export function turnyAntwort(
@@ -38,22 +59,37 @@ export function turnyAntwort(
     sichtbar?: (roh: string) => string;
     /** Läuft nach einem Fehler von `arbeit`, bevor das Ereignis hinausgeht. */
     beiFehler?: () => Promise<unknown>;
+    /**
+     * Ticket 278: Läuft, wenn der Anbieter die Bilder ablehnt. Löst die Bilder von der Nachricht, mit der sie kamen:
+     * Sonst gingen sie mit jedem weiteren Turn wieder mit, und Turny könnte nie mehr antworten.
+     */
+    bilderLoesen?: () => Promise<unknown>;
     /** Ereignisse, die vor Turnys Antwort hinausgehen, etwa "planmodus" (Ticket 121). */
     vorab?: TurnyEreignis[];
+    /**
+     * Ticket 379: Läuft, wenn die Person abbricht und Turny schon Text geschrieben hat, mit diesem Text, wie ihn die
+     * Person sieht, und ungekürzt mit den Tags (`roh`). Die Route hält fest, was stehen bleiben soll. Ohne Angabe bleibt nichts.
+     */
+    beiAbbruch?: (teil: { sichtbar: string; roh: string }) => Promise<unknown>;
   },
 ): Response {
   const sichtbar = wahl.sichtbar ?? ((roh: string) => roh);
   return streamSSE(c, async (stream) => {
+    // Ticket 379: Die Person bricht ab, wenn sie die Verbindung schliesst. Das Signal erreicht den Aufruf beim Anbieter.
+    const abbruch = new AbortController();
+    stream.onAbort(() => {
+      abbruch.abort();
+    });
     const senden = async (ereignis: TurnyEreignis) => {
       if (!stream.aborted) await stream.writeSSE({ event: ereignis.art, data: JSON.stringify(ereignis) });
     };
     for (const ereignis of wahl.vorab ?? []) await senden(ereignis);
     let arbeitsschritte: Arbeitsschritt[] = [];
-    const anlauf = (auftrag: Auftrag) => {
+    const anlauf = async (auftrag: Auftrag) => {
       let roh = "";
       let gezeigt = 0;
-      return gateway.antworten(
-        auftrag,
+      const text = await gateway.antworten(
+        { ...auftrag, abbruch: abbruch.signal },
         async (stueck) => {
           roh += stueck;
           const jetzt = sichtbar(roh);
@@ -65,31 +101,49 @@ export function turnyAntwort(
           await senden({ art: "arbeitsschritt", schritt });
         },
       );
+      if (abbruch.signal.aborted) throw new Abgebrochen(roh.length > text.length ? roh : text);
+      return text;
     };
     try {
       const nachricht = await wahl.arbeit({
         anlauf,
-        neuerAnlauf: async (auftrag) => {
+        gepruefterAnlauf: async (auftrag, pruefen, bisher) => {
+          const erste = bisher ?? (await anlauf(auftrag));
+          const befund = await pruefen(erste);
+          if (befund.neu.length === 0) return { antwort: erste, befund, anlaeufe: 1 };
+          const sitzung = [auftrag.wechselnd?.sitzung ?? "", ...befund.neu].join("\n");
           await senden({ art: "neu" });
-          return anlauf(auftrag);
+          const zweite = await anlauf({ ...auftrag, wechselnd: { ...auftrag.wechselnd, sitzung } });
+          return { antwort: zweite, befund: await pruefen(zweite), anlaeufe: 2 };
         },
         arbeitsschritte: () => arbeitsschritte,
+        abbruch: abbruch.signal,
       });
       const mitSchritten = nachricht.rolle === "turny" && arbeitsschritte.length > 0;
       await senden({ art: "fertig", nachricht: mitSchritten ? { ...nachricht, arbeitsschritte } : nachricht });
     } catch (fehler) {
+      if (fehler instanceof Abgebrochen || abbruch.signal.aborted) {
+        const roh = fehler instanceof Abgebrochen ? fehler.text : "";
+        if (roh.trim() !== "") await wahl.beiAbbruch?.({ sichtbar: sichtbar(roh), roh });
+        return;
+      }
       await wahl.beiFehler?.();
       if (fehler instanceof KostenlimitErreicht) {
         await senden({ art: "pausiert", bis: fehler.bis.toISOString() });
         return;
       }
+      // Ticket 333: Jeder Fehler geht mit Grund an die Oberfläche, mit ID ins Protokoll.
+      const grund = fehlerMelden(wahl.fehlerText, fehler);
       if (fehler instanceof KeinSchluessel) {
-        console.error(`${wahl.fehlerText}: ${fehler.message}`);
-        await senden({ art: "fehler", code: "kein_schluessel" });
+        await senden({ art: "fehler", code: "kein_schluessel", grund });
         return;
       }
-      console.error(`${wahl.fehlerText}:`, fehler);
-      await senden({ art: "fehler", code: "turny_fehler" });
+      if (fehler instanceof BilderAbgelehnt) {
+        await wahl.bilderLoesen?.();
+        await senden({ art: "fehler", code: "bilder_abgelehnt", grund });
+        return;
+      }
+      await senden({ art: "fehler", code: "turny_fehler", grund });
     }
   });
 }

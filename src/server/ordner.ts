@@ -3,7 +3,7 @@ import { asc, eq, sql } from "drizzle-orm";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import { ordner, person } from "./db/schema";
 import type { Ablage } from "./dokumente/ablage";
-import { idAusPfad, istFremdschluesselFehler, type Angemeldet } from "./http";
+import { idAusPfad, istFremdschluesselFehler, type Angemeldet, eingabeLesen, idPflicht } from "./http";
 import { dateiname, notizenAlsBaum } from "./notiz-export";
 import { ordnerInPapierkorbLegen } from "./papierkorb";
 import { zipPacken } from "./zip";
@@ -26,8 +26,7 @@ export function ordnerRouten({ db, ablage }: { db: Datenbank; ablage: Ablage }) 
 
   routen.post("/ordner", async (c) => {
     const { personId } = c.var;
-    const eingabe = ordnerAnlegenSchema.safeParse(await c.req.json().catch(() => null));
-    if (!eingabe.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
+    const eingabe = await eingabeLesen(c, ordnerAnlegenSchema);
     const neu = await mitOrdnerPruefung(() =>
       alsPerson(db, personId, async (tx) => {
         const [zeile] = await tx
@@ -37,8 +36,8 @@ export function ordnerRouten({ db, ablage }: { db: Datenbank; ablage: Ablage }) 
           // bis die Person umsortiert. PUT /ordner/reihenfolge vergibt die Zahlen 1 bis n neu.
           .values({
             personId,
-            name: eingabe.data.name,
-            oberordnerId: eingabe.data.oberordnerId,
+            name: eingabe.name,
+            oberordnerId: eingabe.oberordnerId,
             reihenfolge: sql`(SELECT coalesce(max(${ordner.reihenfolge}), 0) + 1 FROM ${ordner})`,
           })
           .returning(SPALTEN);
@@ -55,8 +54,7 @@ export function ordnerRouten({ db, ablage }: { db: Datenbank; ablage: Ablage }) 
   // "Als MD und PNG herunterladen" (Ticket 98, Text aus Ticket 195): der Ordner als ZIP mit seinen Unterordnern, Themen und eigenen Notizen,
   // jede Notiz wie "Als MD und PNG". Das ZIP heisst wie der Ordner, darin liegt sein Inhalt.
   routen.get("/ordner/:id/obsidian", async (c) => {
-    const id = idAusPfad(c);
-    if (!id) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const id = idPflicht(c);
     const { personId } = c.var;
     const gelesen = await alsPerson(db, personId, async (tx) => {
       const [o] = await tx.select({ name: ordner.name }).from(ordner).where(eq(ordner.id, id));
@@ -73,9 +71,7 @@ export function ordnerRouten({ db, ablage }: { db: Datenbank; ablage: Ablage }) 
   });
 
   routen.put("/ordner/reihenfolge", async (c) => {
-    const eingabe = ordnerReihenfolgeSchema.safeParse(await c.req.json().catch(() => null));
-    if (!eingabe.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
-    const { ids } = eingabe.data;
+    const { ids } = await eingabeLesen(c, ordnerReihenfolgeSchema);
     const ergebnis = await alsPerson(db, c.var.personId, async (tx) => {
       // Row-Level Security lässt nur die eigenen Ordner durch. FOR UPDATE hält gleichzeitiges Umsortieren an.
       const eigene = new Set((await tx.select({ id: ordner.id }).from(ordner).for("update")).map((o) => o.id));
@@ -93,11 +89,8 @@ export function ordnerRouten({ db, ablage }: { db: Datenbank; ablage: Ablage }) 
 
   // Umbenennen, verschieben oder beides. Drizzle lässt Felder mit undefined weg, so ändert sich nur, was die Anfrage nennt.
   routen.patch("/ordner/:id", async (c) => {
-    const id = idAusPfad(c);
-    if (!id) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
-    const eingabe = ordnerAendernSchema.safeParse(await c.req.json().catch(() => null));
-    if (!eingabe.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
-    const { name, oberordnerId } = eingabe.data;
+    const id = idPflicht(c);
+    const { name, oberordnerId } = await eingabeLesen(c, ordnerAendernSchema);
     const ergebnis = await mitOrdnerPruefung(() =>
       alsPerson(db, c.var.personId, async (tx): Promise<Ordner | "nicht_gefunden" | "ordner_in_sich_selbst"> => {
         if (oberordnerId) {

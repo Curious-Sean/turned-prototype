@@ -45,7 +45,7 @@ export function Einladungsseite(props: { token: string; fertig: (bestaetigt: boo
         <>
           <p>{t(zustand.text)}</p>
           <div className="knoepfe">
-            <button type="button" onClick={() => { props.fertig(false); }}>
+            <button type="button" className="neben" onClick={() => { props.fertig(false); }}>
               {t("freunde.zur_uebersicht")}
             </button>
           </div>
@@ -58,7 +58,7 @@ export function Einladungsseite(props: { token: string; fertig: (bestaetigt: boo
             <button type="button" className="haupt" onClick={() => void bestaetigen()}>
               {t("freunde.bestaetigen")}
             </button>
-            <button type="button" onClick={() => { props.fertig(false); }}>
+            <button type="button" className="neben" onClick={() => { props.fertig(false); }}>
               {t("freunde.ablehnen")}
             </button>
           </div>

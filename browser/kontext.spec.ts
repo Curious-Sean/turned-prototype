@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { sessionSchema, type Gespraech, type Kontext, type PlanSchritt } from "../src/shared/schemas";
-import { de, expect, leiste, sessionMitAntwort, test } from "./fixtures";
+import { de, expect, kategorieWaehlen, leiste, sessionMitAntwort, test } from "./fixtures";
 
 // Ticket 174: der Reiter "Dokumente" neben dem Gespräch, siehe 04-oberflaeche.md, "Seitenbereiche", und 03-lernablauf.md,
 // "Kontext abwählen". Plan, Gespräch und Kontext kommen abgefangen.
@@ -10,7 +10,7 @@ async function sessionStarten(page: Page) {
     const gelesen = sessionSchema.parse(
       await (await route.fetch({ method: "GET", url: route.request().url().replace(/\/plan$/, "") })).json(),
     );
-    const plan: PlanSchritt[] = [{ nr: 1, name: "ACE-Hemmer", status: "laeuft", voraussetzungen: [], lernziele: [] }];
+    const plan: PlanSchritt[] = [{ nr: 1, name: "ACE-Hemmer", status: "laeuft", voraussetzungen: [], gruppe: null, lernziele: [] }];
     await route.fulfill({ status: 201, json: { ...gelesen, plan } });
   });
   await page.route("**/api/sessions/*/gespraech", async (route) => {
@@ -28,6 +28,7 @@ async function sessionStarten(page: Page) {
   await page.getByRole("menuitem", { name: de["kopf.neu.session"] }).click();
   const dialog = page.getByRole("dialog", { name: de["neue_session.titel"] });
   await dialog.getByRole("textbox", { name: de["neue_session.schwerpunkt"] }).fill("ACE-Hemmer");
+  await dialog.getByRole("textbox", { name: de["lernziele.eigenes_platzhalter"] }).fill("ACE-Hemmer");
   await dialog.getByRole("button", { name: de["neue_session.weiter"] }).click();
   await dialog.getByRole("button", { name: de["neue_session.plan_erstellen"] }).click();
   await page.getByRole("dialog", { name: de["ablenkung.titel"] }).getByRole("button", { name: de["ablenkung.trotzdem"] }).click();
@@ -35,6 +36,10 @@ async function sessionStarten(page: Page) {
 }
 
 test("der Reiter Dokumente schaltet Dokumente erst nach der Warnung aus, an sofort, und der Kreis zeigt den Füllstand", async ({ person: { page } }) => {
+  // Ticket 244: Den Schalter je Zeile gibt es nur mit der Einstellung "Kontext getrennt bestimmen".
+  const kopf = { origin: process.env.TURNED_BROWSER_URL ?? "" };
+  expect((await page.request.patch("/api/ich", { headers: kopf, data: { kontextGetrennt: true } })).ok()).toBe(true);
+  await page.reload();
   const dokument: Kontext["dokumente"][number] = {
     id: "00000000-0000-4000-8000-0000000000d1",
     kurz: "D1",
@@ -78,7 +83,7 @@ test("der Reiter Dokumente schaltet Dokumente erst nach der Warnung aus, an sofo
   ]);
 });
 
-test("der Schalter Diese Session im aufgeklappten Plan schaltet nach der Warnung auf freies Lernen und wieder zurück (Ticket 180)", async ({ person: { page } }) => {
+test("der Schalter Nach Plan im aufgeklappten Plan schaltet nach der Warnung auf freies Lernen und wieder zurück (Ticket 180, 347)", async ({ person: { page } }) => {
   await sessionStarten(page);
   await page.getByRole("button", { name: de["session.plan"], exact: true }).click();
   const schalter = page.getByRole("switch", { name: de["session.diese_session"] });
@@ -91,15 +96,17 @@ test("der Schalter Diese Session im aufgeklappten Plan schaltet nach der Warnung
   await page.getByRole("button", { name: de["kontext.ausschalten"] }).click();
   await expect(schalter).toHaveAttribute("aria-checked", "false");
   await expect(frei).toBeVisible();
-  await expect(page.getByText(de["schritt.format.frei"])).toBeHidden();
+  // Ticket 347: Statt des Netzes zeigt die Karte des Plans, dass die Person frei lernt.
+  await expect(page.getByText(de["session.plan_aus"])).toBeVisible();
 
   await schalter.click();
   await expect(schalter).toHaveAttribute("aria-checked", "true");
   await expect(frei).toBeHidden();
-  await expect(page.getByText(de["schritt.format.frei"])).toBeVisible();
+  await expect(page.locator(".zug-frage")).toBeVisible();
+  await expect(page.getByText(de["session.plan_aus"])).toBeHidden();
 });
 
-test("Dokument hinzufügen öffnet die Suche im Vollbild; ein Treffer kommt mit Schalter unter Von dir hinzugefügt (Ticket 200)", async ({ person: { page } }) => {
+test("Dokument hinzufügen öffnet die Suche im Vollbild; eine geholte Notiz steht danach unter Notizen in der Session (Ticket 200, 244)", async ({ person: { page } }) => {
   const kopf = { origin: process.env.TURNED_BROWSER_URL ?? "" };
   const { id } = (await (await page.request.post("/api/notizen", { headers: kopf, data: {} })).json()) as { id: string };
   const inhalt = [{ id: "a", type: "paragraph", props: {}, content: [{ type: "text", text: "Die Henle-Schleife konzentriert den Harn", styles: {} }], children: [] }];
@@ -116,12 +123,13 @@ test("Dokument hinzufügen öffnet die Suche im Vollbild; ein Treffer kommt mit 
   await expect(nav.getByText(de["leiste.suche.in_der_session"])).toBeVisible();
   // Ticket 207: Auch mit dem Filter "Nicht zugeordnet" und ohne Anfrage trägt jeder Treffer den Knopf oder "In der Session".
   await nav.getByRole("searchbox", { name: de["leiste.suche"] }).fill("");
-  await nav.getByRole("button", { name: de["leiste.nicht_zugeordnet"], exact: true }).click();
+  await kategorieWaehlen(nav, de["leiste.nicht_zugeordnet"]);
   const lose = nav.getByRole("region", { name: de["leiste.nicht_zugeordnet"] });
   await expect(lose.getByRole("listitem").filter({ hasText: "Niere" })).toContainText(de["leiste.suche.in_der_session"]);
   await nav.getByRole("button", { name: de["kontext.auswahl.fertig"] }).click();
 
   await expect(nav).toBeHidden();
-  await expect(page.getByText(de["kontext.hinzugefuegt"])).toBeVisible();
-  await expect(page.getByRole("switch", { name: "Niere" })).toHaveAttribute("aria-checked", "true");
+  const notizen = page.getByRole("tabpanel").getByRole("region", { name: de["notizen.reiter.liste"] });
+  await expect(notizen.getByRole("button", { name: "Niere", exact: true })).toBeVisible();
+  await expect(notizen.getByRole("button", { name: `${de["kontext.entfernen"]}: Niere` })).toBeVisible();
 });

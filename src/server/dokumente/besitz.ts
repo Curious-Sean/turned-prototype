@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, ne, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, exists, inArray, isNotNull, isNull, ne, not, notExists, or, sql, type SQL } from "drizzle-orm";
 import type { AppDb } from "../db/client";
 import { dokument, session, sessionDokument, thema } from "../db/schema";
 import { startlage } from "../../shared/einlesestand";
@@ -32,14 +32,18 @@ export function lose(): SQL {
 
 /**
  * Legt ein Dokument ohne Thema und Session in einen Ordner, mit `ordnerId` null unter "Nicht zugeordnet" (Ticket 98).
- * Der Besitzer ändert sich nicht, Turny liest es weiter nicht. False, wenn es kein solches Dokument der Person gibt.
+ * Turny liest es dort nicht. Ticket 251: Auch ein Dokument eines Themas geht dorthin, solange keine Session es nutzt, damit
+ * die Person ein Ablegen im Thema zurücknehmen kann. False, wenn es kein solches Dokument der Person gibt.
  * Einen fremden Ordner weist der Fremdschlüssel ab, der Aufrufer fängt den Fehler.
  */
 export async function inOrdnerLegen(tx: AppDb, dokumentId: string, ordnerId: string | null): Promise<boolean> {
+  const inKeinerSession = notExists(
+    tx.select({ id: sessionDokument.dokumentId }).from(sessionDokument).where(eq(sessionDokument.dokumentId, dokument.id)),
+  );
   const gelegt = await tx
     .update(dokument)
-    .set({ ordnerId })
-    .where(and(lose(), eq(dokument.id, dokumentId)))
+    .set({ ...besitzerSpalten({ art: "nichtZugeordnet" }), ordnerId })
+    .where(and(or(lose(), and(isNotNull(dokument.themaId), inKeinerSession)), eq(dokument.id, dokumentId)))
     .returning({ id: dokument.id });
   return gelegt.length > 0;
 }
@@ -98,6 +102,20 @@ export function waehlbareDokumente(tx: AppDb, themaId: string | null, ids: strin
 }
 
 /**
+ * Vergibt der Session `anzahl` neue Nummern für Kürzel und gibt die höchste zurück (Ticket 275). Der Zähler steht in der
+ * Session und geht nie zurück: So bekommt ein neues Dokument nie die Nummer eines endgültig gelöschten.
+ */
+async function nummernVergeben(tx: AppDb, sessionId: string, anzahl: number): Promise<number> {
+  const [s] = await tx
+    .update(session)
+    .set({ dokumentNummern: sql`${session.dokumentNummern} + ${anzahl}` })
+    .where(eq(session.id, sessionId))
+    .returning({ hoechste: session.dokumentNummern });
+  if (!s) throw new Error("Session nicht gefunden");
+  return s.hoechste;
+}
+
+/**
  * Gibt einer neuen Session ihr Material. Ohne Thema gehören die Dokumente unter "Nicht zugeordnet" und in Ordnern danach
  * ihr und liegen in keinem Ordner mehr, wie nach "Hinzufügen zu" (Ticket 191). `ids` hat `waehlbareDokumente` geprüft.
  */
@@ -109,7 +127,14 @@ export async function materialGeben(
   ids: string[],
 ): Promise<void> {
   if (ids.length === 0) return;
-  await tx.insert(sessionDokument).values(ids.map((dokumentId) => ({ personId, sessionId, dokumentId })));
+  // Die Kürzel D1, D2 folgen beim Start dem Hochladen, wie vor Ticket 275.
+  const geordnet = await tx
+    .select({ id: dokument.id })
+    .from(dokument)
+    .where(inArray(dokument.id, ids))
+    .orderBy(asc(dokument.hochgeladenAm), asc(dokument.id));
+  const erste = (await nummernVergeben(tx, sessionId, geordnet.length)) - geordnet.length + 1;
+  await tx.insert(sessionDokument).values(geordnet.map((d, i) => ({ personId, sessionId, dokumentId: d.id, nr: erste + i })));
   if (themaId === null) {
     await tx
       .update(dokument)
@@ -125,6 +150,37 @@ export async function materialGeben(
  */
 export async function insThemaUebergeben(tx: AppDb, sessionId: string, themaId: string): Promise<void> {
   await tx.update(dokument).set({ themaId, sessionId: null }).where(vonBesitzer({ art: "session", sessionId }));
+}
+
+/**
+ * Die Dokumente, die mit der Session in ein anderes Thema gehen (Ticket 221): ohne Thema alle, die ihr gehören, sonst die
+ * ihres Themas, die keine andere Session nutzt, auch keine im Papierkorb. Der Aufrufer macht den Papierkorb sichtbar.
+ */
+export function mitSessionWandernd(tx: AppDb, s: { id: string; themaId: string | null }) {
+  const genutzt = (bedingung: SQL) =>
+    exists(tx.select({ id: sessionDokument.dokumentId }).from(sessionDokument).where(and(eq(sessionDokument.dokumentId, dokument.id), bedingung)));
+  return tx
+    .select({ id: dokument.id, dateiname: dokument.dateiname })
+    .from(dokument)
+    .where(
+      and(
+        isNull(dokument.geloeschtAm),
+        s.themaId === null
+          ? vonBesitzer({ art: "session", sessionId: s.id })
+          : and(
+              vonBesitzer({ art: "thema", themaId: s.themaId }),
+              genutzt(eq(sessionDokument.sessionId, s.id)),
+              not(genutzt(ne(sessionDokument.sessionId, s.id))),
+            ),
+      ),
+    )
+    .orderBy(asc(dokument.hochgeladenAm), asc(dokument.id));
+}
+
+/** Gibt Dokumente eines Themas einem anderen Thema (Ticket 221). Markierungen und Notizen bleiben bei ihnen. */
+export async function themaWechseln(tx: AppDb, ids: string[], themaId: string): Promise<void> {
+  if (ids.length === 0) return;
+  await tx.update(dokument).set(besitzerSpalten({ art: "thema", themaId })).where(inArray(dokument.id, ids));
 }
 
 /**
@@ -217,10 +273,13 @@ async function inSessionAufnehmen(
   if (lage.wartet.length > 0) return abgelehnt("material_wird_eingelesen");
   if (lage.gescheitert.length > 0) return abgelehnt("ungueltige_eingabe");
   if (lage.zuVieleSeiten) return abgelehnt("zu_viele_seiten");
-  await tx
-    .insert(sessionDokument)
-    .values({ personId, sessionId, dokumentId: d.id, hinzugefuegt: true })
-    .onConflictDoUpdate({ target: [sessionDokument.sessionId, sessionDokument.dokumentId], set: { zustand: "an" } });
+  // Ein entferntes Dokument kommt mit seinem alten Kürzel zurück. Die Sperre auf der Session oben hält die Prüfung gültig.
+  const dieses = and(eq(sessionDokument.sessionId, sessionId), eq(sessionDokument.dokumentId, d.id));
+  const zurueck = await tx.update(sessionDokument).set({ zustand: "an" }).where(dieses).returning({ nr: sessionDokument.nr });
+  if (zurueck.length === 0) {
+    const nr = await nummernVergeben(tx, sessionId, 1);
+    await tx.insert(sessionDokument).values({ personId, sessionId, dokumentId: d.id, hinzugefuegt: true, nr });
+  }
   return { art: "ok", themaId: s.themaId };
 }
 

@@ -1,3 +1,4 @@
+import type { Handyfotos, Handyweg } from "../src/server/handyfoto";
 import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 import pg from "pg";
@@ -5,10 +6,14 @@ import { z } from "zod";
 import { inject } from "vitest";
 import { wiedergabe, type Aufnahme, type Wiedergabe } from "../scripts/aufnahme";
 import { cookieAus } from "../scripts/http";
-import { datenbankVerbinden, type Datenbank } from "../src/server/db/client";
+import { asc, eq } from "drizzle-orm";
+import { alsPerson, datenbankVerbinden, type Datenbank } from "../src/server/db/client";
+import { ueberspringen } from "../src/server/db/schema";
+import { schluesselPruefen } from "../src/server/schluesselpruefung";
 import { verbindungenAbleiten, type Verbindungen } from "../src/server/db/rollen";
 import { authErstellen, type Auth } from "../src/server/auth";
 import { appErstellen } from "../src/server/app";
+import { KalenderAbrufFehler } from "../src/server/kalender-abruf";
 import { ablageImOrdner, type Ablage } from "../src/server/dokumente/ablage";
 import { einleserErstellen, textseitenNachholen } from "../src/server/dokumente/einleser";
 import { warteschlangeSofort, type EinleseAuftrag } from "../src/server/dokumente/warteschlange";
@@ -26,15 +31,21 @@ import { entscheiderFest, entscheiderMitLehrmodell, type Entscheider, type Einor
 import type { FundstellenEntscheider } from "../src/server/quellenpruefung";
 import { katalogAus, kopieLesen } from "../src/server/gateway/katalog";
 import { modellwahlErstellen, type Modellwahl } from "../src/server/modellwahl";
+import { mistralLeserErstellen } from "../src/server/dokumente/mistral-ocr";
+import { claudeCodeZugangErstellen } from "../src/server/claude-code-zugang";
+import type { GefundeneCli } from "../src/server/gateway/claude-code-cli";
 import { eigenerSchluesselErstellen, pruefaufrufUeberApi, zugangNachModus, type EigenerSchluessel } from "../src/server/eigener-schluessel";
 import { vorschreiberErstellen, type Vorschreiber } from "../src/server/schritt";
 import { dienstschluesselErstellen, type Dienstschluessel } from "../src/server/dienstschluessel";
-import { jevErstellen, jevPruefen, type Jev } from "../src/server/jev";
-import { deepgramErstellen, deepgramPruefen } from "../src/server/deepgram";
-import { themaSchema, turnyEreignisSchema, type TurnyEreignis } from "../src/shared/schemas";
+import { jevErstellen, type Jev } from "../src/server/jev";
+import { diensteVonTurnedErstellen } from "../src/server/dienste-von-turned";
+import { deepgramErstellen } from "../src/server/deepgram";
+import { websucheErstellen } from "../src/server/websuche";
+import { gespraechSchema, lernzielListeSchema, sessionSchema, themaSchema, turnyEreignisSchema, type Dienst, type TurnyEreignis } from "../src/shared/schemas";
 import { sseLesen } from "../src/shared/sse";
 import { testordnerAnlegen } from "../scripts/testablage";
 import { cohereErstellen, type Bedeutung } from "../src/server/bedeutung";
+import { einbettenNachholenErstellen } from "../src/server/einbetten-nachholen";
 import type { CohereAttrappe } from "./cohere-attrappe";
 
 export { cookieAus };
@@ -78,7 +89,7 @@ export interface Umgebung {
   /** Schickt eine Anfrage an den Webserver, wie es der Browser täte. `FormData` geht als multipart/form-data. */
   anfrage: (
     pfad: string,
-    optionen?: { methode?: string; body?: unknown; cookie?: string; ursprung?: string | null },
+    optionen?: { methode?: string; body?: unknown; cookie?: string; ursprung?: string | null; signal?: AbortSignal },
   ) => Promise<Response>;
   /** Adresse der Datenbank dieser Umgebung für den Superuser, wie `DATABASE_URL` im Server. */
   verwaltungUrl: string;
@@ -153,11 +164,16 @@ export interface LimitWahl {
   startwert?: number;
   /** Die Uhr des Gateways. Ohne Angabe die echte Zeit. */
   jetzt?: () => Date;
+  /** Ticket 508: die offenen QR-Codes und der Weg des Handys zum Server. */
+  handyfotos?: Handyfotos;
+  handyweg?: Handyweg;
+  /** Ticket 393: Attrappe für den Abruf eines iCal-Links. Ohne Angabe ist kein Link erreichbar. */
+  kalenderAbruf?: (link: string) => Promise<string>;
   /**
    * Woher das Gateway Preise und Fähigkeiten nimmt. Ohne Angabe nennt es für jedes Modell `TESTPREIS`
    * und weder strukturierte Ausgabe noch Werkzeuge, Ton wie im Testkatalog, als Grenzen die von Claude Opus 5.5 laut Katalog.
    */
-  katalog?: Partial<Pick<Modellkatalog, "preis" | "strukturiert" | "werkzeuge" | "grenzen" | "ton">>;
+  katalog?: Partial<Pick<Modellkatalog, "preis" | "strukturiert" | "werkzeuge" | "grenzen" | "ton" | "bilder">>;
   /**
    * Der Entscheider der Umgebung. Ohne Angabe ordnet er jede Eingabe als begründete Antwort ein und ruft kein Modell,
    * so brauchen Tests ohne Bezug zum Entscheider keine Aufnahme für ihn. "lehrmodell": das Lehrmodell über das Gateway,
@@ -183,6 +199,8 @@ export interface LimitWahl {
   cohere?: CohereAttrappe;
   /** Ticket 51: wie ohne SCHLUESSEL_GEHEIMNIS in `.env`. Ohne Angabe ist das Geheimnis gesetzt. */
   ohneSchluesselGeheimnis?: boolean;
+  /** Ticket 466: nachgestellte Claude Code CLI. Ohne Angabe ist keine installiert. */
+  claudeCode?: () => Promise<GefundeneCli>;
   /** Ticket 202: Attrappe der API von Jev für `jev` und den Prüfaufruf eines Jev-Schlüssels. Ohne Angabe scheitert jeder Aufruf. */
   jev?: typeof globalThis.fetch;
   /**
@@ -190,8 +208,24 @@ export interface LimitWahl {
    * oder dem der Person, und für den Prüfaufruf eines Deepgram-Schlüssels. Ohne Angabe scheitert jeder Aufruf.
    */
   deepgram?: typeof globalThis.fetch;
+  /**
+   * Ticket 291: Attrappe der API von Tavily für die Websuche, mit dem Schlüssel "tvly-turned" von turned oder dem der
+   * Person, und für den Prüfaufruf eines Schlüssels. Ohne Angabe scheitert jeder Aufruf.
+   */
+  tavily?: typeof globalThis.fetch;
+  /**
+   * Ticket 344: Attrappe der API von Mistral OCR, mit dem Schlüssel "mistral-turned" von turned oder dem der Person, und
+   * für den Prüfaufruf eines Schlüssels. Ohne Angabe hat turned keinen Mistral-Schlüssel, das günstige Modell liest.
+   */
+  mistral?: typeof globalThis.fetch;
   /** Ticket 203: wie ohne DEEPGRAM_API_KEY in `.env`. Ohne Angabe hat turned den Schlüssel "dg-turned". */
   ohneDeepgramSchluessel?: boolean;
+  /**
+   * Ticket 261: die Umgebung für die Schlüssel von turned bei Cohere, Jev und Deepgram (COHERE_API_KEY, TYPESAFE_API_KEY,
+   * DEEPGRAM_API_KEY). Ohne Angabe "co-test" mit Cohere-Attrappe, "ts-turned" und "dg-turned" ausser bei
+   * `ohneDeepgramSchluessel`. Mit `{}` hat turned keinen, bis der Administrator einen einträgt.
+   */
+  dienstUmgebung?: Partial<Record<string, string>>;
   /**
    * Ticket 70: Umgebung der Modellwahl statt `MODELL_UMGEBUNG`. Mit Angabe nimmt Turny wie im Server die Wahl des
    * Administrators und deren Schlüssel, statt fest `wahl` zu nutzen.
@@ -260,18 +294,40 @@ function umgebungAuf(
   });
   const jevFetch = limit.jev ?? (() => Promise.reject(new Error("Keine Attrappe für Jev in dieser Umgebung")));
   const deepgramFetch = limit.deepgram ?? (() => Promise.reject(new Error("Keine Attrappe für Deepgram in dieser Umgebung")));
+  const tavilyFetch = limit.tavily ?? (() => Promise.reject(new Error("Keine Attrappe für Tavily in dieser Umgebung")));
+  const mistralFetch = limit.mistral ?? (() => Promise.reject(new Error("Keine Attrappe für Mistral in dieser Umgebung")));
+  const cohereFetch = limit.cohere?.fetch ?? (() => Promise.reject(new Error("Keine Attrappe für Cohere in dieser Umgebung")));
+  const netz: Record<Dienst, typeof fetch> = { typesafe: jevFetch, deepgram: deepgramFetch, tavily: tavilyFetch, mistral: mistralFetch, cohere: cohereFetch };
+  const pruefen = (dienst: Dienst, schluessel: string) => schluesselPruefen(dienst, schluessel, netz[dienst]);
+  const mistralVonTurned = () => Promise.resolve(limit.mistral ? "mistral-turned" : null);
+  // Ticket 261: wie im Server, ohne `dienstUmgebung` mit den Schlüsseln, die die Tests schon immer hatten.
+  const dienste = diensteVonTurnedErstellen({
+    db,
+    umgebung: {
+      BETTER_AUTH_SECRET: AUTH_GEHEIMNIS,
+      ...(limit.dienstUmgebung ?? {
+        TYPESAFE_API_KEY: "ts-turned",
+        ...(limit.ohneDeepgramSchluessel ? {} : { DEEPGRAM_API_KEY: "dg-turned" }),
+        ...(limit.cohere ? { COHERE_API_KEY: "co-test" } : {}),
+        ...(limit.tavily ? { TAVILY_API_KEY: "tvly-turned" } : {}),
+      }),
+    },
+    pruefen,
+  });
   const dienstschluessel = dienstschluesselErstellen({
     db,
     geheimnis: limit.ohneSchluesselGeheimnis ? undefined : SCHLUESSEL_GEHEIMNIS,
-    angeboten: { typesafe: true, deepgram: true },
-    pruefaufruf: (dienst, schluessel) => (dienst === "deepgram" ? deepgramPruefen(schluessel, deepgramFetch) : jevPruefen(schluessel, jevFetch)),
+    angeboten: { typesafe: async () => (await dienste.schluessel("typesafe")) !== null, deepgram: true, tavily: true, mistral: true, cohere: true },
+    vorgabe: async (dienst) => (dienst === "mistral" ? await mistralVonTurned() : await dienste.schluessel(dienst)) !== null,
+    pruefaufruf: pruefen,
   });
   const jev = jevErstellen({
-    schluessel: "ts-turned",
+    schluessel: () => dienste.schluessel("typesafe"),
     eigenerSchluessel: (personId) => dienstschluessel.schluessel(personId, "typesafe"),
     fetch: jevFetch,
     protokoll: verbrauchInDatenbank(db),
-  });
+    kostenlimit,
+});
   const modellwahl = modellwahlErstellen({
     db,
     umgebung: { BETTER_AUTH_SECRET: AUTH_GEHEIMNIS, ...(limit.modellUmgebung ?? MODELL_UMGEBUNG) },
@@ -282,8 +338,13 @@ function umgebungAuf(
   const turned = limit.modellUmgebung
     ? () => modellwahl.zugang("gut")
     : () => Promise.resolve({ ...wahl, schluessel: "nur-fuer-tests" });
+  // Ticket 466: ohne `claudeCode` gibt es keine CLI, auch wenn auf diesem Rechner eine installiert ist.
+  const claudeCode = claudeCodeZugangErstellen({
+    db,
+    suchen: limit.claudeCode ?? (() => Promise.resolve({ stand: { stand: "fehlt", version: null, mindestens: "2.1.259" }, programm: null })),
+  });
   const gateway = gatewayMitWahl({
-    zugang: zugangNachModus(eigenerSchluessel, "gut", turned),
+    zugang: zugangNachModus(eigenerSchluessel, "gut", turned, claudeCode),
     fetch: api.fetch,
     katalog: {
       preis: () => TESTPREIS,
@@ -291,6 +352,7 @@ function umgebungAuf(
       werkzeuge: () => false,
       grenzen: () => ({ ausgabe: 128_000, kontext: 1_000_000 }),
       ton: TESTKATALOG.ton,
+      bilder: TESTKATALOG.bilder,
       ...limit.katalog,
     },
     protokoll: verbrauchInDatenbank(db),
@@ -301,9 +363,18 @@ function umgebungAuf(
     },
   });
   const umschreiber = deepgramErstellen({
-    schluessel: limit.ohneDeepgramSchluessel ? null : "dg-turned",
+    schluessel: () => dienste.schluessel("deepgram"),
     eigenerSchluessel: (personId) => dienstschluessel.schluessel(personId, "deepgram"),
     fetch: deepgramFetch,
+    protokoll: verbrauchInDatenbank(db),
+    kostenlimit,
+    ...(limit.jetzt ? { jetzt: limit.jetzt } : {}),
+  });
+  const websuche = websucheErstellen({
+    guenstig: gateway,
+    schluessel: (dienst) => dienste.schluessel(dienst),
+    eigenerSchluessel: (personId, dienst) => dienstschluessel.schluessel(personId, dienst),
+    fetch: tavilyFetch,
     protokoll: verbrauchInDatenbank(db),
     kostenlimit,
     ...(limit.jetzt ? { jetzt: limit.jetzt } : {}),
@@ -312,14 +383,33 @@ function umgebungAuf(
   const auftraege: EinleseAuftrag[] = [];
   const bedeutung = limit.cohere
     ? cohereErstellen({
-        schluessel: "co-test",
+        schluessel: () => dienste.schluessel("cohere"),
+        eigenerSchluessel: (personId) => dienstschluessel.schluessel(personId, "cohere"),
         fetch: limit.cohere.fetch,
         protokoll: verbrauchInDatenbank(db),
         kostenlimit,
         ...(limit.jetzt ? { jetzt: limit.jetzt } : {}),
       })
     : null;
-  const einleser = einleserErstellen({ db, ablage, guenstig: gateway, bedeutung });
+  const einleser = einleserErstellen({
+    db,
+    ablage,
+    guenstig: gateway,
+    bedeutung,
+    leser: {
+      jev,
+      kostenlimit,
+      mistral: mistralLeserErstellen({
+        schluessel: mistralVonTurned,
+        eigenerSchluessel: (personId) => dienstschluessel.schluessel(personId, "mistral"),
+        fetch: mistralFetch,
+        protokoll: verbrauchInDatenbank(db),
+        kostenlimit,
+        ...(limit.jetzt ? { jetzt: limit.jetzt } : {}),
+      }),
+      ...(limit.jetzt ? { jetzt: limit.jetzt } : {}),
+    },
+  });
   const entfernt: { personId: string; nachAuftraegen: number }[] = [];
   const warteschlange = {
     ...warteschlangeSofort(async (auftrag) => {
@@ -331,7 +421,7 @@ function umgebungAuf(
       return Promise.resolve();
     },
   };
-  const vorschreiber = limit.vorschreiben ? vorschreiberErstellen({ db, gateway, bedeutung }) : null;
+  const vorschreiber = limit.vorschreiben ? vorschreiberErstellen({ db, gateway, entscheider: entscheiderWaehlen(limit.entscheider, gateway, db), bedeutung }) : null;
   const app = appErstellen({
     vorschreiber,
     db,
@@ -340,12 +430,22 @@ function umgebungAuf(
     dokumente: { ablage, warteschlange },
     modellwahl,
     eigenerSchluessel,
+    claudeCode,
     dienstschluessel,
+    diensteVonTurned: dienste,
     umschreiber,
+    websuche,
     entscheider: entscheiderWaehlen(limit.entscheider, gateway, db),
     bedeutung,
+    einbettenNachholen: einbettenNachholenErstellen({ db, bedeutung, verwaltungUrl: adminUrl }),
     wochenkosten: kostenlimit.woche,
+    jev,
+    kostenlimit,
     ...(limit.fundstellen === "ohne_angabe" ? {} : { fundstellen: limit.fundstellen ?? null }),
+    ...(limit.handyfotos ? { handyfotos: limit.handyfotos } : {}),
+    ...(limit.handyweg ? { handyweg: limit.handyweg } : {}),
+    ...(limit.jetzt ? { jetzt: limit.jetzt } : {}),
+    kalenderAbruf: limit.kalenderAbruf ?? (() => Promise.reject(new KalenderAbrufFehler("nicht_erreichbar"))),
   });
   const verbindungenSchliessen = async () => {
     await Promise.all([db.schliessen(), anmeldung.schliessen()]);
@@ -372,7 +472,7 @@ function umgebungAuf(
       const formular = optionen.body instanceof FormData;
       if (optionen.body !== undefined && !formular) headers.set("content-type", "application/json");
       if (optionen.cookie) headers.set("cookie", optionen.cookie);
-      const init: RequestInit = { method: optionen.methode ?? (optionen.body === undefined ? "GET" : "POST"), headers };
+      const init: RequestInit = { method: optionen.methode ?? (optionen.body === undefined ? "GET" : "POST"), headers, ...(optionen.signal ? { signal: optionen.signal } : {}) };
       if (optionen.body instanceof FormData) init.body = optionen.body;
       else if (optionen.body !== undefined) init.body = JSON.stringify(optionen.body);
       return Promise.resolve(app.request(`${URSPRUNG}${pfad}`, init));
@@ -415,10 +515,61 @@ export async function personMitPasswort(u: Umgebung, benutzername: string): Prom
   return { cookie, passwort };
 }
 
-/** Liest die Ereignisse eines SSE-Streams von POST /api/turny, geprüft mit dem gemeinsamen Schema. */
+/** Liest die Ereignisse eines SSE-Streams von Turny, geprüft mit dem gemeinsamen Schema. */
 export async function* turnyEreignisse(antwort: Response): AsyncGenerator<TurnyEreignis> {
   if (!antwort.body) throw new Error("Antwort ohne Body");
   for await (const e of sseLesen(antwort.body)) yield turnyEreignisSchema.parse(JSON.parse(e.data));
+}
+
+/** Die Session für `turnyFragen` je Cookie. Sie übersteht `neustarten`, das Cookie gilt dort weiter. */
+const freieSessions = new Map<string, string>();
+
+/**
+ * Die Session, in der die Person mit Turny frei lernt, Plan aus (Ticket 180). Der Schritt kommt direkt in die Datenbank:
+ * So braucht das Anlegen keinen Modellaufruf, und Aufnahmen und Kosten im Test gehören allein zu den Fragen.
+ */
+export async function freieSession(u: Umgebung, cookie: string): Promise<string> {
+  const da = freieSessions.get(cookie);
+  if (da) return da;
+  const themaId = await themaAnlegen(u, cookie, "Freies Lernen");
+  const lernziele = lernzielListeSchema.parse(
+    await (
+      await u.anfrage(`/api/themen/${themaId}/lernziele`, {
+        cookie,
+        body: { lernziele: [{ wortlaut: "den Kreislauf beschreiben", denkstufe: "remember", erkennbarAn: "", grundlagen: [] }] },
+      })
+    ).json(),
+  );
+  const gestartet = await u.anfrage("/api/sessions", { cookie, body: { themaId, dokumentIds: [], lernzielIds: lernziele.map((l) => l.id) } });
+  const { id } = sessionSchema.parse(await gestartet.json());
+  await u.alsVerwaltung(
+    `INSERT INTO schritt (person_id, session_id, nr, name, status) SELECT person_id, id, 1, 'Kreislauf', 'laeuft' FROM session WHERE id = '${id}';
+     UPDATE session SET plan_an = false WHERE id = '${id}'`,
+  );
+  freieSessions.set(cookie, id);
+  return id;
+}
+
+/** Die Person schreibt Turny in ihrer freien Session, siehe `freieSession`. */
+export async function turnyFragen(u: Umgebung, cookie: string, text: string): Promise<Response> {
+  return u.anfrage(`/api/sessions/${await freieSession(u, cookie)}/turny`, { cookie, body: { text, sicherheit: null } });
+}
+
+/** Rolle und Text jeder Nachricht der freien Session, älteste zuerst. */
+export async function freierVerlauf(u: Umgebung, cookie: string): Promise<{ rolle: string; text: string }[]> {
+  const antwort = await u.anfrage(`/api/sessions/${await freieSession(u, cookie)}/gespraech`, { cookie });
+  return gespraechSchema.parse(await antwort.json()).nachrichten.map(({ rolle, text }) => ({ rolle, text }));
+}
+
+/** Die übersprungenen Fragen einer Session, älteste zuerst. */
+export function ueberspringenLesen(u: Umgebung, personId: string, sessionId: string) {
+  return alsPerson(u.db, personId, (tx) =>
+    tx
+      .select({ art: ueberspringen.art, gruende: ueberspringen.gruende, anderer: ueberspringen.anderer, versuchId: ueberspringen.versuchId })
+      .from(ueberspringen)
+      .where(eq(ueberspringen.sessionId, sessionId))
+      .orderBy(asc(ueberspringen.zeitpunkt), asc(ueberspringen.id)),
+  );
 }
 
 /** Alle Ereignisse eines SSE-Streams, bis er endet. */

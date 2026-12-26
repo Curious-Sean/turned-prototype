@@ -1,6 +1,7 @@
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { alsPerson } from "../src/server/db/client";
-import { notizFuerTurny } from "../src/server/notizen";
+import { notiz as notizTabelle } from "../src/server/db/schema";
 import { dokumentSchema, lernzielListeSchema, linkZieleSchema, markierungSchema, notizSchema, sessionSchema, verlinktVonNachZielSchema, verlinktVonSchema } from "../src/shared/schemas";
 import { pdfBauen } from "./pdf";
 import { hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
@@ -65,10 +66,13 @@ describe("Verlinkt von", () => {
   });
 });
 
-/** Das Markdown, das Turny mit der Notiz bekommt (Ticket 103), gelesen als die Person. */
+/** Das Markdown der Notiz, das Suche und Turny bekommen, gelesen als die Person. */
 async function fuerTurny(cookie: string, id: string) {
   const sitzung = await u.auth.api.getSession({ headers: new Headers({ cookie }) });
-  return (await alsPerson(u.db, sitzung?.user.id ?? "", (tx) => notizFuerTurny(tx, id)))?.markdown;
+  const [zeile] = await alsPerson(u.db, sitzung?.user.id ?? "", (tx) =>
+    tx.select({ markdown: notizTabelle.markdown }).from(notizTabelle).where(eq(notizTabelle.id, id)),
+  );
+  return zeile?.markdown;
 }
 
 describe("Link im Markdown für Turny", () => {

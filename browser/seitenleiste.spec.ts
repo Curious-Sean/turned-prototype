@@ -1,15 +1,14 @@
-import { de, expect, sessionMitAntwort, leisteOeffnen, test, themaVorbereiten } from "./fixtures";
+import { notizSchema, themaSchema } from "../src/shared/schemas";
+import { de, expect, kategorieChip, kategorieWaehlen, sessionMitAntwort, leisteOeffnen, test, themaVorbereiten } from "./fixtures";
 
-test("Reiter Ordner und Inhalte wechseln, + nur bei Ordner", async ({ person: { page } }) => {
+test("Reiter Ordner und Inhalte wechseln", async ({ person: { page } }) => {
   await themaVorbereiten(page, "Pharmakologie");
   const nav = await leisteOeffnen(page);
   const sessions = nav.getByRole("tab", { name: de["leiste.reiter.ordner"] });
   const inhalte = nav.getByRole("tab", { name: de["leiste.reiter.inhalte"] });
-  const plus = nav.getByRole("button", { name: de["leiste.neu"], exact: true });
 
   await expect(sessions).toHaveAttribute("aria-selected", "true");
   await expect(nav.getByRole("button", { name: "Pharmakologie" })).toBeVisible();
-  await expect(plus).toBeVisible();
 
   await inhalte.click();
   await expect(inhalte).toHaveAttribute("aria-selected", "true");
@@ -19,19 +18,63 @@ test("Reiter Ordner und Inhalte wechseln, + nur bei Ordner", async ({ person: { 
   }
   await expect(nav.getByText(de["leiste.inhalte.karten"], { exact: true })).toBeVisible();
   await expect(nav.getByRole("button", { name: "Pharmakologie" })).toBeHidden();
-  await expect(plus).toBeHidden();
 
   await sessions.click();
   await expect(nav.getByRole("button", { name: "Pharmakologie" })).toBeVisible();
-  await expect(plus).toBeVisible();
 });
 
-test("+ der Seitenleiste öffnet Neues Thema", async ({ person: { page } }) => {
+// Ticket 350: Das Plus an einer Art unter "Inhalte" legt einen Eintrag dieser Art an, an "Fehler" fehlt es.
+test("Plus im Reiter Inhalte, Fehler ohne Plus (Ticket 350)", async ({ person: { page } }) => {
   const nav = await leisteOeffnen(page);
-  await expect(nav.getByText(de["leiste.keine_themen"])).toBeVisible();
-  await nav.getByRole("button", { name: de["leiste.neu"], exact: true }).click();
-  await nav.getByRole("button", { name: new RegExp(`${de["leiste.neu.thema"]}$`) }).click();
+  await nav.getByRole("tab", { name: de["leiste.reiter.inhalte"] }).click();
+  const zeile = (art: "fehler" | "lernziele" | "todos") => nav.locator(".zeile").filter({ has: page.getByRole("button", { name: new RegExp(`^${de[`leiste.inhalte.${art}`]}( \\d+)?$`) }) });
+  await expect(zeile("fehler").locator(".zeilen-aktionen")).toHaveCount(0);
+  await expect(zeile("lernziele").locator(".zeilen-aktionen")).toHaveCount(0);
+  await zeile("todos").hover();
+  await zeile("todos").getByRole("button", { name: de["todo.neu"] }).click();
   await expect(nav).toBeHidden();
+  await expect(page.getByRole("heading", { name: de["leiste.inhalte.todos"] })).toBeVisible();
+  await expect(page.getByRole("button", { name: de["todo.neu"] })).toHaveAttribute("aria-expanded", "true");
+});
+
+// Ticket 350: Zu- und wieder aufgeklappt zeigt die Seitenleiste denselben Reiter und dieselben aufgeklappten Abschnitte.
+test("Seitenleiste behält Reiter und Aufgeklapptes beim Zu- und Aufklappen (Ticket 350)", async ({ person: { page } }) => {
+  // Den Pfeil zeigt ein Thema erst, wenn etwas darin liegt.
+  const headers = { origin: process.env.TURNED_BROWSER_URL ?? "" };
+  const thema = themaSchema.parse(await (await page.request.post("/api/themen", { headers, data: { name: "Pharmakologie" } })).json());
+  const notiz = notizSchema.parse(await (await page.request.post("/api/notizen", { headers, data: {} })).json());
+  await page.request.patch(`/api/notizen/${notiz.id}`, { headers, data: { titel: "Rezeptoren", themaId: thema.id } });
+  await page.reload();
+  let nav = await leisteOeffnen(page);
+  await nav.getByRole("tab", { name: de["leiste.reiter.inhalte"] }).click();
+  await nav.getByRole("button", { name: de["leiste.schliessen"] }).click();
+  nav = await leisteOeffnen(page);
+  await expect(nav.getByRole("tab", { name: de["leiste.reiter.inhalte"] })).toHaveAttribute("aria-selected", "true");
+
+  await nav.getByRole("tab", { name: de["leiste.reiter.ordner"] }).click();
+  const pfeil = nav.locator(".leiste-thema > .zeile").filter({ hasText: "Pharmakologie" }).locator("button.pfeil");
+  const vorher = await pfeil.getAttribute("aria-expanded");
+  await pfeil.click();
+  const nachher = vorher === "true" ? "false" : "true";
+  await expect(pfeil).toHaveAttribute("aria-expanded", nachher);
+  await nav.getByRole("button", { name: de["leiste.schliessen"] }).click();
+  nav = await leisteOeffnen(page);
+  await expect(nav.getByRole("tab", { name: de["leiste.reiter.ordner"] })).toHaveAttribute("aria-selected", "true");
+  await expect(nav.locator(".leiste-thema > .zeile").filter({ hasText: "Pharmakologie" }).locator("button.pfeil")).toHaveAttribute("aria-expanded", nachher);
+});
+
+// Ticket 309: Ohne Ordner und Themen legt "Thema" in "Ersten Ordner oder erstes Thema erstellen" das erste Thema an, danach das Plus am Thema.
+test("Neues Thema aus der Seitenleiste", async ({ person: { page } }) => {
+  let nav = await leisteOeffnen(page);
+  await expect(nav.locator("p.leer")).toHaveText("Ersten Ordner oder erstes Thema erstellen");
+  await nav.getByRole("button", { name: de["leiste.neu.thema"], exact: true }).click();
+  await expect(nav).toBeHidden();
+  await expect(page.getByRole("dialog", { name: de["neues_thema.titel"] })).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await themaVorbereiten(page, "Pharmakologie");
+  nav = await leisteOeffnen(page);
+  await nav.locator(".leiste-thema > .zeile").filter({ hasText: "Pharmakologie" }).getByRole("button", { name: de["leiste.plus_thema"] }).click();
   await expect(page.getByRole("dialog", { name: de["neues_thema.titel"] })).toBeVisible();
 });
 
@@ -41,7 +84,7 @@ test("Zweite Person sieht die Themen der ersten nicht", async ({ person: { page 
 
   const andere = await zweitePerson();
   const nav = await leisteOeffnen(andere.page);
-  await expect(nav.getByText(de["leiste.keine_themen"])).toBeVisible();
+  await expect(nav.locator("p.leer")).toHaveText("Ersten Ordner oder erstes Thema erstellen");
   await expect(nav.getByRole("button", { name: "Geheimes Thema" })).toHaveCount(0);
 });
 
@@ -79,7 +122,9 @@ test("Suche der Seitenleiste findet eine eigene Notiz im Text und öffnet sie (T
   const nav = await leisteOeffnen(page);
   await nav.getByRole("searchbox", { name: de["leiste.suche"] }).fill("henle");
   const treffer = nav.getByRole("list", { name: de["leiste.suche.treffer"] }).getByRole("button", { name: /Niere/ });
-  await expect(treffer).toContainText(de["leiste.suche.art.notizen"]);
+  // Ticket 320: rechts nur das Symbol der Art, das Wort steht in title und aria-label.
+  await expect(treffer).not.toContainText(de["leiste.suche.art.notizen"]);
+  await expect(treffer.getByRole("img", { name: de["leiste.suche.art.notizen"] })).toHaveAttribute("title", de["leiste.suche.art.notizen"]);
   await treffer.click();
 
   await expect(page.getByRole("textbox", { name: de["notiz.titel"] })).toHaveValue("Niere");
@@ -117,7 +162,35 @@ test("Suche im Vollbild und zurück: dieselben Treffer, ein Klick öffnet wie in
   await nav.getByRole("button", { name: de["leiste.suche.gross"] }).click();
   await nav.getByRole("searchbox", { name: de["leiste.suche"] }).fill("henle");
   const treffer = nav.getByRole("list", { name: de["leiste.suche.treffer"] }).getByRole("button", { name: /Niere/ });
-  await expect(treffer).toContainText(de["leiste.suche.art.notizen"]);
+  // Ticket 320: Der Chip "Notizen" zählt die Notiz, "Skizzen" hat nichts und lässt sich nicht wählen.
+  await kategorieWaehlen(nav, de["leiste.inhalte.notizen"]);
+  await expect(kategorieChip(nav, de["leiste.inhalte.notizen"])).toHaveText(`${de["leiste.inhalte.notizen"]}1`);
+  await expect(kategorieChip(nav, de["leiste.inhalte.skizzen"])).toBeDisabled();
+  // Ticket 320: rechts nur das Symbol der Art, das Wort steht in title und aria-label.
+  await expect(treffer).not.toContainText(de["leiste.suche.art.notizen"]);
+  await expect(treffer.getByRole("img", { name: de["leiste.suche.art.notizen"] })).toHaveAttribute("title", de["leiste.suche.art.notizen"]);
   await treffer.click();
   await expect(page.getByRole("textbox", { name: de["notiz.titel"] })).toHaveValue("Niere");
+});
+
+// Ticket 397: Jede Art unter "Inhalte" zeigt die Zahl ihrer Einträge, nicht nur "Notizen" und "Skizzen".
+test("Jede Art im Reiter Inhalte zeigt ihre Zahl (Ticket 397)", async ({ person: { page } }) => {
+  await themaVorbereiten(page, "Pharmakologie");
+  const nav = await leisteOeffnen(page);
+  await nav.getByRole("tab", { name: de["leiste.reiter.inhalte"] }).click();
+  const zeile = (art: "karten" | "mitschriften" | "diagramme" | "quellen" | "lernziele" | "sessions" | "notizen" | "skizzen" | "todos") => nav.locator(".zeile").filter({ has: page.getByRole("button", { name: new RegExp(`^${de[`leiste.inhalte.${art}`]}( \\d+)?$`) }) });
+  for (const art of ["karten", "mitschriften", "diagramme", "quellen", "lernziele", "sessions", "notizen", "skizzen", "todos"] as const) {
+    await expect(zeile(art).locator(".anzahl")).toHaveText(/^\d+$/);
+  }
+  await expect(zeile("todos").locator(".anzahl")).toHaveText("0");
+
+  // Nach dem Anlegen eines Todos zeigt die neu geöffnete Leiste 1, ohne die Seite neu zu laden.
+  await zeile("todos").hover();
+  await zeile("todos").getByRole("button", { name: de["todo.neu"] }).click();
+  await page.getByRole("textbox", { name: de["todo.titel"] }).fill("Pharmakologie wiederholen");
+  await page.getByRole("button", { name: de["todo.speichern"] }).click();
+  await expect(page.getByRole("list", { name: de["leiste.inhalte.todos"] }).getByText("Pharmakologie wiederholen")).toBeVisible();
+  const nav2 = await leisteOeffnen(page);
+  await nav2.getByRole("tab", { name: de["leiste.reiter.inhalte"] }).click();
+  await expect(nav2.locator(".zeile").filter({ has: page.getByRole("button", { name: new RegExp(`^${de["leiste.inhalte.todos"]}( \\d+)?$`) }) }).locator(".anzahl")).toHaveText("1");
 });

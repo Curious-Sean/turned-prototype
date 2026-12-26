@@ -2,7 +2,7 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { verbrauchLesen } from "../src/server/gateway";
 import { fehlerSchema, modellzugangSchema, profilSchema } from "../src/shared/schemas";
-import { alleEreignisse, personAnmelden, TESTPREIS, umgebungErstellen, type Umgebung } from "./umgebung";
+import { alleEreignisse, personAnmelden, TESTPREIS, umgebungErstellen, type Umgebung, turnyFragen } from "./umgebung";
 import { zipLesen } from "./zip";
 
 // Ticket 51: Eigener API-Schlüssel pro Person (ADR 0007). In den Einstellungen wählt die Person zwischen "Modell von
@@ -135,7 +135,7 @@ describe("Prüfaufruf beim Speichern", () => {
   test("ein Modell ausserhalb der Auswahl lehnt der Server ab, ohne Aufruf", async () => {
     const vorher = u.api.anfragen.length;
 
-    const antwort = await speichern({ anbieter: "openrouter", gut: "nvidia/nemotron-3.5-lightning", guenstig: null, schluessel: "sk-x" });
+    const antwort = await speichern({ anbieter: "google", gut: "gemini-3.1-flash-image", guenstig: null, schluessel: "sk-x" });
 
     expect(antwort.status).toBe(400);
     expect(u.api.anfragen.length).toBe(vorher);
@@ -171,7 +171,7 @@ describe("Gateway nach Modus", () => {
   test("mit eigenem Schlüssel antwortet Turny über Schlüssel und Modell der Person, ohne Kostenlimit", async () => {
     const cookie = await personMitSchluessel("eva", "anthropic/claude-sonnet-5.5");
 
-    const ereignisse = await alleEreignisse(await u.anfrage("/api/turny", { cookie, body: { text: "Hallo" } }));
+    const ereignisse = await alleEreignisse(await turnyFragen(u, cookie, "Hallo"));
 
     expect(ereignisse.at(-1)?.art).toBe("fertig");
     expect(u.api.anfragen.at(-1)).toMatchObject({ model: "anthropic/claude-sonnet-5.5" });
@@ -180,7 +180,7 @@ describe("Gateway nach Modus", () => {
 
   test("tokenverbrauch hält den Modus fest", async () => {
     const cookie = await personMitSchluessel("ida", "anthropic/claude-sonnet-5.5");
-    await alleEreignisse(await u.anfrage("/api/turny", { cookie, body: { text: "Hallo" } }));
+    await alleEreignisse(await turnyFragen(u, cookie, "Hallo"));
 
     expect((await verbrauchLesen(u.db, await personIdVon(u, "ida"))).map((v) => v.modus)).toEqual(["eigenerSchluessel"]);
   });
@@ -188,7 +188,7 @@ describe("Gateway nach Modus", () => {
   test("ein Modell ohne Preis antwortet, seine Kosten bleiben leer", async () => {
     const cookie = await personMitSchluessel("ole", "openrouter/auto");
 
-    const ereignisse = await alleEreignisse(await u.anfrage("/api/turny", { cookie, body: { text: "Hallo" } }));
+    const ereignisse = await alleEreignisse(await turnyFragen(u, cookie, "Hallo"));
 
     expect(ereignisse.at(-1)?.art).toBe("fertig");
     expect((await verbrauchLesen(u.db, await personIdVon(u, "ole"))).map((v) => v.kostenDollar)).toEqual([null]);
@@ -197,7 +197,7 @@ describe("Gateway nach Modus", () => {
   test("im Modus Modell von turned gilt das Kostenlimit weiter", async () => {
     const cookie = await personAnmelden(u, "tim");
 
-    const ereignisse = await alleEreignisse(await u.anfrage("/api/turny", { cookie, body: { text: "Hallo" } }));
+    const ereignisse = await alleEreignisse(await turnyFragen(u, cookie, "Hallo"));
 
     expect(ereignisse.at(-1)?.art).toBe("pausiert");
   });
@@ -220,7 +220,13 @@ describe("Auswahllisten", () => {
 
     expect(auswahl.gut.map((a) => a.anbieter)).toEqual(["anthropic", "openai", "mistral", "google", "openrouter"]);
     const openrouter = auswahl.gut.find((a) => a.anbieter === "openrouter")?.modelle ?? [];
-    expect(openrouter).toContainEqual({ id: "openrouter/auto", name: expect.any(String) as string, eingabe: null, ausgabe: null });
+    expect(openrouter).toContainEqual({
+      id: "openrouter/auto",
+      name: expect.any(String) as string,
+      eingabe: null,
+      ausgabe: null,
+      bilder: true,
+    });
     expect(openrouter.find((m) => m.id === "anthropic/claude-opus-5.5")?.eingabe).toBeGreaterThan(0);
   });
 
@@ -229,8 +235,9 @@ describe("Auswahllisten", () => {
     const ids = (art: "gut" | "guenstig", anbieter: string) =>
       auswahl[art].find((a) => a.anbieter === anbieter)?.modelle.map((m) => m.id) ?? [];
 
-    // Ohne Bilder als Eingabe für keines, ohne Werkzeugaufrufe nur für das günstige.
-    expect(ids("gut", "openrouter")).not.toContain("nvidia/nemotron-3.5-lightning");
+    // Ohne Bilder als Eingabe nur für das gute, mit Angabe für den Hinweis (Ticket 264). Ohne Werkzeuge nur für das günstige.
+    const nemotron = auswahl.gut.find((a) => a.anbieter === "openrouter")?.modelle.find((m) => m.id === "nvidia/nemotron-3.5-lightning");
+    expect(nemotron?.bilder).toBe(false);
     expect(ids("guenstig", "openrouter")).not.toContain("nvidia/nemotron-3.5-lightning");
     expect(ids("gut", "openai")).not.toContain("gpt-image-2");
     expect(ids("guenstig", "openai")).toContain("gpt-image-2");
@@ -285,7 +292,7 @@ describe("Kosten im Profil", () => {
 
   async function mitSchluesselAntworten(cookie: string, gut: string) {
     await u.anfrage("/api/modellzugang", { cookie, methode: "PUT", body: { anbieter: "openrouter", gut, guenstig: null, schluessel: "sk-1" } });
-    await alleEreignisse(await u.anfrage("/api/turny", { cookie, body: { text: "Hallo" } }));
+    await alleEreignisse(await turnyFragen(u, cookie, "Hallo"));
   }
 
   test("ein Aufruf ohne Preis macht die Kosten des Monats unbekannt", async () => {
@@ -329,7 +336,7 @@ describe("Schlüssel löschen", () => {
     expect(antwort.status).toBe(200);
     expect(modellzugangSchema.parse(await antwort.json()).stand).toEqual({ modus: "turned" });
     expect(await zeilenRoh(u)).toEqual([]);
-    const ereignisse = await alleEreignisse(await u.anfrage("/api/turny", { cookie, body: { text: "Hallo" } }));
+    const ereignisse = await alleEreignisse(await turnyFragen(u, cookie, "Hallo"));
     expect(ereignisse.at(-1)?.art).toBe("fertig");
     expect(u.api.kopfzeilen.at(-1)?.get("x-api-key")).toBe("nur-fuer-tests");
   });

@@ -1,6 +1,8 @@
 import { z } from "zod";
-import { KostenlimitErreicht, type Verbrauchsprotokoll } from "./gateway";
+import { abrechnungErstellen } from "./abrechnung";
+import type { Verbrauchsprotokoll } from "./gateway";
 import type { Kostenlimit } from "./gateway/kostenlimit";
+import { schluesselSchwaerzen } from "./verschluesselung";
 
 // Umschrift des Mikrofons über Deepgram, Ticket 203 (entschieden am 15.12.2026 vom Gründer). Ohne eigenen Schlüssel der
 // Person läuft sie über DEEPGRAM_API_KEY von turned und zählt zum Kostenlimit; mit eigenem Schlüssel darüber, ohne Limit
@@ -80,9 +82,9 @@ async function anfragen(fetch: typeof globalThis.fetch, schluessel: string, ton:
       signal: AbortSignal.timeout(ZEITGRENZE_MS),
     });
   } catch (fehler) {
-    throw new DeepgramFehler(`Deepgram nicht erreichbar: ${fehler instanceof Error ? fehler.message : String(fehler)}`);
+    throw new DeepgramFehler(`Deepgram nicht erreichbar: ${schluesselSchwaerzen(fehler instanceof Error ? fehler.message : String(fehler), schluessel)}`);
   }
-  const text = await antwort.text();
+  const text = schluesselSchwaerzen(await antwort.text(), schluessel);
   if (antwort.status !== 200) {
     let grund: string;
     try {
@@ -148,44 +150,37 @@ export function deepgramErstellen({
   kostenlimit,
   jetzt = () => new Date(),
 }: {
-  schluessel: string | null;
+  /** Der Schlüssel von turned, fest oder bei jedem Aufruf neu gelesen (Ticket 261). null: keiner eingerichtet. */
+  schluessel: string | null | (() => Promise<string | null>);
   eigenerSchluessel?: (personId: string) => Promise<string | null>;
   fetch?: typeof globalThis.fetch;
   protokoll?: Verbrauchsprotokoll;
   kostenlimit?: Kostenlimit;
   jetzt?: () => Date;
 }): Umschreiber {
+  const abrechnung = abrechnungErstellen({ protokoll, kostenlimit, jetzt });
   return {
     umschreiben: async (ton, personId) => {
       const eigen = eigenerSchluessel ? await eigenerSchluessel(personId) : null;
-      const zugang = eigen ?? schluessel;
-      if (zugang === null) throw new KeinDeepgramSchluessel("DEEPGRAM_API_KEY fehlt in .env, und die Person hat keinen eigenen Deepgram-Schlüssel.");
-      if (eigen === null && kostenlimit) {
-        const stand = await kostenlimit.pruefen(personId, jetzt());
-        if (stand.erreicht) throw new KostenlimitErreicht(stand.bis);
+      const zugang = eigen ?? (typeof schluessel === "function" ? await schluessel() : schluessel);
+      if (zugang === null) {
+        throw new KeinDeepgramSchluessel("Kein Deepgram-Schlüssel: weder auf der Seite Modelle noch in DEEPGRAM_API_KEY, und die Person hat keinen eigenen.");
       }
-      const antwort = await anfragen(fetch, zugang, ton);
-      if (protokoll) {
-        const sekunden = antwort.metadata?.duration ?? null;
-        await protokoll(
-          personId,
-          {
+      const antwort = await abrechnung.aufrufen(
+        { personId, eigen: eigen !== null },
+        () => anfragen(fetch, zugang, ton),
+        (a) => {
+          const sekunden = a.metadata?.duration ?? null;
+          return {
             anbieter: "deepgram",
             modell: DEEPGRAM_MODELL,
             zweck: "umschrift",
             sessionId: null,
-            eingabeTokens: null,
-            cacheGelesenTokens: null,
-            cacheGeschriebenTokens: null,
-            ausgabeTokens: null,
             tonSekunden: sekunden,
             kostenDollar: sekunden === null ? null : (sekunden / 60) * DEEPGRAM_PREIS_PRO_MINUTE,
-            modus: eigen === null ? "turned" : "eigenerSchluessel",
-            zeitpunkt: jetzt(),
-          },
-          null,
-        );
-      }
+          };
+        },
+      );
       return antwort.results.channels
         .map((k) => k.alternatives[0]?.transcript ?? "")
         .join(" ")

@@ -2,6 +2,7 @@ import { Fragment, useState } from "react";
 import type { Schluessel } from "../shared/woerterbuch";
 import { useT } from "./sprache";
 import { Icon } from "./Icon";
+import { DialogHintergrund } from "./DialogHintergrund";
 
 /** Was die Person vor dem Start abhaken kann, mit Erklärung darunter, in der Reihenfolge des Mockups. */
 const PUNKTE: { text: Schluessel; hilfe?: Schluessel }[] = [
@@ -89,7 +90,7 @@ export function Ablenkungen(props: { starten: (nichtMehrFragen: boolean) => void
   const [nichtMehr, setNichtMehr] = useState(false);
   const alle = erledigt.length === PUNKTE.length;
   return (
-    <div className="dialog-hintergrund">
+    <DialogHintergrund>
       <div className="dialog schmal" role="dialog" aria-modal="true" aria-labelledby="ablenkung-titel">
         <div className="dialog-kopf">
           <h3 id="ablenkung-titel">{t("ablenkung.titel")}</h3>
@@ -141,6 +142,6 @@ export function Ablenkungen(props: { starten: (nichtMehrFragen: boolean) => void
           </button>
         </div>
       </div>
-    </div>
+    </DialogHintergrund>
   );
 }

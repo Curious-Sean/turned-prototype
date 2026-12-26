@@ -1,0 +1,5 @@
+Die PDFs in diesem Ordner sind Auszüge aus "The Sourdough Framework" von Hendrik Kleinwächter,
+https://github.com/hendricius/the-sourdough-framework
+Lizenz: CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/
+Änderung: Auszug, Titelseite ergänzt von Turned. Die Dateien samt Titelseite stehen unter derselben Lizenz.
+Der Autor hat mit Turned nichts zu tun und unterstützt Turned nicht.

@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import { bildbeschreibung, dokument, seite, thema } from "./db/schema";
@@ -7,6 +7,7 @@ import { abschnittText, type Auftraggeber, type Bedeutung } from "./bedeutung";
 import { SUCHTREFFER_HOECHSTENS } from "./gateway/werkzeuge";
 import type { Angemeldet } from "./http";
 import type { Bedeutungsstand, Fehler, Suchergebnis, Suchtreffer } from "../shared/schemas";
+import { anfrageZerlegen, genauMuster, ohneAnfuehrungszeichen, suchwoerter } from "../shared/freitext";
 
 // Suche im Material auf dem Server, Ticket 14 (01-architektur.md, "Material und Suche", ADR 0004, Ergänzung vom
 // 09.12.2026). Zwei Ranglisten in Postgres, verbunden wie bei qmd mit Reciprocal Rank Fusion:
@@ -44,6 +45,11 @@ const UMFELD_NACH = 80;
 /** Worin gesucht wird: in diesen Dokumenten der Person oder, ohne Angabe, in allen ihren Dokumenten. */
 export interface Suchbereich {
   dokumentIds?: string[];
+  /**
+   * Ticket 323: Wortfolgen, die auf jeder gefundenen Seite genau so stehen müssen, Zeichen für Zeichen mit Gross- und
+   * Kleinschreibung und Leerzeichen (`genauMuster`, Ticket 363). Die Person schreibt sie in Anführungszeichen. Turnys Werkzeug setzt keine.
+   */
+  genau?: string[];
 }
 
 /** Eine Seite in einer Rangliste. */
@@ -51,11 +57,6 @@ type Rang = {
   dokument_id: string;
   nr: number;
 };
-
-/** Wörter der Anfrage, klein geschrieben. */
-function woerter(anfrage: string): string[] {
-  return [...new Set((anfrage.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter(Boolean))];
-}
 
 /** Maskiert % _ und \ für LIKE. */
 function likeMaskiert(wort: string): string {
@@ -74,6 +75,17 @@ function bereichBedingung(bereich: Suchbereich, spalte = sql`s.dokument_id`) {
   return sql`${imBereich} AND d.status = 'bereit'`;
 }
 
+/** Ticket 323: Bedingung, dass `text` jede Wortfolge des Suchbereichs enthält. Ohne Wortfolge TRUE. */
+function genauBedingung(bereich: Suchbereich, text: SQL) {
+  const genau = bereich.genau ?? [];
+  if (genau.length === 0) return sql`TRUE`;
+  return sql.join(
+    // Ticket 363: wie `genauMuster` Zeichen für Zeichen, mit Gross- und Kleinschreibung.
+    genau.map((p) => sql`strpos(${text}, ${p}) > 0`),
+    sql` AND `,
+  );
+}
+
 /** Eine feste Zahl im SQL. Als Parameter hielte Postgres 0.75 für eine ganze Zahl. */
 function zahl(wert: number) {
   return sql.raw(`${String(wert)}::float8`);
@@ -85,7 +97,7 @@ async function nachBm25(tx: AppDb, anfrage: string, bereich: Suchbereich): Promi
     WITH seiten AS (
       SELECT s.dokument_id, s.nr, to_tsvector('german', s.text) AS v
       FROM seite s JOIN dokument d ON d.id = s.dokument_id
-      WHERE ${bereichBedingung(bereich)}
+      WHERE ${bereichBedingung(bereich)} AND ${genauBedingung(bereich, sql`s.text`)}
     ),
     laengen AS (
       SELECT dokument_id, nr, (SELECT coalesce(sum(cardinality(u.positions)), 0) FROM unnest(v) u)::float8 AS laenge
@@ -117,17 +129,18 @@ async function nachBm25(tx: AppDb, anfrage: string, bereich: Suchbereich): Promi
 /**
  * Rangliste nach Teilwörtern: Seiten, in deren Text ein Wort der Anfrage irgendwo steht, auch mitten in einem Wort.
  * Zuerst Seiten mit mehr verschiedenen Wörtern der Anfrage, dann mit mehr Vorkommen. Der Index aus pg_trgm
- * (Migration 0031) findet die Seiten, ohne jede zu lesen.
+ * (Migration 0031) findet die Seiten, ohne jede zu lesen. Ticket 323: ohne Füllwörter wie "die" oder "will"
+ * (`suchwoerter`), sonst träfe ein ganzer Satz jede Seite.
  */
 async function nachTeilwoertern(tx: AppDb, anfrage: string, bereich: Suchbereich): Promise<Rang[]> {
-  const teile = woerter(anfrage).filter((w) => w.length >= TEILWORT_MINDESTENS);
+  const teile = suchwoerter(anfrage).filter((w) => w.length >= TEILWORT_MINDESTENS);
   if (teile.length === 0) return [];
   const muster = `{${teile.map((w) => `"${`%${likeMaskiert(w)}%`.replace(/["\\]/g, (z) => `\\${z}`)}"`).join(",")}}`;
   const roh = textListe(teile);
   const ergebnis = await tx.execute<Rang>(sql`
     SELECT s.dokument_id, s.nr
     FROM seite s JOIN dokument d ON d.id = s.dokument_id
-    WHERE ${bereichBedingung(bereich)} AND lower(s.text) LIKE ANY (${muster}::text[])
+    WHERE ${bereichBedingung(bereich)} AND ${genauBedingung(bereich, sql`s.text`)} AND lower(s.text) LIKE ANY (${muster}::text[])
     ORDER BY
       (SELECT count(*) FROM unnest(${roh}::text[]) w WHERE strpos(lower(s.text), w) > 0) DESC,
       (SELECT sum((length(lower(s.text)) - length(replace(lower(s.text), w, ''))) / length(w))
@@ -155,13 +168,19 @@ async function nachBedeutung(tx: AppDb, anfrage: string, bereich: Suchbereich, {
   const ergebnis = await tx.execute<Rang>(sql`
     SELECT s.dokument_id, s.nr
     FROM abschnitt s JOIN dokument d ON d.id = s.dokument_id
-    WHERE ${bereichBedingung(bereich)} AND s.embedding IS NOT NULL
+    WHERE ${bereichBedingung(bereich)} AND s.embedding IS NOT NULL AND ${genauAufSeite(bereich)}
     GROUP BY s.dokument_id, s.nr
     ORDER BY max((SELECT sum(x * y) FROM unnest(s.embedding, ${`{${vektor.join(",")}}`}::real[]) AS t(x, y))) DESC,
       s.dokument_id, s.nr
     LIMIT ${KANDIDATEN}
   `);
   return ergebnis.rows;
+}
+
+/** Ticket 323: Bedingung für einen Abschnitt `s`, dass seine Seite jede Wortfolge des Suchbereichs enthält. */
+function genauAufSeite(bereich: Suchbereich) {
+  if (!bereich.genau?.length) return sql`TRUE`;
+  return sql`EXISTS (SELECT 1 FROM seite p WHERE p.dokument_id = s.dokument_id AND p.nr = s.nr AND ${genauBedingung(bereich, sql`p.text`)})`;
 }
 
 /** Verbindet Ranglisten nach Reciprocal Rank Fusion. Bei gleichem Wert zählt die Reihenfolge der ersten Liste. */
@@ -234,6 +253,8 @@ export async function suchen(
   sinn: NachSinn | null = null,
 ): Promise<Suchtreffer[]> {
   if (bereich.dokumentIds?.length === 0) return [];
+  // Ticket 261: Ohne eingerichteten Cohere-Schlüssel nur nach Wortlaut, ohne Fehler im Log.
+  if (sinn && !(await sinn.bedeutung.eingerichtet(sinn.wer.personId))) sinn = null;
   const ranglisten = [await nachBm25(tx, anfrage, bereich), await nachTeilwoertern(tx, anfrage, bereich)];
   const nachSinn = sinn ? await nachBedeutung(tx, anfrage, bereich, sinn) : null;
   if (nachSinn) ranglisten.push(nachSinn);
@@ -268,11 +289,12 @@ export async function suchen(
     );
   const seiteVon = (r: Rang) => seiten.find((x) => x.dokumentId === r.dokument_id && x.nr === r.nr);
   if (sinn) beste = await neuOrdnen(anfrage, beste, seiteVon, sinn);
-  const anfrageWoerter = woerter(anfrage);
+  const anfrageWoerter = suchwoerter(anfrage);
   return beste.slice(0, TREFFER_HOECHSTENS).flatMap((r) => {
     const s = seiteVon(r);
     if (!s) return [];
-    const { von, bis } = bereichFinden(s.text, anfrageWoerter, staemme);
+    const genau = (bereich.genau ?? []).map((p) => genauMuster(p).exec(s.text)).find((m) => m !== null);
+    const { von, bis } = genau ? { von: genau.index, bis: genau.index + genau[0].length } : bereichFinden(s.text, anfrageWoerter, staemme);
     return [
       {
         dokumentId: s.dokumentId,
@@ -302,8 +324,9 @@ export const NAMENSTREFFER_HOECHSTENS = 5;
  * Mit `bereich` nur in diesen Dokumenten (Ticket 207).
  */
 export async function nachNamenSuchen(tx: AppDb, anfrage: string, bereich: Suchbereich = {}): Promise<Suchtreffer[]> {
-  const teile = woerter(anfrage);
-  if (teile.length === 0 || bereich.dokumentIds?.length === 0) return [];
+  // Ticket 323: Füllwörter eines Satzes zählen nicht, Wortfolgen in Anführungszeichen müssen genau so im Namen stehen.
+  const teile = suchwoerter(anfrage);
+  if ((teile.length === 0 && !bereich.genau?.length) || bereich.dokumentIds?.length === 0) return [];
   const roh = textListe(teile);
   const dokumente = await tx
     .select({
@@ -324,6 +347,7 @@ export async function nachNamenSuchen(tx: AppDb, anfrage: string, bereich: Suchb
         eq(dokument.status, "bereit"),
         bereich.dokumentIds === undefined ? undefined : inArray(dokument.id, bereich.dokumentIds),
         sql`NOT EXISTS (SELECT 1 FROM unnest(${roh}::text[]) w WHERE strpos(lower(${dokument.dateiname}), w) = 0)`,
+        genauBedingung(bereich, sql`${dokument.dateiname}`),
       ),
     )
     .orderBy(desc(dokument.hochgeladenAm), dokument.id)
@@ -367,10 +391,10 @@ async function neuOrdnen(
 
 /**
  * Stand der Suche nach Bedeutung im Suchbereich: "wird_vorbereitet", solange ein eingelesenes Dokument dort noch keine
- * Abschnitte hat. Ohne `bedeutung` "aus".
+ * Abschnitte hat. Ohne `bedeutung` "aus". Mit `personId` zählt ihr eigener Cohere-Schlüssel (Ticket 332).
  */
-export async function bedeutungsstand(tx: AppDb, bereich: Suchbereich, bedeutung: Bedeutung | null): Promise<Bedeutungsstand> {
-  if (bedeutung === null) return "aus";
+export async function bedeutungsstand(tx: AppDb, bereich: Suchbereich, bedeutung: Bedeutung | null, personId?: string): Promise<Bedeutungsstand> {
+  if (bedeutung === null || !(await bedeutung.eingerichtet(personId))) return "aus";
   if (bereich.dokumentIds?.length === 0) return "bereit";
   const ergebnis = await tx.execute<{ offen: boolean }>(sql`
     SELECT EXISTS (
@@ -403,12 +427,20 @@ export function sucheRouten(db: Datenbank, bedeutung: Bedeutung | null = null) {
   routen.get("/suche", async (c) => {
     const eingabe = anfrageSchema.safeParse(c.req.query());
     if (!eingabe.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
-    const { q, dokumentId, filter } = eingabe.data;
+    const { dokumentId, filter } = eingabe.data;
+    // Ticket 323: Wortfolgen in Anführungszeichen filtern, die Ranglisten bekommen die Anfrage ohne die Zeichen.
+    const zerlegt = anfrageZerlegen(eingabe.data.q);
+    const q = ohneAnfuehrungszeichen(zerlegt);
+    const genau = zerlegt.genau;
+    if (q === "") return c.json<Suchergebnis>({ treffer: [], bedeutung: "bereit" });
     const ergebnis = await alsPerson(db, c.var.personId, async (tx): Promise<Suchergebnis | null> => {
-      const mitStand = async (bereich: Suchbereich): Promise<Suchergebnis> => ({
-        treffer: await suchen(tx, q, bereich, bedeutung && { bedeutung, wer: { personId: c.var.personId, sessionId: null } }),
-        bedeutung: await bedeutungsstand(tx, bereich, bedeutung),
-      });
+      const mitStand = async (ohneGenau: Suchbereich): Promise<Suchergebnis> => {
+        const bereich = { ...ohneGenau, genau };
+        return {
+          treffer: await suchen(tx, q, bereich, bedeutung && { bedeutung, wer: { personId: c.var.personId, sessionId: null } }),
+          bedeutung: await bedeutungsstand(tx, bereich, bedeutung, c.var.personId),
+        };
+      };
       if (filter === "nicht_zugeordnet") {
         const lose = await tx
           .select({ id: dokument.id })
@@ -416,12 +448,12 @@ export function sucheRouten(db: Datenbank, bedeutung: Bedeutung | null = null) {
           .where(and(isNull(dokument.themaId), isNull(dokument.sessionId), isNull(dokument.ordnerId)));
         const bereich = { dokumentIds: lose.map((x) => x.id) };
         const imText = await mitStand(bereich);
-        return { ...imText, treffer: [...(await nachNamenSuchen(tx, q, bereich)), ...imText.treffer] };
+        return { ...imText, treffer: [...(await nachNamenSuchen(tx, zerlegt.frei, { ...bereich, genau })), ...imText.treffer] };
       }
       if (dokumentId === undefined) {
         // Die Seitenleiste findet Dokumente auch nach Dateiname, diese Treffer zuerst (Ticket 82).
         const imText = await mitStand({});
-        return { ...imText, treffer: [...(await nachNamenSuchen(tx, q)), ...imText.treffer] };
+        return { ...imText, treffer: [...(await nachNamenSuchen(tx, zerlegt.frei, { genau })), ...imText.treffer] };
       }
       const [d] = await tx
         .select({ themaId: dokument.themaId, sessionId: dokument.sessionId })

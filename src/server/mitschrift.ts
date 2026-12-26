@@ -1,11 +1,11 @@
 import { Hono } from "hono";
-import { and, asc, desc, eq, isNotNull } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, max, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import { aenderung, bewertungspunkt, konzept, mitschrift, nachricht, notiz, person, session, versuch } from "./db/schema";
 import { type Gateway } from "./gateway";
-import { idAusPfad, type Angemeldet } from "./http";
-import { modellFehler } from "./lernziele";
+import { idAusPfad, type Angemeldet, eingabeLesen, idPflicht } from "./http";
+import { modellFehler } from "./modellfehler";
 import {
   abschnitteSichern,
   abschnittOrdnen,
@@ -37,6 +37,7 @@ import {
   type MitschriftAbschnitt,
   type MitschriftBlock,
   type MitschriftWeg,
+  type ZitatQuelle,
   type NeuGruppiert,
   type NotizBlock,
   type Sprache,
@@ -45,8 +46,8 @@ import {
 
 // Die Mitschrift einer Session, Ticket 28. Siehe 03-lernablauf.md, "Mitschrift", und 02-datenmodell.md, Tabellen
 // mitschrift und aenderung. Das günstige Modell schreibt, ausgelöst durch "In die Mitschrift" oder, bei eingeschaltetem
-// "Automatisch", durch eine Bewertung (der Hook `nachBewertung`). Die Person sperrt die Mitschrift und macht jede
-// Änderung des Systems einzeln rückgängig.
+// "Automatisch", durch eine Bewertung (der Hook `nachBewertung`). Die Person sperrt die Mitschrift und nimmt
+// mit dem Zurück-Knopf Klick für Klick die jüngste Änderung zurück, vom System oder von Hand (Ticket 263).
 // Ticket 186: "In die Mitschrift" kennt zwei Wege, für die ganze Antwort und für markierten Text. "Wörtlich" hängt
 // der Code unverändert unten an, ohne Modell. "Umformuliert" schreibt das günstige Modell wie bisher.
 // Ticket 204, ADR 0009: Die Mitschrift ist eine Notiz. Ihr Inhalt steht als BlockNote-JSON in `notiz`, die Person
@@ -79,9 +80,10 @@ Steht über der Mitschrift "Gesperrt", hat die Person sie so festgehalten. Dann 
 
 Fertig bist du, wenn jede Aussage unter "Neu:" genau einmal in der Mitschrift steht.
 
-Der Code liest deine Antwort als JSON. Antworte nur mit JSON ohne Codeblock, in dieser Form:
-{"bloecke":[{"abschnitt":"konzepte","inhalt":"### ..."},{"ersetzt":"B2","inhalt":"### ..."}]}
-Gibt es nichts zu schreiben: {"bloecke":[]}`;
+Gibt es nichts zu schreiben, bleibt "bloecke" leer.`;
+
+/** Die Form der Antwort als Beispiel, für Modelle ohne Schema (Ticket 530). */
+const MITSCHRIFT_FORM = `{"bloecke":[{"abschnitt":"konzepte","inhalt":"### ..."},{"ersetzt":"B2","inhalt":"### ..."}]}`;
 
 /**
  * Regeln für "Neu gruppieren", Ticket 137. Das Modell liefert nur eine Reihenfolge der Marken, den Text der Blöcke
@@ -96,10 +98,10 @@ Unter "Mitschrift bisher:" steht jeder Block hinter seiner Marke wie [B2], nach 
 - Fakten zum selben Thema folgen ihrer Fundstelle, die frühere Seite zuerst.
 Jeder Block bleibt in seinem Abschnitt. Der Code verschiebt nur ganze Blöcke, ihr Text bleibt Zeichen für Zeichen gleich.
 
-Fertig bist du, wenn jede Marke genau einmal in der Liste ihres Abschnitts steht.
+Fertig bist du, wenn jede Marke genau einmal in der Liste ihres Abschnitts steht.`;
 
-Der Code liest deine Antwort als JSON. Antworte nur mit JSON ohne Codeblock, in dieser Form:
-{"faehigkeiten":["B1"],"konzepte":["B3","B2"],"fakten":["B5","B4"]}`;
+/** Die Form der Antwort als Beispiel, für Modelle ohne Schema (Ticket 530). */
+const NEU_GRUPPIEREN_FORM = `{"faehigkeiten":["B1"],"konzepte":["B3","B2"],"fakten":["B5","B4"]}`;
 
 /** Was das Modell auf "Neu gruppieren" liefert: pro Abschnitt die Marken in der neuen Reihenfolge. */
 const gruppierSchema = z.object({
@@ -127,7 +129,7 @@ const ABSCHNITTE = mitschriftAbschnittSchema.options;
  * Stand, mit dem ein Konzept bei "Automatisch" in die Mitschrift kommt (03-lernablauf.md, "Mitschrift"). "told" fehlt:
  * Ein gesagtes Konzept kommt erst, wenn eine spätere Antwort in eigenen Worten ihm einen dieser Stände gibt.
  */
-const KOMMT_HINEIN: Stand[] = ["unaided", "unaided_now", "hinted", "selbst"];
+const KOMMT_HINEIN: Stand[] = ["retained", "unaided", "unaided_now", "hinted", "selbst"];
 
 /** Die Mitschrift der Session als Markdown, für Turny (Ticket 174). Leer: noch nichts geschrieben. */
 export async function mitschriftLesen(tx: AppDb, sessionId: string, sprache: Sprache): Promise<string> {
@@ -278,7 +280,7 @@ async function lesenIn(tx: AppDb, personId: string, sessionId: string, schreibt:
   const { m, inhalt } = stand;
   const [p] = await tx.select({ sprache: person.sprache, automatisch: person.mitschriftAutomatisch }).from(person).where(eq(person.id, personId));
   const aenderungen = await tx
-    .select({ id: aenderung.id, anker: aenderung.anker, nachrichtId: aenderung.nachrichtId, rueckgaengig: aenderung.rueckgaengig })
+    .select({ anker: aenderung.anker, nachrichtId: aenderung.nachrichtId, vonHand: sql<boolean>`${aenderung.standVorher} IS NOT NULL` })
     .from(aenderung)
     .where(and(eq(aenderung.mitschriftId, m.id), eq(aenderung.rueckgaengig, false)))
     .orderBy(desc(aenderung.zeitpunkt), desc(aenderung.id));
@@ -301,11 +303,12 @@ async function lesenIn(tx: AppDb, personId: string, sessionId: string, schreibt:
         abschnitt: e.abschnitt,
         inhalt: schreiben(e.bloecke),
         angehaengt: e.bloecke.some((b) => angehaengt.has(b.id)),
-        aenderungId: aenderungen.find((x) => x.anker === id)?.id ?? null,
       };
     }),
     markdown: alsMarkdown(liste, ABSCHNITT_NAMEN[p?.sprache ?? "de"], schreiben),
     nachrichtIds: [...new Set(aenderungen.flatMap((x) => (x.nachrichtId !== null && x.anker !== null && da.has(x.anker) ? [x.nachrichtId] : [])))],
+    zurueckMoeglich: aenderungen.some((x) => x.anker !== null || x.vonHand),
+    zuletztGeaendert: aenderungen.find((x) => x.anker !== null && da.has(x.anker))?.anker ?? null,
   };
 }
 
@@ -319,6 +322,12 @@ export interface Mitschreiber {
    * als neuen Block ans Ende, ohne Modell.
    */
   eintragen: (personId: string, sessionId: string, nachrichtId: string, weg?: MitschriftWeg, auswahl?: string) => Promise<Mitschrift | null>;
+  /**
+   * Ticket 263: bringt Text in die Mitschrift, den die Person ausserhalb einer Antwort von Turny angestrichen hat, etwa
+   * im PDF, in einer Notiz oder in ihrer eigenen Nachricht. Die zwei Wege wie bei `eintragen`. `quelle` steht als
+   * Fundstelle hinter dem Text, wenn sie ein Dokument nennt.
+   */
+  textEintragen: (personId: string, sessionId: string, text: string, weg?: MitschriftWeg, quelle?: ZitatQuelle) => Promise<Mitschrift | null>;
   /**
    * Der Hook nach einer festgehaltenen Bewertung. Bei eingeschaltetem "Automatisch" und passendem Stand schreibt das
    * günstige Modell die Konzepte des Versuchs hinein. Läuft im Hintergrund und wirft nie.
@@ -367,6 +376,7 @@ export function mitschreiberErstellen({ db, guenstig }: { db: Datenbank; guensti
         sessionId,
         zweck: "mitschrift",
         regeln: REGELN_MITSCHRIFT,
+        form: MITSCHRIFT_FORM,
         rahmen: "",
         verlauf: [{ rolle: "person", text: `${vorher.text}\n\nNeu:\n${neues.text}` }],
       },
@@ -479,6 +489,7 @@ export function mitschreiberErstellen({ db, guenstig }: { db: Datenbank; guensti
           sessionId,
           zweck: "neu_gruppieren",
           regeln: REGELN_NEU_GRUPPIEREN,
+          form: NEU_GRUPPIEREN_FORM,
           rahmen: "",
           verlauf: [{ rolle: "person", text: vorher.text }],
         },
@@ -568,6 +579,18 @@ export function mitschreiberErstellen({ db, guenstig }: { db: Datenbank; guensti
       await nacheinander(sessionId, () => (weg === "woertlich" ? anhaengen(personId, sessionId, neues) : schreiben(personId, sessionId, neues)));
       return lesen(personId, sessionId);
     },
+    async textEintragen(personId, sessionId, text, weg = "umformuliert", quelle) {
+      const da = await alsPerson(db, personId, async (tx) => {
+        const [s] = await tx.select({ id: session.id }).from(session).where(eq(session.id, sessionId));
+        return s !== undefined;
+      });
+      if (!da) return null;
+      // Wie bei einer Antwort von Turny steht die Fundstelle im Dokument hinter dem Text, mit dem Namen der Datei.
+      const stelle = quelle?.art === "dokument" && quelle.name ? ` [${quelle.name}${quelle.seite === undefined ? "" : ` S. ${String(quelle.seite)}`}]` : "";
+      const neues: Neues = { text: `${text}${stelle}` };
+      await nacheinander(sessionId, () => (weg === "woertlich" ? anhaengen(personId, sessionId, neues) : schreiben(personId, sessionId, neues)));
+      return lesen(personId, sessionId);
+    },
     nachBewertung(personId, sessionId, versuchId) {
       void nacheinander(sessionId, async () => {
         const text = await nachBewertungLesen(personId, sessionId, versuchId);
@@ -584,6 +607,65 @@ export function mitschreiberErstellen({ db, guenstig }: { db: Datenbank; guensti
   };
 }
 
+class ZurueckFehler extends Error {
+  constructor(readonly grund: "nicht_gefunden" | "geaendert") {
+    super(grund);
+  }
+}
+
+/** Nach so vielen Sekunden ohne Speichern beginnt, was die Person von Hand schreibt, eine neue Änderung. */
+const PAUSE_VON_HAND_S = 10;
+
+/**
+ * Ticket 263: hält vor dem Speichern fest, wie die Mitschrift vor einer Änderung von Hand stand. Der Editor speichert
+ * kurz nach jedem Tastendruck, darum bleibt Schreiben ohne Pause eine einzige Änderung.
+ */
+async function vonHandFesthalten(tx: AppDb, { m, inhalt }: MitschriftStand): Promise<void> {
+  const [juengste] = await tx
+    .select({
+      id: aenderung.id,
+      weiter: sql<boolean>`${aenderung.standVorher} IS NOT NULL AND NOT ${aenderung.rueckgaengig} AND ${aenderung.zeitpunkt} > now() - make_interval(secs => ${PAUSE_VON_HAND_S})`,
+    })
+    .from(aenderung)
+    .where(eq(aenderung.mitschriftId, m.id))
+    .orderBy(desc(aenderung.zeitpunkt))
+    .limit(1);
+  if (juengste?.weiter) await tx.update(aenderung).set({ zeitpunkt: sql`now()` }).where(eq(aenderung.id, juengste.id));
+  else
+    await tx
+      .insert(aenderung)
+      .values({ personId: m.personId, mitschriftId: m.id, nachher: "", standVorher: { inhalt, anfaenge: m.anfaenge, angehaengt: m.angehaengt } });
+}
+
+/**
+ * Nimmt eine Änderung zurück und speichert. Nach einer Änderung von Hand steht die ganze Mitschrift wieder wie davor. Ein neuer Eintrag verschwindet, ein geänderter bekommt seine
+ * Fassung davor zurück, ein verschobener seine Stelle. Gibt den Grund zurück, wenn es nicht geht, sonst null.
+ */
+async function zuruecknehmen(tx: AppDb, stand: MitschriftStand, a: typeof aenderung.$inferSelect): Promise<"nicht_gefunden" | "geaendert" | null> {
+  const anfaenge = new Set(stand.m.anfaenge);
+  if (a.standVorher !== null) {
+    await speichern(tx, stand, a.standVorher.inhalt, a.standVorher);
+  } else if (a.stelleVorher !== null) {
+    // Ticket 137: Der Eintrag kehrt an seine Stelle von vor "Neu gruppieren" zurück, die anderen rücken nach. Sein
+    // Inhalt zählt hier nicht, eine Änderung von Hand bleibt.
+    const liste = eintraege(stand.inhalt, anfaenge);
+    const e = liste.find((x) => x.bloecke[0]?.id === a.anker);
+    if (!e) return "geaendert";
+    const abschnitt = liste.filter((x) => x.abschnitt === e.abschnitt && x !== e);
+    abschnitt.splice(a.stelleVorher - 1, 0, e);
+    await speichern(tx, stand, abschnittOrdnen(stand.inhalt, e.abschnitt, abschnitt.map((x) => x.bloecke[0]?.id ?? ""), anfaenge));
+  } else {
+    if (!a.bloeckeNachher) return "nicht_gefunden";
+    const stelle = stelleUnveraendert(stand.inhalt, a.bloeckeNachher);
+    if (stelle < 0) return "geaendert";
+    const vorher = a.bloeckeVorher ?? [];
+    if (vorher[0]) anfaenge.add(vorher[0].id);
+    await speichern(tx, stand, ersetzen(stand.inhalt, stelle, a.bloeckeNachher.length, vorher), { anfaenge });
+  }
+  await tx.update(aenderung).set({ rueckgaengig: true }).where(eq(aenderung.id, a.id));
+  return null;
+}
+
 /** Wege zur Mitschrift einer Session. */
 export function mitschriftRouten({ db, mitschreiber }: { db: Datenbank; mitschreiber: Mitschreiber }) {
   const routen = new Hono<Angemeldet>();
@@ -597,32 +679,33 @@ export function mitschriftRouten({ db, mitschreiber }: { db: Datenbank; mitschre
 
   // "In die Mitschrift" an einer Antwort von Turny, ganz oder mit markiertem Text. Schreibt das günstige Modell, wartet die Antwort darauf.
   routen.post("/sessions/:id/mitschrift/eintraege", async (c) => {
-    const id = idAusPfad(c);
-    if (!id) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
-    const eingabe = inDieMitschriftSchema.safeParse(await c.req.json().catch(() => null));
-    if (!eingabe.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
+    const id = idPflicht(c);
+    const eingabe = await eingabeLesen(c, inDieMitschriftSchema);
     try {
-      const m = await mitschreiber.eintragen(c.var.personId, id, eingabe.data.nachrichtId, eingabe.data.weg, eingabe.data.auswahl);
+      const { nachrichtId, weg, auswahl, quelle } = eingabe;
+      const m =
+        nachrichtId !== undefined
+          ? await mitschreiber.eintragen(c.var.personId, id, nachrichtId, weg, auswahl)
+          : await mitschreiber.textEintragen(c.var.personId, id, auswahl ?? "", weg, quelle);
       if (!m) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
       return c.json<Mitschrift>(m);
     } catch (fehler) {
-      const { code, status } = modellFehler(fehler);
-      return c.json<Fehler>({ code }, status);
+      const { code, status, grund } = modellFehler(fehler);
+      return c.json<Fehler>({ code, grund }, status);
     }
   });
 
   // "Neu gruppieren", Ticket 137. Wartet auf das günstige Modell. Gesperrt lehnt der Server ab.
   routen.post("/sessions/:id/mitschrift/neu-gruppieren", async (c) => {
-    const id = idAusPfad(c);
-    if (!id) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const id = idPflicht(c);
     try {
       const ergebnis = await mitschreiber.neuGruppieren(c.var.personId, id);
       if (!ergebnis) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
       if (ergebnis === "gesperrt") return c.json<Fehler>({ code: "mitschrift_gesperrt" }, 409);
       return c.json<NeuGruppiert>(ergebnis);
     } catch (fehler) {
-      const { code, status } = modellFehler(fehler);
-      return c.json<Fehler>({ code }, status);
+      const { code, status, grund } = modellFehler(fehler);
+      return c.json<Fehler>({ code, grund }, status);
     }
   });
 
@@ -632,11 +715,8 @@ export function mitschriftRouten({ db, mitschreiber }: { db: Datenbank; mitschre
   // sich. Was über die Zahl der bisherigen hinausgeht, ist neu, was fehlt, gelöscht.
   routen.patch("/sessions/:id/mitschrift", async (c) => {
     const { personId } = c.var;
-    const id = idAusPfad(c);
-    if (!id) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
-    const eingabe = mitschriftAendernSchema.safeParse(await c.req.json().catch(() => null));
-    if (!eingabe.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
-    const { gesperrt, inhalt, fassung, markdown } = eingabe.data;
+    const id = idPflicht(c);
+    const { gesperrt, inhalt, fassung, markdown } = await eingabeLesen(c, mitschriftAendernSchema);
     const gelesen = markdown === undefined ? undefined : markdownLesen(markdown);
     if (gelesen === null) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
     const ergebnis = await mitschreiber.fertig(id).then(() =>
@@ -647,7 +727,10 @@ export function mitschriftRouten({ db, mitschreiber }: { db: Datenbank; mitschre
         if (!stand) return null;
         if (inhalt !== undefined && fassung !== stand.m.fassung) return "veraltet" as const;
         if (gesperrt !== undefined) await tx.update(mitschrift).set({ gesperrt }).where(eq(mitschrift.id, stand.m.id));
-        if (inhalt !== undefined) await speichern(tx, stand, inhalt);
+        if (inhalt !== undefined) {
+          await vonHandFesthalten(tx, stand);
+          await speichern(tx, stand, inhalt);
+        }
         if (gelesen) {
           const bisher = eintraege(stand.inhalt, new Set(stand.m.anfaenge));
           const neu = ABSCHNITTE.flatMap((a) => {
@@ -655,6 +738,7 @@ export function mitschriftRouten({ db, mitschreiber }: { db: Datenbank; mitschre
             return gelesen.filter((e) => e.abschnitt === a).map((e, i) => ({ ...e, id: alt[i]?.bloecke[0]?.id }));
           });
           const umgesetzt = ausEintraegen(neu);
+          await vonHandFesthalten(tx, stand);
           await speichern(tx, stand, umgesetzt.inhalt, { anfaenge: umgesetzt.anfaenge });
         }
         return lesenIn(tx, personId, id, mitschreiber.schreibt(id));
@@ -665,43 +749,39 @@ export function mitschriftRouten({ db, mitschreiber }: { db: Datenbank; mitschre
     return c.json<Mitschrift>(ergebnis);
   });
 
-  // Macht eine Änderung des Systems rückgängig. Ein neuer Eintrag verschwindet, ein geänderter bekommt seine Fassung
-  // davor zurück, mit Formatierung, Bildern und Skizzen. Hat sich der Eintrag seither geändert, lehnt der Code ab, statt
-  // Neueres zu überschreiben.
-  routen.post("/sessions/:id/mitschrift/aenderungen/:aenderungId/rueckgaengig", async (c) => {
+  // Ticket 263: der Zurück-Knopf der Mitschrift. Er nimmt die jüngste Änderung zurück, die noch gilt: ein Einfügen, ein
+  // Einarbeiten durch das Modell, ein ganzes "Neu gruppieren" oder was die Person von Hand schrieb. Was das System in
+  // einem Zug schrieb, trägt denselben Zeitpunkt und geht zusammen zurück. Passt der Stand nicht zur Änderung, lehnt der
+  // Code ab und ändert nichts. Das gibt es nur, wo die Person vor Ticket 263 von Hand schrieb, das hielt niemand fest.
+  routen.post("/sessions/:id/mitschrift/zurueck", async (c) => {
     const { personId } = c.var;
-    const id = idAusPfad(c);
-    const aenderungId = z.uuid().safeParse(c.req.param("aenderungId"));
-    if (!id || !aenderungId.success) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const id = idPflicht(c);
     await mitschreiber.fertig(id);
     const ergebnis = await alsPerson(db, personId, async (tx) => {
       const stand = await standLesen(tx, personId, id, { anlegen: false, sperren: true });
       if (!stand) return "nicht_gefunden" as const;
-      const [a] = await tx
+      const offen = and(
+        eq(aenderung.mitschriftId, stand.m.id),
+        eq(aenderung.rueckgaengig, false),
+        or(isNotNull(aenderung.anker), isNotNull(aenderung.standVorher)),
+      );
+      const juengster = tx.select({ zeitpunkt: max(aenderung.zeitpunkt) }).from(aenderung).where(offen);
+      // Verschiebungen nach der Stelle davor: In dieser Reihenfolge zurückgenommen, steht der Abschnitt wieder wie vorher.
+      const zug = await tx
         .select()
         .from(aenderung)
-        .where(and(eq(aenderung.id, aenderungId.data), eq(aenderung.mitschriftId, stand.m.id)));
-      if (!a || a.rueckgaengig || a.anker === null) return "nicht_gefunden" as const;
-      const anfaenge = new Set(stand.m.anfaenge);
-      if (a.stelleVorher !== null) {
-        // Ticket 137: Der Eintrag kehrt an seine Stelle von vor "Neu gruppieren" zurück, die anderen rücken nach. Sein
-        // Inhalt zählt hier nicht, eine Änderung von Hand bleibt.
-        const liste = eintraege(stand.inhalt, anfaenge);
-        const e = liste.find((x) => x.bloecke[0]?.id === a.anker);
-        if (!e) return "geaendert" as const;
-        const abschnitt = liste.filter((x) => x.abschnitt === e.abschnitt && x !== e);
-        abschnitt.splice(a.stelleVorher - 1, 0, e);
-        await speichern(tx, stand, abschnittOrdnen(stand.inhalt, e.abschnitt, abschnitt.map((x) => x.bloecke[0]?.id ?? ""), anfaenge));
-      } else {
-        if (!a.bloeckeNachher) return "nicht_gefunden" as const;
-        const stelle = stelleUnveraendert(stand.inhalt, a.bloeckeNachher);
-        if (stelle < 0) return "geaendert" as const;
-        const vorher = a.bloeckeVorher ?? [];
-        if (vorher[0]) anfaenge.add(vorher[0].id);
-        await speichern(tx, stand, ersetzen(stand.inhalt, stelle, a.bloeckeNachher.length, vorher), { anfaenge });
+        .where(and(offen, eq(aenderung.zeitpunkt, juengster)))
+        .orderBy(asc(aenderung.stelleVorher));
+      if (zug.length === 0) return "nicht_gefunden" as const;
+      for (const a of zug) {
+        const fehler = await zuruecknehmen(tx, stand, a);
+        // Der Wurf nimmt zurück, was dieser Zug schon zurückgenommen hat.
+        if (fehler) throw new ZurueckFehler(fehler);
       }
-      await tx.update(aenderung).set({ rueckgaengig: true }).where(eq(aenderung.id, a.id));
       return lesenIn(tx, personId, id, mitschreiber.schreibt(id));
+    }).catch((fehler: unknown) => {
+      if (fehler instanceof ZurueckFehler) return fehler.grund;
+      throw fehler;
     });
     if (ergebnis === "nicht_gefunden" || ergebnis === null) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
     if (ergebnis === "geaendert") return c.json<Fehler>({ code: "mitschrift_geaendert" }, 409);

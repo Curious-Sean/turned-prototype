@@ -1,9 +1,9 @@
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import { lernhandlung, nachricht } from "./db/schema";
 import type { Einordnung } from "./entscheider";
 import { sichtbar, vermutungenLesen } from "../shared/antwort";
-import type { Grobfrage, Grobgruppe, Lernhandlung, LernhandlungArt } from "../shared/schemas";
+import { sicherheitSchema, type Grobfrage, type Grobgruppe, type Lernhandlung, type LernhandlungArt, type Sicherheit, type Zitat } from "../shared/schemas";
 
 // Einordnung jeder Eingabe in einer Session, Ticket 19. Siehe 02-datenmodell.md, Tabelle lernhandlung, und
 // 03-lernablauf.md, "Lernhandlung" und "Abweichung". Die Lernhandlung verlässt diese Datei nur in `lernhandlungenLesen`,
@@ -19,7 +19,9 @@ export type NebenDerFrage = "visualisierung" | "frage_unklar" | "sonstiges";
  * "Visualisieren als …", ein Wunsch zum Plan den Planmodus (Ticket 121). Nach der Wahl in der
  * Grobfrage stellt Turny die Feinfrage (Ticket 110). Auf alles andere antwortet Turny eigens.
  */
-export function wegDerEingabe(e: Einordnung): "antwort" | "grobfrage" | "pause" | "nebenfrage_feld" | "auswahl" | "planmodus" | NebenDerFrage {
+export function wegDerEingabe(
+  e: Einordnung,
+): "antwort" | "grobfrage" | "pause" | "nebenfrage_feld" | "auswahl" | "websuche_fenster" | "planmodus" | NebenDerFrage {
   switch (e.weiterleitung) {
     case "antwort":
     case "pause":
@@ -30,6 +32,9 @@ export function wegDerEingabe(e: Einordnung): "antwort" | "grobfrage" | "pause" 
       return "nebenfrage_feld";
     case "visualisierung":
       return e.diagrammArt === null ? "auswahl" : "visualisierung";
+    case "websuche":
+      // Ticket 303: Turny sucht nie selbst, die Oberfläche öffnet das Fenster "Externe Evidenz suchen".
+      return "websuche_fenster";
     case "plan":
       return "planmodus";
     case "abweichung":
@@ -73,7 +78,8 @@ export async function grobfragenIn(tx: AppDb, sessionId: string): Promise<Grobfr
     .innerJoin(nachricht, eq(nachricht.id, lernhandlung.nachrichtId))
     .where(and(eq(lernhandlung.sessionId, sessionId), eq(lernhandlung.weiterleitung, "abweichung"), eq(lernhandlung.abweichung, "motivational")))
     .orderBy(asc(nachricht.nr));
-  return zeilen.map((z) => ({
+  // Ticket 297: Eine mit dem Kreuz geschlossene Grobfrage verschwindet.
+  return zeilen.filter((z) => z.stand !== "verworfen" && z.stand !== "antwort").map((z) => ({
     nachrichtId: z.nachrichtId,
     gewaehlt: z.gewaehlt?.[0] ?? null,
     feinfrage:
@@ -115,9 +121,53 @@ export async function grobfrageZurueck(tx: AppDb, sessionId: string, nachrichtId
     .from(lernhandlung)
     .where(and(eq(lernhandlung.sessionId, sessionId), eq(lernhandlung.nachrichtId, nachrichtId), eq(lernhandlung.abweichung, "motivational")));
   if (!zeile) return "nicht_gefunden";
-  if (zeile.stand === "gespraech" || zeile.stand === "beendet") return "bereits_erledigt";
+  if (zeile.stand !== null && zeile.stand !== "feinfrage") return "bereits_erledigt";
   await tx.update(lernhandlung).set({ grobfrage: null, feinfrage: null, abweichungStand: null }).where(eq(lernhandlung.nachrichtId, nachrichtId));
   return "ok";
+}
+
+/** Die Eingabe hinter einer verworfenen Grobfrage, so wie die Person sie schickte (Ticket 297). */
+export interface VerworfeneEingabe {
+  text: string;
+  sicherheit: Sicherheit | null;
+  skizzeId: string | null;
+  weitereSkizzen: string[];
+  zitate: Zitat[];
+}
+
+/**
+ * Ticket 297: Das Kreuz an der Grobfrage verwirft sie. Nur eine wartende Grobfrage hinter der letzten eigenen Nachricht
+ * im Lerngespräch, sonst "bereits_erledigt". Die Einordnung des Entscheiders bleibt stehen, nur ihr Stand ändert sich.
+ * Zurück kommt die auslösende Eingabe, damit sie als Antwort auf die offene Frage gilt.
+ */
+export async function grobfrageVerwerfen(
+  tx: AppDb,
+  sessionId: string,
+  nachrichtId: string,
+): Promise<VerworfeneEingabe | "nicht_gefunden" | "bereits_erledigt"> {
+  const frage = (await grobfragenIn(tx, sessionId)).find((g) => g.nachrichtId === nachrichtId);
+  if (!frage) {
+    const [zeile] = await tx.select({ id: lernhandlung.nachrichtId }).from(lernhandlung).where(and(eq(lernhandlung.sessionId, sessionId), eq(lernhandlung.nachrichtId, nachrichtId)));
+    return zeile ? "bereits_erledigt" : "nicht_gefunden";
+  }
+  if (frage.gewaehlt !== null || frage.feinfrage !== null || frage.laeuft) return "bereits_erledigt";
+  const [letzte] = await tx
+    .select({ id: nachricht.id, text: nachricht.text, sicherheit: nachricht.sicherheit, skizzeId: nachricht.skizzeId, weitereSkizzen: nachricht.weitereSkizzen, zitate: nachricht.zitate })
+    .from(nachricht)
+    .where(and(eq(nachricht.sessionId, sessionId), eq(nachricht.rolle, "person"), isNull(nachricht.neben)))
+    .orderBy(desc(nachricht.nr))
+    .limit(1);
+  if (letzte?.id !== nachrichtId) return "bereits_erledigt";
+  await tx.update(lernhandlung).set({ abweichungStand: "verworfen" }).where(eq(lernhandlung.nachrichtId, nachrichtId));
+  return { text: letzte.text, sicherheit: sicherheitSchema.nullable().catch(null).parse(letzte.sicherheit), skizzeId: letzte.skizzeId, weitereSkizzen: letzte.weitereSkizzen, zitate: letzte.zitate };
+}
+
+/**
+ * Ticket 297: Die Eingabe hinter der geschlossenen Grobfrage gilt als Antwort. Die Nachricht selbst bleibt unverändert,
+ * weil das Gespräch ein Protokoll ist (drizzle/0004_nachricht.sql); ihre Art leitet `eintraegeLesen` aus diesem Stand ab.
+ */
+export async function verworfeneAlsAntwort(tx: AppDb, nachrichtId: string): Promise<void> {
+  await tx.update(lernhandlung).set({ abweichungStand: "antwort" }).where(eq(lernhandlung.nachrichtId, nachrichtId));
 }
 
 /** Eine Abweichung, deren Feinfrage wartet oder deren Gespräch läuft. */

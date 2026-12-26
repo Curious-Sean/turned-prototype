@@ -17,11 +17,58 @@ export function Loeschen(props: {
   children?: ReactNode;
   /** Ticket 190: Die Rückfrage geht auf, etwa um ihren Inhalt zu laden. */
   geoeffnet?: () => void;
+  /** Ticket 249: nur der Papierkorb, der Name steht im Tooltip und für Bildschirmleser. */
+  nurIcon?: boolean;
   loeschen: () => Promise<Ergebnis<null>>;
   geloescht: () => void;
 }) {
   const t = useT();
   const [offen, setOffen] = useState(false);
+  return (
+    <span className="loeschen-feld">
+      <button
+        type="button"
+        className="loeschen-knopf"
+        aria-expanded={offen}
+        title={t("loeschen")}
+        aria-label={t("loeschen")}
+        onClick={() => {
+          if (!offen) props.geoeffnet?.();
+          setOffen(!offen);
+        }}
+      >
+        <Icon name="delete" groesse={props.nurIcon ? 20 : 17} />
+        {!props.nurIcon && t("loeschen")}
+      </button>
+      {offen && (
+        <LoeschenRueckfrage
+          klasse="loeschen-rueckfrage"
+          frage={props.frage}
+          {...(props.werte ? { werte: props.werte } : {})}
+          abbrechen={() => {
+            setOffen(false);
+          }}
+          loeschen={props.loeschen}
+          geloescht={props.geloescht}
+        >
+          {props.children}
+        </LoeschenRueckfrage>
+      )}
+    </span>
+  );
+}
+
+/** Die Rückfrage von `Loeschen` allein. Ticket 516: Die Seitenleiste öffnet sie aus dem Menü einer Zeile. */
+export function LoeschenRueckfrage(props: {
+  klasse?: string;
+  frage: Schluessel;
+  werte?: Record<string, string>;
+  children?: ReactNode;
+  abbrechen: () => void;
+  loeschen: () => Promise<Ergebnis<null>>;
+  geloescht: () => void;
+}) {
+  const t = useT();
   const [laeuft, setLaeuft] = useState(false);
   const [fehler, setFehler] = useState(false);
 
@@ -34,41 +81,17 @@ export function Loeschen(props: {
   }
 
   return (
-    <span className="loeschen-feld">
-      <button
-        type="button"
-        className="loeschen-knopf"
-        aria-expanded={offen}
-        title={t("loeschen")}
-        onClick={() => {
-          if (!offen) props.geoeffnet?.();
-          setOffen(!offen);
-          setFehler(false);
-        }}
-      >
-        <Icon name="delete" groesse={17} />
-        {t("loeschen")}
-      </button>
-      {offen && (
-        <div className="rueckfrage loeschen-rueckfrage" role="alertdialog" aria-label={t("loeschen")}>
-          <span className="klein">{fehler ? t("loeschen.fehler") : t(props.frage, props.werte)}</span>
-          {props.children}
-          <div className="rueckfrage-knoepfe">
-            <button
-              type="button"
-              className="neben klein-knopf"
-              onClick={() => {
-                setOffen(false);
-              }}
-            >
-              {t("loeschen.abbrechen")}
-            </button>
-            <button type="button" className="loeschen" disabled={laeuft} onClick={() => void bestaetigen()}>
-              {t("loeschen")}
-            </button>
-          </div>
-        </div>
-      )}
-    </span>
+    <div className={props.klasse ? `rueckfrage ${props.klasse}` : "rueckfrage"} role="alertdialog" aria-label={t("loeschen")}>
+      <span className="klein">{fehler ? t("loeschen.fehler") : t(props.frage, props.werte)}</span>
+      {props.children}
+      <div className="rueckfrage-knoepfe">
+        <button type="button" className="neben klein-knopf" onClick={props.abbrechen}>
+          {t("loeschen.abbrechen")}
+        </button>
+        <button type="button" className="loeschen" disabled={laeuft} onClick={() => void bestaetigen()}>
+          {t("loeschen")}
+        </button>
+      </div>
+    </div>
   );
 }

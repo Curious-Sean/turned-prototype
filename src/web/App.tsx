@@ -5,6 +5,7 @@ import { Begruessung } from "./Begruessung";
 import { einstellungenAus } from "./Einstellungen";
 import { Einladungsseite } from "./Einladung";
 import { ErsterLogin } from "./ErsterLogin";
+import { Ladebild } from "./Ladebild";
 import { Login } from "./Login";
 import { Modellseite } from "./Modellseite";
 import { SpracheAnbieter, useSprache, useT } from "./sprache";
@@ -14,19 +15,28 @@ import { ZustimmungNachholen } from "./ZustimmungNachholen";
 type Zustand = { art: "laedt" } | { art: "abgemeldet" } | { art: "angemeldet"; ich: Ich } | { art: "fehler" };
 
 export function App() {
+  // Ticket 235: Turny tanzt, bis die Seite weiss, wer angemeldet ist.
+  const [geladen, setGeladen] = useState(false);
+  const fertig = useCallback(() => {
+    setGeladen(true);
+  }, []);
   return (
     <SpracheAnbieter>
-      <Ansicht />
+      <Ansicht geladen={fertig} />
+      <Ladebild geladen={geladen} />
     </SpracheAnbieter>
   );
 }
 
-function Ansicht() {
+function Ansicht(props: { geladen: () => void }) {
   const t = useT();
   const { aendern: spracheAendern } = useSprache();
   const [zustand, setZustand] = useState<Zustand>({ art: "laedt" });
   /** Ticket 39: Nach dem Bestätigen einer Einladung öffnet die Übersicht gleich die Seite "Streak" mit den Freunden. */
   const [zuFreunden, setZuFreunden] = useState(false);
+  // Ticket 42: ein angeklickter Link zu einem E-Learning. Wer abgemeldet ist, meldet sich erst an. Die Adresse geht danach
+  // zurück auf "/", der Link steht im Dialog "Link öffnen".
+  const [eLearningLink] = useState(() => (window.location.pathname.startsWith("/e/") ? window.location.href : null));
 
   const neuLaden = useCallback(async () => {
     const ergebnis = await ichLaden();
@@ -41,6 +51,11 @@ function Ansicht() {
   useEffect(() => {
     void neuLaden();
   }, [neuLaden]);
+
+  const { geladen } = props;
+  useEffect(() => {
+    if (zustand.art !== "laedt") geladen();
+  }, [zustand.art, geladen]);
 
   switch (zustand.art) {
     case "laedt":
@@ -79,7 +94,9 @@ function Ansicht() {
             hintergrund={zustand.ich.hintergrund}
             administrator={zustand.ich.administrator}
             zuFreunden={zuFreunden}
+            {...(eLearningLink === null ? {} : { eLearningLink })}
             einstellungen={einstellungenAus(zustand.ich)}
+            vorlagen={zustand.ich.vorlagen}
             kontoGeloescht={() => {
               setZustand({ art: "abgemeldet" });
             }}

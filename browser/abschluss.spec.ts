@@ -25,7 +25,7 @@ async function sessionStarten(page: Page) {
     const gelesen = sessionSchema.parse(
       await (await route.fetch({ method: "GET", url: route.request().url().replace(/\/plan$/, "") })).json(),
     );
-    const plan: PlanSchritt[] = [{ nr: 1, name: "Das EKG", status: "laeuft", voraussetzungen: [], lernziele: [] }];
+    const plan: PlanSchritt[] = [{ nr: 1, name: "Das EKG", status: "laeuft", voraussetzungen: [], gruppe: null, lernziele: [] }];
     await route.fulfill({ status: 201, json: { ...gelesen, plan } });
   });
   await page.route("**/api/sessions/*/gespraech", async (route) => {
@@ -35,7 +35,7 @@ async function sessionStarten(page: Page) {
     }
     const gespraech: Gespraech = {
       nachrichten: [],
-      offen: { art: "einschaetzung", text: "Wie gut kannst du „Das EKG“ schon?" },
+      offen: { art: "einschaetzung", text: "Schreibe alles auf, was du über „Das EKG“ weisst und wo du dich unsicher fühlst." },
       dokumente: [],
       bewertungen: [],
       grobfragen: [],
@@ -47,15 +47,26 @@ async function sessionStarten(page: Page) {
   await page.getByRole("menuitem", { name: de["kopf.neu.session"] }).click();
   const dialog = page.getByRole("dialog", { name: de["neue_session.titel"] });
   await dialog.getByRole("textbox", { name: de["neue_session.schwerpunkt"] }).fill("wie ein EKG entsteht");
+  await dialog.getByRole("textbox", { name: de["lernziele.eigenes_platzhalter"] }).fill("wie ein EKG entsteht");
   await dialog.getByRole("button", { name: de["neue_session.weiter"] }).click();
   await dialog.getByRole("button", { name: de["neue_session.plan_erstellen"] }).click();
   await page.getByRole("dialog", { name: de["ablenkung.titel"] }).getByRole("button", { name: de["ablenkung.trotzdem"] }).click();
-  await expect(page.getByText("Wie gut kannst du „Das EKG“ schon?")).toBeVisible();
+  await expect(page.getByText("Schreibe alles auf, was du über „Das EKG“ weisst und wo du dich unsicher fühlst.")).toBeVisible();
 }
 
 async function abschliessen(page: Page) {
-  await page.getByTitle(de["abschluss.abschliessen_hilfe"]).click();
-  await page.getByRole("dialog", { name: de["abschluss.frage"] }).getByRole("button", { name: de["abschluss.abschliessen"] }).click();
+  // Ticket 252: "Abschliessen" steht im Fenster des Pomodoros.
+  await page.getByRole("button", { name: de["pomodoro.oeffnen"] }).click();
+  const fenster = page.getByRole("dialog", { name: de["pomodoro.titel"] });
+  await expect(fenster.getByRole("button", { name: de["pomodoro.anhalten"] })).toBeVisible();
+  await fenster.getByRole("button", { name: de["abschluss.abschliessen"], exact: true }).click();
+  const frage = fenster.getByRole("dialog", { name: de["abschluss.frage"] });
+  // "Zurück" nimmt die Rückfrage zurück, nichts ist abgeschlossen.
+  await frage.getByRole("button", { name: de["abschluss.zurueck"] }).click();
+  await expect(frage).toHaveCount(0);
+  await fenster.getByRole("button", { name: de["abschluss.abschliessen"], exact: true }).click();
+  await frage.getByRole("button", { name: de["abschluss.abschliessen"], exact: true }).click();
+  await expect(fenster).toHaveCount(0);
   await expect(page.getByText(de["abschluss.schlussabruf"])).toBeVisible();
 }
 
@@ -78,15 +89,17 @@ test("Abschliessen startet die Nacherzählung, nach der Reibungsfrage steht der 
 
   // Während der Nacherzählung läuft die Session noch, und der Pomodoro mit ihr.
   await expect(page.getByRole("button", { name: de["pomodoro.anhalten"] })).toBeVisible();
+  await page.getByRole("button", { name: de["pomodoro.oeffnen"] }).click();
+  await expect(page.getByRole("dialog", { name: de["pomodoro.titel"] })).toBeVisible();
   await expect(page.getByTitle(de["abschluss.abschliessen_hilfe"])).toHaveCount(0);
+  await page.getByRole("button", { name: de["pomodoro.oeffnen"] }).click();
   await beidesUeberspringen(page);
   await expect(page.getByRole("button", { name: de["pomodoro.starten"] })).toBeVisible();
 
-  // Die übersprungene Nacherzählung steht beim nächsten Mal zuerst unter "Weitermachen".
+  // Die übersprungene Nacherzählung ist gleich fällig und steht in der Liste.
   await page.getByRole("button", { name: de["abschluss.zur_uebersicht"] }).click();
   const eintrag = weitermachen(page).getByRole("listitem");
   await expect(eintrag).toHaveCount(1);
-  await expect(eintrag.getByText(de["start.nacherzaehlung_offen"])).toBeVisible();
   await expect(eintrag.getByRole("button", { name: de["start.nacherzaehlen"] })).toBeVisible();
 });
 
@@ -147,9 +160,8 @@ test("verlässt die Person die Session während der Nacherzählung, ist sie unte
 
   await page.getByTitle(de["kopf.uebersicht"]).click();
 
-  const eintrag = weitermachen(page).getByRole("listitem");
+  const eintrag = weitermachen(page);
   await expect(eintrag.getByRole("button", { name: de["start.fortsetzen"] })).toBeVisible();
-  await expect(eintrag.getByText(de["start.nacherzaehlung_offen"])).toHaveCount(0);
   await eintrag.getByRole("button", { name: de["start.fortsetzen"] }).click();
   await expect(page.getByText(de["abschluss.schlussabruf"])).toBeVisible();
   await expect(page.getByRole("button", { name: de["abschluss.ueberspringen"] })).toBeVisible();
