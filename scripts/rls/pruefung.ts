@@ -671,6 +671,13 @@ async function testdatenAnlegen(verbindungen: Verbindungen): Promise<[string, st
         body: JSON.stringify({ name: benutzername.slice(0, 30), werte: { fokus: null, tiefe: "standard", zeit: 30, eintraege: 10, folge: "faellig" } }),
       });
       if (vorlage.status !== 201) throw new Error(`Testdaten: Vorlage anlegen gab ${String(vorlage.status)}`);
+      // Ticket 531: ein eigener Text zu Turnys Anweisungen. Bei Karteikarten, damit die Aufträge oben das Original behalten.
+      const anweisung = await app.request(`${ursprung}/api/anweisungen/karteikarten`, {
+        method: "PUT",
+        headers: { ...kopf, cookie },
+        body: JSON.stringify({ text: "Schreib kurze Karten.", aktiv: true }),
+      });
+      if (anweisung.status !== 200) throw new Error(`Testdaten: Anweisung speichern gab ${String(anweisung.status)}`);
       // Ticket 38: ein Vorbild.
       const vorbild = await app.request(`${ursprung}/api/vorbilder`, {
         method: "POST",
@@ -873,6 +880,16 @@ async function administratorPruefen(admin: pg.Client, appUrl: string, a: string,
   if (!t?.rlserzwungen) probleme.push("modellwahl: Row-Level Security ist nicht erzwungen (FORCE fehlt)");
   if (t?.spalte_aenderbar) probleme.push(`person.administrator: ${ROLLE.app} darf die Spalte ändern`);
   if (t?.spalte_setzbar) probleme.push(`person.administrator: ${ROLLE.app} darf die Spalte beim Anlegen setzen`);
+
+  // Ticket 540: Sperre und Zeitpunkt des Zurücksetzens schreibt nur die Verwaltung über Better Auth.
+  const konto = await zeilen(
+    admin,
+    z.object({ spalte: z.string(), aenderbar: z.boolean() }),
+    `SELECT s AS spalte, has_column_privilege($1, 'person', s, 'UPDATE') OR has_column_privilege($1, 'person', s, 'INSERT') AS aenderbar
+     FROM unnest(ARRAY['gesperrt', 'passwort_zurueckgesetzt_am']) AS s`,
+    [ROLLE.app],
+  );
+  for (const { spalte, aenderbar } of konto) if (aenderbar) probleme.push(`person.${spalte}: ${ROLLE.app} darf die Spalte schreiben`);
 
   const einfuegen = `INSERT INTO modellwahl (art, anbieter, modell) VALUES ('gut', 'anthropic', 'rls-pruefung')
                      ON CONFLICT (art) DO UPDATE SET modell = excluded.modell`;

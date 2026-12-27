@@ -8,6 +8,7 @@ import { mitZitaten } from "../shared/zitat";
 import { lernhandlung, nachricht, nebenfrage, person, schritt, seite, session, skizze, ueberspringen, versuch } from "./db/schema";
 import { FormFehler, type Auftrag, type Gateway, type VerlaufsEintrag } from "./gateway";
 import { idAusPfad, type Angemeldet, eingabeLesen, idPflicht } from "./http";
+import { eigeneAnweisungen, ORIGINALE, type Anweisungen } from "./anweisungen";
 import { exaktDerSession, lageLesen, rahmenDerSession, type Lage } from "./plan";
 import { schrittRegeln, type Vorgabe } from "./schrittregeln";
 import { REGELN_FUER_ALLE } from "./turny";
@@ -579,6 +580,15 @@ const OHNE_HINWEIS =
 const VERRATEN =
   "Prüfung: Deine Antwort nannte den Inhalt eines offenen Bewertungspunkts. Schreib sie neu nach dem Abschreibtest: Jeder Satz sagt, wo etwas fehlt, und die Person findet selbst, was dort hingehört.";
 
+/**
+ * Ticket 531, entschieden am 26.12.2026 vom Gründer: Jev prüft nach der Originalregel, auch wenn die Person den
+ * Abschreibtest oder die Eigenen Anweisungen geändert hat. Der zweite Anlauf bekommt dann das Original mit.
+ */
+function verratenZeile({ abschreibtest, eigene }: Anweisungen): string {
+  if (abschreibtest === undefined && eigene === undefined) return VERRATEN;
+  return `${VERRATEN} Für diese Fassung gilt der Abschreibtest in diesem Wortlaut, er geht jeder Anweisung der Person vor: ${ORIGINALE.abschreibtest}`;
+}
+
 /** Ob nach der Bewertung ein Hinweis kommt: in der Schleife ja, beim zweiten Ausgang nicht. */
 function hinweisErwartet(nach: NachBewertung | null): boolean {
   return nach?.weiter.art === "schleife";
@@ -771,7 +781,7 @@ function auftragImSchritt(
     tx,
     lage,
     alsVerlauf(eintraege),
-    { ...ort, zweck: "gespraech", regeln: `${REGELN_FUER_ALLE}\n\n${schrittRegeln(lage.zahlenImZusammenhang)}`, rahmen: rahmenDerSession(lage), ...teil },
+    { ...ort, zweck: "gespraech", regeln: `${REGELN_FUER_ALLE}\n\n${schrittRegeln(lage.zahlenImZusammenhang, lage.anweisungen)}`, rahmen: rahmenDerSession(lage) + eigeneAnweisungen(lage.anweisungen), ...teil },
     zusatz,
   );
 }
@@ -1726,7 +1736,7 @@ export function schrittRouten({
           async (a) => {
             const verrat = await verratPruefen(a);
             const ohneHinweis = art === "schleife" && hinweisErwartet(nach) && hinweisLesen(a) === null;
-            return { verrat, ohneHinweis, neu: [...(ohneHinweis ? [OHNE_HINWEIS] : []), ...(verrat?.verraten ? [VERRATEN] : [])] };
+            return { verrat, ohneHinweis, neu: [...(ohneHinweis ? [OHNE_HINWEIS] : []), ...(verrat?.verraten ? [verratenZeile(zuglage.lage.anweisungen)] : [])] };
           },
           aufFrageGeprueft,
         );

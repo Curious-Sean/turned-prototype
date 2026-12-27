@@ -14,6 +14,7 @@ import {
   type Weitermachen,
   type ThemenUebersicht,
 } from "../shared/schemas";
+import { URHEBER, type BetreiberAntwort } from "../shared/betreiber";
 import { TEXTE } from "./texte";
 import { WEGE, type Antworten, type Antwortart, type Aufnahme } from "./aufnahme";
 
@@ -274,6 +275,7 @@ export class Nachbau {
     const ausschnitt = /^\/api\/dokumente\/([^/]+)\/ausschnitt$/.exec(pfad);
     if (ausschnitt) return this.ausschnitt(ausschnitt[1] ?? "", abfrage);
     if (pfad === "/api/ich") return this.json(this.ich());
+    if (pfad === "/api/betreiber") return this.json({ betreiber: URHEBER } satisfies BetreiberAntwort);
     if (pfad === "/api/weitermachen") return this.json(this.weitermachen());
     if (pfad === "/api/aktivitaet") return this.json({ minuten: [] });
     if (pfad === "/api/modellzugang") {

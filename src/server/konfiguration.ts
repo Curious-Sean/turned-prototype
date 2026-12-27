@@ -5,6 +5,7 @@ import { z } from "zod";
 import { anbieterSchema, type Anbieter } from "../shared/schemas";
 import { KeinSchluessel, SCHLUESSEL_VARIABLE, STANDARD_MODELL } from "./gateway/anbieter";
 import type { Modellkatalog } from "./gateway/katalog";
+import type { Betreiber } from "../shared/betreiber";
 
 const umgebungSchema = z.object({
   DATABASE_URL: z.url(),
@@ -27,6 +28,9 @@ const umgebungSchema = z.object({
    * mit der Seite für das Handy, und der QR-Code nimmt die Adresse des Tunnels statt HANDY_ADRESSE.
    */
   HANDY_TUNNEL: z.url({ protocol: /^http$/ }).optional(),
+  /** Ticket 542: Wer diese Instanz betreibt, für das Impressum. Geprüft in `betreiberAus`. */
+  BETREIBER_NAME: z.string().optional(),
+  BETREIBER_KONTAKT: z.string().optional(),
   HANDY_PORT: z.coerce.number().int().positive().default(3001),
   /**
    * Schlüssel von turned je Anbieter (ADR 0006, Ticket 43). Nur der Webserver braucht den des gewählten
@@ -143,6 +147,23 @@ export function guenstigZugang(
   const modell = leerAlsFehlend(umgebung.TURNY_MODELL_GUENSTIG);
   if (eigenerAnbieter === undefined && modell === undefined) return turny;
   return zugangPruefen(umgebung, einstellung, eigenerAnbieter ?? turny.anbieter, modell, katalog);
+}
+
+/**
+ * Der Betreiber der Instanz (Ticket 542). null ohne Angabe: Dann sagt das Impressum, dass niemand eingetragen ist. Ein
+ * Kontakt ohne Namen oder einer, der weder E-Mail-Adresse noch Webadresse ist, hält den Start an.
+ */
+export function betreiberAus(umgebung: { BETREIBER_NAME?: string | undefined; BETREIBER_KONTAKT?: string | undefined }): Betreiber | null {
+  const name = leerAlsFehlend(umgebung.BETREIBER_NAME)?.trim();
+  const kontakt = leerAlsFehlend(umgebung.BETREIBER_KONTAKT)?.trim();
+  if (kontakt !== undefined && !z.union([z.email(), z.url({ protocol: /^https?$/ })]).safeParse(kontakt).success) {
+    throw new Error(`BETREIBER_KONTAKT=${kontakt} ist weder eine E-Mail-Adresse noch eine Webadresse mit https://.`);
+  }
+  if (name === undefined) {
+    if (kontakt !== undefined) throw new Error("BETREIBER_NAME fehlt. Trage ihn zu BETREIBER_KONTAKT ein.");
+    return null;
+  }
+  return { name, kontakt: kontakt ?? null };
 }
 
 /** Zeile für den Start des Servers. Ist `guenstig` derselbe Zugang wie `turny`, ist kein günstiges Modell gesetzt. */

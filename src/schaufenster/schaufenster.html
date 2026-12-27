@@ -18,6 +18,8 @@
       .sprache { display: flex; align-items: center; gap: 6px; }
       :focus-visible { outline: 2px solid #1f1d18; outline-offset: 2px; }
       iframe { flex: 1; width: 100%; border: 0; background: #e9e5db; }
+      /* Ticket 537: steht hinter dem Rahmen, bis die App geladen ist */
+      #laden { position: fixed; left: 0; right: 0; top: 50%; margin: 0; text-align: center; font-size: 18px; color: #1f1d18; pointer-events: none; }
       @media (max-width: 600px) { header { padding: 4px 10px; font-size: 12px; } header p { flex-basis: 100%; } a, button { padding: 3px 0; } }
     </style>
   </head>
@@ -34,6 +36,7 @@
       </nav>
     </header>
     <iframe id="app" title="Turned"></iframe>
+    <p id="laden" role="status" hidden></p>
     <script>
       const TEXTE = {
         de: {
@@ -41,12 +44,14 @@
           hinweis: "Demo: Das ist eine Simulation. Turnys Antworten sind aufgezeichnet, und nichts, was du eingibst, verlässt deinen Browser.",
           zurueck: "Zurück zur Bibliothek",
           neu: "Neu beginnen",
+          laden: "Die Demo lädt …",
         },
         en: {
           titel: "Turned: Demo",
           hinweis: "Demo: this is a simulation. Turny's answers are recorded, and nothing you enter leaves your browser.",
           zurueck: "Back to the library",
           neu: "Start again",
+          laden: "Loading the demo …",
         },
       };
       // Wie auf der Landingpage: Adresse, dann gemerkte Wahl, sonst Deutsch. Die Sprache des Browsers zählt nicht.
@@ -55,6 +60,8 @@
       const gemerkt = () => { try { return localStorage.getItem(SPEICHER); } catch { return null; } };
       let sprache = gueltig(new URLSearchParams(location.search).get("sprache")) ?? gueltig(gemerkt()) ?? "de";
       const app = document.getElementById("app");
+      const laden = document.getElementById("laden");
+      app.addEventListener("load", () => { laden.hidden = true; });
 
       function zeigen(neu) {
         try { localStorage.setItem(SPEICHER, sprache); } catch { /* ohne Speicher gilt die Adresse */ }
@@ -62,9 +69,10 @@
         const t = TEXTE[sprache];
         document.documentElement.lang = sprache;
         document.title = t.titel;
-        for (const id of ["hinweis", "zurueck", "neu"]) document.getElementById(id).textContent = t[id];
-        document.getElementById("zurueck").href = "index.html?sprache=" + sprache;
+        for (const id of ["hinweis", "zurueck", "neu", "laden"]) document.getElementById(id).textContent = t[id];
+        document.getElementById("zurueck").href = "index.html?sprache=" + sprache + "#hauptstock";
         for (const k of document.querySelectorAll("[data-sprache]")) k.setAttribute("aria-pressed", String(k.dataset.sprache === sprache));
+        laden.hidden = false;
         app.src = "dateien/app.html?sprache=" + sprache + (neu ? "&neu=" + Date.now() : "");
       }
       for (const k of document.querySelectorAll("[data-sprache]")) {

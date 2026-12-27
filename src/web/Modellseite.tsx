@@ -3,6 +3,7 @@ import { MELDEKONTEXT_FELDER } from "../shared/schemas";
 import type { Anbieterschluessel, DienstVonTurned, Meldung, ModelleSpeichern, Modellseite as Seite } from "../shared/schemas";
 import { anbieterschluesselLoeschen, anbieterschluesselSpeichern, dienstVonTurnedLoeschen, dienstVonTurnedSpeichern, einbettenStarten, meldungAnhangAdresse, meldungenLaden, meldungLoeschen, modelleLaden, modelleSpeichern, type Ergebnis } from "./api";
 import { Icon, type IconName } from "./Icon";
+import { Konten } from "./Konten";
 import { ANBIETERNAME, anbietername, Modellwahl } from "./Modellwahl";
 import { STATION_ICON, Weg, type Station } from "./Weg";
 import { useT } from "./sprache";
@@ -11,7 +12,7 @@ type Art = keyof ModelleSpeichern;
 const ARTEN: Art[] = ["gut", "guenstig"];
 
 /** Ticket 318: die zwei Bereiche der Navigation links. */
-type Bereich = "einrichtung" | "monitoring";
+type Bereich = "einrichtung" | "konten" | "monitoring";
 
 /** Eigennamen, in jeder Sprache gleich. */
 const DIENSTNAME: Record<DienstVonTurned, string> = { cohere: "Cohere", typesafe: "Jev", deepgram: "Deepgram", tavily: "Tavily" };
@@ -21,7 +22,7 @@ const optionswert = (anbieter: string, modell: string) => `${anbieter}|${modell}
 
 /**
  * Die Seite des Administrators unter /admin (ADR 0007, Ticket 50). Aufbau nach dem Prototyp `work/prototyp-admin-modelle.html`,
- * bestätigt am 21.12.2026 vom Gründer (Ticket 318): links die Navigation mit "Einrichtung" und "Monitoring". Die Einrichtung
+ * bestätigt am 21.12.2026 vom Gründer (Ticket 318): links die Navigation mit "Einrichtung", "Konten" (Ticket 540) und "Monitoring". Die Einrichtung
  * zeigt den Weg einer Eingabe durch die Dienste. Ein Klick auf eine Station öffnet darunter ihre Tafel mit dem API-Schlüssel,
  * beim Sprachmodell dazu die Wahl der zwei Modelle für den Modus "Modell von Turned".
  */
@@ -65,6 +66,7 @@ export function Modellseite() {
           {t("modelle.zurueck")}
         </a>
         {punkt("einrichtung", "key")}
+        {punkt("konten", "person")}
         {punkt("monitoring", "monitoring", meldungen?.length)}
       </nav>
       <main className="admin-inhalt">
@@ -82,6 +84,8 @@ export function Modellseite() {
               </>
             ) : null}
           </>
+        ) : bereich === "konten" ? (
+          <Konten />
         ) : (
           <>
             <h1>{t("modelle.menue.monitoring")}</h1>

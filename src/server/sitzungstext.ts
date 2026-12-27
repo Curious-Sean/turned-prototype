@@ -35,7 +35,7 @@ export function sitzungText(
     `Antwort auf die Einstiegsfrage: ${einschaetzung ?? "(noch keine)"}`,
     vorgabe.zeile,
     ...steuerzeilen,
-    ...vorgabeRegeln(vorgabe.art, lage.zahlenImZusammenhang),
+    ...vorgabeRegeln(vorgabe.art, lage.zahlenImZusammenhang, lage.anweisungen),
   ].join("\n");
 }
 

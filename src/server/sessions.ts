@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { and, asc, count, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { anweisungenLesen } from "./anweisungen";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import {
   aktivitaet,
@@ -257,6 +258,8 @@ export function sessionRouten({ db }: { db: Datenbank }) {
           ...(t ? {} : { exaktWerte: e.exaktWerte, exaktVorschlaege: e.exaktVorschlaege }),
           fuerThema,
           regler: e.regler ?? startregler(e.fokus),
+          // Ticket 531: Eine Änderung an Turnys Anweisungen gilt ab der nächsten Session.
+          anweisungen: await anweisungenLesen(tx),
         })
         .returning({ id: session.id });
       if (!neu) throw new Error("Session nicht angelegt");

@@ -9,6 +9,7 @@ import { chmodSync, copyFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { freienPortHolen, postgresStarten } from "../scripts/db/embedded";
 import { STANDARD_MODELL } from "../src/server/gateway/anbieter";
+import { URHEBER } from "../src/shared/betreiber";
 import { testordnerAnlegen } from "../scripts/testablage";
 
 export interface BrowserUmgebung {
@@ -44,6 +45,9 @@ const server = spawn(process.execPath, ["--import", "tsx", "src/server/index.ts"
     // Ticket 51: Die Einstellungen bieten den eigenen Schlüssel nur mit Geheimnis an.
     SCHLUESSEL_GEHEIMNIS: randomBytes(32).toString("hex"),
     ABLAGE_ORDNER: ablage,
+    // Ticket 542: Das Impressum zeigt so den Gründer, wie auf seiner eigenen Instanz.
+    BETREIBER_NAME: URHEBER.name,
+    BETREIBER_KONTAKT: URHEBER.kontakt,
   },
   stdio: ["ignore", "pipe", "pipe"],
 });

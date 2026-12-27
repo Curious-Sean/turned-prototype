@@ -1,18 +1,21 @@
 import { useState, type SyntheticEvent } from "react";
-import { passwortSchema, loginZustimmungSchema, type LoginZustimmung } from "../shared/schemas";
+import { passwortSchema, type LoginZustimmung } from "../shared/schemas";
 import { ersterLogin } from "./api";
 import { useSprache, useT } from "./sprache";
 import { Sprachwahl } from "./Sprachwahl";
 import { mitAuswahl, Zustimmungsfelder } from "./Zustimmungsfelder";
 
-/** Beim ersten Login: eigenes Passwort wählen und beiden Texten zustimmen. Ohne Zustimmung geht es nicht weiter. */
-export function ErsterLogin(props: { erledigt: () => void }) {
+/**
+ * Mit dem Startpasswort: eigenes Passwort wählen und den offenen Texten zustimmen, beim ersten Login beiden. Nach einem
+ * zurückgesetzten Passwort (Ticket 538) ist meist keiner offen, die Zustimmungen von früher gelten weiter.
+ */
+export function ErsterLogin(props: { offen: readonly LoginZustimmung[]; zurueckgesetztAm?: string | undefined; erledigt: () => void }) {
   const t = useT();
   const { sprache } = useSprache();
   const [passwort, setPasswort] = useState("");
   const [wiederholung, setWiederholung] = useState("");
   const [gewaehlt, setGewaehlt] = useState<ReadonlySet<LoginZustimmung>>(new Set());
-  const alleGewaehlt = loginZustimmungSchema.options.every((art) => gewaehlt.has(art));
+  const alleGewaehlt = props.offen.every((art) => gewaehlt.has(art));
   const [fehler, setFehler] = useState<string | null>(null);
   const [laeuft, setLaeuft] = useState(false);
 
@@ -46,8 +49,16 @@ export function ErsterLogin(props: { erledigt: () => void }) {
     <div className="mitte">
       <form className="karte breit" onSubmit={(e) => void absenden(e)}>
         <Sprachwahl />
-        <h1>{t("erster_login.titel")}</h1>
-        <p className="leise">{t("erster_login.einleitung")}</p>
+        <h1>{t(props.offen.length > 0 ? "erster_login.titel" : "neues_passwort.titel")}</h1>
+        <p className="leise">{t(props.offen.length > 0 ? "erster_login.einleitung" : "neues_passwort.einleitung")}</p>
+        {/* Ticket 540: Der Administrator könnte sich mit dem Startpasswort selbst anmelden. Darum sieht die Person den Zeitpunkt. */}
+        {props.zurueckgesetztAm === undefined ? null : (
+          <p>
+            {t("neues_passwort.durch_administrator", {
+              zeit: new Intl.DateTimeFormat(sprache, { dateStyle: "medium", timeStyle: "short" }).format(new Date(props.zurueckgesetztAm)),
+            })}
+          </p>
+        )}
         <label className="feld">
           {t("erster_login.neues_passwort")}
           <input
@@ -73,7 +84,7 @@ export function ErsterLogin(props: { erledigt: () => void }) {
           />
         </label>
         <Zustimmungsfelder
-          arten={loginZustimmungSchema.options}
+          arten={props.offen}
           gewaehlt={gewaehlt}
           aendern={(art, an) => {
             setGewaehlt(mitAuswahl(gewaehlt, art, an));

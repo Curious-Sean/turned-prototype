@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { and, eq, isNotNull, max } from "drizzle-orm";
 import { z } from "zod";
+import type { Anweisungen } from "./anweisungen";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import { konzept, lernziel, person, schritt, schrittLernziel, session, thema, versuch } from "./db/schema";
 import type { Auftrag, Gateway } from "./gateway";
@@ -115,6 +116,8 @@ export interface Lage {
   art: TurnysArt;
   /** Ticket 419: Einstellung "Zahlen nur im Zusammenhang abfragen". */
   zahlenImZusammenhang: boolean;
+  /** Ticket 531: die eigenen Texte zu Turnys Anweisungen, festgehalten beim Start der Session. */
+  anweisungen: Anweisungen;
   thema: typeof thema.$inferSelect | null;
   /** Alle Lernziele des Themas, ohne Thema die der Session (Ticket 293, ADR 0011), sonst leer. */
   lernziele: Lernziel[];
@@ -154,6 +157,7 @@ export async function lageLesen(tx: AppDb, personId: string, sessionId: string):
       pfeile: session.lernzielPfeile,
       exaktWerte: session.exaktWerte,
       exaktVorschlaege: session.exaktVorschlaege,
+      anweisungen: session.anweisungen,
     })
     .from(session)
     .where(eq(session.id, sessionId));
@@ -164,6 +168,7 @@ export async function lageLesen(tx: AppDb, personId: string, sessionId: string):
     hintergrundPerson: p?.hintergrund ?? "",
     art: p ?? SACHLICH,
     zahlenImZusammenhang: p?.zahlenImZusammenhang ?? true,
+    anweisungen: ab?.anweisungen ?? {},
     abschliessenAm: ab?.am ?? null,
     thema: t ?? null,
     themenplan,

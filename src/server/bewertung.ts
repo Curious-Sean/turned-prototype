@@ -203,7 +203,7 @@ function xpAus(stand: Stand, hinweise: number): number {
  * Regeln für das Urteil pro Punkt. Turny sieht dabei nur Frage, Bewertungspunkte und Antwort, nicht das Gespräch:
  * Gemessen wird an den Punkten, die vor der Antwort feststanden (03-lernablauf.md, "Kein Nachgeben").
  */
-const BEWERTUNG_REGELN = `Auftrag: eine Antwort Punkt für Punkt beurteilen.
+export const BEWERTUNG_REGELN = `Auftrag: eine Antwort Punkt für Punkt beurteilen.
 Wozu: Die Person hat eine Frage aus dem Kopf beantwortet. Was die richtige Antwort enthält, stand vor ihrer Antwort fest, als nummerierte Bewertungspunkte. Aus deinem Urteil pro Punkt berechnet der Code Ergebnis, Stand und XP. Danach gibt Turny im Gespräch die Rückmeldung.
 
 Die Nachricht nennt die Frage, die Bewertungspunkte und die Antwort. Endet sie mit einer Zeile "Zu beurteilen", hat ein Klassifikationsmodell den Rest schon sicher beurteilt: Dann urteilst du über genau die Punkte dieser Zeile und gibst "begruendungFalsch" nur an, wenn sie die Begründung nennt. Ohne diese Zeile urteilst du über alle Punkte und die Begründung. Bei Multiple Choice nennt sie dazu die Optionen und die gewählte Option, und die Antwort ist der Denkweg der Person: Die Option prüft der Code, du beurteilst den Denkweg an den Punkten. Hängt ein Bild an der Nachricht, ist es eine Skizze der Person und gehört zu ihrer Antwort: Was die Skizze zeigt, zählt wie geschriebener Text. Miss die Antwort an jedem Punkt, den du beurteilst, einzeln, mit genau einem dieser Urteile:

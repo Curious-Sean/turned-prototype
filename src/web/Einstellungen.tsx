@@ -25,6 +25,7 @@ import {
 } from "../shared/schemas";
 import type { Schluessel } from "../shared/woerterbuch";
 import { beispieldokumenteLaden, bildkriteriumVorschlagen, blockierteLaden, DATEN_EXPORT, dienstschluesselLaden, einstellungenAendern, entblocken, kontoLoeschen, modellzugangLaden } from "./api";
+import { Anweisungen } from "./Anweisungen";
 import { Dienstschluesselbereich, Modellbereich } from "./Modellzugang";
 import { Hilfebereich } from "./Hilfe";
 import { useEscape } from "./escape";
@@ -103,7 +104,7 @@ export function useEinstellungen(): Einstellungen {
 }
 
 /** Ticket 283: die Bereiche im Menü links, in dieser Reihenfolge. Jede Einstellung steht in genau einem. */
-const BEREICHE = ["konto", "lernen", "schluessel", "darstellung", "daten", "hilfe"] as const;
+const BEREICHE = ["konto", "lernen", "anweisungen", "schluessel", "darstellung", "daten", "hilfe"] as const;
 export type Bereich = (typeof BEREICHE)[number];
 
 /** Ticket 305: Wohin das Fenster beim Öffnen springt, ein Bereich und darin eine Überschrift mit dieser id. */
@@ -118,6 +119,7 @@ export const EinstellungenOeffnenKontext = createContext<((ziel: EinstellungenZi
 const BEREICHSICON: Record<Bereich, IconName> = {
   konto: "person",
   lernen: "school",
+  anweisungen: "edit_note",
   schluessel: "key",
   darstellung: "visibility",
   daten: "folder",
@@ -126,6 +128,7 @@ const BEREICHSICON: Record<Bereich, IconName> = {
 const BEREICHSNAME: Record<Bereich, Schluessel> = {
   konto: "einstellungen.konto",
   lernen: "einstellungen.bereich_lernen",
+  anweisungen: "anweisungen.titel",
   schluessel: "einstellungen.bereich_schluessel",
   darstellung: "einstellungen.bereich_darstellung",
   daten: "einstellungen.bereich_daten",
@@ -405,8 +408,6 @@ export function Einstellungsfenster(props: {
                 />
               </div>
 
-              <Turnysart einstellungen={e} aendern={props.aendern} />
-
               <span className="einstellungen-bereich" id={GUTTUN_ANKER}>
                 {t("guttun.bereich")}
               </span>
@@ -442,6 +443,11 @@ export function Einstellungsfenster(props: {
                 }}
               />
             </>
+          )}
+          {bereich === "anweisungen" && (
+            <Anweisungen melden={props.melden}>
+              <Turnysart einstellungen={e} aendern={props.aendern} />
+            </Anweisungen>
           )}
           {bereich === "schluessel" && (
             <>
@@ -569,7 +575,7 @@ export function Einstellungsfenster(props: {
 
 /**
  * Ticket 90: "Turnys Art", fehlt im Mockup (Ausnahme in 00-ueberblick.md). Zwei Häkchen, frei kombinierbar, und ein
- * eigener Text, der wie "Hintergrund" beim Verlassen des Felds gespeichert wird. Das ⓘ sagt, dass nur der Ton sich ändert.
+ * eigener Text "Ton" (Name seit Ticket 531), der wie "Hintergrund" beim Verlassen des Felds gespeichert wird. Das ⓘ sagt, dass nur der Ton sich ändert.
  */
 /**
  * Ticket 182: wen die Person blockiert hat, mit "Zurücknehmen". Nur wer blockiert hat, sieht den Eintrag. Die Freundschaft

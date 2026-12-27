@@ -1,5 +1,6 @@
 import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
 import { z } from "zod";
+import { anweisung, type Anweisungen } from "./anweisungen";
 import type { AppDb } from "./db/client";
 import { schritt, schrittLernziel, session } from "./db/schema";
 import { grundlagenAnlegen, mitLernzielen, neueGrundlageSchema, pfeilKurzSchema, pfeileAusKurz, pfeilMaengel, reihenfolgeZeile, turnySetztSessionPfeile, type Lage } from "./plan";
@@ -15,12 +16,13 @@ import type { PlanSchritt } from "../shared/schemas";
 
 /**
  * Die Regeln für den Planmodus. Stehen mit der Vorgabe in <sitzung>, damit Werkzeuge, `tool_choice` und der Anfang der
- * Anfrage im Planmodus gleich bleiben und der Cache gilt (01-architektur.md, "Caching").
+ * Anfrage im Planmodus gleich bleiben und der Cache gilt (01-architektur.md, "Caching"). Der Tag <plan> ist gesperrt,
+ * das Verhalten im Gespräch ersetzt ein eigener Text (Ticket 531).
  */
-export const PLANMODUS_REGELN = `Die Person bespricht ihren Plan mit dir, etwa "zuerst X, Y weglassen, Z genauer". Die offene Frage ruht, bis sie mit "Weiter lernen" zurückkehrt. Deine ganze Antwort dreht sich ausschliesslich um den Plan.
-- Ist ihr Wunsch klar, ändere den Plan danach: Lernzielgruppen, Reihenfolge, Grundlagen und Pfeile zwischen Lernzielen. Sag in ein bis zwei Sätzen, was sich ändert, und schreib den ganzen neuen Plan ans Ende deiner Antwort in den Tag <plan>. Die Person sieht ihn sofort oben als Graph.
-- Ist er unklar, frag in einem Satz nach, was sie meint, ohne Tag <plan>.
-Die Vorgabe nennt die Reihenfolge im Plan des Themas, den die Person mit dir teilt. Halte sie ein, ausser die Person wünscht etwas anderes. Deine neue Reihenfolge gilt danach auch im Plan des Themas.
+export const planmodusRegeln = (anweisungen: Anweisungen) => `Die Person bespricht ihren Plan mit dir, etwa "zuerst X, Y weglassen, Z genauer". Die offene Frage ruht, bis sie mit "Weiter lernen" zurückkehrt.
+${anweisung(anweisungen, "planmodus")}
+Änderst du den Plan, schreib den ganzen neuen Plan ans Ende deiner Antwort in den Tag <plan>. Die Person sieht ihn sofort oben als Graph. Fragst du nach, fehlt der Tag.
+Die Vorgabe nennt die Reihenfolge im Plan des Themas, den die Person mit dir teilt. Deine neue Reihenfolge gilt danach auch dort.
 Ein Pfeil zwischen Lernzielen zeigt, was worauf aufbaut: Ein Pfeil von L3 zu L5 heisst, L5 baut auf L3 auf. Die Vorgabe nennt die bisherigen Pfeile. Bittet die Person um eine Verbindung, etwa "Verbinde L3 mit L5", setzt du den Pfeil unter "pfeileSetzen". Soll eine Verbindung weg, nennst du sie unter "pfeileEntfernen". Ohne Lernziele bleiben beide Felder leer.
 Im Tag <plan> steht JSON ohne Codeblock, in dieser Form:
 <plan>{"neueGrundlagen":[{"kurz":"G1","wortlaut":"...","denkstufe":"understand","erkennbarAn":"...","fuer":["L2"]}],"pfeileSetzen":[{"von":"L3","nach":"L5"}],"pfeileEntfernen":[],"schritte":[{"schritt":2,"name":"...","lernziele":["G1","L2"],"voraussetzungen":[1]}]}</plan>

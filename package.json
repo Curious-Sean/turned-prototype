@@ -66,6 +66,7 @@
     "schaufenster:aufnehmen": "tsx scripts/schaufenster/aufnehmen.ts",
     "db:generieren": "drizzle-kit generate",
     "konto:anlegen": "tsx scripts/konto-anlegen.ts",
+    "passwort:zuruecksetzen": "tsx scripts/passwort-zuruecksetzen.ts",
     "kostenlimit:setzen": "tsx scripts/kostenlimit-setzen.ts",
     "seitentexte:erneuern": "tsx scripts/seitentexte-erneuern.ts",
     "embeddings:nachholen": "tsx scripts/embeddings-nachholen.ts",

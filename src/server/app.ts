@@ -57,7 +57,9 @@ import { offeneZustimmungen } from "../shared/zustimmungen";
 import { zustimmungenSpeichern } from "./einwilligung";
 import { idAusPfad, istFremdschluesselFehler, type Angemeldet, eingabeLesen, idPflicht } from "./http";
 import type { Ablage } from "./dokumente/ablage";
+import { kontenRouten } from "./konten";
 import { kontoLoeschen } from "./konto";
+import type { Betreiber, BetreiberAntwort } from "../shared/betreiber";
 import { exportRouten } from "./datenexport";
 import { linkRouten } from "./notiz-links";
 import { dokumentRouten } from "./dokumente/routen";
@@ -95,6 +97,7 @@ import type { EigenerSchluessel } from "./eigener-schluessel";
 import { modellzugangRouten } from "./modellzugang";
 import { dienstschluesselRouten, type Dienstschluessel } from "./dienstschluessel";
 import { umschriftRouten } from "./umschrift";
+import { anweisungenRouten } from "./anweisungen-routen";
 import { vorlagenLesen, vorlagenRouten } from "./vorlagen";
 import { websucheRouten, type WebsucheDienst } from "./websuche";
 import { deepgramErstellen, type Umschreiber } from "./deepgram";
@@ -156,6 +159,7 @@ async function ichLesen(tx: AppDb, personId: string): Promise<Ich | null> {
     vorlagen: await vorlagenLesen(tx),
     begruessungGesehen: p.begruessungGesehen,
     administrator: p.administrator,
+    ...(p.mussPasswortWechseln && p.passwortZurueckgesetztAm ? { passwortZurueckgesetztAm: p.passwortZurueckgesetztAm.toISOString() } : {}),
   };
 }
 
@@ -207,6 +211,7 @@ export function appErstellen({
   kostenlimit = null,
   vorschreiber = vorschreiberErstellen({ db, gateway, entscheider, bedeutung }),
   handyweg = () => Promise.resolve({ adresse: null, ueberCloudflare: false }),
+  betreiber = null,
   zeitzone = "Europe/Zurich",
   wochenkosten,
   jetzt = () => new Date(),
@@ -253,6 +258,8 @@ export function appErstellen({
   handyfotos?: Handyfotos;
   /** Ticket 505: wie das Handy den Server erreicht, für den QR-Code von "Foto vom Handy". */
   handyweg?: Handyweg;
+  /** Ticket 542: wer die Instanz betreibt, für das Impressum. */
+  betreiber?: Betreiber | null;
   /** Ticket 38: Zeitzone der Tage im Profil, dieselbe wie die Woche des Kostenlimits (KOSTENLIMIT_ZEITZONE). */
   zeitzone?: string;
   /** Ticket 38: Limit und Verbrauch der laufenden Woche für den Rest im Profil, aus `kostenlimitAusDatenbank`. */
@@ -273,7 +280,8 @@ export function appErstellen({
   // Prüft die Sitzung. Ohne Anmeldung 401, sonst steht die Person in `c.var.personId`.
   const angemeldet = defineMiddleware<Angemeldet>(async (c, next) => {
     const sitzung = await auth.api.getSession({ headers: c.req.raw.headers });
-    if (!sitzung) return c.json<Fehler>({ code: "nicht_angemeldet" }, 401);
+    // Ticket 540: Sperren löscht die Sitzungen. Eine, die im selben Moment entstand, gilt so auch nicht.
+    if (!sitzung || sitzung.user.gesperrt) return c.json<Fehler>({ code: "nicht_angemeldet" }, 401);
     // Ticket 525: Mit dem Startpasswort geht nur der erste Login. Er verlangt ein eigenes Passwort und die Zustimmungen.
     if (sitzung.user.mussPasswortWechseln !== false && !WEGE_MIT_STARTPASSWORT.has(`${c.req.method} ${c.req.path}`)) {
       return c.json<Fehler>({ code: "startpasswort" }, 403);
@@ -327,6 +335,8 @@ export function appErstellen({
 
   // Alle Wege unter /api ausser /api/auth verlangen eine Anmeldung.
   const geschuetzt = new Hono<Angemeldet>().use(angemeldet);
+
+  geschuetzt.get("/betreiber", (c) => c.json<BetreiberAntwort>({ betreiber }));
 
   geschuetzt.get("/ich", async (c) => {
     const ich = await alsPerson(db, c.var.personId, (tx) => ichLesen(tx, c.var.personId));
@@ -562,6 +572,7 @@ export function appErstellen({
   geschuetzt.route("/", lesezeichenRouten(db));
   geschuetzt.route("/", wiederholenRouten(db));
   geschuetzt.route("/", vorlagenRouten(db));
+  geschuetzt.route("/", anweisungenRouten(db));
   geschuetzt.route("/", fehlerRouten(db));
   geschuetzt.route("/", attrappenRouten(db));
   geschuetzt.route("/", vorbilderRouten(db));
@@ -598,6 +609,17 @@ export function appErstellen({
     const ohneDienste: DiensteVonTurned = diensteVonTurned ?? diensteVonTurnedErstellen({ db, umgebung: {}, pruefen: () => Promise.reject(new Error("nicht eingerichtet")) });
     const ohneNachholen: EinbettenNachholen = { stand: () => Promise.resolve({ offen: 0, laeuft: false, eingebettet: 0 }), starten: () => undefined };
     geschuetzt.route("/", administratorRouten({ db, modellwahl, dienste: ohneDienste, einbetten: einbettenNachholen ?? ohneNachholen }));
+    // Nach `administratorRouten`: Deren Prüfung der Rolle gilt für alle Wege unter /admin.
+    geschuetzt.route(
+      "/",
+      kontenRouten({
+        auth,
+        abgemeldet: (personId) => { handyfotos.alleSchliessen(personId); },
+        // Sonst scheiterte Turny bei dieser Person, bis sie einen anderen Zugang wählt (ADR 0012).
+        rolleEntzogen: async (personId) => { await claudeCode?.loeschen(personId); },
+        jetzt,
+      }),
+    );
   }
   if (eigenerSchluessel) geschuetzt.route("/", modellzugangRouten(eigenerSchluessel, modellwahl, claudeCode));
   if (dienstschluessel) geschuetzt.route("/", dienstschluesselRouten(dienstschluessel));

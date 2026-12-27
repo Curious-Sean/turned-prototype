@@ -65,6 +65,8 @@ import {
   type Fundstellenpruefung,
   type Arbeitsschritt,
   materialtreueSchema,
+  anweisungSchluesselSchema,
+  type AnweisungSchluessel,
   FUER_THEMA_ALLE,
   type FuerThema,
   mitschriftAbschnittSchema,
@@ -239,10 +241,17 @@ export const person = pgTable("person", {
    */
   kostenlimitDollar: numeric("kostenlimit_dollar", { mode: "number" }),
   /**
-   * Rolle Administrator, ADR 0007, Ticket 50: wählt die Modelle für den Modus "Modell von turned". Nur der Gründer
-   * setzt sie, über `konto:anlegen`. turned_app darf sie lesen, nicht ändern.
+   * Rolle Administrator, ADR 0007, Ticket 50: wählt die Modelle für den Modus "Modell von turned" und verwaltet die Konten
+   * (Ticket 540). Gesetzt über `konto:anlegen` oder in der Verwaltung. turned_app darf sie lesen, nicht ändern.
    */
   administrator: boolean("administrator").notNull().default(false),
+  /** Ticket 540: Ein Administrator hat das Konto gesperrt. Kein Login, die Daten bleiben. turned_app ändert es nicht. */
+  gesperrt: boolean("gesperrt").notNull().default(false),
+  /**
+   * Ticket 540: wann ein Administrator das Passwort in der Verwaltung zuletzt zurückgesetzt hat. Die Person sieht es, bis sie
+   * ein eigenes wählt. Leer nach dem Befehl `passwort:zuruecksetzen`. turned_app ändert es nicht.
+   */
+  passwortZurueckgesetztAm: timestamp("passwort_zurueckgesetzt_am", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -840,6 +849,27 @@ export const termin = pgTable(
 );
 
 /**
+ * Ticket 531: der eigene Text einer Person zu einem Abschnitt von Turnys Anweisungen, höchstens einer je Abschnitt. Ohne
+ * Zeile gilt das Original aus src/server/anweisungen.ts.
+ */
+export const anweisung = pgTable(
+  "anweisung",
+  {
+    personId: text("person_id")
+      .notNull()
+      .references(() => person.id, { onDelete: "cascade" }),
+    schluessel: text("schluessel", { enum: werteliste(anweisungSchluesselSchema.options) }).notNull(),
+    text: text("text").notNull(),
+    /** Aus: Es gilt das Original, der Text bleibt gespeichert. */
+    aktiv: boolean("aktiv").notNull().default(true),
+    /** Fingerabdruck des Originals beim Speichern. Weicht er ab, hat ein Update das Original geändert. */
+    originalFassung: text("original_fassung").notNull(),
+    geaendertAm: timestamp("geaendert_am", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.personId, t.schluessel] })],
+);
+
+/**
  * Ticket 484: Vorlagen für Filter und Reihenfolge der Übersicht. Eine Zeile je eigener Vorlage und je Lernphase von
  * Turned, die die Person geändert hat. Eine Lernphase ohne Zeile gilt wie in `LERNPHASEN` (src/shared/wiederhol-filter.ts).
  */
@@ -1394,6 +1424,8 @@ export const session = pgTable(
     nameVonHand: boolean("name_von_hand").notNull().default(false),
     /** Ticket 275: die höchste je vergebene `session_dokument.nr`. Bleibt, wenn das Dokument endgültig gelöscht ist. */
     dokumentNummern: integer("dokument_nummern").notNull().default(0),
+    /** Ticket 531: die geltenden eigenen Texte zu Turnys Anweisungen beim Start der Session. Danach unveränderlich. */
+    anweisungen: jsonb("anweisungen").$type<Partial<Record<AnweisungSchluessel, string>>>().notNull().default({}),
     schwerpunkt: text("schwerpunkt").notNull().default(""),
     vorwissen: text("vorwissen", { enum: werteliste(vorwissenSchema.options) }).notNull(),
     fokus: text("fokus", { enum: werteliste(fokusSchema.options) }).notNull(),

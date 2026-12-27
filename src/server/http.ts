@@ -18,7 +18,7 @@ export function idAusPfad(c: Context): string | null {
  * Beendet die Anfrage mit einem Fehlercode. Hono und `unerwarteterFehler` (fehlergrund.ts) geben die Antwort einer
  * `HTTPException` unverändert weiter. Nur vor der ersten Transaktion rufen: Der Abbruch rollt eine laufende zurück.
  */
-function abbrechen(code: Fehler["code"], status: 400 | 404): never {
+export function abbrechen(code: Fehler["code"], status: 400 | 403 | 404 | 409): never {
   throw new HTTPException(status, { res: Response.json({ code } satisfies Fehler, { status }) });
 }
 

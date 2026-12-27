@@ -72,3 +72,9 @@ Danach prüfen:
 
 - PDF "Brot lagern": Auszug aus "The Sourdough Framework" von Hendrik Kleinwächter, CC BY-SA 4.0.
 - Musik der Landingpage: "Meditation Impromptu 02" von Kevin MacLeod, CC BY 4.0.
+
+## Fahrt durch die Tür
+
+- Tür, Turny und Kamera hängen an einer Uhr (`zeit` in `landingpage/index.html`). Stockt ein Gerät, geht es danach im gewohnten Tempo weiter.
+- Weiche Schatten rechnet der Browser einmal nach dem Start als kleines Bild (`schattenBacken`). Bei jedem Einzelbild neu gerechnet, kosteten sie ohne Grafikkarte bis 300 ms statt 17 ms. Das gilt für alle Stockwerke. Was sich bewegt, etwa der Laptop, hat einen eigenen Schatten (`BEWEGT`).
+- Im Haus lädt die Demo im Hintergrund voraus, im Datensparmodus nicht.

@@ -1,4 +1,5 @@
 import { betterAuth } from "better-auth";
+import { APIError } from "better-auth/api";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { username } from "better-auth/plugins";
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -12,6 +13,9 @@ export interface AuthEinstellungen {
   /** Weitere Adressen, von denen der Browser Anfragen schicken darf, etwa der Vite-Server. */
   vertrauteUrspruenge: string[];
 }
+
+/** Code in der Antwort von Better Auth, wenn sich eine gesperrte Person anmeldet (Ticket 540). */
+export const KONTO_GESPERRT = "konto_gesperrt";
 
 function betterAuthBauen(pool: pg.Pool, einstellungen: AuthEinstellungen) {
   return betterAuth({
@@ -37,11 +41,26 @@ function betterAuthBauen(pool: pg.Pool, einstellungen: AuthEinstellungen) {
         administrator: { type: "boolean", required: false, input: false, defaultValue: false },
         // Ticket 525: So steht in jeder Sitzung, ob noch das Startpasswort gilt.
         mussPasswortWechseln: { type: "boolean", required: false, input: false },
+        // Ticket 540: Die Verwaltung schreibt beide. `gesperrt` steht so in jeder Sitzung.
+        gesperrt: { type: "boolean", required: false, input: false, defaultValue: false },
+        passwortZurueckgesetztAm: { type: "date", required: false, input: false },
       },
     },
     session: { modelName: "sitzung", fields: { userId: "personId" } },
     account: { modelName: "zugang", fields: { userId: "personId" } },
     verification: { modelName: "verifikation" },
+    // Ticket 540: Ein gesperrtes Konto bekommt keine neue Sitzung. Better Auth prüft vorher das Passwort, so erfährt nur
+    // davon, wer es kennt.
+    databaseHooks: {
+      session: {
+        create: {
+          before: async (sitzung, ctx) => {
+            const p = await ctx?.context.adapter.findOne<{ gesperrt: boolean }>({ model: "user", where: [{ field: "id", value: sitzung.userId }] });
+            if (p?.gesperrt) throw new APIError("FORBIDDEN", { code: KONTO_GESPERRT, message: "Konto gesperrt" });
+          },
+        },
+      },
+    },
     emailAndPassword: { enabled: true, disableSignUp: true },
     plugins: [username({ displayUsername: false })],
     // Die Bremse steht in loginbremse.ts (Ticket 523).

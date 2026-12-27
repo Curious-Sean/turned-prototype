@@ -8,7 +8,7 @@
 <link rel="canonical" href="https://turned.ch/">
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"Turned","url":"https://turned.ch/"}</script>
 <link rel="icon" type="image/png" href="dateien/tab-logo.png">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file: 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' file: data:; font-src 'self' file:; media-src 'self' file:; connect-src 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file: 'unsafe-inline'; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data:; font-src 'self' file:; media-src 'self' file:; connect-src 'none'; form-action 'none'">
 <!--
   Ticket 497: die Landingpage. Papierschnitt am Tag, am Handy zeigen die Blasen im Hauptstock nur den Titel, der Rest kommt auf Druck.
   Alle Texte liegen in texte.js, deutsch und englisch. Der Laptop führt ins Schaufenster (schaufenster.html).
@@ -30,11 +30,11 @@ html,body{margin:0;height:100%;overflow:hidden;font-family:"Plus Jakarta Sans",s
 .blink{animation:puls 1.4s steps(2) infinite}
 
 /* Tür und Eintritt */
-.tuerL,.tuerR,.turnyT{transform-box:view-box;transition:transform 1.9s cubic-bezier(.3,0,.2,1);cursor:pointer}
-.tuerL{transform-origin:620px 500px}.tuerR{transform-origin:980px 500px}.turnyT{transition-duration:1.4s;transition-delay:.3s}
-.auf .tuerL{transform:scaleX(.13) skewY(7deg)}.auf .tuerR{transform:scaleX(.13) skewY(-7deg)}
-.auf .turnyT{transform:translateX(-26px);cursor:default}
-.auf .eintritt{cursor:pointer}
+.tuerL,.tuerR,.turnyT{transform-box:view-box;cursor:pointer}
+.tuerL{transform-origin:620px 500px}.tuerR{transform-origin:980px 500px}
+.auf .tuerL,.auf .tuerR,.auf .turnyT{cursor:default}
+/* Unsichtbare Sprechblasen zeichnet der Browser während der Fahrt nicht mit */
+.auf .b1,.stock:not(.hinein) .bIn{visibility:hidden}.b1{transition:opacity .5s,visibility 0s .5s}
 .stock.hinein svg.aussenSvg{display:none}
 .turnyNach{transform-box:view-box;transform:translate(-380px,30px);opacity:0;transition:transform 1.7s .2s cubic-bezier(.3,0,.2,1),opacity .5s .2s}
 .hinein .turnyNach{transform:none;opacity:1}
@@ -75,8 +75,7 @@ html,body{margin:0;height:100%;overflow:hidden;font-family:"Plus Jakarta Sans",s
 /* Sprechblasen, liegen als HTML im SVG und wachsen mit dem Bild */
 foreignObject{pointer-events:none;overflow:visible}
 .sprech{transition:opacity .5s}
-.b2{opacity:0}.b2 .blase,.bIn .blase{pointer-events:none}.auf .b1{opacity:0}.auf .b1 .blase{pointer-events:none}
-.auf .b2{opacity:1;transition-delay:1.6s}.auf.weg .b2{opacity:0;transition-delay:0s}
+.bIn .blase{pointer-events:none}.auf .b1{opacity:0}.auf .b1 .blase{pointer-events:none}
 .bIn{opacity:0}.hinein .bIn{opacity:1;transition-delay:1.7s}
 .blase{position:absolute;left:12px;right:12px;bottom:16px;padding:18px 22px;pointer-events:auto;font-size:17px;line-height:1.42}
 .blase small{font-family:"JetBrains Mono",monospace;font-size:11px;letter-spacing:.18em;text-transform:uppercase}
@@ -490,8 +489,7 @@ const kasten = (x, w, y, kante, ax, tx, ty, html, k = '') => `<g class="sprech $
     `<g mask="url(#loch)">` + R(-60, -60, 1720, 1020, S.fassade) + muster(S.wandM, -60, 860) + mauer + R(-60, 800, 1720, 160, S.sockel) + `</g>` +
     L(.01, D('M1220 640 V430 A95 95 0 0 1 1410 430 V640Z', 'url(#innen)') + buecher(1230, 520, 170, 60, S.buch, '') + buecher(1230, 630, 170, 70, S.buch, '') +
       `<path d="M1220 640 V430 A95 95 0 0 1 1410 430 V640Z M1315 335 V640 M1220 530 H1410" fill="none" stroke="${S.rahmen}" stroke-width="9"/>` + R(1200, 640, 230, 18, S.stufe)) +
-    L(.015, `<path class="eintritt" d="${tuerPfad}" fill="transparent"><title>${X.eintreten}</title></path>` + 
-      `<g class="tuerL" data-ein="ton">${D('M620 800 V400 A180 180 0 0 1 800 220 V800Z', S.tuer)}${D('M650 770 V420 A150 150 0 0 1 772 262 V770Z', S.tuerD)}<circle cx="776" cy="560" r="9" fill="#e9b872"/></g>` +
+    L(.015, `<g class="tuerL" data-ein="ton">${D('M620 800 V400 A180 180 0 0 1 800 220 V800Z', S.tuer)}${D('M650 770 V420 A150 150 0 0 1 772 262 V770Z', S.tuerD)}<circle cx="776" cy="560" r="9" fill="#e9b872"/></g>` +
       `<g class="tuerR" data-ein="ton">${D('M980 800 V400 A180 180 0 0 0 800 220 V800Z', S.tuer)}${D('M950 770 V420 A150 150 0 0 0 828 262 V770Z', S.tuerD)}<circle cx="824" cy="560" r="9" fill="#e9b872"/></g>` +
       `<path d="M620 800 V400 A180 180 0 0 1 980 400 V800" fill="none" stroke="${S.holzD}" stroke-width="18" pointer-events="none"/>`) +
     L(.02, torschild(R, S.wand) +
@@ -593,8 +591,7 @@ const kasten = (x, w, y, kante, ax, tx, ty, html, k = '') => `<g class="sprech $
     /* Tür: in allen Anordnungen gleich, die Blase liegt unter den Stufen */
     const h0 = svg(
       M(`<g mask="url(#loch)">` + R(-600, -900, 2800, 2600, S.fassade) + mauer + R(-600, 800, 2800, 1100, S.sockel) + `</g>` +
-        L(.015, `<path class="eintritt" d="${tuerPfad}" fill="transparent"><title>${X.eintreten}</title></path>` +
-          `<g class="tuerL" data-ein="ton">${D('M620 800 V400 A180 180 0 0 1 800 220 V800Z', S.tuer)}${D('M650 770 V420 A150 150 0 0 1 772 262 V770Z', S.tuerD)}<circle cx="776" cy="560" r="9" fill="#e9b872"/></g>` +
+        L(.015, `<g class="tuerL" data-ein="ton">${D('M620 800 V400 A180 180 0 0 1 800 220 V800Z', S.tuer)}${D('M650 770 V420 A150 150 0 0 1 772 262 V770Z', S.tuerD)}<circle cx="776" cy="560" r="9" fill="#e9b872"/></g>` +
           `<g class="tuerR" data-ein="ton">${D('M980 800 V400 A180 180 0 0 0 800 220 V800Z', S.tuer)}${D('M950 770 V420 A150 150 0 0 0 828 262 V770Z', S.tuerD)}<circle cx="824" cy="560" r="9" fill="#e9b872"/></g>` +
           `<path d="M620 800 V400 A180 180 0 0 1 980 400 V800" fill="none" stroke="${S.holzD}" stroke-width="18" pointer-events="none"/>`) +
         L(.02, torschild(R, S.wand) +
@@ -683,9 +680,36 @@ function zeige() {
   buehne.innerHTML = szenen(STILE.F, handy ? 3 : 0);
   const r = $('#rolle'); r.style.scrollBehavior = 'auto'; r.scrollTop = stand; r.style.scrollBehavior = '';
   if (auf) $('#st0').classList.add('auf');
-  zoomSetzen();
+  zoomSetzen(); clearTimeout(schattenUhr); schattenUhr = setTimeout(schattenBacken, 200);
   $('#licht').hidden = false;
   blasenFormen(); musikText();
+}
+/* Ticket 537: Weiche Schatten bei jedem Bild der Fahrt neu zu rechnen, bringt schwache Geräte ins Stocken. Darum rechnet der
+   Browser sie einmal nach dem Start und legt sie als kleines Bild unter die Zeichnung. Die Formen selbst bleiben Vektoren und
+   damit in jeder Grösse scharf. Klappt es nicht, bleibt der bisherige Schatten stehen. */
+let schattenUhr = 0;
+async function schattenBild(g, ohne) {
+  const innen = g.cloneNode(true); innen.querySelectorAll(ohne).forEach(x => x.remove());
+  const b = g.getBBox(), x = b.x - 40, y = b.y - 40, w = b.width + 80, h = b.height + 80, f = Math.min(.5, 1200 / Math.max(w, h));
+  const defs = new XMLSerializer().serializeToString($('#rolle').parentNode.querySelector('defs'));
+  const inhalt = [...innen.childNodes].map(k => new XMLSerializer().serializeToString(k)).join('');
+  const bild = new Image();
+  bild.src = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${w * f}" height="${h * f}" viewBox="${x} ${y} ${w} ${h}">${defs}<filter id="nur" filterUnits="userSpaceOnUse" x="${x}" y="${y}" width="${w}" height="${h}" color-interpolation-filters="sRGB"><feGaussianBlur in="SourceAlpha" stdDeviation="9"/><feOffset dy="8" result="a"/><feFlood flood-color="#3a2410" flood-opacity=".4"/><feComposite in2="a" operator="in"/></filter><g filter="url(#nur)">${inhalt}</g></svg>`);
+  await bild.decode();
+  const c = document.createElement('canvas'); c.width = Math.ceil(w * f); c.height = Math.ceil(h * f); c.getContext('2d').drawImage(bild, 0, 0, c.width, c.height);
+  const e = document.createElementNS('http://www.w3.org/2000/svg', 'image');
+  for (const [k, v] of Object.entries({ x, y, width: w, height: h, preserveAspectRatio: 'none', href: c.toDataURL(), 'pointer-events': 'none', class: 'schatten' })) e.setAttribute(k, v);
+  return e;
+}
+// Was sich bewegt, bekommt einen eigenen Schatten, der mitgeht. Türflügel stehen im Rahmen, Lichtscheine werfen keinen.
+const BEWEGT = '.turnyT,.turnyNach,.geraet,.buchnav', OHNE = '.tuerL,.tuerR,.puls,.hw,.schatten';
+async function schattenBacken() {
+  for (const g of document.querySelectorAll('#rolle .eb[filter]')) try {
+    const teile = [...g.querySelectorAll(BEWEGT)], bilder = [await schattenBild(g, BEWEGT + ',' + OHNE)];
+    for (const t of teile) bilder.push(await schattenBild(t, OHNE));
+    if (!g.isConnected) return; // inzwischen neu gezeichnet, etwa in der anderen Sprache
+    [g, ...teile].forEach((x, k) => x.prepend(bilder[k])); g.removeAttribute('filter');
+  } catch { /* der bisherige Schatten bleibt */ }
 }
 function buchWeg() { $('#buch').classList.remove('offen', 'schliesst'); document.body.classList.remove('liest'); offen = null; }
 document.querySelectorAll('[data-sprache]').forEach(b => { b.onclick = () => {
@@ -705,26 +729,29 @@ addEventListener('keydown', e => {
 
 buehne.addEventListener('click', e => {
   const ein = e.target.closest('[data-ein]');
-  if (ein && !$('#st0').classList.contains('auf')) { // Turny öffnet die Tür und tritt zur Seite. Hinein geht man danach selbst.
+  if (ein && !$('#st0').classList.contains('auf')) { // Turny öffnet die Tür und tritt zur Seite, die Kamera fährt hinein
     if (ein.dataset.ein === 'ton') musikSetzen(true);
-    $('#st0').classList.add('auf'); zoomSetzen();
-    setTimeout(() => zoomZu(1), 3000); // danach geht es von selbst hinein, das Mausrad beschleunigt
+    $('#st0').classList.add('auf'); fahrtStarten();
     return;
   }
-  if ((ein || e.target.closest('.eintritt')) && $('#st0').classList.contains('auf')) { zoomZu(1); return; }
   const kl = e.target.closest('.klappt'); if (kl) { kl.classList.toggle('offen'); blasenFormen(); return; }
   const bn = e.target.closest('.buchnav'); if (bn) { buchZeigen(+bn.dataset.buch, 0); return; }
   const et = e.target.closest('.runter'); if (et) { $('#st' + et.dataset.i).scrollIntoView(); return; }
   const l = e.target.closest('.laptop');
   if (l) {
+    if (buehne.classList.contains('zoom')) return; // ein zweiter Klick beginnt nicht von vorn
     const r = l.querySelector('rect').getBoundingClientRect(), f = rahmen.getBoundingClientRect();
     buehne.style.transformOrigin = `${r.left - f.left + r.width / 2}px ${r.top - f.top + r.height / 2}px`;
+    try { history.replaceState(null, '', '#hauptstock'); } catch { /* manche Browser sperren das bei Dateien */ } // für die Zurück-Taste
+    const ausklang = spielt ? musikAusklingen() : 0;
+    // Die Fahrt dauert so lange wie das Ausklingen und beginnt gleich sichtbar, sonst wirkt es wie Warten
+    buehne.style.transition = ausklang ? `transform ${ausklang}ms cubic-bezier(.35,.05,.8,.6)` : '';
     buehne.classList.add('zoom');
-    setTimeout(() => { location.href = 'schaufenster.html?sprache=' + sprache; }, 800);
+    setTimeout(() => { location.href = 'schaufenster.html?sprache=' + sprache; }, ausklang || 800);
   } else if (e.target.closest('.server')) window.open('https://github.com/Curious-Sean/turned-prototype', '_blank', 'noopener');
 });
 // Mit "Zurück" im Browser steht die Szene wieder da statt des herangezoomten Bildschirms
-addEventListener('pageshow', () => buehne.classList.remove('zoom'));
+addEventListener('pageshow', () => { buehne.style.transition = ''; buehne.classList.remove('zoom'); if (ausgeklungen) { ausgeklungen = false; musikSetzen(true); } });
 
 /* Form der Sprechblasen: abgerundeter Kasten in der Höhe des Textes, der Zipfel läuft als Bogen zu Turnys Mund */
 function blasenFormen() {
@@ -782,27 +809,43 @@ function buchZu() { // erst zuklappen lassen, dann ausblenden
 }
 addEventListener('keydown', e => { if (e.key === 'Escape') buchZu(); });
 
-/* Eintreten: p läuft von 0 (vor der Tür) bis 1 (im Raum). Die Fassade wächst um die Tür, der Raum dahinter wächst langsamer und wird scharf. */
-let p = 0, zielP = 0, lauf = 0;
+/* Eintreten: Die Fassade wächst um die Tür, der Raum dahinter wächst langsamer und wird scharf.
+   Tür, Turny und Kamera hängen an einer Uhr, zeit in Millisekunden. Stockt das Gerät, bleibt die Uhr mit stehen, danach
+   geht es im gewohnten Tempo weiter. Die Kamera fährt los, bevor die Tür ganz offen ist, sonst wirkt es wie Warten. */
+const TUER_MS = 1900, KAMERA_AB = 700, KAMERA_MS = 4700, FAHRT_MS = KAMERA_AB + KAMERA_MS;
+let zeit = 0, lauf = 0, zuletzt = 0;
+const anteil = (ab, dauer) => Math.max(0, Math.min(1, (zeit - ab) / dauer));
+const sanft = x => x * x * (3 - 2 * x); // beginnt und endet ohne Ruck
 function zoomSetzen() {
   const a = $('.aussenG'), i = $('.innenG'), s = $('#st0'); if (!a) return;
-  const drin = p >= 1, as = $('.aussenSvg'), is = i.closest('svg');
+  const p = sanft(anteil(KAMERA_AB, KAMERA_MS)), t = sanft(anteil(0, TUER_MS)), drin = zeit >= FAHRT_MS, as = $('.aussenSvg'), is = i.closest('svg');
   // Türmitte (800, 560 im Bild) als Bildschirmpunkt, um ihn wachsen beide Bilder
   const W = rahmen.clientWidth, Hh = rahmen.clientHeight, [vb, tx, ty] = handy ? [500, 250, TUER - 163] : [1600, 800, 560];
   const m = Math.max(W / vb, Hh / 900), ur = `${W / 2 + (tx - vb / 2) * m}px ${Hh / 2 + (ty - 450) * m}px`;
   as.style.transformOrigin = is.style.transformOrigin = ur;
-  s.classList.toggle('hinein', drin); s.classList.toggle('weg', zielP > 0);
+  s.classList.toggle('hinein', drin);
   $('#rolle').classList.toggle('zu', !drin);
+  a.querySelector('.tuerL').style.transform = `scaleX(${(1 - .87 * t).toFixed(4)}) skewY(${(7 * t).toFixed(3)}deg)`;
+  a.querySelector('.tuerR').style.transform = `scaleX(${(1 - .87 * t).toFixed(4)}) skewY(${(-7 * t).toFixed(3)}deg)`;
+  a.querySelector('.turnyT').style.transform = `translateX(${(-26 * sanft(anteil(300, 1400))).toFixed(2)}px)`;
   as.style.transform = `scale(${Math.pow(5.6, p).toFixed(4)})`;
   if (drin) { is.style.transform = ''; is.style.filter = ''; }
   else { is.style.transform = `scale(${Math.pow(.7, 1 - p).toFixed(4)})`; is.style.filter = `blur(${(6 * (1 - p)).toFixed(2)}px)`; }
-  $('.aussenSvg .ueber').style.opacity = 1 - p;
 }
-let zuletzt = 0;
-function zoomLauf(t) { lauf = 0; const dt = Math.min(60, t - zuletzt || 16); zuletzt = t; p += (zielP - p) * (1 - Math.exp(-dt / 480)); if (Math.abs(zielP - p) < .003) p = zielP; zoomSetzen(); if (p !== zielP) lauf = requestAnimationFrame(zoomLauf); }
-function zoomZu(z) { zielP = Math.max(0, Math.min(1, z)); if (!lauf) zuletzt = 0; if (!lauf) lauf = requestAnimationFrame(zoomLauf); }
+function fahrtBild(t) {
+  lauf = 0; zeit = Math.min(FAHRT_MS, zeit + Math.max(0, Math.min(50, t - zuletzt))); zuletzt = t; zoomSetzen();
+  if (zeit < FAHRT_MS) lauf = requestAnimationFrame(fahrtBild); else demoVorausladen();
+}
+function fahrtStarten() { if (lauf || zeit) return; zuletzt = performance.now(); lauf = requestAnimationFrame(fahrtBild); }
+
+/* Im Haus lädt der Browser die Demo voraus, damit sie nach dem Klick auf den Laptop gleich da ist. Nicht im Datensparmodus. */
+function demoVorausladen() {
+  if (navigator.connection?.saveData) return;
+  for (const [href, as] of [['dateien/schaufenster.css', 'style'], ['dateien/schaufenster.js', 'script']]) {
+    const l = document.createElement('link'); l.rel = 'preload'; l.as = as; l.href = href; document.head.append(l);
+  }
+}
 addEventListener('resize', zoomSetzen);
-addEventListener('wheel', e => { const s = $('#st0'); if (!s || !s.classList.contains('auf') || p >= 1) return; zoomZu(zielP + e.deltaY / 1100); }, { passive: true });
 
 addEventListener('mousemove', e => {
   if (handy || $('#buch').classList.contains('offen')) return; // beim Lesen steht das Bild still
@@ -826,8 +869,25 @@ function musikSetzen(an) {
   if (an) { musik.volume = 0; musik.play().catch(() => {}); uhr = setInterval(() => { musik.volume = Math.min(.5, musik.volume + .02); if (musik.volume >= .5) clearInterval(uhr); }, 120); } else musik.pause();
   spielt = an; musikText();
 }
+// Beim Klick auf den Laptop klingt die Musik aus, bevor die Seite wechselt. Gibt zurück, wie lange das dauert.
+let ausgeklungen = false;
+function musikAusklingen() {
+  const dauer = 1600, ab = performance.now(), laut = musik.volume;
+  clearInterval(uhr); ausgeklungen = true;
+  uhr = setInterval(() => {
+    const rest = Math.max(0, 1 - (performance.now() - ab) / (dauer - 100));
+    musik.volume = laut * rest * rest; // quadratisch, so klingt es für das Ohr gleichmässig leiser
+    if (!rest) { clearInterval(uhr); musik.pause(); }
+  }, 30);
+  return dauer;
+}
 $('#tBtn').onclick = () => musikSetzen(!spielt);
 zeige();
+// Wer aus der Demo zurückkommt, steht gleich wieder im Hauptstock beim Laptop, nicht vor der Tür
+if (location.hash === '#hauptstock') {
+  zeit = FAHRT_MS; $('#st0').classList.add('auf'); zoomSetzen(); demoVorausladen();
+  const r = $('#rolle'); r.style.scrollBehavior = 'auto'; r.scrollTop = $('#st1').offsetTop; r.style.scrollBehavior = '';
+}
 </script>
 </body>
 </html>

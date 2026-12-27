@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { and, asc, desc, eq, isNotNull, max, or, sql } from "drizzle-orm";
 import { z } from "zod";
+import { anweisung, type Anweisungen } from "./anweisungen";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import { aenderung, bewertungspunkt, konzept, mitschrift, nachricht, notiz, person, session, versuch } from "./db/schema";
 import { type Gateway } from "./gateway";
@@ -57,7 +58,7 @@ import {
  * Regeln für das günstige Modell. Die Person liest die Mitschrift später allein, darum steht jede Aussage mit ihrer
  * Fundstelle da. Was das Modell an einem bestehenden Block ändert, hält der Code als `aenderung` fest.
  */
-export const REGELN_MITSCHRIFT = `Auftrag: die Mitschrift einer Lernsession nachführen.
+export const mitschriftRegeln = (anweisungen: Anweisungen) => `Auftrag: die Mitschrift einer Lernsession nachführen.
 Wozu: Die Mitschrift ist, was die Person aus der Session mitnimmt. Sie liest sie Wochen später ohne Gespräch, zum Nachlesen und vor der Prüfung. Sie hat drei Abschnitte:
 - "faehigkeiten": was die Person tun kann, etwa ein Vorgehen oder eine Abwägung.
 - "konzepte": ein Block pro Konzept, mit den Fakten, die es tragen.
@@ -68,11 +69,11 @@ Unter "Mitschrift bisher:" steht jeder bestehende Block hinter seiner Marke wie 
 - Gehört sie zu keinem, schreib einen neuen Block mit "abschnitt".
 - Steht sie schon in der Mitschrift, bleibt sie, wo sie ist.
 
-Ein Block:
+${anweisung(anweisungen, "mitschrift")}
+
+Jeder Block:
 - beginnt mit einer Zeile "### " und dem Namen des Konzepts, der Fähigkeit oder des Themas seiner Fakten.
-- zeigt ein Konzept in der Form, die zu seiner Struktur passt: einen Ablauf als nummerierte Liste, einen Vergleich als Tabelle, eine Kette von Ursachen und Folgen als Mermaid-Diagramm im Codeblock, sonst eine Liste.
 - nennt hinter jeder Aussage ihre Fundstelle in Klammern, so wie sie unter "Neu:" steht, etwa (skript.pdf S. 3).
-- trägt höchstens 10 Fakten. Hat ein Konzept mehr, teil es auf zwei Blöcke auf.
 - behält jeden Platzhalter wie [Bild 1] unverändert auf einer eigenen Zeile, an der Stelle im Text, zu der er gehört. Ein Platzhalter steht für ein Bild, eine Skizze oder eine Einbettung, die die Person in den Block gesetzt hat.
 Schreib in der Sprache unter "Neu:" und nur, was dort oder in der Mitschrift steht.
 
@@ -365,17 +366,19 @@ export function mitschreiberErstellen({ db, guenstig }: { db: Datenbank; guensti
   /** Lässt das günstige Modell `neues` einarbeiten und hält jede Änderung fest. */
   async function schreiben(personId: string, sessionId: string, neues: Neues): Promise<void> {
     const vorher = await alsPerson(db, personId, async (tx) => {
+      const [s] = await tx.select({ anweisungen: session.anweisungen }).from(session).where(eq(session.id, sessionId));
+      const anweisungen = s?.anweisungen ?? {};
       const stand = await standLesen(tx, personId, sessionId, { anlegen: false, sperren: false });
-      if (!stand) return { gesperrt: false, liste: [], text: blockText([], () => "", false) };
+      if (!stand) return { anweisungen, liste: [], text: blockText([], () => "", false) };
       const liste = eintraege(stand.inhalt, new Set(stand.m.anfaenge));
-      return { gesperrt: stand.m.gesperrt, liste, text: blockText(liste, await schreiberLesen(tx, stand.inhalt), stand.m.gesperrt) };
+      return { anweisungen, liste, text: blockText(liste, await schreiberLesen(tx, stand.inhalt), stand.m.gesperrt) };
     });
     const antwort = await guenstig.geformt(
       {
         personId,
         sessionId,
         zweck: "mitschrift",
-        regeln: REGELN_MITSCHRIFT,
+        regeln: mitschriftRegeln(vorher.anweisungen),
         form: MITSCHRIFT_FORM,
         rahmen: "",
         verlauf: [{ rolle: "person", text: `${vorher.text}\n\nNeu:\n${neues.text}` }],

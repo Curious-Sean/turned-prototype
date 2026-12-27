@@ -87,6 +87,17 @@ test("Impressum öffnet die Seite mit Betreiber und Kontakt wie im Mockup", asyn
   await expect(seite.getByRole("heading", { name: de["impressum.haftung.titel"] })).toBeVisible();
 });
 
+test("Impressum einer Instanz ohne Betreiber nennt den Gründer nur als Urheber (Ticket 542)", async ({ person: { page } }) => {
+  await page.route("**/api/betreiber", (route) => route.fulfill({ json: { betreiber: null } }));
+  const hilfe = await hilfeOeffnen(page);
+  await hilfe.getByRole("button", { name: de["hilfe.impressum"] }).click();
+  const seite = page.getByRole("main");
+  await expect(seite).toContainText("Für diese Instanz ist kein Betreiber eingetragen.");
+  await expect(seite).toContainText("Turned stammt von Sean Oppliger.");
+  await expect(seite.getByRole("img", { name: "Sean Oppliger" })).toHaveCount(0);
+  await expect(seite.getByRole("link", { name: "info@turned.ch" })).toHaveCount(0);
+});
+
 // Ticket 315, entschieden vom Gründer am 21.12.2026: Demo-Tour und Demo entfallen, die Hilfe zeigt alle Hinweise zum Nachlesen.
 test("Hilfe zeigt alle Hinweise und schaltet sie ab", async ({ person: { page } }) => {
   const hilfe = await hilfeOeffnen(page);
@@ -112,7 +123,7 @@ const GEAENDERTE_ANTWORTEN = [
   {
     frage: "Wer sieht meine Daten?",
     antwort:
-      "Deine Inhalte siehst in turned nur du. Damit Turny antworten kann, gehen deine Texte, Teile deiner Dokumente und deine Skizzen an die Modellanbieter, die die Transparenzseite nennt. Feedback liest der Gründer im Wortlaut. Alles Weitere steht in der Datenschutzerklärung.",
+      "Deine Inhalte siehst in turned nur du. Damit Turny antworten kann, gehen deine Texte, Teile deiner Dokumente und deine Skizzen an die Modellanbieter, die die Transparenzseite nennt. Feedback lesen die Administratoren im Wortlaut. Alles Weitere steht in der Datenschutzerklärung.",
   },
 ];
 for (const { frage, antwort } of GEAENDERTE_ANTWORTEN) {

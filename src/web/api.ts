@@ -1,3 +1,5 @@
+import { betreiberAntwortSchema, type BetreiberAntwort } from "../shared/betreiber";
+import { kontenSchema, startpasswortSchema, type Konten, type KontoAendern, type KontoAnlegen, type Startpasswort } from "../shared/schemas";
 import { z } from "zod";
 import {
   abrufantwortSchema,
@@ -97,6 +99,9 @@ import {
   type ZeitstempelPosition,
   ichSchema,
   vorlagenSchema,
+  anweisungenSchema,
+  type AnweisungenStand,
+  type AnweisungSchluessel,
   type GespeicherteVorlage,
   type VorlageAendern,
   profilSchema,
@@ -374,6 +379,11 @@ export async function handykanalSchliessen(id: string): Promise<Ergebnis<null>> 
   return ohneInhalt(await senden(`/api/handykanal/${encodeURIComponent(id)}`, {}, "DELETE", undefined, true));
 }
 
+/** Ticket 542: der Betreiber dieser Instanz, für das Impressum. */
+export async function betreiberLaden(): Promise<Ergebnis<BetreiberAntwort>> {
+  return lesen(await holen("/api/betreiber"), betreiberAntwortSchema);
+}
+
 export async function ichLaden(): Promise<Ergebnis<Ich>> {
   return lesen(await holen("/api/ich"), ichSchema);
 }
@@ -381,6 +391,16 @@ export async function ichLaden(): Promise<Ergebnis<Ich>> {
 /** Speichert Einstellungen aus dem Fenster "Einstellungen" (Ticket 40) und dem Pomodoro (Ticket 37). */
 export async function einstellungenAendern(neu: IchAendern): Promise<Ergebnis<Ich>> {
   return lesen(await senden("/api/ich", neu, "PATCH"), ichSchema);
+}
+
+/** Ticket 531: Turnys Anweisungen mit Originalen und eigenen Texten. */
+export async function anweisungenLaden(): Promise<Ergebnis<AnweisungenStand>> {
+  return lesen(await holen("/api/anweisungen"), anweisungenSchema);
+}
+
+/** Ticket 531: speichert den eigenen Text zu einem Abschnitt oder nur seinen Schalter. Antwort: der ganze Stand. */
+export async function anweisungAendern(schluessel: AnweisungSchluessel, neu: { text?: string; aktiv: boolean }): Promise<Ergebnis<AnweisungenStand>> {
+  return lesen(await senden(`/api/anweisungen/${schluessel}`, neu, "PUT"), anweisungenSchema);
 }
 
 /** Ticket 484: legt eine Vorlage der Übersicht an, ohne `id`, oder ändert sie. Antwort: alle gespeicherten Vorlagen der Person. */
@@ -466,6 +486,23 @@ export async function meldungenLaden(): Promise<Ergebnis<Meldung[]>> {
 /** Ticket 367: Der Administrator löscht eine Meldung, ein Anhang geht mit. */
 export async function meldungLoeschen(id: string): Promise<Ergebnis<null>> {
   return ohneInhalt(await abrufen(`/api/admin/meldungen/${encodeURIComponent(id)}`, { method: "DELETE", credentials: "same-origin" }));
+}
+
+/** Ticket 540: die Konten in der Verwaltung. Jede Änderung antwortet mit der neuen Liste. */
+export async function kontenLaden(): Promise<Ergebnis<Konten>> {
+  return lesen(await holen("/api/admin/konten"), kontenSchema);
+}
+
+export async function kontoAnlegen(eingabe: KontoAnlegen): Promise<Ergebnis<Startpasswort>> {
+  return lesen(await senden("/api/admin/konten", eingabe), startpasswortSchema);
+}
+
+export async function kontoAendern(id: string, eingabe: KontoAendern): Promise<Ergebnis<Konten>> {
+  return lesen(await senden(`/api/admin/konten/${encodeURIComponent(id)}`, eingabe, "PATCH"), kontenSchema);
+}
+
+export async function kontoPasswortZuruecksetzen(id: string): Promise<Ergebnis<Startpasswort>> {
+  return lesen(await senden(`/api/admin/konten/${encodeURIComponent(id)}/passwort`, {}), startpasswortSchema);
 }
 
 /** Wahl und Auswahl der Seite "Modelle". Nur für den Administrator, sonst 403. */

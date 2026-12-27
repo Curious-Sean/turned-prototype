@@ -145,8 +145,37 @@ export const ichSchema = z.object({
   begruessungGesehen: z.boolean(),
   /** Rolle Administrator, ADR 0007. Nur sie sieht die Seite "Modelle". */
   administrator: z.boolean(),
+  /** Ticket 540: Ein Administrator hat das Passwort zurückgesetzt. Steht da, bis die Person ein eigenes wählt. */
+  passwortZurueckgesetztAm: z.iso.datetime().optional(),
 });
 export type Ich = z.infer<typeof ichSchema>;
+
+/** Ticket 540: ein Konto in der Verwaltung. Mehr sieht der Administrator nicht, auch keine letzte Anmeldung. */
+export const kontoSchema = z.object({
+  id: z.string(),
+  benutzername: z.string(),
+  administrator: z.boolean(),
+  gesperrt: z.boolean(),
+  /** Das Konto des Administrators, der die Liste öffnet. Er ändert es nicht hier. */
+  eigenes: z.boolean(),
+});
+export type Konto = z.infer<typeof kontoSchema>;
+export const kontenSchema = z.object({ konten: z.array(kontoSchema) });
+export type Konten = z.infer<typeof kontenSchema>;
+
+export const kontoAnlegenSchema = z.object({
+  benutzername: z.string().trim().toLowerCase().pipe(benutzernameSchema),
+  administrator: z.boolean(),
+});
+export type KontoAnlegen = z.input<typeof kontoAnlegenSchema>;
+
+/** Sperren oder entsperren, Rolle vergeben oder entziehen. Immer genau eines. */
+export const kontoAendernSchema = z.union([z.strictObject({ gesperrt: z.boolean() }), z.strictObject({ administrator: z.boolean() })]);
+export type KontoAendern = z.infer<typeof kontoAendernSchema>;
+
+/** Antwort nach dem Anlegen oder Zurücksetzen. Das Startpasswort gibt es nur hier, einmal. */
+export const startpasswortSchema = kontenSchema.extend({ benutzername: z.string(), startpasswort: z.string() });
+export type Startpasswort = z.infer<typeof startpasswortSchema>;
 
 /** Anfrage an PATCH /api/ich. Es ändert sich nur, was die Anfrage nennt. */
 /** Grenzen wie in den Einstellungen des Mockups: Pause 1 bis 60 Minuten, Countdown 10 bis 600 Sekunden. */
@@ -162,6 +191,49 @@ export const ZEITFAKTOR_MIN = 0.5;
 export const ZEITFAKTOR_MAX = 3;
 export const ZEITFAKTOR_SCHRITT = 0.1;
 /** Längengrenze für "Eigener Text" unter "Turnys Art" (Ticket 90). Reicht für einige Sätze zum Ton. */
+/**
+ * Ticket 531: die Abschnitte von Turnys Anweisungen, die eine Person durch einen eigenen Text ersetzt, in der Reihenfolge
+ * der Einstellungen. "eigene" sind die Eigenen Anweisungen, sie ergänzen und ersetzen nichts.
+ */
+export const anweisungSchluesselSchema = z.enum([
+  "eigene",
+  "gespraech",
+  "fragen",
+  "hinweise",
+  "abschreibtest",
+  "rueckmeldung",
+  "motivation",
+  "diagramme",
+  "planmodus",
+  "lernziele",
+  "karteikarten",
+  "mitschrift",
+]);
+export type AnweisungSchluessel = z.infer<typeof anweisungSchluesselSchema>;
+/** Höchstens so viele Zeichen pro eigenem Text. Das längste Original hat rund 2700. */
+export const ANWEISUNG_MAX = 8000;
+/** Abschnitte, die der Code ausliest. Die Person liest sie, ändern kann sie sie nicht. */
+export const gesperrteAnweisungSchema = z.enum(["tags", "json", "belege", "bewertung"]);
+export type GesperrteAnweisung = z.infer<typeof gesperrteAnweisungSchema>;
+export const anweisungenSchema = z.object({
+  abschnitte: z.array(
+    z.object({
+      schluessel: anweisungSchluesselSchema,
+      /** Leer bei "eigene". */
+      original: z.string(),
+      /** Der eigene Text, `null` ohne. Er bleibt gespeichert, wenn der Schalter aus ist. */
+      text: z.string().nullable(),
+      aktiv: z.boolean(),
+      /** Das Original hat sich geändert, seit die Person ihren Text gespeichert hat. */
+      originalGeaendert: z.boolean(),
+    }),
+  ),
+  gesperrt: z.array(z.object({ schluessel: gesperrteAnweisungSchema, original: z.string() })),
+});
+export type AnweisungenStand = z.infer<typeof anweisungenSchema>;
+/** Ohne `text` ändert sich nur der Schalter. Ein leerer Text oder der des Originals löscht den eigenen. */
+export const anweisungAendernSchema = z.object({ text: z.string().trim().max(ANWEISUNG_MAX).optional(), aktiv: z.boolean() });
+
 export const TURNY_EIGENER_TEXT_MAX = 500;
 
 /**
@@ -2395,6 +2467,10 @@ export const fehlerSchema = z.object({
     "versuch_offen",
     "keine_offene_frage",
     "kein_administrator",
+    // Ticket 540: Konten in der Verwaltung.
+    "konto_gesperrt",
+    "eigenes_konto",
+    "benutzername_vergeben",
     "ungueltige_wahl",
     "schluessel_abgelehnt",
     "mitschrift_geaendert",

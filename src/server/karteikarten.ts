@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
+import { anweisung, type Anweisungen } from "./anweisungen";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import { bewertungspunkt, karteikarte, lernziel, person, thema, versuch } from "./db/schema";
 import { KeinSchluessel, KostenlimitErreicht, type Auftrag, type Gateway, type VerlaufsEintrag } from "./gateway";
@@ -25,7 +26,7 @@ import { eigeneKarteSchema, karteAendernSchema, kartenErstellenSchema, wiederhol
  * Regeln für das Schreiben. Stehen mit den Regeln für alle im ersten Block, gleich für alle Personen mit derselben
  * Einstellung zu Zahlen (Ticket 419).
  */
-const kartenRegeln = (zahlenImZusammenhang: boolean) => `Auftrag: Karteikarten schreiben.
+const kartenRegeln = (zahlenImZusammenhang: boolean, anweisungen: Anweisungen) => `Auftrag: Karteikarten schreiben.
 Wozu: Die Person wiederholt jede Karte allein, sobald sie fällig ist, über Monate immer wieder. Sie liest die Frage, antwortet aus dem Gedächtnis und vergleicht dann mit der Antwort. Die Karte bleibt so, bis die Person sie ändert.
 
 Schreib zu jedem Lernziel unter "Lernziele:" genau eine Karte. Ihre Felder:
@@ -33,11 +34,8 @@ Schreib zu jedem Lernziel unter "Lernziele:" genau eine Karte. Ihre Felder:
 - "frage": eine Frage, die das Lernziel auf seiner Denkstufe prüft.
 - "antwort": die richtige Antwort, so knapp, dass die Person ihre eigene in einer Minute daran prüft.
 
-Die Frage:
-- verlangt eine Aussage über das Erinnerte, etwa Zweck, Abgrenzung, Folge oder Gründe dagegen. Zählt sie Fakten ab, verlangt sie zu jedem eine Aussage.
-${zahlenImZusammenhang ? `- folgt bei jeder Zahl den Regeln unter "Zahlen".\n` : ""}- nennt bei einem Fall jede Angabe, die man zum Lösen braucht, mit Messgrösse und Einheit.
-- steht für sich: Die Person liest sie Wochen später, ohne Gespräch und ohne Material.
-Die Antwort steht im Material, ausser die Materialtreue im Rahmen ist flexibel.
+${anweisung(anweisungen, "karteikarten")}
+${zahlenImZusammenhang ? `Jede Frage folgt bei jeder Zahl den Regeln unter "Zahlen".\n` : ""}Die Antwort steht im Material, ausser die Materialtreue im Rahmen ist flexibel.
 
 ${zahlenImZusammenhang ? `${zahlenRegeln("die Antwort")}\n\n` : ""}Unter "Wunsch der Person:" steht, was sie sich für die Karten wünscht. Folge ihm, soweit die Regeln oben es zulassen.
 
@@ -95,7 +93,7 @@ function kartenAuftrag(personId: string, lage: Lage, ziele: ZielKurz[], wunsch: 
   return {
     personId,
     zweck: "karteikarten",
-    regeln: `${REGELN_FUER_ALLE}\n\n${kartenRegeln(lage.zahlenImZusammenhang)}`,
+    regeln: `${REGELN_FUER_ALLE}\n\n${kartenRegeln(lage.zahlenImZusammenhang, lage.anweisungen)}`,
     form: KARTEN_FORM,
     rahmen: rahmenZumThema(lage.sprache, lage.hintergrundPerson, lage.art, lage.thema),
     verlauf,

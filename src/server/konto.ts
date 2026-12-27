@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { benutzernameSchema, passwortSchema } from "../shared/schemas";
 import type { Ablage } from "./dokumente/ablage";
 import type { Warteschlange } from "./dokumente/warteschlange";
@@ -12,8 +13,13 @@ export function ersatzEmail(benutzername: string): string {
   return `${benutzername}@benutzername.turned.invalid`;
 }
 
+/** Ein zufälliges Startpasswort mit 16 Zeichen. Es gilt nur bis zum nächsten Login (Ticket 525). */
+export function startpasswortErzeugen(): string {
+  return randomBytes(12).toString("base64url");
+}
+
 /**
- * Legt ein Konto an. Nur für den Gründer, über das Skript `konto:anlegen`. Mit `administrator` hat das Konto die Rolle
+ * Legt ein Konto an, für das Skript `konto:anlegen` und die Verwaltung (Ticket 540). Mit `administrator` hat das Konto die Rolle
  * Administrator (ADR 0007, Ticket 50).
  */
 export async function kontoAnlegen(
@@ -74,6 +80,32 @@ export async function administratorMachen(auth: Auth, benutzername: string): Pro
     update: { administrator: true, updatedAt: new Date() },
   });
   if (!geaendert) throw new Error(`Kein Konto mit Benutzername ${name}`);
+}
+
+/**
+ * Setzt das Passwort zurück, wenn die Person es vergessen hat (Ticket 538). Das neue Startpasswort gibt es nur in dieser
+ * Antwort. Die Person ist danach überall abgemeldet und wählt beim nächsten Login ein eigenes Passwort. Zuerst kommt die
+ * Pflicht dazu: Bricht der Ablauf danach ab, gilt höchstens das alte Passwort, aber nur noch zum Wechseln.
+ * `durchAdministrator`: wann ein Administrator es in der Verwaltung tat (Ticket 540), die Person sieht den Zeitpunkt.
+ * Wirft, wenn es den Benutzernamen nicht gibt.
+ */
+export async function passwortZuruecksetzen(
+  auth: Auth,
+  benutzername: string,
+  durchAdministrator: Date | null = null,
+): Promise<{ name: string; startpasswort: string }> {
+  const name = benutzernameSchema.parse(benutzername.trim().toLowerCase());
+  const ctx = await auth.$context;
+  const person = await ctx.adapter.update<{ id: string }>({
+    model: "user",
+    where: [{ field: "username", value: name }],
+    update: { mussPasswortWechseln: true, passwortZurueckgesetztAm: durchAdministrator, updatedAt: new Date() },
+  });
+  if (!person) throw new Error(`Kein Konto mit Benutzername ${name}`);
+  const startpasswort = startpasswortErzeugen();
+  await ctx.internalAdapter.updatePassword(person.id, await ctx.password.hash(startpasswort));
+  await ctx.internalAdapter.deleteUserSessions(person.id);
+  return { name, startpasswort };
 }
 
 /**

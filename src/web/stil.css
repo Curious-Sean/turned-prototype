@@ -2218,6 +2218,20 @@ button.plan-knopf.an { background: var(--kopf); color: var(--weiss); }
   border: 1px solid var(--rand); background: var(--weiss); border-radius: 3px; padding: 6px 8px; font-size: var(--s-text); color: var(--tinte);
   font-family: inherit; min-height: 44px; resize: vertical;
 }
+/* Ticket 531: "Turnys Anweisungen", Aussehen wie die übrigen Karten der Einstellungen. */
+.anweisungen-hinweis { margin: 0; padding: 10px 12px; border-radius: 6px; background: var(--warnung-flaeche); color: var(--warnung); font-size: var(--s-text); }
+.anweisungen-abschnitt { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+.anweisungen-abschnitt > button.link { align-self: flex-start; }
+.anweisungen-feld {
+  border: 1px solid var(--rand); background: var(--weiss); border-radius: 3px; padding: 6px 8px; font-size: var(--s-text); color: var(--tinte);
+  font-family: inherit; line-height: 1.5; min-height: 160px; resize: vertical;
+}
+.anweisungen-original {
+  background: var(--flaeche-tief); border-radius: 3px; padding: 8px 10px; font-size: var(--s-neben); line-height: 1.5; color: var(--tinte-leise);
+  white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow-y: auto;
+}
+.anweisungen-marke { font-size: var(--s-klein); color: var(--gruen); }
+.anweisungen-marke.neu { color: var(--warnung); }
 .einstellungen-unter { padding-left: 14px; border-left: 2px solid var(--linie); margin-left: 2px; }
 .einstellungen-unter > .wachsen { color: var(--tinte-leise); }
 .einstellungen-zeile input[type="number"] {
@@ -2663,6 +2677,15 @@ main.textseite p.klein { font-size: var(--s-neben); color: var(--tinte-leise); }
 .adminseite-eingabe label { flex: 1 1 240px; }
 .adminseite-eingabe button:not(.admin-link) { border: 1px solid var(--rand-karte); background: var(--weiss); border-radius: 5px; padding: 6px 12px; cursor: pointer; }
 .adminseite-eingabe button.haupt { align-self: flex-end; background: var(--kopf); color: var(--weiss); border-color: var(--kopf); }
+/* Ticket 540: die Konten in der Verwaltung. */
+.adminseite .konten-liste { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--linie); }
+.admin-tafel .konten-liste > li { margin: 0; border-bottom: 1px solid var(--linie); padding: 10px 0; display: flex; flex-direction: column; gap: 8px; }
+.konten-zeile { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+.konten-name { font-weight: var(--halbfett); overflow-wrap: anywhere; }
+.konten-knoepfe { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.konten-startpasswort { font-size: var(--s-text); user-select: all; }
+.admin-tafel .konten-rolle { display: flex; gap: 8px; align-items: center; }
+.admin-tafel .konten-rolle input { width: auto; flex: none; margin: 0; }
 .admin-weitere > summary { cursor: pointer; color: var(--tinte-leise); list-style: none; display: flex; gap: 4px; align-items: center; padding: 10px 0; }
 .admin-weitere > summary::-webkit-details-marker { display: none; }
 .admin-weitere[open] > summary .icon { transform: rotate(180deg); }

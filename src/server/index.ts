@@ -13,7 +13,7 @@ import { gatewayMitWahl, KeinSchluessel, kostenlimitAusDatenbank, verbrauchInDat
 import { katalogStarten } from "./gateway/katalog";
 import { migrieren } from "./db/migrieren";
 import { rollenFreischalten } from "./db/rollen";
-import { jevSchwelle, konfigurationLesen, modelleNennen } from "./konfiguration";
+import { betreiberAus, jevSchwelle, konfigurationLesen, modelleNennen } from "./konfiguration";
 import { cohereErstellen, EMBEDDING_MODELL, embeddingsNachholen, RERANK_MODELL } from "./bedeutung";
 import { diensteVonTurnedErstellen } from "./dienste-von-turned";
 import { entscheiderJeNachJev, entscheiderMitJev, entscheiderMitLehrmodell } from "./entscheider";
@@ -30,6 +30,7 @@ import { claudeCodeZugangErstellen } from "./claude-code-zugang";
 import { eigenerSchluesselErstellen, schluesselZaehlen, zugangNachModus } from "./eigener-schluessel";
 
 const k = konfigurationLesen();
+const betreiber = betreiberAus(k);
 // Als Superuser nur migrieren und die Rollen freischalten. Danach arbeitet der Server als turned_app und turned_auth.
 await migrieren(k.DATABASE_URL);
 const verbindungen = await rollenFreischalten(k.DATABASE_URL, k.BETTER_AUTH_SECRET);
@@ -175,7 +176,7 @@ const entscheider = entscheiderJeNachJev({
 console.log((await jevAn()) ? `Entscheider: Jev, unter Schwelle ${String(schwelle)} das Lehrmodell` : "Entscheider: Lehrmodell, bis ein Jev-Schlüssel eingetragen ist");
 const handyfotos = handyfotosErstellen();
 const handyweg = k.HANDY_TUNNEL ? wegPerTunnel(k.HANDY_TUNNEL) : () => Promise.resolve({ adresse: k.HANDY_ADRESSE ?? null, ueberCloudflare: false });
-const app = appErstellen({ db, auth, gateway, guenstig: guenstigesGateway, dokumente: { ablage, warteschlange }, modellwahl, eigenerSchluessel, claudeCode, dienstschluessel, diensteVonTurned: dienste, einbettenNachholen: einbettenNachholenErstellen({ db, bedeutung, verwaltungUrl: k.DATABASE_URL }), umschreiber, websuche, entscheider, bedeutung, handyfotos, handyweg, zeitzone: k.KOSTENLIMIT_ZEITZONE, wochenkosten: kostenlimit.woche, jev, kostenlimit });
+const app = appErstellen({ db, auth, gateway, guenstig: guenstigesGateway, dokumente: { ablage, warteschlange }, modellwahl, eigenerSchluessel, claudeCode, dienstschluessel, diensteVonTurned: dienste, einbettenNachholen: einbettenNachholenErstellen({ db, bedeutung, verwaltungUrl: k.DATABASE_URL }), umschreiber, websuche, entscheider, bedeutung, handyfotos, handyweg, betreiber, zeitzone: k.KOSTENLIMIT_ZEITZONE, wochenkosten: kostenlimit.woche, jev, kostenlimit });
 
 // Gebaute Oberfläche aus `npm run build`. In der Entwicklung liefert Vite sie aus.
 app.use("/*", serveStatic({ root: "./dist/web" }));

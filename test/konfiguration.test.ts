@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { katalogAus, katalogPruefen } from "../src/server/gateway/katalog";
-import { cohereSchluessel, guenstigZugang as guenstigMit, jevEinstellung, modelleNennen, turnyZugang as turnyMit, type TurnyZugang } from "../src/server/konfiguration";
+import { betreiberAus, cohereSchluessel, guenstigZugang as guenstigMit, jevEinstellung, modelleNennen, turnyZugang as turnyMit, type TurnyZugang } from "../src/server/konfiguration";
 
 // Die Prüfungen laufen gegen den Auszug aus models.dev im Testordner (Ticket 56).
 const daten = katalogPruefen(JSON.parse(readFileSync(new URL("katalog/models-dev.json", import.meta.url), "utf8")));
@@ -181,5 +181,21 @@ describe("Schlüssel für Cohere", () => {
     expect(cohereSchluessel({ COHERE_API_KEY: "co-x" })).toBe("co-x");
     expect(cohereSchluessel({ COHERE_API_KEY: " " })).toBeNull();
     expect(cohereSchluessel({ ANTHROPIC_API_KEY: "sk-ant-x" })).toBeNull();
+  });
+});
+
+describe("Betreiber der Instanz (Ticket 542)", () => {
+  test("ohne Angabe ist niemand eingetragen, auch nicht der Gründer", () => {
+    expect(betreiberAus({ BETREIBER_NAME: "", BETREIBER_KONTAKT: "" })).toBeNull();
+  });
+
+  test("Name und Kontakt gelten, der Kontakt ist freiwillig", () => {
+    expect(betreiberAus({ BETREIBER_NAME: "Uni Beispiel", BETREIBER_KONTAKT: "it@example.org" })).toEqual({ name: "Uni Beispiel", kontakt: "it@example.org" });
+    expect(betreiberAus({ BETREIBER_NAME: "Uni Beispiel" })).toEqual({ name: "Uni Beispiel", kontakt: null });
+  });
+
+  test("ein Kontakt ohne Namen oder mit fremdem Protokoll hält den Start an", () => {
+    expect(() => betreiberAus({ BETREIBER_KONTAKT: "it@example.org" })).toThrow("BETREIBER_NAME fehlt");
+    expect(() => betreiberAus({ BETREIBER_NAME: "Uni", BETREIBER_KONTAKT: "javascript:alert(1)" })).toThrow("BETREIBER_KONTAKT");
   });
 });

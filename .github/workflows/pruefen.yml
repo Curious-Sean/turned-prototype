@@ -31,5 +31,9 @@ jobs:
       # stehen im Protokoll und bei Dependabot.
       - name: Bekannte Lücken in Paketen
         run: npm audit --audit-level=critical
+      # ESLint braucht mehr als 2 GB. Auf einem Rechner mit 8 GB, wie GitHub ihn privaten Projekten gibt, ist das die
+      # Vorgabe von Node. Mit 3 GB lief es am 27.12.2026 durch (Ticket 546).
       - name: Migrationen, Typen, Lint, Tests, Zugriffsregeln
         run: npm run pruefen
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096

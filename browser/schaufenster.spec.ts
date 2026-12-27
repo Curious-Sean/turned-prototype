@@ -228,5 +228,17 @@ test("Die Landingpage steht ohne Wahl deutsch da, die Wahl gilt auch im Schaufen
   await expect(page.locator("#hinweis")).toContainText("simulation");
   await page.locator("#zurueck").click();
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  // Aus der Demo zurück geht es in den Hauptstock zum Laptop, nicht vor die Tür.
+  await expect(page.locator(".laptop")).toBeInViewport();
   expect(fremd).toEqual([]);
+});
+
+test("Durch die Tür geht es ohne Pause, danach lädt die Demo voraus", async ({ page }) => {
+  await page.goto(`${webserver}index.html`);
+  const fassade = page.locator(".aussenSvg");
+  await page.locator('[data-ein="still"]').click();
+  // Ticket 537: Die Kamera fährt schon, solange die Tür noch aufgeht. Vorher stand das Bild gut eine Sekunde still.
+  await expect(fassade).not.toHaveAttribute("style", /scale\(1\.0000\)/, { timeout: 1800 });
+  await expect(page.locator("#st0")).toHaveClass(/hinein/, { timeout: 30_000 });
+  await expect(page.locator('link[rel="preload"][href="dateien/schaufenster.js"]')).toHaveCount(1);
 });

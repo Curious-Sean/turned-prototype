@@ -4,8 +4,8 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, test } from "vitest";
-import { kontoAnlegen } from "../src/server/konto";
-import { datenbankAusVorlage, datenbankLoeschen, umgebungErstellen, type Umgebung } from "./umgebung";
+import { kontoAnlegen, passwortZuruecksetzen } from "../src/server/konto";
+import { cookieAus, datenbankAusVorlage, datenbankLoeschen, umgebungErstellen, type Umgebung } from "./umgebung";
 import { testordnerAnlegen } from "../scripts/testablage";
 
 let u: Umgebung;
@@ -38,10 +38,47 @@ describe("Konto anlegen durch den Gründer", () => {
   });
 });
 
+describe("Passwort zurücksetzen (Ticket 538)", () => {
+  test("altes Passwort und Sitzungen gelten nicht mehr, nach dem Wechsel sind die Daten da", async () => {
+    const anmelden = async (passwort: string) => {
+      const antwort = await u.anfrage("/api/auth/sign-in/username", { body: { username: "vera", password: passwort } });
+      return { status: antwort.status, cookie: cookieAus(antwort) };
+    };
+    const wechseln = (cookie: string, neuesPasswort: string) =>
+      u.anfrage("/api/erster-login", {
+        cookie,
+        body: { neuesPasswort, sprache: "de", zustimmungen: { nutzungsbedingungen: true, datenschutz: true } },
+      });
+    await kontoAnlegen(u.auth, { benutzername: "vera", startpasswort: "start-passwort-538" });
+    const alt = await anmelden("start-passwort-538");
+    expect((await wechseln(alt.cookie, "vergessenes-passwort")).status).toBe(204);
+    expect((await u.anfrage("/api/ich", { cookie: alt.cookie, methode: "PATCH", body: { hintergrund: "Medizin" } })).ok).toBe(true);
+
+    const { startpasswort } = await passwortZuruecksetzen(u.auth, "Vera");
+
+    expect((await u.anfrage("/api/ich", { cookie: alt.cookie })).status).toBe(401);
+    expect((await anmelden("vergessenes-passwort")).status).toBe(401);
+    const neu = await anmelden(startpasswort);
+    expect(neu.status).toBe(200);
+    expect((await u.anfrage("/api/themen", { cookie: neu.cookie })).status).toBe(403);
+    expect((await wechseln(neu.cookie, "neues-eigenes-passwort")).status).toBe(204);
+    expect(await (await u.anfrage("/api/ich", { cookie: neu.cookie })).json()).toMatchObject({
+      hintergrund: "Medizin",
+      mussPasswortWechseln: false,
+      offeneZustimmungen: [],
+    });
+  });
+
+  test("ein unbekannter Benutzername wird abgelehnt", async () => {
+    await expect(passwortZuruecksetzen(u.auth, "niemand")).rejects.toThrow("Kein Konto mit Benutzername niemand");
+  });
+});
+
 const TSX = fileURLToPath(new URL("../node_modules/.bin/tsx", import.meta.url));
 const SKRIPT = fileURLToPath(new URL("../scripts/konto-anlegen.ts", import.meta.url));
+const ZURUECKSETZEN = fileURLToPath(new URL("../scripts/passwort-zuruecksetzen.ts", import.meta.url));
 
-describe("Skript konto:anlegen", () => {
+describe("Skripte konto:anlegen und passwort:zuruecksetzen", () => {
   test("mit --administrator auf einen bestehenden Benutzernamen vergibt es nur die Rolle und legt kein zweites Konto an", async () => {
     const { adminUrl } = await datenbankAusVorlage();
     // Ein leerer Arbeitsordner, damit das Skript keine .env liest. Dasselbe Geheimnis wie die Testumgebung, denn das
@@ -62,10 +99,15 @@ describe("Skript konto:anlegen", () => {
       expect(rolle.stdout).toBe("paula ist jetzt Administrator.\n");
       const nachher = await db.query("SELECT p.id, p.administrator, z.password FROM person p JOIN zugang z ON z.person_id = p.id");
       expect(nachher.rows).toEqual(vorher.rows.map((z) => ({ ...z, administrator: true })));
+
+      // Ticket 538: im selben Test, weil jeder Start von tsx lange dauert.
+      const zurueck = (name: string) => promisify(execFile)(TSX, [ZURUECKSETZEN, name], { cwd: ordner, env });
+      expect((await zurueck("paula")).stdout).toMatch(/Startpasswort: \S{16}\n/);
+      await expect(zurueck("niemand")).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining("Kein Konto mit Benutzername niemand") as string });
     } finally {
       await db.end();
       rmSync(ordner, { recursive: true, force: true });
       await datenbankLoeschen(adminUrl);
     }
-  }, 300_000); // Startet tsx zweimal. Im Container auf dem Windows-Ordner dauert ein Start bis 2 Minuten.
+  }, 300_000); // Startet tsx viermal. Im Container auf dem Windows-Ordner dauert ein Start bis 2 Minuten.
 });

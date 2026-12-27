@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { and, asc, count, eq, inArray, isNotNull, max, sql } from "drizzle-orm";
 import { gefestigtNachfuehren } from "./gefestigt";
 import { z } from "zod";
+import { anweisung, type Anweisungen } from "./anweisungen";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import { dokument, lernziel, thema, versuch } from "./db/schema";
 import { grundlagenIm, themenplanLesen, turnyPlantEin } from "./themenplan";
@@ -42,13 +43,13 @@ const GROSSES_MATERIAL = ` Im Tag <material> steht von jedem Dokument nur das In
 /** Nur wenn das Thema schon Lernziele hat (Ticket 274, 530). */
 const VORHANDENE_LERNZIELE = `
 
-Das Thema hat schon Lernziele, sie stehen im Tag <vorhandene_lernziele>. Die Person ergänzt ihr Thema und braucht von dir nur, was dort fehlt: Schlage die Lernziele vor, deren Zusammenhang kein vorhandenes Lernziel abdeckt. Ein Zusammenhang gilt als abgedeckt, auch wenn das vorhandene Lernziel ihn anders formuliert. Fehlt nichts, bleibt "lernziele" leer. Grundlagen zählen nur in deiner Liste.`;
+Das Thema hat schon Lernziele, sie stehen im Tag <vorhandene_lernziele>. Die Person ergänzt ihr Thema und braucht von dir nur, was dort fehlt: Schlage die Lernziele vor, deren Zusammenhang kein vorhandenes Lernziel abdeckt. Ein Zusammenhang gilt als abgedeckt, auch wenn das vorhandene Lernziel ihn anders formuliert. Fehlt weniger, dürfen es weniger als 3 sein, und fehlt nichts, bleibt "lernziele" leer. Grundlagen zählen nur in deiner Liste.`;
 
 /**
  * Regeln für den Vorschlag. Stehen mit den Regeln für alle im ersten Block, gleich für alle Personen im selben Fall.
  * Erklären darum auch die Felder des Rahmens, die im zweiten Block nur mit Namen stehen.
  */
-const lernzielRegeln = (grossesMaterial: boolean, ergaenzen: boolean) => `Auftrag: Lernziele vorschlagen.
+const lernzielRegeln = (grossesMaterial: boolean, ergaenzen: boolean, anweisungen: Anweisungen) => `Auftrag: Lernziele vorschlagen.
 Wozu: Die Person wählt aus deinem Vorschlag die Lernziele ihres Themas, ohne Thema die ihrer Session. Danach plant Turny die Sessions, stellt zu jedem Lernziel Fragen auf seiner Denkstufe und ordnet die Lernzielgruppen nach den Grundlagen. Jedes Lernziel muss darum prüfbar sein.
 
 Ein Lernziel ist eine Fähigkeit: was die Person am Ende mit dem Stoff tun kann. Seine Felder:
@@ -58,8 +59,6 @@ Ein Lernziel ist eine Fähigkeit: was die Person am Ende mit dem Stoff tun kann.
 - "fundstelle": die Stelle im Material mit dem Kürzel ihres Dokuments, etwa "D1 S. 3". Leerer Text, wenn es kein Material gibt oder keine einzelne Stelle das Lernziel trägt.
 - "grundlagen": die Nummern der Lernziele dieser Liste, die dieses voraussetzt, gezählt ab 1.
 - "gruppe": der Name der Lernzielgruppe, in 2 bis 5 Wörtern. Eine Lernzielgruppe fasst Lernziele zusammen, die die Person in einer Session gemeinsam lernt, weil sie zu einem Zusammenhang gehören. Lernziele derselben Gruppe tragen denselben Namen.${ergaenzen ? ` Nennt der Tag <vorhandene_lernziele> unter "Lernzielgruppen:" eine passende Gruppe, nimm ihren Namen.` : ""}
-
-Ein Lernziel umfasst einen ganzen Zusammenhang, etwa ein Krankheitsbild, einen Mechanismus oder ein Vorgehen. Sein Wortlaut beschreibt präzis und ausschliesslich, was die Person darin können soll. Zahlen, einzelne Fakten und Details gehören als Teil in das Lernziel, zu dessen Zusammenhang sie gehören.
 
 Der Rahmen des Themas grenzt ab, was ein Lernziel wird. Ein Feld mit "(leer)" gibt nichts vor.
 - Hintergrund der Person, Hintergrund fürs Thema und Zweck: wofür die Person lernt. Wähle Lernziele, die sie dafür braucht.
@@ -72,12 +71,11 @@ Der Rahmen des Themas grenzt ab, was ein Lernziel wird. Ein Feld mit "(leer)" gi
 
 Das Material steht im Tag <material>, jedes Dokument mit Kürzel wie D1, jede Seite hinter ihrer Marke wie [S. 3]. Unter "Bildbeschreibung:" steht, was auf dem Bild der Seite zu sehen ist.${grossesMaterial ? GROSSES_MATERIAL : ""}
 
-So gehst du vor:
-1. Geh die sechs Denkstufen als Checkliste durch und prüfe bei jeder, ob der Stoff ein Lernziel auf ihr trägt. Eine Stufe ohne Lernziel ist normal.
-2. Ordne nach Wichtigkeit, die wichtigsten zuerst. Eine Grundlage rückt vor das Lernziel, das sie voraussetzt, denn der Code behält nur Grundlagen, die weiter oben stehen.
-3. Schlage ${ergaenzen ? "höchstens" : "3 bis"} 12 Lernziele vor.${ergaenzen ? VORHANDENE_LERNZIELE : ""}
+${anweisung(anweisungen, "lernziele")}
 
-Fertig ist der Vorschlag, wenn du alle sechs Denkstufen geprüft hast, ${grossesMaterial ? "jeden Abschnitt des Inhaltsverzeichnisses gelesen hast, " : ""}jedes Lernziel einen ganzen Zusammenhang umfasst und alle sechs Felder hat und jede Grundlage weiter oben steht.`;
+Eine Grundlage rückt vor das Lernziel, das sie voraussetzt, denn der Code behält nur Grundlagen, die weiter oben stehen.${ergaenzen ? VORHANDENE_LERNZIELE : ""}
+
+Fertig ist der Vorschlag, wenn ${grossesMaterial ? "du jeden Abschnitt des Inhaltsverzeichnisses gelesen hast, " : ""}jedes Lernziel alle sechs Felder hat und jede Grundlage weiter oben steht.`;
 
 /** Die Form der Antwort als Beispiel, für Modelle ohne Schema (Ticket 530). */
 const LERNZIEL_FORM = `{"lernziele":[{"wortlaut":"...","denkstufe":"understand","erkennbarAn":"...","fundstelle":"D1 S. 3","grundlagen":[1],"gruppe":"..."}]}`;
@@ -112,6 +110,8 @@ const weitereAntwortSchema = z.object({ lernziele: z.array(vorschlagZielSchema).
  */
 interface Vorlage {
   rahmen: string;
+  /** Ticket 531: Abschnitte, die die Person ersetzt hat. */
+  anweisungen: Anweisungen;
   ohneThema: boolean;
   material: MaterialDokument[];
   liestEin: boolean;
@@ -155,7 +155,7 @@ function vorschlagAuftrag(
   return {
     personId,
     zweck: "lernziele",
-    regeln: `${REGELN_FUER_ALLE}\n\n${lernzielRegeln(werkzeuge !== null, vorhanden.length > 0)}`,
+    regeln: `${REGELN_FUER_ALLE}\n\n${lernzielRegeln(werkzeuge !== null, vorhanden.length > 0, lage.anweisungen)}`,
     form: LERNZIEL_FORM,
     rahmen: lage.rahmen,
     verlauf,
@@ -403,7 +403,7 @@ export function lernzielRouten({
     const { lage, vorhanden, gruppen, mitgeliefert } = gelesenes;
     if (mitgeliefert) return c.json<LernzielVorschlag[]>(mitgeliefert);
     const rahmen = rahmenZumThema(lage.sprache, lage.hintergrundPerson, lage.art, lage.thema);
-    const e = await vorschlagen(personId, { rahmen, ohneThema: false, material: lage.material, liestEin: lage.liestEin }, vorhanden, gruppen);
+    const e = await vorschlagen(personId, { rahmen, anweisungen: lage.anweisungen, ohneThema: false, material: lage.material, liestEin: lage.liestEin }, vorhanden, gruppen);
     if (!e.ok) return c.json<Fehler>(e.fehler, e.status);
     return c.json<LernzielVorschlag[]>(e.vorschlaege);
   });
@@ -425,7 +425,7 @@ export function lernzielRouten({
         `Schwerpunkt der Session: ${leerOder(eingabe.schwerpunkt)}`,
       ].join("\n");
       const material = ids.length === 0 ? { material: [], liestEin: false } : await materialLesen(tx, inArray(dokument.id, ids));
-      return { rahmen, ohneThema: true, ...material };
+      return { rahmen, anweisungen: p.anweisungen, ohneThema: true, ...material };
     });
     if (!vorlage) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
     const e = await vorschlagen(personId, vorlage, [], []);

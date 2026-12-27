@@ -66,7 +66,7 @@ function Ansicht(props: { geladen: () => void }) {
       return <Login angemeldet={() => void neuLaden()} />;
     case "angemeldet":
       if (zustand.ich.mussPasswortWechseln) {
-        return <ErsterLogin erledigt={() => void neuLaden()} />;
+        return <ErsterLogin offen={zustand.ich.offeneZustimmungen} zurueckgesetztAm={zustand.ich.passwortZurueckgesetztAm} erledigt={() => void neuLaden()} />;
       }
       // Neue Textfassung: nur zustimmen, das eigene Passwort bleibt.
       if (zustand.ich.offeneZustimmungen.length > 0) {

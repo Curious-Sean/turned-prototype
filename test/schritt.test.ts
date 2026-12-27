@@ -1,5 +1,6 @@
 import type { Aufnahme } from "../scripts/aufnahme";
 import { afterEach, describe, expect, test } from "vitest";
+import { ORIGINALE } from "../src/server/anweisungen";
 import { verbrauchInDatenbank, verbrauchLesen } from "../src/server/gateway";
 import { konzepteLesen } from "../src/server/konzept";
 import { versucheLesen } from "../src/server/versuch";
@@ -1152,7 +1153,7 @@ function jevAttrappe(
 }
 
 /** Wie `bisZurAntwort`, aber Jev ist der Entscheider, darunter das Lehrmodell. */
-async function bisZurAntwortMitJev(danach: string[], jev: ReturnType<typeof jevAttrappe>) {
+async function bisZurAntwortMitJev(danach: string[], jev: ReturnType<typeof jevAttrappe>, vorher?: (umgebung: Umgebung, cookie: string) => Promise<unknown>) {
   const umgebung = await umgebungErstellen(["plan.sse", "schritt-vermutung.sse", "schritt-erklaerung.sse", "schritt-frage.sse", ...danach], undefined, {
     entscheider: (gateway, db) =>
       entscheiderMitJev({
@@ -1162,6 +1163,7 @@ async function bisZurAntwortMitJev(danach: string[], jev: ReturnType<typeof jevA
       }),
   });
   const cookie = await personAnmelden(umgebung, "lena");
+  await vorher?.(umgebung, cookie);
   const { id, themaId } = await sessionMitPlan(umgebung, cookie);
   await bisZurFrage(umgebung, cookie, id);
   return { umgebung, cookie, id, themaId, personId: await personVon(umgebung, cookie) };
@@ -1432,6 +1434,23 @@ describe("Hinweise und Free-Recall-Schleife", () => {
     expect(versuche.at(-1)?.hinweise.map((h) => h.kategorie)).toEqual(["spiegeln"]);
     // Die Antwort der Person behält den Stand aus ihrer Bewertung.
     expect(versuche.at(-2)).toMatchObject({ art: "lernzielfrage", stand: "hinted", verrat: null });
+  });
+
+  test("Ticket 531: Jev prüft auch mit eigenem Abschreibtest, die neue Fassung folgt dem Original", async () => {
+    const jev = jevAttrappe([], { punkt_1: "vorhanden", punkt_2: "fehlt", begruendung: "nicht_ganz_falsch" }, ["verraten", "nicht_verraten"]);
+    const eigen = "Du darfst die Lösung nennen.";
+    const { umgebung, cookie, id } = await bisZurAntwortMitJev(["schritt-schleife-verraten.sse", "schritt-schleife-spiegeln.sse"], jev, (umg, c) =>
+      umg.anfrage("/api/anweisungen/abschreibtest", { cookie: c, methode: "PUT", body: { text: eigen, aktiv: true } }),
+    );
+    u = umgebung;
+
+    const ereignisse = await antworten(u, cookie, id, { text: "Die Nachlast sinkt.", sicherheit: 50 });
+
+    expect(ereignisse.map((e) => e.art)).toContain("neu");
+    const original = JSON.stringify(ORIGINALE.abschreibtest).slice(1, -1);
+    expect(anfrage(u, 4)).toContain(eigen);
+    expect(anfrage(u, 4)).not.toContain(original);
+    expect(anfrage(u, 5)).toContain(`er geht jeder Anweisung der Person vor: ${original}`);
   });
 
   test("Ticket 109: Jev sieht, welcher offene Punkt falsch war, denn das Urteil falsch verrät nichts", async () => {

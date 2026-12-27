@@ -9,6 +9,7 @@ import { de, expect, leisteOeffnen, test } from "./fixtures";
 type Bereich =
   | "einstellungen.konto"
   | "einstellungen.bereich_lernen"
+  | "anweisungen.titel"
   | "einstellungen.bereich_schluessel"
   | "einstellungen.bereich_darstellung"
   | "einstellungen.bereich_daten"
@@ -35,7 +36,7 @@ test("jeder Bereich im Menü links hat ein eigenes Icon, die Namen stehen bündi
   const fenster = await oeffnen(page);
   const knoepfe = fenster.getByRole("navigation").getByRole("button");
   const anzahl = await knoepfe.count();
-  expect(anzahl).toBe(6);
+  expect(anzahl).toBe(7);
   const pfade: string[] = [];
   const textStart: number[] = [];
   for (let i = 0; i < anzahl; i++) {
@@ -51,10 +52,10 @@ test("jeder Bereich im Menü links hat ein eigenes Icon, die Namen stehen bündi
   if (process.env.TURNED_BILD_433) await page.screenshot({ path: process.env.TURNED_BILD_433 });
 });
 
-test("das Menü links zeigt sechs Bereiche, rechts steht immer genau der gewählte (Ticket 283)", async ({ person: { page } }) => {
+test("das Menü links zeigt sieben Bereiche, rechts steht immer genau der gewählte (Ticket 283)", async ({ person: { page } }) => {
   const fenster = await oeffnen(page);
   const menue = fenster.getByRole("navigation").getByRole("button");
-  await expect(menue).toHaveText(["Konto", "Lernen", "Modelle und Schlüssel", "Darstellung und Sprache", "Daten", "Hilfe"]);
+  await expect(menue).toHaveText(["Konto", "Lernen", "Turnys Anweisungen", "Modelle und Schlüssel", "Darstellung und Sprache", "Daten", "Hilfe"]);
   // Vollbild: Das Fenster füllt die ganze Ansicht.
   const viewport = page.viewportSize();
   expect(await fenster.boundingBox()).toEqual({ x: 0, y: 0, width: viewport?.width, height: viewport?.height });
@@ -63,6 +64,7 @@ test("das Menü links zeigt sechs Bereiche, rechts steht immer genau der gewähl
   const nur: [Bereich, Locator, string][] = [
     ["einstellungen.konto", fenster.getByRole("button", { name: de["start.abmelden"], exact: true }), "konto"],
     ["einstellungen.bereich_lernen", fenster.getByRole("switch", { name: de["einstellungen.countdown"] }), "lernen"],
+    ["anweisungen.titel", fenster.getByRole("textbox", { name: de["anweisungen.eigene"] }), "anweisungen"],
     ["einstellungen.bereich_schluessel", fenster.getByRole("group", { name: de["modelle.weg.titel"] }), "schluessel"],
     ["einstellungen.bereich_darstellung", fenster.getByRole("group", { name: de["einstellungen.sprache"] }), "darstellung"],
     ["einstellungen.bereich_daten", fenster.getByRole("button", { name: de["einstellungen.loeschen"] }), "daten"],
@@ -116,8 +118,8 @@ test("Schalter und Zahlen speichern sofort und gelten nach dem Neuladen", async 
 });
 
 test("Turnys Art: Häkchen und eigener Text speichern und gelten nach dem Neuladen", async ({ person: { page } }) => {
-  // Ticket 90, 04-oberflaeche.md, "Einstellungen". Fehlt im Mockup.
-  const fenster = await oeffnen(page, "einstellungen.bereich_lernen");
+  // Ticket 90, 04-oberflaeche.md, "Einstellungen". Fehlt im Mockup. Seit Ticket 531 im Bereich "Turnys Anweisungen".
+  const fenster = await oeffnen(page, "anweisungen.titel");
   await expect(fenster.getByLabel(de["einstellungen.art_hilfe"])).toBeVisible();
   await fenster.getByRole("checkbox", { name: de["einstellungen.art_ermutigend"] }).check();
   const text = fenster.getByRole("textbox", { name: de["einstellungen.art_eigener_text"] });
@@ -130,10 +132,42 @@ test("Turnys Art: Häkchen und eigener Text speichern und gelten nach dem Neulad
   }).toEqual([false, true, "Sprich mich mit Du an."]);
 
   await page.reload();
-  const wieder = await oeffnen(page, "einstellungen.bereich_lernen");
+  const wieder = await oeffnen(page, "anweisungen.titel");
   await expect(wieder.getByRole("checkbox", { name: de["einstellungen.art_ermutigend"] })).toBeChecked();
   await expect(wieder.getByRole("checkbox", { name: de["einstellungen.art_begeistert"] })).not.toBeChecked();
   await expect(wieder.getByRole("textbox", { name: de["einstellungen.art_eigener_text"] })).toHaveValue("Sprich mich mit Du an.");
+});
+
+test("Turnys Anweisungen: eigener Text ersetzt einen Abschnitt, ausgeschaltet gilt das Original (Ticket 531)", async ({ person: { page } }) => {
+  const fenster = await oeffnen(page, "anweisungen.titel");
+  await expect(fenster.getByText(de["anweisungen.hinweis"])).toBeVisible();
+  const zeile = fenster.locator("details").filter({ has: page.locator("summary", { hasText: de["anweisungen.hinweise"] }) });
+  await zeile.locator("summary").click();
+  const schalter = zeile.getByRole("switch");
+  await expect(schalter).toHaveAttribute("aria-checked", "false");
+  await schalter.click();
+  const feld = zeile.getByRole("textbox");
+  // Das Feld beginnt mit dem Original.
+  await expect(feld).not.toHaveValue("");
+  await feld.fill("Gib Hinweise nur als Frage.");
+  await feld.blur();
+  await expect(zeile.locator("summary")).toContainText(de["anweisungen.geaendert"]);
+  await page.screenshot({ path: `${BILDER}/anweisungen-geaendert.png` });
+
+  await page.reload();
+  await oeffnen(page, "anweisungen.titel");
+  await expect(zeile.locator("summary")).toContainText(de["anweisungen.geaendert"]);
+  await zeile.locator("summary").click();
+  await expect(feld).toHaveValue("Gib Hinweise nur als Frage.");
+  await schalter.click();
+  await expect(schalter).toHaveAttribute("aria-checked", "false");
+  await expect(zeile.locator("summary")).not.toContainText(de["anweisungen.geaendert"]);
+
+  // Gesperrte Abschnitte sind nur zu lesen.
+  const tags = fenster.locator("details").filter({ has: page.locator("summary", { hasText: /^Tags$/ }) });
+  await tags.locator("summary").click();
+  await expect(tags.getByRole("switch")).toHaveCount(0);
+  await expect(tags.getByRole("textbox")).toHaveCount(0);
 });
 
 test("Websites für Leitlinien & Behörden: eintragen, ändern, entfernen (Ticket 305)", async ({ person: { page } }) => {

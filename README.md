@@ -95,6 +95,8 @@ npm run konto:anlegen -- <username> --administrator
 
 The command shows the start password ("Startpasswort") once.
 
+You create all further accounts in the app, see "Managing accounts".
+
 If you have never worked with a terminal, follow the next section.
 
 ## Step by step without prior knowledge
@@ -117,7 +119,20 @@ You need a computer with Windows, macOS or Linux and about 15 minutes. Afterward
 
 **Your data.** Accounts, documents and learning progress are stored in this folder, in the subfolders `.db` and `daten`. If you delete the folder, they are gone.
 
+**Forgotten your password?** Type `npm run passwort:zuruecksetzen -- yourname` in the second terminal. The command shows a new start password once. Sign in with it and choose your own password. Your documents and learning progress stay.
+
 **If Windows rejects the command.** If the terminal reports that running scripts is disabled, type `npm.cmd` instead of `npm`, so `npm.cmd ci` and `npm.cmd run dev`.
+
+## Managing accounts
+
+Sign in with an administrator account and open "Administration" at the top right, then "Accounts". There you can:
+
+- create an account. Turned shows its start password once. Pass it on to the person, who chooses their own password at the first sign-in.
+- reset a forgotten password. The person sees at the next sign-in when an administrator reset it.
+- lock an account. The person is signed out everywhere and can no longer sign in. Their data stays.
+- make a person an administrator or remove the role. Administrators can also change models and API keys, read the reports and use Claude Code on the computer Turned runs on.
+
+You cannot lock your own account or remove your own role, so one administrator always remains. If the only administrator forgets their password, reset it with the command.
 
 ## Entering API keys
 
@@ -166,6 +181,7 @@ The settings are in the file `.env` in the app folder or in the environment. The
 | `TAVILY_API_KEY` | Optional, can also be entered in Administration. Web search. |
 | `SCHLUESSEL_GEHEIMNIS` | Optional, at least 32 characters. Lets people store their own API keys in their settings. Turned does not create it itself. If you change it, these keys can no longer be read. |
 | `KOSTENLIMIT_DOLLAR_WOCHE` | Cost limit in dollars per person and week, 5 by default. |
+| `BETREIBER_NAME`, `BETREIBER_KONTAKT` | Who runs this instance, shown in the legal notice: a name and an email address or web address. Without them, the legal notice says that no operator is entered. If other people use your instance, fill them in. |
 | `DATABASE_URL` | Only for production. In development the bundled database applies. |
 | `HOST` | Address on which the server accepts connections. The default is `127.0.0.1`, meaning only this computer. In the container the Dockerfile sets `0.0.0.0`. |
 | `ENV_DATEI` | Location of the `.env` file if it is not in the app folder. In the container `/daten/.env`. |
@@ -194,6 +210,7 @@ The first command builds the image and starts both containers in the background.
 | Command | Effect |
 |---|---|
 | `docker compose logs -f turned` | Shows the server's messages. Ctrl+C ends the display, not the server. |
+| `docker compose exec turned npm run passwort:zuruecksetzen -- <username>` | Resets a forgotten password and shows a new start password once. |
 | `docker compose down` | Stops and removes both containers. The data stays. |
 | `docker compose up -d --build` | Starts again, with a new image after a change to the code. |
 | `docker compose down -v` | Also deletes the data: all accounts, learning data and uploaded files. |

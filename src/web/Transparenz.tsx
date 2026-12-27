@@ -19,6 +19,7 @@ export function Transparenzseite() {
       <Abschnitt titel="transparenz.login.titel">
         <ul>
           <li>{t("transparenz.login.konto")}</li>
+          <li>{t("transparenz.login.verwaltung")}</li>
           <li>{t("transparenz.login.speichern")}</li>
           <li>{t("transparenz.login.sitzung")}</li>
         </ul>

@@ -1,7 +1,7 @@
 import { getConnInfo } from "@hono/node-server/conninfo";
 import type { Context } from "hono";
 import { z } from "zod";
-import type { Auth } from "./auth";
+import { KONTO_GESPERRT, type Auth } from "./auth";
 import type { Fehler } from "../shared/schemas";
 
 // Ticket 523: eigene Bremse gegen das Ausprobieren von Passwörtern. Die von Better Auth ist aus: Sie glaubt der Adresse
@@ -115,5 +115,9 @@ export async function gebremstAnmelden(c: Context, auth: Auth, bremse: Loginbrem
   headers.set("content-type", "application/json");
   const antwort = await auth.handler(new Request(c.req.url, { method: "POST", headers, body: JSON.stringify(eingabe.data) }));
   if (antwort.ok) versuch.gelungen();
+  if (antwort.status === 403) {
+    const grund = z.object({ code: z.literal(KONTO_GESPERRT) }).safeParse(await antwort.clone().json().catch(() => null));
+    if (grund.success) return c.json<Fehler>({ code: grund.data.code }, 403);
+  }
   return antwort;
 }

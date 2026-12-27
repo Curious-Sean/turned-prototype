@@ -21,7 +21,7 @@ export function Login(props: { angemeldet: () => void }) {
       props.angemeldet();
       return;
     }
-    setFehler(ergebnis.status === 429 ? t("login.fehler.zu_viele") : t("login.fehler.falsch"));
+    setFehler(ergebnis.status === 429 ? t("login.fehler.zu_viele") : ergebnis.code === "konto_gesperrt" ? t("login.fehler.gesperrt") : t("login.fehler.falsch"));
   }
 
   return (

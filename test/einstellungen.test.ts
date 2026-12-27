@@ -109,7 +109,7 @@ describe("Einstellungen", () => {
 });
 
 describe("Turnys Art, Ticket 90", () => {
-  // 04-oberflaeche.md, "Einstellungen": Häkchen "Begeistert" und "Ermutigend", frei kombinierbar, dazu "Eigener Text".
+  // 04-oberflaeche.md, "Einstellungen": Häkchen "Begeistert" und "Ermutigend", frei kombinierbar, dazu "Ton".
   // Ohne Häkchen und Text spricht Turny sachlich.
   test("Startwert sachlich; die Person setzt beide Häkchen und einen eigenen Text, sie gelten bei jedem Laden", async () => {
     const cookie = await personAnmelden(u, "art");

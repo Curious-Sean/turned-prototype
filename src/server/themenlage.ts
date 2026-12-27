@@ -1,4 +1,5 @@
 import { eq } from "drizzle-orm";
+import { anweisungenLesen, type Anweisungen } from "./anweisungen";
 import type { AppDb } from "./db/client";
 import { person, thema } from "./db/schema";
 import { vonBesitzer } from "./dokumente/besitz";
@@ -31,6 +32,8 @@ export interface Lage {
   art: TurnysArt;
   /** Ticket 419: Einstellung "Zahlen nur im Zusammenhang abfragen". */
   zahlenImZusammenhang: boolean;
+  /** Ticket 531: die eigenen Texte zu Turnys Anweisungen, die jetzt gelten. */
+  anweisungen: Anweisungen;
   thema: typeof thema.$inferSelect;
   material: MaterialDokument[];
   /** Ein Dokument wird noch eingelesen. Dann wartet der Auftrag. */
@@ -83,7 +86,7 @@ export async function lageLesen(tx: AppDb, personId: string, themaId: string): P
   return { ...(await personLesen(tx, personId)), thema: t, ...(await materialLesen(tx, vonBesitzer({ art: "thema", themaId }))) };
 }
 
-/** Sprache, Hintergrund, Turnys Art und die Einstellung zu Zahlen (Ticket 419). */
+/** Sprache, Hintergrund, Turnys Art, die Einstellung zu Zahlen (Ticket 419) und die eigenen Texte (Ticket 531). */
 export async function personLesen(tx: AppDb, personId: string) {
   const [p] = await tx
     .select({ sprache: person.sprache, hintergrund: person.hintergrund, zahlenImZusammenhang: person.zahlenImZusammenhang, ...ART_SPALTEN })
@@ -94,5 +97,6 @@ export async function personLesen(tx: AppDb, personId: string) {
     hintergrundPerson: p?.hintergrund ?? "",
     art: p ?? SACHLICH,
     zahlenImZusammenhang: p?.zahlenImZusammenhang ?? true,
+    anweisungen: await anweisungenLesen(tx),
   };
 }
