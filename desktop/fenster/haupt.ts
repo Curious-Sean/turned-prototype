@@ -1,12 +1,14 @@
 // Ticket 585 und 613: Turned als Programm für Windows und den Mac. Dieser Prozess zeigt nur Fenster. Server und Datenbank laufen im Dienst
 // (desktop/dienst/dienst.ts), den er mit dem Node aus Electron startet und beim Schliessen beendet.
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, powerMonitor, screen, session, shell, systemPreferences, type IpcMainInvokeEvent, type MenuItemConstructorOptions, type WebContents } from "electron";
-import { fork, spawnSync, type ChildProcess } from "node:child_process";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, Notification, powerMonitor, screen, session, shell, systemPreferences, type IpcMainInvokeEvent, type MenuItemConstructorOptions, type WebContents } from "electron";
+import { fork, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createWriteStream, existsSync, mkdirSync, renameSync } from "node:fs";
-import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { UHRZEIT, type Erinnerung } from "../../src/shared/erinnerung";
 import { alsTag } from "../dienst/lernstand-datei";
 import type { AnDienst, VomDienst } from "../dienst/nachrichten";
+import { aktualisierer, QUELLE } from "./aktualisierung";
 import { macAufgabe } from "./aufgabe-mac";
 import { windowsAufgabe } from "./aufgabe-windows";
 import { ERINNERN, ERINNERUNGSTEXTE, istFaellig, lernstandLesen, merkzettelLesen, merkzettelSchreiben, sollErinnern, textWaehlen } from "./erinnerung";
@@ -40,6 +42,22 @@ if (process.platform === "win32") {
   app.setToastActivatorCLSID("{6B0C1B0E-4C0B-4B7E-9D1F-2F6E61D0A611}");
 }
 
+/** Ticket 633. Null: Dieses Turned kam nicht vom Installationshelfer, also kann er es auch nicht ersetzen. */
+const aktualisierung =
+  MAC || (process.platform === "win32" && existsSync(join(dirname(process.execPath), "Uninstall Turned.exe")))
+    ? aktualisierer({
+        daten: DATEN,
+        version: app.getVersion(),
+        system: MAC ? "mac" : "windows",
+        prozessor: process.arch,
+        quelle: QUELLE,
+        // Über das Netz von Chromium, damit der Proxy des Computers gilt. Ohne Cookies.
+        holen: (url) => net.fetch(url, { credentials: "omit", cache: "no-store" }),
+        melden: (neu) => turnedFenster?.webContents.send("aktualisierung", neu),
+      })
+    : null;
+const TAG_MS = 24 * 60 * 60 * 1000;
+
 /** Startet Turned täglich zum Erinnern (Ticket 611). Null: Für dieses System gibt es die Erinnerung nicht. */
 const aufgabe = process.platform === "win32" ? windowsAufgabe(DATEN, process.execPath) : MAC ? macAufgabe(app.getPath("home"), process.execPath) : null;
 const ZUM_ERINNERN = process.argv.includes(ERINNERN);
@@ -56,6 +74,8 @@ let startfenster: BrowserWindow | null = null;
 let formular: "konto" | "passwort" = "konto";
 let endet = false;
 let danachNeu = false;
+/** Die geprüfte Installationsdatei, die nach dem Beenden startet (Ticket 633). */
+let installation: string | null = null;
 let gestartet = false;
 /** Der Mac meldet die Person ab oder fährt herunter. */
 let macEndet = false;
@@ -136,7 +156,7 @@ async function turnedZeigen(): Promise<void> {
     height: Math.min(900, height),
     show: false,
     title: "Turned",
-    // Das Preload gibt der Seite nur Schalter und Uhrzeit der Erinnerung, sonst hat sie keinen Weg zu Node oder Electron.
+    // Das Preload gibt der Seite nur die Erinnerung und das Aktualisieren, sonst hat sie keinen Weg zu Node oder Electron.
     // Die Rechtschreibprüfung lüde Wörterbücher bei Google.
     webPreferences: { ...(aufgabe ? { preload: join(import.meta.dirname, "preload-turned.cjs") } : {}), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false },
   });
@@ -344,6 +364,39 @@ ipcMain.handle("erinnerung-setzen", (ereignis, an: unknown, uhrzeit: unknown) =>
   return aenderung;
 });
 
+ipcMain.handle("aktualisierung-lesen", (ereignis) => (aktualisierung && vonTurned(ereignis) ? aktualisierung.lesen() : null));
+ipcMain.handle("aktualisierung-setzen", (ereignis, an: unknown) => {
+  if (vonTurned(ereignis) && typeof an === "boolean") aktualisierung?.setzen(an);
+});
+ipcMain.handle("aktualisierung-suchen", async (ereignis) => {
+  if (vonTurned(ereignis)) await aktualisierung?.suchen();
+});
+ipcMain.handle("aktualisierung-ausfuehren", async (ereignis): Promise<boolean> => {
+  if (!aktualisierung || !vonTurned(ereignis)) return false;
+  if (MAC) {
+    const adresse = aktualisierung.adresse();
+    if (adresse !== null) await shell.openExternal(adresse);
+    return adresse !== null;
+  }
+  installation = await aktualisierung.installationsdatei();
+  if (installation === null) return false;
+  app.quit();
+  return true;
+});
+
+/**
+ * Startet den Installationshelfer ohne Fenster. Er ersetzt die alte Version und öffnet Turned wieder. `--updated` heisst
+ * für ihn: Daten, Verknüpfungen und Erinnerung bleiben. false: Windows liess ihn nicht starten.
+ */
+function installieren(datei: string): Promise<boolean> {
+  return new Promise((fertig) => {
+    // Nicht aus dem Programmordner, sonst hielte der Helfer ihn selbst fest.
+    const helfer = spawn(datei, ["--updated", "/S", "--force-run"], { cwd: tmpdir(), detached: true, stdio: "ignore" });
+    helfer.once("spawn", () => { helfer.unref(); fertig(true); });
+    helfer.once("error", (fehler) => { console.error(fehler); fertig(false); });
+  });
+}
+
 /** Zeigt die Mitteilung, falls heute eine fällig ist. Ein Klick öffnet Turned. */
 function erinnern(sessionOffen: boolean): Notification | null {
   const bisher = merkzettelLesen(DATEN);
@@ -402,6 +455,9 @@ async function starten(): Promise<void> {
   }
   await startfensterZeigen();
   dienstStarten();
+  const vonSelbstSuchen = () => { if (aktualisierung?.lesen().an) void aktualisierung.suchen(true); };
+  vonSelbstSuchen();
+  setInterval(vonSelbstSuchen, TAG_MS);
   // Fehlt die Aufgabe, etwa nach einem Umzug der Daten, entsteht sie neu. Eine vorhandene bleibt, sonst ginge eine
   // verpasste Erinnerung verloren, die das System noch nachholt.
   const { an, uhrzeit } = merkzettelLesen(DATEN);
@@ -444,7 +500,8 @@ else {
     if (endet) return;
     endet = true;
     for (const fenster of BrowserWindow.getAllWindows()) fenster.destroy();
-    void dienstBeenden().finally(() => {
+    void dienstBeenden().catch(console.error).then(async () => {
+      if (installation !== null) danachNeu = !(await installieren(installation));
       if (danachNeu) app.relaunch({ args: process.argv.slice(1).filter((argument) => argument !== ERINNERN) });
       app.exit(0);
     });

@@ -7,7 +7,8 @@ import { alsPerson, type Datenbank } from "./db/client";
 import { chatgptZugang as tabelle, person } from "./db/schema";
 import { SchluesselAbgelehnt, type EigenerZugang } from "./eigener-schluessel";
 import { AnbieterFehler, fehlerMelden, grundAus, schluesselSchwaerzen as musterSchwaerzen } from "./fehlergrund";
-import { chatgptPruefen, type ChatGptAnschluss, type Faehigkeiten } from "./gateway/chatgpt";
+import { chatgptPruefen, type ChatGptAnschluss } from "./gateway/chatgpt";
+import type { Faehigkeiten } from "./gateway/selbsttest";
 import type { Modellart } from "./gateway/katalog";
 import { entschluesseln, schluesselAbleiten, schluesselSchwaerzen, Unlesbar, verschluesseln } from "./verschluesselung";
 

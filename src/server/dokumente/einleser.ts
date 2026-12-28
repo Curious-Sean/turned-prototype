@@ -48,6 +48,7 @@ export function einleserErstellen({
           zeitstempelBeispiel: dokument.zeitstempelBeispiel,
           zeitstempelPosition: dokument.zeitstempelPosition,
           ersteSeite: dokument.ersteSeite,
+          originalseiten: dokument.originalseiten,
           bildseiten: dokument.bildseiten,
         })
         .from(dokument)
@@ -60,7 +61,7 @@ export function einleserErstellen({
     let ergebnis;
     try {
       // Bei einem Seitenbereich zählen Seiten und Inhaltsverzeichnis wie das Original (Ticket 66).
-      ergebnis = await einlesen(d.dateiname, daten, d, BILDREGELN, { ersteSeite: d.ersteSeite, bildseiten: d.bildseiten });
+      ergebnis = await einlesen(d.dateiname, daten, d, BILDREGELN, d);
     } catch (fehler) {
       if (!(fehler instanceof DateiUnlesbar)) throw fehler;
       console.error(`Dokument ${dokumentId} nicht lesbar:`, fehler.message);
@@ -83,7 +84,7 @@ export function einleserErstellen({
     });
 
     if (status !== "bereit") return;
-    await bilderBeschreiben({ db, gateway: guenstig, leser }, { personId, dokumentId, daten, seiten, ersteSeite: d.ersteSeite });
+    await bilderBeschreiben({ db, gateway: guenstig, leser }, { personId, dokumentId, daten, seiten, lage: d });
     if (bedeutung === null || !(await bedeutung.eingerichtet(personId))) return;
     try {
       await dokumentEinbetten(db, bedeutung, { dokumentId, personId });
@@ -106,7 +107,7 @@ export async function seitentexteErneuern(
 ): Promise<number> {
   const [d] = await alsPerson(db, personId, (tx) =>
     tx
-      .select({ dateiname: dokument.dateiname, art: dokument.art, ersteSeite: dokument.ersteSeite })
+      .select({ dateiname: dokument.dateiname, art: dokument.art, ersteSeite: dokument.ersteSeite, originalseiten: dokument.originalseiten })
       .from(dokument)
       .where(eq(dokument.id, dokumentId)),
   );
@@ -114,7 +115,7 @@ export async function seitentexteErneuern(
   let ergebnis;
   try {
     ergebnis = await einlesen(d.dateiname, await ablage.lesen(personId, dokumentId), PDF, BILDREGELN, {
-      ersteSeite: d.ersteSeite,
+      ...d,
       bildseiten: null,
     });
   } catch (fehler) {

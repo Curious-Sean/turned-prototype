@@ -4,7 +4,8 @@ import { markierungFarbeSchema, type Markierung, type MarkierungFarbe, type Rech
 import { markierungAendern, markierungAnlegen, markierungenLaden, markierungLoeschen } from "./api";
 import { useT } from "./sprache";
 import { Fehlermeldung } from "./Meldefenster";
-import { VersatzKontext } from "./seitenversatz";
+import { originalseite } from "../shared/seitenbereich";
+import { SeitenlageKontext } from "./seitenversatz";
 import { Icon } from "./Icon";
 import { AnstreichKontext, Anstreichknoepfe, DokumentnameKontext } from "./Anstreichen";
 import { useEscape } from "./escape";
@@ -303,7 +304,7 @@ function Listeneintrag(props: { markierung: Markierung }) {
   const m = props.markierung;
   const { notizAendern, loeschen } = useContext(MarkierungenKontext);
   const { scrollToHighlightRects } = usePdfJump();
-  const versatz = useContext(VersatzKontext);
+  const lage = useContext(SeitenlageKontext);
   const [entwurf, setEntwurf] = useState<string | null>(null);
   const [fehler, setFehler] = useState(false);
 
@@ -328,7 +329,7 @@ function Listeneintrag(props: { markierung: Markierung }) {
           }}
         >
           <span className={`farbpunkt ${m.farbe}`} aria-hidden="true" />
-          <span className="treffer-seite">{t("markierung.seite", { n: String(m.seite + versatz) })}</span>
+          <span className="treffer-seite">{t("markierung.seite", { n: String(originalseite(lage, m.seite)) })}</span>
           <span className="markierung-text">{m.text}</span>
         </button>
         <button

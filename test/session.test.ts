@@ -239,7 +239,7 @@ describe("Session starten", () => {
     const themaId = await themaAnlegen(u, cookie);
     const [l1] = await lernzieleAnlegen(u, cookie, themaId);
     const ganz = pdfBauen(Array.from({ length: 300 }, () => ({ zeilen: ["Herz und Kreislauf, Text der Seite"] })));
-    const bereich = { name: "skript.pdf", daten: await pdfSchneiden(ganz, { von: 101, bis: 200 }) };
+    const bereich = { name: "skript.pdf", daten: await pdfSchneiden(ganz, Array.from({ length: 100 }, (_, i) => 101 + i)) };
     const felder = { ersteSeite: "101", bildseiten: "[]" };
     const a = dokumentSchema.parse(await (await hochladen(u, cookie, themaId, bereich, true, felder)).json());
     const b = dokumentSchema.parse(await (await hochladen(u, cookie, themaId, bereich, true, felder)).json());

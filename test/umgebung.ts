@@ -33,6 +33,7 @@ import { katalogAus, kopieLesen } from "../src/server/gateway/katalog";
 import { modellwahlErstellen, type Modellwahl } from "../src/server/modellwahl";
 import { mistralEingeschaltet, mistralLeserErstellen } from "../src/server/dokumente/mistral-ocr";
 import { chatgptZugangErstellen, lokalerRuecksprung } from "../src/server/chatgpt-zugang";
+import { lokalerZugangErstellen } from "../src/server/lokaler-zugang";
 import type { ClaudeCodeDesktop } from "../src/server/claude-code-desktop";
 import { claudeCodeZugangErstellen } from "../src/server/claude-code-zugang";
 import type { GefundeneCli } from "../src/server/gateway/claude-code-cli";
@@ -209,6 +210,8 @@ export interface LimitWahl {
   claudeCodeDesktop?: ClaudeCodeDesktop | null;
   /** Ticket 584: nachgestellter Server von OpenAI, dazu BASE_URL und die Uhr. Ohne Angabe scheitert jeder Aufruf dorthin. */
   chatgpt?: { fetch: typeof globalThis.fetch; baseUrl?: string; jetzt?: () => number };
+  /** Ticket 634: nachgestellter Modellserver. `nutzbar` falsch: Turned läuft nicht lokal. */
+  lokal?: { fetch: typeof globalThis.fetch; nutzbar?: boolean };
   /** Ticket 202: Attrappe der API von Jev für `jev` und den Prüfaufruf eines Jev-Schlüssels. Ohne Angabe scheitert jeder Aufruf. */
   jev?: typeof globalThis.fetch;
   /**
@@ -360,8 +363,14 @@ function umgebungAuf(
     ...(limit.chatgpt?.jetzt ? { jetzt: limit.chatgpt.jetzt } : {}),
     pausen: [1, 1],
   });
+  const lokal = lokalerZugangErstellen({
+    db,
+    geheimnis: AUTH_GEHEIMNIS,
+    nutzbar: limit.lokal?.nutzbar ?? true,
+    fetch: limit.lokal?.fetch ?? (() => Promise.reject(new Error("Tests rufen keinen Modellserver auf"))),
+  });
   const gateway = gatewayMitWahl({
-    zugang: zugangNachModus(eigenerSchluessel, "gut", turned, claudeCode, chatgpt),
+    zugang: zugangNachModus(eigenerSchluessel, "gut", turned, claudeCode, chatgpt, lokal),
     fetch: api.fetch,
     katalog: {
       preis: () => TESTPREIS,
@@ -451,6 +460,7 @@ function umgebungAuf(
     eigenerSchluessel,
     claudeCode,
     chatgpt,
+    lokal,
     dienstschluessel,
     diensteVonTurned: dienste,
     umschreiber,

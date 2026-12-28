@@ -3,6 +3,7 @@ import { anbieterSchema, claudeCodeModellSchema, type Anbieter, type ClaudeCodeC
 import { claudeCodeAbbrechen, claudeCodeAnmelden, claudeCodeAusschalten, claudeCodeHolen, claudeCodeImFenster, claudeCodeSpeichern, claudeCodeVorgangLaden, dienstschluesselLoeschen, dienstschluesselSpeichern, modellzugangLaden, modellzugangLoeschen, modellzugangSpeichern } from "./api";
 import { ChatGpt } from "./ChatGpt";
 import { Icon } from "./Icon";
+import { LokaleKi } from "./LokaleKi";
 import { ANBIETERNAME, anbietername, Modellwahl } from "./Modellwahl";
 import { useT } from "./sprache";
 import { STATION_ICON, Weg, type Station } from "./Weg";
@@ -13,12 +14,13 @@ export const MODELL_GEWECHSELT = "turned:modell-gewechselt";
 /** Die Wege, auf denen eine Person Turny selbst verbindet (Ticket 610). */
 export type Verbindungsweg = Exclude<Modellzugang["stand"]["modus"], "turned">;
 
-/** Ticket 610: die Wege, die für diese Person gehen. Claude Code nur für Administratoren, ChatGPT nur lokal (ADR 0012, ADR 0014). */
+/** Ticket 610: die Wege, die für diese Person gehen. Claude Code nur für Administratoren, ChatGPT und eine eigene Adresse nur lokal (ADR 0012, ADR 0014, Ticket 634). */
 export function verbindungswege(zugang: Modellzugang): Verbindungsweg[] {
   return [
     ...(zugang.claudeCode ? (["claudeCode"] as const) : []),
     ...(zugang.chatgpt?.nutzbar ? (["chatgpt"] as const) : []),
     ...(zugang.verfuegbar ? (["eigenerSchluessel"] as const) : []),
+    ...(zugang.lokal?.nutzbar ? (["lokal"] as const) : []),
   ];
 }
 
@@ -34,6 +36,8 @@ export function turnyVerbunden(zugang: Modellzugang): boolean {
       return zugang.standard?.schluessel === true;
     case "eigenerSchluessel":
       return zugang.verfuegbar;
+    case "lokal":
+      return zugang.lokal?.nutzbar === true;
     case "claudeCode":
       return zugang.claudeCode?.stand === "bereit" && zugang.claudeCode.desktop?.angemeldet !== false;
     case "chatgpt":
@@ -68,6 +72,19 @@ export function Zugangsbereich(props: { weg: Verbindungsweg; zugang: Modellzugan
       );
     case "eigenerSchluessel":
       return <Sprachmodelle zugang={zugang} geaendert={geaendert} />;
+    case "lokal":
+      return (
+        zugang.lokal && (
+          <LokaleKi
+            lokal={zugang.lokal}
+            zugang={zugang}
+            geaendert={(neu) => {
+              geaendert(neu);
+              window.dispatchEvent(new Event(MODELL_GEWECHSELT));
+            }}
+          />
+        )
+      );
   }
 }
 
@@ -109,8 +126,9 @@ export function Modellbereich(props: {
             {zugang.chatgpt && (zugang.stand.modus !== "claudeCode" || zugang.chatgpt.stand !== "abgemeldet") && (
               <Zugangsbereich weg="chatgpt" zugang={zugang} geaendert={props.geaendert} />
             )}
-            {/* Läuft Turny über ein Abo, gilt kein Schlüssel. */}
-            {zugang.stand.modus !== "claudeCode" && zugang.stand.modus !== "chatgpt" && <Zugangsbereich weg="eigenerSchluessel" zugang={zugang} geaendert={props.geaendert} />}
+            {/* Läuft Turny über ein Abo oder eine eigene Adresse, gilt kein Schlüssel. */}
+            {(zugang.stand.modus === "turned" || zugang.stand.modus === "eigenerSchluessel") && <Zugangsbereich weg="eigenerSchluessel" zugang={zugang} geaendert={props.geaendert} />}
+            {zugang.stand.modus !== "claudeCode" && zugang.stand.modus !== "chatgpt" && <Zugangsbereich weg="lokal" zugang={zugang} geaendert={props.geaendert} />}
           </>
         ) : (
           <Dienstschluesselbereich key={station} dienst={station} stand={dienste} geaendert={props.diensteGeaendert} inTafel />

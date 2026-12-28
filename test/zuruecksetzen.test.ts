@@ -17,11 +17,11 @@ const INHALTE = [
   "challenge_teilnahme", "diagramm", "dokument", "e_learning", "e_learning_kopie", "externer_kalender", "externer_termin",
   "gluecksrad_dreh", "hinweis", "karteikarte", "konzept", "leistenplatz", "lernhandlung", "lernziel", "lernzielplan",
   "leserwahl", "link", "markierung", "mitschrift", "mitschrift_block", "nacherzaehlung", "nachricht", "nebenfrage", "notiz",
-  "notiz_bild", "ordner", "planaenderung", "planung", "planung_thema", "reibung", "schritt", "schritt_lernziel", "seite",
+  "notiz_bild", "ordner", "planaenderung", "planung", "planung_thema", "reibung", "schachpartie", "schritt", "schritt_lernziel", "seite",
   "session", "session_dokument", "session_lernziel", "session_mitschrift", "session_notiz", "skizze", "socke", "tagebuch",
   "termin", "thema", "todo", "ueberspringen", "versuch", "vorbild",
 ];
-const EINSTELLUNGEN = ["anweisung", "uebersicht_vorlage", "eigener_schluessel", "dienstschluessel", "claude_code_zugang", "chatgpt_zugang"];
+const EINSTELLUNGEN = ["anweisung", "uebersicht_vorlage", "eigener_schluessel", "dienstschluessel", "claude_code_zugang", "chatgpt_zugang", "lokaler_zugang"];
 const KONTO = ["sitzung", "zugang", "einwilligung", "tokenverbrauch"];
 /** Gehören auch anderen Personen, siehe die eigenen Tests. */
 const GETEILT = ["freundschaft", "challenge"];
@@ -35,7 +35,7 @@ const SPALTEN_KONTO = [
 const SPALTEN_INHALTE = ["strickstuecke"];
 const SPALTEN_EINSTELLUNGEN = [
   "sprache", "hintergrund", "ablenkungs_hinweis", "pomodoro_pause", "pausenton", "countdown", "countdown_sekunden",
-  "mitschrift_automatisch", "zwischenfrage", "zwischenfrage_sekunden", "karteikarten_alle_themen", "zahlen_im_zusammenhang",
+  "mitschrift_automatisch", "zwischenfrage", "zwischenfrage_sekunden", "zusammenfassen_ab", "karteikarten_alle_themen", "zahlen_im_zusammenhang",
   "xp_anzeigen", "streak_anzeigen", "kontext_getrennt", "nachfrage_bei_stille", "stricken", "socken_anzeigen", "turny_begeistert",
   "turny_ermutigend", "turny_eigener_text", "uebersicht_ausgeblendet", "leitlinien_websites", "bildkriterium", "mistral_ocr",
   "tag_endet_um", "zeitfaktor", "ressourcen", "feiern", "begruessung_gesehen", "lernzeitziel_art", "lernzeitziel_minuten",
@@ -287,8 +287,11 @@ test("ohne Anmeldung, ohne richtiges Passwort und ohne Angabe zu den Einstellung
   expect(await zeilen(kim)).toEqual(vorher);
 });
 
-test("ein Upload, den das Zurücksetzen überholt, hinterlässt keine Datei, das Konto bleibt", async () => {
+test("Zurücksetzen während eines Uploads wartet und löscht danach Dokument und Datei, das Konto bleibt (Ticket 636)", async () => {
+  // Das Dokument ist gespeichert, die Datei noch nicht. Ohne Sperre wäre das Zurücksetzen nach einer halben Sekunde fertig
+  // und die Datei käme danach ohne Dokument in die Ablage.
   let dazwischen: () => Promise<void> = () => Promise.resolve();
+  let zuruecksetzen: Promise<Response> | null = null;
   const v = await umgebungErstellen([], undefined, {
     ablage: (echt) => ({
       ...echt,
@@ -303,11 +306,16 @@ test("ein Upload, den das Zurücksetzen überholt, hinterlässt keine Datei, das
     const themaId = await themaAnlegen(v, cookie, "Pulmologie");
     dazwischen = async () => {
       dazwischen = () => Promise.resolve();
-      expect((await v.anfrage("/api/konto/zuruecksetzen", { cookie, body: { passwort, einstellungen: false } })).status).toBe(204);
+      zuruecksetzen = v.anfrage("/api/konto/zuruecksetzen", { cookie, body: { passwort, einstellungen: false } });
+      await Promise.race([zuruecksetzen, new Promise((r) => setTimeout(r, 500))]);
     };
-    const dokument = dokumentSchema.parse(await (await hochladen(v, cookie, themaId, pdf)).json());
+    const antwort = await hochladen(v, cookie, themaId, pdf);
+    expect(antwort.status).toBe(201);
+    const dokument = dokumentSchema.parse(await antwort.json());
+    expect((await (zuruecksetzen as Promise<Response> | null))?.status).toBe(204);
 
-    await expect(v.ablage.lesen(v.entfernt[0]?.personId ?? "", dokument.id)).rejects.toThrow("ENOENT");
+    const ida = v.entfernt[0]?.personId ?? "";
+    await expect(v.ablage.lesen(ida, dokument.id)).rejects.toThrow("ENOENT");
     expect((await v.anfrage("/api/ich", { cookie })).status).toBe(200);
   } finally {
     await v.schliessen();

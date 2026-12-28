@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import type { Abschluss, Ergebnis, KarteAendern, WiederholenAuswahl, WiederholKarte, WiederholSession, WiederholWahl } from "../shared/schemas";
-import { Nacherzaehlung, Rueckmeldungskarte } from "./Abschluss";
+import type { Abschluss, Ergebnis, KarteAendern, Sicherheit, WiederholenAuswahl, WiederholKarte, WiederholSession, WiederholWahl } from "../shared/schemas";
+import { nacherzaehlfrage, Nacherzaehlung, Rueckmeldungskarte } from "./Abschluss";
 import { kartenFrageLaden, karteAendern, wiederholungSenden } from "./api";
 import { Icon } from "./Icon";
+import type { LetzteKarten } from "./letzte-karten";
 import { SESSION_SYMBOL } from "./inhalt-symbole";
 import { KarteBearbeiten } from "./Karteikarten";
 import { Sicherheitsregler, sicherheitAus } from "./Sicherheitsregler";
@@ -22,6 +23,8 @@ export interface Durchgangsplan {
   /** null: eine Karte von Inhalte, Karten (Ticket 152). Der Titel nennt dann "Karten" statt der Auswahl. */
   wahl: WiederholWahl | null;
   karten: WiederholKarte[];
+  /** Ticket 631: Der Durchgang geht dort weiter, wo die Person ihn verlassen hat. Fehlt es, beginnt er vorn. */
+  beginn?: { stelle: number; zaehler: Record<Bewertung, number> };
 }
 
 /** Die Karten des Durchgangs in der Reihenfolge, die der Server vorgibt (Ticket 501: die gewählte Reihenfolge, Themen nicht gemischt). */
@@ -89,7 +92,7 @@ export function SessionNacherzaehlen(props: { session: WiederholSession; beenden
           <Nacherzaehlung
             sessionId={s.id}
             schritte={s.schritte}
-            frage={t("wiederholen.session.frage", { name: s.name })}
+            frage={nacherzaehlfrage(t, s.schritte)}
             weiter={setAbschluss}
           />
         ) : (
@@ -114,10 +117,11 @@ export function SessionNacherzaehlen(props: { session: WiederholSession; beenden
 }
 
 /** Eine Karte im Durchgang: Frage, eigene Antwort mit Sicherheit, dann Antwort der Karte und Selbstbewertung. */
-function Abfrage(props: {
+export function Abfrage(props: {
   karte: WiederholKarte;
   aendern: (aenderung: KarteAendern) => Promise<boolean>;
-  bewertet: (b: Bewertung) => void;
+  /** Hält die Selbstbewertung fest. false: Das ging nicht, die Person bewertet noch einmal. */
+  bewerten: (eingabe: { ergebnis: Bewertung; sicherheit: Sicherheit | null; antwort: string }) => Promise<boolean>;
   weiter: () => void;
   melden: (text: string, stoerung?: boolean) => void;
 }) {
@@ -128,6 +132,7 @@ function Abfrage(props: {
   const [stufe, setStufe] = useState<number | null>(null);
   const [aufgedeckt, setAufgedeckt] = useState(false);
   const [bewertung, setBewertung] = useState<Bewertung | null>(null);
+  const [sendet, setSendet] = useState(false);
   // Ticket 142: Stift und Skizze als Antwort wie im Mockup (pToggleEdit, pSketch). Der Stift bearbeitet nur die Frage und
   // meldet bei gesperrter Karte das Schloss (Entscheid des Gründers vom 16.12.2026).
   const [bearbeiten, setBearbeiten] = useState(false);
@@ -155,13 +160,12 @@ function Abfrage(props: {
   }, [k.id]);
 
   async function bewerten(ergebnis: Bewertung) {
-    const antwort = await wiederholungSenden(k.id, { ergebnis, sicherheit, antwort: eingabe.trim() });
-    if (!antwort.ok) {
-      props.melden(t("fehler.allgemein"), true);
-      return;
-    }
-    setBewertung(ergebnis);
-    props.bewertet(ergebnis);
+    if (sendet) return;
+    setSendet(true);
+    const ok = await props.bewerten({ ergebnis, sicherheit, antwort: eingabe.trim() });
+    setSendet(false);
+    if (ok) setBewertung(ergebnis);
+    else props.melden(t("fehler.allgemein"), true);
   }
 
   const sicherheit = sicherheitAus(stufe);
@@ -352,13 +356,27 @@ function Abfrage(props: {
   );
 }
 
-/** Ein Durchgang: Karte um Karte, am Ende eine kurze Statistik. Läuft ohne Turny weiter, wenn das Modell fehlt. */
-export function Durchgang(props: { plan: Durchgangsplan; beenden: () => void; melden: (text: string, stoerung?: boolean) => void }) {
+/**
+ * Ein Durchgang: Karte um Karte, am Ende eine kurze Statistik. Läuft ohne Turny weiter, wenn das Modell fehlt.
+ * `merken` (Ticket 631) bekommt nach jeder Karte den Stand zum Fortsetzen, am Ende null.
+ */
+export function Durchgang(props: {
+  plan: Durchgangsplan;
+  beenden: () => void;
+  merken: (stand: LetzteKarten | null) => void;
+  melden: (text: string, stoerung?: boolean) => void;
+}) {
   const t = useT();
   const [karten, setKarten] = useState(props.plan.karten);
-  const [stelle, setStelle] = useState(0);
-  const [zaehler, setZaehler] = useState<Record<Bewertung, number>>({ richtig: 0, teilweise: 0, falsch: 0 });
+  const [stelle, setStelle] = useState(props.plan.beginn?.stelle ?? 0);
+  const [zaehler, setZaehler] = useState<Record<Bewertung, number>>(props.plan.beginn?.zaehler ?? { richtig: 0, teilweise: 0, falsch: 0 });
   const karte = karten[stelle];
+  const { merken } = props;
+  const stand = (neu: Pick<LetzteKarten, "stelle" | "zaehler">): LetzteKarten => ({ wahl: props.plan.wahl, karten: karten.map((k) => k.id), ...neu });
+  useEffect(() => {
+    merken(stelle < karten.length ? stand({ stelle, zaehler }) : null);
+    // Nur der Wechsel der Karte zählt. Die Bewertung dazwischen merkt `bewertet`.
+  }, [stelle]);
   const wahlName = useWahlName();
   const name = props.plan.wahl ? wahlName(props.plan.wahl) : t("leiste.inhalte.karten");
 
@@ -390,8 +408,14 @@ export function Durchgang(props: { plan: Durchgangsplan; beenden: () => void; me
           key={karte.id}
           karte={karte}
           aendern={(a) => aendern(karte, a)}
-          bewertet={(b) => {
-            setZaehler((z) => ({ ...z, [b]: z[b] + 1 }));
+          bewerten={async (eingabe) => {
+            const { ok } = await wiederholungSenden(karte.id, eingabe);
+            if (!ok) return false;
+            const neu = { ...zaehler, [eingabe.ergebnis]: zaehler[eingabe.ergebnis] + 1 };
+            setZaehler(neu);
+            // Ticket 631: Eine bewertete Karte kommt beim Fortsetzen nicht noch einmal.
+            merken(stand({ stelle: stelle + 1, zaehler: neu }));
+            return true;
           }}
           weiter={() => {
             setStelle(stelle + 1);

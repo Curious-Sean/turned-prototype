@@ -1,3 +1,4 @@
+import { alleOriginalseiten } from "../shared/seitenbereich";
 import { useCallback, useContext, useRef, useState } from "react";
 import { BlockNoteSchema, defaultBlockSpecs, defaultInlineContentSpecs, defaultStyleSpecs, filterSuggestionItems, insertOrUpdateBlockForSlashMenu } from "@blocknote/core";
 import type { PartialBlock } from "@blocknote/core";
@@ -433,7 +434,7 @@ export function NotizMenues() {
    * Beim Einbetten nur die Seiten, eine Seite kommt als Bild in die Notiz.
    */
   function seitenEintraege(pdf: LinkZiele["dokumente"][number], andere: LinkZiele, einbettend: boolean): DefaultReactSuggestionItem[] {
-    const seiten = Array.from({ length: pdf.seitenzahl }, (_, i) => pdf.ersteSeite + i).map(
+    const seiten = alleOriginalseiten(pdf).map(
       (seite): DefaultReactSuggestionItem => ({
         title: t("link.seite", { n: String(seite) }),
         group: t("link.gruppe.seiten"),

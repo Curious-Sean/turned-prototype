@@ -231,6 +231,14 @@ const anfrageSchema = z.object({
   sets: idListe(z.uuid()),
 });
 
+/** Ticket 626: die Karten für eine Schachpartie: zuerst die fälligen nach Dringlichkeit, dann die übrigen nach Fälligkeit. */
+export async function kartenFuerSchach(tx: AppDb, themaId: string | null, jetzt: number): Promise<WiederholKarte[]> {
+  const alle = (await eintraegeLesen(tx)).filter((e) => themaId === null || e.karte.themaId === themaId);
+  const faellig = alle.filter((e) => e.faellig.getTime() <= jetzt).sort(dringlichkeit);
+  const spaeter = alle.filter((e) => e.faellig.getTime() > jetzt).sort((a, b) => a.faellig.getTime() - b.faellig.getTime());
+  return [...faellig, ...spaeter].map((e) => e.karte);
+}
+
 /** Weg zur Auswahl beim Wiederholen. */
 export function wiederholenRouten(db: Datenbank) {
   const routen = new Hono<Angemeldet>();

@@ -4,7 +4,7 @@ import { dokumentInhaltSchema, dokumentSchema } from "../src/shared/schemas";
 import { pdfBauen } from "../test/pdf";
 import { de, expect, leisteOeffnen, test, themaVorbereiten } from "./fixtures";
 
-// Ticket 66: nur einen Seitenbereich eines PDFs hochladen. Siehe 02-datenmodell.md, "Dokumente in einer Session".
+// Tickets 66 und 629: nur gewählte Seiten eines PDFs hochladen. Siehe 02-datenmodell.md, "Dokumente in einer Session".
 
 /** Ein PDF mit fünf Seiten, auf Seite n steht "Kapitel n". */
 const FUENF_SEITEN = {
@@ -22,38 +22,40 @@ async function dialogOeffnen(page: Page, thema: string) {
   return { dokumente, dialog: page.getByRole("dialog", { name: de["upload.titel"] }) };
 }
 
-test("bei einem PDF stehen die Felder von Seite und bis Seite unter der Dateiwahl, bei Text nicht", async ({ person: { page } }) => {
+// Ticket 629
+test("Seiten lassen sich tippen und in der Vorschau anklicken, beide zeigen dieselbe Auswahl", async ({ person: { page } }) => {
   const { dialog } = await dialogOeffnen(page, "Pharmakologie");
-  const von = dialog.getByRole("spinbutton", { name: de["upload.von_seite"] });
-  const bis = dialog.getByRole("spinbutton", { name: de["upload.bis_seite"] });
+  const feld = dialog.getByRole("textbox", { name: de["upload.seiten"] });
+  const seite = (n: number) => dialog.getByRole("button", { name: `Seite ${String(n)}`, exact: true });
 
-  await expect(von).toBeHidden();
+  await expect(feld).toBeHidden();
   await dialog.getByLabel(de["upload.datei_waehlen"]).setInputFiles(FUENF_SEITEN);
-  await expect(von).toHaveValue("");
-  await expect(bis).toHaveValue("");
+  await expect(feld).toHaveValue("");
+  await expect(seite(5)).toBeAttached();
+  // Die Vorschau zeichnet die Seite, das leere Feld hat keine Breite.
+  await expect.poll(() => seite(1).locator("canvas").evaluate((c) => (c as HTMLCanvasElement).width)).toBeGreaterThan(0);
+
+  await feld.fill("1-2, 5");
+  await expect(seite(2)).toHaveAttribute("aria-pressed", "true");
+  await expect(seite(3)).toHaveAttribute("aria-pressed", "false");
+  await seite(2).click();
+  await expect(feld).toHaveValue("1, 5");
+  await seite(3).click();
+  await seite(5).click({ modifiers: ["Shift"] });
+  await expect(feld).toHaveValue("1, 3-5");
 
   await dialog.getByLabel(de["upload.datei_waehlen"]).setInputFiles({ name: "notizen.txt", mimeType: "text/plain", buffer: Buffer.from("Notiz") });
-  await expect(von).toBeHidden();
-  await expect(bis).toBeHidden();
+  await expect(feld).toBeHidden();
 });
 
-test("ein Bereich ausserhalb des PDFs oder mit von grösser als bis ist vor dem Upload abgelehnt", async ({ person: { page } }) => {
+test("eine Seite, die es im PDF nicht gibt, ist vor dem Upload abgelehnt", async ({ person: { page } }) => {
   const { dialog, dokumente } = await dialogOeffnen(page, "Anatomie");
   await dialog.getByLabel(de["upload.datei_waehlen"]).setInputFiles(FUENF_SEITEN);
   await dialog.getByRole("checkbox", { name: de["zustimmung.nicht_vertraulich.text"] }).check();
-  const von = dialog.getByRole("spinbutton", { name: de["upload.von_seite"] });
-  const bis = dialog.getByRole("spinbutton", { name: de["upload.bis_seite"] });
-  const hochladen = dialog.getByRole("button", { name: de["upload.hochladen"] });
-
-  await von.fill("4");
-  await bis.fill("9");
-  await hochladen.click();
-  await expect(dialog.getByRole("alert")).toHaveText("Das PDF hat 5 Seiten. Wähle Seiten von 1 bis 5.");
-
-  await bis.fill("2");
-  await hochladen.click();
-  await expect(dialog.getByRole("alert")).toHaveText("„von Seite“ ist grösser als „bis Seite“.");
-  await expect(dialog).toBeVisible();
+  await dialog.getByRole("textbox", { name: de["upload.seiten"] }).fill("4, 9");
+  await expect(dialog.getByRole("status")).toHaveText("Das PDF hat 5 Seiten. Schreib sie etwa als 1-3, 7.");
+  await dialog.getByRole("button", { name: de["upload.hochladen"] }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("Das PDF hat 5 Seiten. Schreib sie etwa als 1-3, 7.");
   await dialog.getByRole("button", { name: de["upload.abbrechen"] }).click();
   await expect(dialog).toBeHidden();
   await expect(dokumente.getByText("skript.pdf")).toBeHidden();
@@ -72,8 +74,7 @@ test("der Server erhält nur die gewählten Seiten, mit den Seitenzahlen des Ori
   const { dialog } = await dialogOeffnen(page, "Physiologie");
   await dialog.getByLabel(de["upload.datei_waehlen"]).setInputFiles(FOLIEN);
   await dialog.getByRole("checkbox", { name: de["zustimmung.nicht_vertraulich.text"] }).check();
-  await dialog.getByRole("spinbutton", { name: de["upload.von_seite"] }).fill("2");
-  await dialog.getByRole("spinbutton", { name: de["upload.bis_seite"] }).fill("4");
+  await dialog.getByRole("textbox", { name: de["upload.seiten"] }).fill("2-3, 5");
 
   const hochgeladen = page.waitForResponse((r) => r.request().method() === "POST" && /\/dokumente$/.test(r.url()));
   await dialog.getByRole("button", { name: de["upload.hochladen"] }).click();
@@ -89,10 +90,10 @@ test("der Server erhält nur die gewählten Seiten, mit den Seitenzahlen des Ori
       return inhalt.seiten.map((s) => [s.nr, s.text, s.bildlastig]);
     })
     .toEqual([
-      // Das Logo kehrt im ganzen PDF auf 5 Seiten wieder, im Bereich nur auf 2. Es zählt trotzdem nicht als eigenes Bild.
+      // Das Logo kehrt im ganzen PDF auf 5 Seiten wieder, in der Auswahl nur auf 2. Es zählt trotzdem nicht als eigenes Bild.
       [2, "Kapitel 2", false],
       [3, "Kapitel 3", true],
-      [4, "Kapitel 4", false],
+      [5, "Kapitel 5", false],
     ]);
 });
 
@@ -101,7 +102,7 @@ async function seiten22bis24(): Promise<Buffer> {
   const ganz = pdfBauen(
     Array.from({ length: 40 }, (_, i) => ({ zeilen: [`Kapitel ${String(i + 1)}`, ...(i === 23 ? ["Pumpschwaeche des Herzens"] : [])] })),
   );
-  return Buffer.from(await pdfSchneiden(ganz, { von: 22, bis: 24 }));
+  return Buffer.from(await pdfSchneiden(ganz, [22, 23, 24]));
 }
 
 // Ticket 194: Der Kopf nennt bei einem Seitenbereich die Seite und den Bereich. Ein ganzes Dokument zeigt "S. 3 / 3", siehe
@@ -149,4 +150,20 @@ test("der Viewer zeigt die Seitenzahlen des Originals: Kopf, Treffer, Markierung
   await expect(page.locator(".fundstelle")).toHaveCount(1);
   await expect(page.locator(".fundstelle")).toBeInViewport();
   await expect(page.getByText("skript.pdf · S. 24 (22 bis 24) · Fundstellen gelb")).toBeVisible();
+});
+
+// Ticket 629: Bei Lücken nennt der Kopf jede Gruppe von Seiten, und ein Treffer springt auf die richtige Seite der Datei.
+test("der Viewer zählt auch bei Seiten mit Lücken wie das Original", async ({ person: { page } }) => {
+  const { dialog, dokumente } = await dialogOeffnen(page, "Neurologie");
+  await dialog.getByLabel(de["upload.datei_waehlen"]).setInputFiles(FUENF_SEITEN);
+  await dialog.getByRole("checkbox", { name: de["zustimmung.nicht_vertraulich.text"] }).check();
+  await dialog.getByRole("textbox", { name: de["upload.seiten"] }).fill("1-2, 5");
+  await dialog.getByRole("button", { name: de["upload.hochladen"] }).click();
+  await dokumente.getByRole("button", { name: "skript.pdf" }).click();
+  await expect(page.getByText("skript.pdf · S. 1 (1 bis 2, 5) · Fundstellen gelb")).toBeVisible();
+  await page.getByRole("searchbox", { name: de["dokument.suche"] }).fill("Kapitel 5");
+  const treffer = page.getByRole("list", { name: de["dokument.suche.treffer_liste"] }).getByRole("button");
+  await expect(treffer).toContainText("S. 5");
+  await treffer.click();
+  await expect(page.getByText("skript.pdf · S. 5 (1 bis 2, 5) · Fundstellen gelb")).toBeVisible();
 });

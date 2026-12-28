@@ -5,6 +5,7 @@ import { and, asc, desc, eq, inArray, isNotNull, isNull, max, ne, sql } from "dr
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import { bewertungspunkt, dokument, eLearning, eLearningKopie, karteikarte, lernziel, notiz, notizBild, person, session, sessionDokument, thema, versuch } from "./db/schema";
 import type { Ablage } from "./dokumente/ablage";
+import { dateienSchreiben } from "./dokumente/dateisperre";
 import type { Warteschlange } from "./dokumente/warteschlange";
 import { zustimmungenSpeichern } from "./einwilligung";
 import { abdruck, dateienIn, eLearningFassungSchema, inhalteDer, type ELearningFassung, type KopieInhalt } from "./e-learning-fassung";
@@ -280,6 +281,7 @@ async function fassungBauen(
       zeitstempelPosition: d.zeitstempelPosition,
       seitenzahl: d.seitenzahl,
       ersteSeite: d.ersteSeite,
+      originalseiten: d.originalseiten,
       bildseiten: d.bildseiten,
       woerter: d.woerter,
       nichtVertraulichAm: d.nichtVertraulichAm.toISOString(),
@@ -426,6 +428,7 @@ async function dokumentEinsetzen(tx: AppDb, personId: string, themaId: string, d
       dateiname: d.dateiname,
       seitenzahl: d.seitenzahl,
       ersteSeite: d.ersteSeite,
+      originalseiten: d.originalseiten,
       bildseiten: d.bildseiten,
       woerter: d.woerter,
       nichtVertraulichAm: new Date(d.nichtVertraulichAm),
@@ -698,19 +701,24 @@ export function eLearningRouten({ db, ablage, warteschlange }: { db: Datenbank; 
   /** Fehlversuche mit dem Passwort je Person und Link, im Arbeitsspeicher wie die Login-Bremse. */
   const fehlversuche = new Map<string, Passwortbremse>();
 
-  /** Legt erst die Dateien ab, dann speichert `speichern` die Zeile: Eine Fassung zeigt nie auf eine fehlende Datei. */
-  async function mitDateien<T>(personId: string, kopien: Kopie[], speichern: () => Promise<T>): Promise<T> {
-    const geschrieben: string[] = [];
-    try {
-      for (const k of kopien) {
-        await ablage.speichern(personId, k.datei, k.daten);
-        geschrieben.push(k.datei);
+  /**
+   * Legt erst die Dateien ab, dann speichert `speichern` die Zeile: Eine Fassung zeigt nie auf eine fehlende Datei. Beides
+   * unter der Sperre der Person (Ticket 636, dokumente/dateisperre.ts).
+   */
+  function mitDateien<T>(personId: string, kopien: Kopie[], speichern: () => Promise<T>): Promise<T> {
+    return dateienSchreiben(personId, async () => {
+      const geschrieben: string[] = [];
+      try {
+        for (const k of kopien) {
+          await ablage.speichern(personId, k.datei, k.daten);
+          geschrieben.push(k.datei);
+        }
+        return await speichern();
+      } catch (fehler) {
+        for (const d of geschrieben) await ablage.loeschen(personId, d);
+        throw fehler;
       }
-      return await speichern();
-    } catch (fehler) {
-      for (const d of geschrieben) await ablage.loeschen(personId, d);
-      throw fehler;
-    }
+    });
   }
 
   /** Bringt Dateien der Fassung ins Konto der lernenden Person. Dokumente werden dort neu eingelesen. */
@@ -820,18 +828,22 @@ export function eLearningRouten({ db, ablage, warteschlange }: { db: Datenbank; 
     const themaId = idPflicht(c);
     const e = await eingabeLesen(c, eLearningFassungWahlSchema);
     const { personId } = c.var;
-    const ergebnis = await alsPerson(db, personId, async (tx) => {
-      const n = await neuerungLesen(tx, themaId);
-      if (!n) return "nicht_gefunden" as const;
-      // Der Ersteller hat inzwischen noch eine Fassung gespeichert: Die Person soll sehen, was sie übernimmt.
-      if (n.nr !== e.nr) return "geaendert" as const;
-      if (e.uebernehmen) return { erstellerId: n.erstellerId, nachkopien: await neuerungUebernehmen(tx, personId, themaId, n) };
-      await tx.update(eLearningKopie).set({ fassungNr: n.nr }).where(eq(eLearningKopie.themaId, themaId));
-      return { erstellerId: n.erstellerId, nachkopien: [] };
+    // Zeilen und Dateien der Kopie unter der Sperre der Person (Ticket 636, dokumente/dateisperre.ts).
+    const ergebnis = await dateienSchreiben(personId, async () => {
+      const ergebnis = await alsPerson(db, personId, async (tx) => {
+        const n = await neuerungLesen(tx, themaId);
+        if (!n) return "nicht_gefunden" as const;
+        // Der Ersteller hat inzwischen noch eine Fassung gespeichert: Die Person soll sehen, was sie übernimmt.
+        if (n.nr !== e.nr) return "geaendert" as const;
+        if (e.uebernehmen) return { erstellerId: n.erstellerId, nachkopien: await neuerungUebernehmen(tx, personId, themaId, n) };
+        await tx.update(eLearningKopie).set({ fassungNr: n.nr }).where(eq(eLearningKopie.themaId, themaId));
+        return { erstellerId: n.erstellerId, nachkopien: [] };
+      });
+      if (typeof ergebnis === "object") await dateienNachkopieren(personId, ergebnis.erstellerId, ergebnis.nachkopien);
+      return ergebnis;
     });
     if (ergebnis === "nicht_gefunden") return c.json<Fehler>({ code: ergebnis }, 404);
     if (ergebnis === "geaendert") return c.json<Fehler>({ code: ergebnis }, 409);
-    await dateienNachkopieren(personId, ergebnis.erstellerId, ergebnis.nachkopien);
     return c.body(null, 204);
   });
 
@@ -876,13 +888,18 @@ export function eLearningRouten({ db, ablage, warteschlange }: { db: Datenbank; 
     const stand = fehlversuche.get(schluessel);
     if (stand && stand.gesperrtBis > jetzt) return c.json<Fehler>({ code: "e_learning_gesperrt" }, 429);
 
-    const ergebnis = await alsPerson(db, personId, async (tx) => {
-      const zeile = await mitLinkLesen(tx, hash);
-      if (!zeile) return "nicht_gefunden" as const;
-      if (zeile.passwortHash !== null && !(await passwortPasst(e.passwort, zeile.passwortHash))) return "falsches_passwort" as const;
-      const fassung = eLearningFassungSchema.parse(zeile.fassung);
-      const kopie = await kopieAnlegen(tx, personId, zeile.titel, fassung, { tokenHash: hash, fassungNr: zeile.fassungNr });
-      return { ...kopie, erstellerId: zeile.personId };
+    // Zeilen und Dateien der Kopie unter der Sperre der Person (Ticket 636, dokumente/dateisperre.ts).
+    const ergebnis = await dateienSchreiben(personId, async () => {
+      const ergebnis = await alsPerson(db, personId, async (tx) => {
+        const zeile = await mitLinkLesen(tx, hash);
+        if (!zeile) return "nicht_gefunden" as const;
+        if (zeile.passwortHash !== null && !(await passwortPasst(e.passwort, zeile.passwortHash))) return "falsches_passwort" as const;
+        const fassung = eLearningFassungSchema.parse(zeile.fassung);
+        const kopie = await kopieAnlegen(tx, personId, zeile.titel, fassung, { tokenHash: hash, fassungNr: zeile.fassungNr });
+        return { ...kopie, erstellerId: zeile.personId };
+      });
+      if (typeof ergebnis === "object") await dateienNachkopieren(personId, ergebnis.erstellerId, ergebnis.nachkopien);
+      return ergebnis;
     });
 
     if (ergebnis === "nicht_gefunden") return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
@@ -893,8 +910,6 @@ export function eLearningRouten({ db, ablage, warteschlange }: { db: Datenbank; 
       return c.json<Fehler>({ code: gesperrt ? "e_learning_gesperrt" : "falsches_passwort" }, gesperrt ? 429 : 403);
     }
     fehlversuche.delete(schluessel);
-
-    await dateienNachkopieren(personId, ergebnis.erstellerId, ergebnis.nachkopien);
     return c.json({ themaId: ergebnis.themaId }, 201);
   });
 

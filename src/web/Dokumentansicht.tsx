@@ -24,7 +24,10 @@ import { useT } from "./sprache";
 import { Fehlermeldung } from "./Meldefenster";
 import { Skizzeneditor, type Vorlage } from "./Skizzeneditor";
 import { seiteAlsBild, seitenSzene } from "./seitenskizze";
-import { VersatzKontext } from "./seitenversatz";
+import { SeitenlageKontext } from "./seitenversatz";
+import { alleOriginalseiten, dateiseite, originalseite, seitenAlsText, type Seitenlage } from "../shared/seitenbereich";
+
+const GANZE_DATEI: Seitenlage = { ersteSeite: 1 };
 import { PDFJS_DATEIEN } from "./pdfjs";
 import { Icon } from "./Icon";
 import { Zurueck, type ZurueckZiel } from "./Zurueck";
@@ -168,12 +171,12 @@ function PdfViewer(props: {
   const [skizzenStand, setSkizzenStand] = useState(0);
   const alleMarken = useMemo(() => [...marken, ...fundstellenMarken], [marken, fundstellenMarken]);
   // Die erste Seite im Original steht am Dokument. Bis sie da ist, springt der Viewer nirgends hin.
-  const [versatz, setVersatz] = useState<number | null>(null);
+  const [lage, setLage] = useState<(Seitenlage & { seitenzahl: number }) | null>(null);
   useEffect(() => {
     let aktuell = true;
     void dokumentInhaltLaden(props.dokument.id).then((ergebnis) => {
       if (!aktuell) return;
-      if (ergebnis.ok) setVersatz(ergebnis.wert.dokument.ersteSeite - 1);
+      if (ergebnis.ok) setLage(ergebnis.wert.dokument);
       else setFehler(true);
     });
     return () => {
@@ -182,12 +185,12 @@ function PdfViewer(props: {
   }, [props.dokument.id]);
   /** Die Fundstelle mit der Seite der Datei, die Lector zählt. Gleich bleibend, sonst springt der Viewer bei jedem Rendern. */
   const inDatei = useMemo(
-    () => (fundstelle && versatz !== null ? { ...fundstelle, seite: fundstelle.seite - versatz } : null),
-    [fundstelle, versatz],
+    () => (fundstelle && lage !== null ? { ...fundstelle, seite: dateiseite(lage, fundstelle.seite) ?? 1 } : null),
+    [fundstelle, lage],
   );
   if (fehler) return <Fehlermeldung text={t("dokument.fehler")} />;
   return (
-    <VersatzKontext.Provider value={versatz ?? 0}>
+    <SeitenlageKontext.Provider value={lage ?? GANZE_DATEI}>
       <MarkenKontext.Provider value={alleMarken}>
         <MarkierungenAnbieter dokumentId={props.dokument.id}>
           <Root
@@ -203,7 +206,7 @@ function PdfViewer(props: {
             <Search loading={<p className="leise klein">{t("dokument.suche.bereitet")}</p>}>
               <Suchleiste markieren={setMarken} suchstand={props.suchstand} trefferOeffnen={props.trefferOeffnen} />
               {inDatei && <Fundstellenmarke fundstelle={inDatei} markieren={setFundstellenMarken} />}
-              {props.ziel && "seite" in props.ziel && versatz !== null && <Seitensprung seite={props.ziel.seite - versatz} />}
+              {props.ziel && "seite" in props.ziel && lage !== null && <Seitensprung seite={dateiseite(lage, props.ziel.seite) ?? 1} />}
             </Search>
             <Seitenkopf
               name={props.dokument.dateiname}
@@ -237,7 +240,7 @@ function PdfViewer(props: {
           </Root>
         </MarkierungenAnbieter>
       </MarkenKontext.Provider>
-    </VersatzKontext.Provider>
+    </SeitenlageKontext.Provider>
   );
 }
 
@@ -290,7 +293,7 @@ function Seitensprung(props: { seite: number }) {
  */
 function SeiteVerlinkt(props: { dokumentId: string; stand: number }) {
   const seite = usePdf((s) => s.currentPage);
-  const versatz = useContext(VersatzKontext);
+  const lage = useContext(SeitenlageKontext);
   const [nachSeite, setNachSeite] = useState<VerlinktVonNachZiel>({});
   useEffect(() => {
     let aktuell = true;
@@ -301,7 +304,7 @@ function SeiteVerlinkt(props: { dokumentId: string; stand: number }) {
       aktuell = false;
     };
   }, [props.dokumentId, props.stand]);
-  return <VerlinktVonAbschnitt liste={nachSeite[String(seite + versatz)]} />;
+  return <VerlinktVonAbschnitt liste={nachSeite[String(originalseite(lage, seite))]} />;
 }
 
 /**
@@ -314,17 +317,16 @@ function Seitenkopf(props: { name: string; skizzieren: ReactNode }) {
   const t = useT();
   const seite = usePdf((s) => s.currentPage);
   const seiten = usePdf((s) => s.pdfDocumentProxy.numPages);
-  const versatz = useContext(VersatzKontext);
+  const lage = useContext(SeitenlageKontext);
   const { jumpToPage } = usePdfJump();
   return (
     <div className="viewer-kopf">
       <span className="wachsen">
-        {versatz > 0
+        {lage.ersteSeite > 1 || lage.originalseiten
           ? t("dokument.kopf_bereich", {
               name: props.name,
-              n: String(seite + versatz),
-              erste: String(1 + versatz),
-              letzte: String(seiten + versatz),
+              n: String(originalseite(lage, seite)),
+              seiten: seitenAlsText(alleOriginalseiten({ ...lage, seitenzahl: seiten }), ` ${t("dokument.kopf_bis")} `),
             })
           : t("dokument.kopf", { name: props.name, n: String(seite), von: String(seiten) })}
       </span>
@@ -366,7 +368,7 @@ function SeiteSkizzieren(props: { dokument: Gezeigt; gespeichert: () => void }) 
   const t = useT();
   const seite = usePdf((s) => s.currentPage);
   const seiteHolen = usePdf((s) => s.getPdfPageProxy);
-  const versatz = useContext(VersatzKontext);
+  const lage = useContext(SeitenlageKontext);
   const [offen, setOffen] = useState<{ vorlage: Vorlage; seite: number } | null>(null);
   const [laeuft, setLaeuft] = useState(false);
   const [fehler, setFehler] = useState(false);
@@ -380,7 +382,7 @@ function SeiteSkizzieren(props: { dokument: Gezeigt; gespeichert: () => void }) 
       setFehler(true);
       return;
     }
-    const imViewer = seite + versatz;
+    const imViewer = originalseite(lage, seite);
     setOffen({
       vorlage: { titel: t("dokument.skizze_titel", { name: props.dokument.dateiname, n: String(imViewer) }), szene: seitenSzene(bild) },
       seite: imViewer,
@@ -530,7 +532,7 @@ function Suchleiste(props: {
   const [flaechen, setFlaechen] = useState<HighlightRect[][]>([]);
   const [aktuell, setAktuell] = useState<number | null>(null);
   const { markieren } = props;
-  const versatz = useContext(VersatzKontext);
+  const lage = useContext(SeitenlageKontext);
 
   useEffect(() => {
     let gueltig = true;
@@ -685,7 +687,7 @@ function Suchleiste(props: {
             return (
               <li key={`${String(tr.pageNumber)}-${String(tr.matchIndex)}`}>
                 <button type="button" aria-current={nr === aktuell} onClick={() => void oeffnen(nr)}>
-                  <span className="treffer-seite">{t("dokument.suche.seite", { n: String(tr.pageNumber + versatz) })}</span>
+                  <span className="treffer-seite">{t("dokument.suche.seite", { n: String(originalseite(lage, tr.pageNumber)) })}</span>
                   <span>
                     {a.vor}
                     <mark>{a.treffer}</mark>

@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import { benutzernameSchema, passwortSchema, type TurnedZuruecksetzen } from "../shared/schemas";
 import { alsPerson, type Datenbank } from "./db/client";
 import type { Ablage } from "./dokumente/ablage";
+import { dateienLoeschen } from "./dokumente/dateisperre";
 import type { Warteschlange } from "./dokumente/warteschlange";
 import type { Auth } from "./auth";
 
@@ -136,13 +137,15 @@ async function mitPasswortLoeschen(
     return "falsches_passwort";
   }
   // Erst die Aufträge der Warteschlange (Ticket 166): Ein wartender startet so nicht mehr. Ein laufender rechnet zu Ende,
-  // aber jede Zeile, die er danach schreibt, scheitert am Fremdschlüssel auf Person oder Dokument. Nach dem Löschen
-  // nochmals, für einen Auftrag, den ein Upload in einem zweiten Tab inzwischen eingereiht hat. Reiht er erst danach ein,
-  // räumt die Upload-Route selbst auf (dokumente/routen.ts).
-  await warteschlange.personEntfernen(personId);
-  await zeilenLoeschen();
-  await warteschlange.personEntfernen(personId);
-  await ablage.allesLoeschen(personId);
+  // aber jede Zeile, die er danach schreibt, scheitert am Fremdschlüssel auf Person oder Dokument. Ein Upload in einem
+  // zweiten Tab ist entweder vorher samt Datei und Auftrag fertig oder beginnt erst danach (Ticket 636, dateisperre.ts).
+  // Nach dem Löschen nochmals, für einen Auftrag, den eine Stelle ohne diese Sperre inzwischen eingereiht hat.
+  await dateienLoeschen(personId, async () => {
+    await warteschlange.personEntfernen(personId);
+    await zeilenLoeschen();
+    await warteschlange.personEntfernen(personId);
+    await ablage.allesLoeschen(personId);
+  });
   return "geloescht";
 }
 

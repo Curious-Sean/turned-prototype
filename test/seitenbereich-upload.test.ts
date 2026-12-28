@@ -20,7 +20,7 @@ const FRANK_STARLING = "Schema des Frank-Starling-Mechanismus: Mehr Vorlast dehn
 /** Seiten 22 bis 24 eines Skripts mit 40 Seiten, auf Seite n steht "Kapitel n, Herz und Kreislauf", Seite 23 hat ein eigenes Bild. */
 async function seiten22bis24(): Promise<Uint8Array> {
   const ganz = pdfBauen(Array.from({ length: 40 }, (_, i) => ({ zeilen: [`Kapitel ${String(i + 1)}, Herz und Kreislauf`], ...(i === 22 ? { bild: true } : {}) })));
-  return pdfSchneiden(ganz, { von: 22, bis: 24 });
+  return pdfSchneiden(ganz, [22, 23, 24]);
 }
 
 describe("Seitenbereich hochladen", () => {
@@ -61,6 +61,31 @@ describe("Seitenbereich hochladen", () => {
     expect(JSON.stringify(u.api.anfragen[0])).toContain("Kapitel 23");
   });
 
+  // Ticket 629
+  test("einzelne Seiten mit Lücken zählen überall wie im Original", async () => {
+    u = await umgebungErstellen(["bildseite-beschreibung.sse"]);
+    const cookie = await personAnmelden(u, "luecken");
+    const themaId = await themaAnlegen(u, cookie);
+    const ganz = pdfBauen(Array.from({ length: 12 }, (_, i) => ({ zeilen: [`Kapitel ${String(i + 1)}, Herz und Kreislauf`], ...(i === 6 ? { bild: true } : {}) })));
+    const antwort = await hochladen(u, cookie, themaId, { name: "skript.pdf", daten: await pdfSchneiden(ganz, [3, 7, 12]) }, true, {
+      ersteSeite: "3",
+      originalseiten: "[3,7,12]",
+      bildseiten: "[7]",
+    });
+    expect(antwort.status).toBe(201);
+    const d = dokumentSchema.parse(await antwort.json());
+    expect([d.seitenzahl, d.ersteSeite, d.originalseiten]).toEqual([3, 3, [3, 7, 12]]);
+
+    const personId = u.auftraege.at(-1)?.personId ?? "";
+    const gelesen = await seitenLesen(u.db, personId, d.id, [3, 4, 7, 12]);
+    expect(gelesen.map((s) => [s.nr, s.text, s.bildbeschreibung?.text ?? null])).toEqual([
+      [3, "Kapitel 3, Herz und Kreislauf", null],
+      [7, "Kapitel 7, Herz und Kreislauf", FRANK_STARLING],
+      [12, "Kapitel 12, Herz und Kreislauf", null],
+    ]);
+    expect(JSON.stringify(u.api.anfragen[0])).toContain("Kapitel 7");
+  });
+
   test("ohne Angabe ist die erste Seite 1", async () => {
     u = await umgebungErstellen();
     const cookie = await personAnmelden(u, "ganz");
@@ -79,6 +104,11 @@ describe("Seitenbereich hochladen", () => {
       { ersteSeite: "2.5" },
       { ersteSeite: "22", bildseiten: "[25]" },
       { ersteSeite: "22", bildseiten: "kein json" },
+      // Ticket 629: zu wenige Seiten, nicht aufsteigend, andere erste Seite, Bildseite in einer Lücke.
+      { ersteSeite: "22", originalseiten: "[22,30]" },
+      { ersteSeite: "22", originalseiten: "[22,31,30]" },
+      { ersteSeite: "22", originalseiten: "[23,30,31]" },
+      { ersteSeite: "22", originalseiten: "[22,30,31]", bildseiten: "[23]" },
     ];
     for (const felder of ungueltig) {
       const antwort = await hochladen(u, cookie, themaId, datei, true, felder);

@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { ichSchema, profilSchema, sessionSchema, type Gespraech, type PlanSchritt } from "../src/shared/schemas";
 import { en } from "../src/shared/woerterbuch/en";
-import { de, expect, test, themaVorbereiten } from "./fixtures";
+import { de, expect, kartenEinfuegen, listeVergroessern, test, themaVorbereiten } from "./fixtures";
 
 // Ticket 37: Pomodoro und Lernzeit-Batterie in der oberen Leiste, siehe 04-oberflaeche.md, "Timer und Energie".
 // Die Uhr der Seite ist gestellt, so laufen Minuten in Millisekunden. Turny ist nicht erreichbar: Plan und Gespräch
@@ -530,6 +530,45 @@ test("nach dem Neuladen führt „Weiter“ nicht in eine gelöschte Session, nu
   await (await fensterOeffnen(page)).getByRole("button", { name: de["pomodoro.starten"] }).click();
   await page.clock.runFor(60_000);
   await expect(page.getByRole("heading", { name: /^Hallo/ })).toBeVisible();
+  await expect(timer(page)).toHaveText("24:00");
+});
+
+// Ticket 631, entschieden am 28.12.2026 vom Gründer: Kartenlernen wirkt im Pomodoro wie eine Session.
+test("Karten lernen startet den Timer, Pause führt hinaus, „Weiter“ nach dem Neuladen zur nächsten Karte", async ({ person: { page } }) => {
+  const origin = { origin: process.env.TURNED_BROWSER_URL ?? "" };
+  const thema = (await (await page.request.post("/api/themen", { headers: origin, data: { name: "Niere" } })).json()) as { id: string };
+  const ziele = (await (
+    await page.request.post(`/api/themen/${thema.id}/lernziele`, {
+      headers: origin,
+      data: { lernziele: ["die Filtration erklären", "Gegenkräfte nennen"].map((wortlaut) => ({ wortlaut, denkstufe: "understand", erkennbarAn: "" })) },
+    })
+  ).json()) as { id: string; kurznummer: string }[];
+  const karten = (await kartenEinfuegen(ziele, [
+    { frage: "Was treibt die Filtration an?", antwort: "Der Filtrationsdruck." },
+    { frage: "Was hemmt die Filtration?", antwort: "Der onkotische Druck." },
+  ])) as { id: string }[];
+  for (const k of karten) await page.request.patch(`/api/karten/${k.id}`, { headers: origin, data: { unklar: true, gesperrt: true } });
+  await uhrStellen(page);
+  const liste = await listeVergroessern(page);
+  await liste.getByRole("button", { name: de["start.liste.filtern"] }).click();
+  await liste.getByRole("button", { name: de["wiederholen.markiert"], exact: true }).click();
+  await liste.getByRole("button", { name: `${de["start.liste.wiederholen"]}: Niere` }).click();
+  await expect(page.getByRole("heading", { name: /1 \/ 2$/ })).toBeVisible();
+  await page.clock.runFor(60_000);
+  await expect(timer(page)).toHaveText("24:00");
+
+  await page.getByRole("textbox", { name: de["wiederholen.antwort"] }).fill("Druck");
+  await page.getByRole("slider", { name: de["schritt.sicherheit"] }).fill("100");
+  await page.getByRole("button", { name: de["wiederholen.senden"] }).click();
+  await page.getByRole("button", { name: de["wiederholen.ergebnis.richtig"] }).click();
+  await page.getByRole("banner").getByRole("button", { name: de["pomodoro.anhalten"] }).click();
+  await expect(page.getByRole("heading", { name: "Niere", level: 1 })).toBeVisible();
+
+  await page.reload();
+  await page.clock.pauseAt(Date.now() + 120_000);
+  await page.getByRole("banner").getByRole("button", { name: de["pomodoro.starten"] }).click();
+  await expect(page.getByRole("heading", { name: /2 \/ 2$/ })).toBeVisible();
+  await page.clock.runFor(60_000);
   await expect(timer(page)).toHaveText("24:00");
 });
 

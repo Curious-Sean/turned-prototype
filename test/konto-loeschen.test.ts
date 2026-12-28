@@ -120,9 +120,11 @@ describe("Konto löschen", () => {
     expect((await u.anfrage("/api/ich", { cookie })).status).toBe(200);
   });
 
-  test("ein Upload, den Konto löschen überholt, hinterlässt weder Datei noch Auftrag", async () => {
-    // Ticket 166: Das Dokument ist gespeichert, dann fällt das Konto, erst danach legt der Upload Datei und Auftrag ab.
+  test("Konto löschen während eines Uploads wartet und löscht danach Datei und Auftrag (Tickets 166, 636)", async () => {
+    // Das Dokument ist gespeichert, Datei und Auftrag noch nicht. Ohne Sperre wäre das Konto nach einer halben Sekunde weg
+    // und Datei und Auftrag kämen danach.
     let kontoFaellt: () => Promise<void> = () => Promise.resolve();
+    let loeschen: Promise<Response> | null = null;
     const v = await umgebungErstellen([], undefined, {
       ablage: (echt) => ({
         ...echt,
@@ -137,18 +139,21 @@ describe("Konto löschen", () => {
       const themaId = await themaAnlegen(v, cookie, "Pulmologie");
       kontoFaellt = async () => {
         kontoFaellt = () => Promise.resolve();
-        expect((await v.anfrage("/api/konto", { cookie, methode: "DELETE", body: { passwort } })).status).toBe(204);
+        loeschen = v.anfrage("/api/konto", { cookie, methode: "DELETE", body: { passwort } });
+        await Promise.race([loeschen, new Promise((r) => setTimeout(r, 500))]);
       };
       const pdf = { name: "skript.pdf", daten: pdfBauen([{ zeilen: ["Asthma"] }]) };
       const dokument = dokumentSchema.parse(await (await hochladen(v, cookie, themaId, pdf)).json());
+      expect((await (loeschen as Promise<Response> | null))?.status).toBe(204);
 
       const ida = v.entfernt[0]?.personId ?? "";
       await expect(v.ablage.lesen(ida, dokument.id)).rejects.toThrow();
       expect(v.auftraege.map((a) => a.dokumentId)).toEqual([dokument.id]);
-      // Nach dem Auftrag des Uploads noch einmal entfernt, sonst bliebe er in der Warteschlange.
-      expect(v.entfernt.at(-1)).toEqual({ personId: ida, nachAuftraegen: 1 });
+      // Erst nach dem Auftrag des Uploads entfernt, sonst bliebe er in der Warteschlange.
+      expect(v.entfernt[0]).toEqual({ personId: ida, nachAuftraegen: 1 });
     } finally {
       await v.schliessen();
     }
   });
+
 });

@@ -1,5 +1,5 @@
 import { zeilenNummerieren, type Zeilen } from "../shared/seitentext";
-import { seitenAngabe } from "../shared/seitenbereich";
+import { seitenAngabe, type Seitenlage } from "../shared/seitenbereich";
 import type { Dokumentart, Inhaltseintrag } from "../shared/schemas";
 
 // Der Text, in dem Material im Verlauf eines Gesprächs steht: Dokumente, gelesene Seiten, Suchtreffer und die Verweise
@@ -43,7 +43,7 @@ export function dokumenteAlsText(dokumente: (DokumentKopf & { art: Dokumentart; 
 
 /** Pro Dokument Kopfzeile, Seitenzahl und Inhaltsverzeichnis. Für Material, dessen Seiten Turny selbst holt. */
 export function verzeichnisAlsText(
-  dokumente: (DokumentKopf & { seitenzahl: number; ersteSeite: number; inhaltsverzeichnis: Inhaltseintrag[] })[],
+  dokumente: (DokumentKopf & Seitenlage & { seitenzahl: number; inhaltsverzeichnis: Inhaltseintrag[] })[],
 ): string {
   return dokumente
     .map((d) =>

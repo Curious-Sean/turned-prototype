@@ -4,6 +4,7 @@ import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import { link, nachricht, NOTIZ_BILD_ARTEN, notiz, notizBild, ordner, person, session, skizze, thema } from "./db/schema";
 import type { Ablage } from "./dokumente/ablage";
+import { dateienSchreiben } from "./dokumente/dateisperre";
 import { idAusPfad, istFremdschluesselFehler, type Angemeldet, eingabeLesen, idPflicht } from "./http";
 import { notizFuerObsidian } from "./notiz-export";
 import { ausPapierkorbHolen, bilderNachfuehren, inPapierkorbLegen, loeschenAntwort } from "./papierkorb";
@@ -202,16 +203,20 @@ export function notizRouten({ db, ablage }: { db: Datenbank; ablage: Ablage }) {
       const art = bildart(daten);
       if (!art) return c.json<Fehler>({ code: "format_unbekannt" }, 400);
       const { personId } = c.var;
-      const neu = await alsPerson(db, personId, async (tx) => {
-        const [n] = await tx.select({ id: notiz.id }).from(notiz).where(eq(notiz.id, notizId));
-        if (!n) return null;
-        const [b] = await tx.insert(notizBild).values({ personId, notizId, art, groesse: daten.length }).returning({ id: notizBild.id });
-        if (!b) throw new Error("Bild nicht gespeichert");
+      // Erst die Zeile, dann die Datei, wie beim Upload von Dokumenten. Scheitert das Schreiben, zeigt die Adresse nichts.
+      // Beides unter der Sperre der Person (Ticket 636, dokumente/dateisperre.ts).
+      const neu = await dateienSchreiben(personId, async () => {
+        const b = await alsPerson(db, personId, async (tx) => {
+          const [n] = await tx.select({ id: notiz.id }).from(notiz).where(eq(notiz.id, notizId));
+          if (!n) return null;
+          const [zeile] = await tx.insert(notizBild).values({ personId, notizId, art, groesse: daten.length }).returning({ id: notizBild.id });
+          if (!zeile) throw new Error("Bild nicht gespeichert");
+          return zeile;
+        });
+        if (b) await ablage.speichern(personId, b.id, daten);
         return b;
       });
       if (!neu) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
-      // Erst die Zeile, dann die Datei, wie beim Upload von Dokumenten. Scheitert das Schreiben, zeigt die Adresse nichts.
-      await ablage.speichern(personId, neu.id, daten);
       return c.json<NotizBild>({ url: `/api/notiz-bilder/${neu.id}` }, 201);
     },
   );

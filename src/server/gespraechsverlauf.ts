@@ -1,14 +1,14 @@
-import { and, asc, desc, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
-import { konzept, mitschrift, notiz, session, sessionMitschrift, sessionNotiz, tokenverbrauch, versuch, type KompaktierterEintrag } from "./db/schema";
-import { KOMPAKTIERUNG_AB, type Auftrag, type VerlaufsEintrag } from "./gateway";
+import { konzept, mitschrift, notiz, person, session, sessionMitschrift, sessionNotiz, tokenverbrauch, versuch, type KompaktierterEintrag } from "./db/schema";
+import { type Auftrag, type VerlaufsEintrag } from "./gateway";
 import type { Lage } from "./plan";
 import { sessionDokumentSetzen, type EinordnungAbgelehnt } from "./dokumente/besitz";
 import { mitschriftLesen } from "./mitschrift";
 import { mitPapierkorb } from "./papierkorb";
 import { dokumenteLesen } from "./session-dokumente";
 import { nurDokumente } from "./session-material";
-import type { Kontext, KontextAendern } from "../shared/schemas";
+import { ZUSAMMENFASSEN_AB_MAX, type Kontext, type KontextAendern } from "../shared/schemas";
 
 // Ticket 34: das Gespräch einer Session für Turny, mit gespeicherter Kompaktierung. Siehe 01-architektur.md,
 // "Kompaktierung". Das Gateway kompaktiert; hier steht, was es dafür von der Session braucht und wo das Ergebnis bleibt.
@@ -64,6 +64,7 @@ export async function turnyImKontext(
     ...(dokumente.every((d) => d.an) ? {} : { auswahl: nurDokumente(new Set(dokumente.filter((d) => d.an).map((d) => d.kurz))) }),
     verlauf,
     kompaktierung: {
+      ab: await zusammenfassenAb(tx),
       zuletztGemeldet: await zuletztGemeldet(tx, sessionId),
       // `ersetzt` zählt im übergebenen Verlauf: erst die gespeicherten Einträge, dann die Nachrichten danach.
       speichern: async (ersetzt, neu) => {
@@ -110,6 +111,12 @@ async function andereMitschriften(tx: AppDb, sessionId: string): Promise<{ id: s
   return zeilen.map((z) => ({ ...z, titel: namen.find((n) => n.id === z.sessionId)?.name ?? "" }));
 }
 
+/** Die Einstellung "Gespräch zusammenfassen ab" der Person (Ticket 634). Die Row-Level Security zeigt nur ihre Zeile. */
+async function zusammenfassenAb(tx: AppDb): Promise<number> {
+  const [zeile] = await tx.select({ ab: person.zusammenfassenAb }).from(person).where(sql`${person.id} = aktuelle_person()`);
+  return zeile?.ab ?? ZUSAMMENFASSEN_AB_MAX;
+}
+
 /** Eingabe-Tokens des letzten Turns im Gespräch der Session, wie der Anbieter sie meldete. null: noch keiner. */
 async function zuletztGemeldet(tx: AppDb, sessionId: string): Promise<number | null> {
   const [gemeldet] = await tx
@@ -131,7 +138,7 @@ export async function kontextLesen(tx: AppDb, sessionId: string): Promise<Kontex
   const dokumente = await dokumenteLesen(tx, sessionId);
   return {
     tokens: await zuletztGemeldet(tx, sessionId),
-    grenze: KOMPAKTIERUNG_AB,
+    grenze: await zusammenfassenAb(tx),
     mitschriftAn: zeile.mitschriftAn,
     planAn: zeile.planAn,
     dokumente: dokumente

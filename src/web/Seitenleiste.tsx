@@ -844,7 +844,7 @@ const INHALTE_GRUPPEN = [
  * vom Gründer gewünscht, und bei Mitschriften und Lernzielen: Beide entstehen nur in einem Thema oder einer Session, so
  * wie der Reiter "Ordner" an der Mitschrift kein Plus hat. Ticket 582: Ins Tagebuch schreibt die Person im Kalender.
  */
-const PLUS_ARTEN = {
+export const PLUS_ARTEN = {
   karten: "wiederholen.neue_karte",
   diagramme: "inhalte.diagramme.eigenes",
   quellen: "start.erstellen.dokument",

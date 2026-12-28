@@ -1,0 +1,116 @@
+import { useEffect, useState } from "react";
+import type { Aktualisierung, AktualisierungZugang } from "../shared/aktualisierung";
+import { Icon } from "./Icon";
+import { useT } from "./sprache";
+
+// Ticket 633: Turned aktualisieren, nur in der Desktop-App. Dort gibt desktop/fenster/preload-turned.cjs den Zugang, im
+// Browser und im Schaufenster fehlt er, und nichts davon erscheint. Entschieden am 28.12.2026 vom Gründer: Turned fragt
+// einfach, ob man auf die neue Version aktualisieren möchte. Ohne Klick installiert es nichts.
+
+declare global {
+  interface Window {
+    turnedAktualisierung?: AktualisierungZugang;
+  }
+}
+
+function useAktualisierung(): Aktualisierung | null {
+  const [wert, setWert] = useState<Aktualisierung | null>(null);
+  useEffect(() => {
+    const zugang = window.turnedAktualisierung;
+    if (!zugang) return;
+    const ende = zugang.beobachten(setWert);
+    void zugang.lesen().then(setWert);
+    return ende;
+  }, []);
+  return wert;
+}
+
+/** Die Frage mit ihrem Knopf. Auf dem Mac lädt der Knopf nur die Datei, danach steht da, was die Person damit tut. */
+function Angebot(props: { mac: boolean; version: string }) {
+  const t = useT();
+  const [stand, setStand] = useState<"frage" | "laeuft" | "geholt" | "fehler">("frage");
+  if (stand === "geholt") return <span className="wachsen">{t("aktualisierung.mac_weiter")}</span>;
+  return (
+    <>
+      <span className="wachsen">{t(stand === "fehler" ? "aktualisierung.fehler" : "aktualisierung.frage", { version: props.version })}</span>
+      <button
+        type="button"
+        className="haupt klein-knopf"
+        disabled={stand === "laeuft"}
+        onClick={() => {
+          setStand("laeuft");
+          void window.turnedAktualisierung?.ausfuehren().then((geklappt) => {
+            if (!geklappt) setStand("fehler");
+            else if (props.mac) setStand("geholt");
+          });
+        }}
+      >
+        {t(props.mac ? "aktualisierung.laden" : "aktualisierung.ja")}
+      </button>
+    </>
+  );
+}
+
+/** Unten rechts über jeder Ansicht. Weggeklickt kommt die Frage erst beim nächsten Start wieder. In den Einstellungen steht sie schon in der Hilfe. */
+export function Aktualisierungsfrage(props: { verborgen: boolean }) {
+  const t = useT();
+  const wert = useAktualisierung();
+  const [weg, setWeg] = useState<string | null>(null);
+  const stand = wert?.stand;
+  if (props.verborgen || !stand || (stand.art !== "geladen" && stand.art !== "neu") || weg === stand.version) return null;
+  return (
+    <div className="aktualisierungsfrage" role="status">
+      <Angebot key={stand.version} mac={stand.art === "neu"} version={stand.version} />
+      <button
+        type="button"
+        className="symbol"
+        title={t("aktualisierung.spaeter")}
+        aria-label={t("aktualisierung.spaeter")}
+        onClick={() => {
+          setWeg(stand.version);
+        }}
+      >
+        <Icon name="close" groesse={18} />
+      </button>
+    </div>
+  );
+}
+
+/** Unter der Version in der Hilfe: von Hand suchen und der Schalter für die Suche von selbst. */
+export function Aktualisierungszeilen() {
+  const t = useT();
+  const wert = useAktualisierung();
+  if (!wert) return null;
+  const { an, stand } = wert;
+  const sucht = stand.art === "sucht" || stand.art === "laedt";
+  return (
+    <>
+      <div className="einstellungen-zeile hilfe-aktualisierung">
+        {stand.art === "geladen" || stand.art === "neu" ? (
+          <Angebot key={stand.version} mac={stand.art === "neu"} version={stand.version} />
+        ) : (
+          <>
+            <button type="button" className="neben klein-knopf" disabled={sucht} onClick={() => void window.turnedAktualisierung?.suchen()}>
+              {t("aktualisierung.suchen")}
+            </button>
+            <span className="klein leise" role="status">
+              {stand.art !== "ruhe" && t(`aktualisierung.${stand.art}`, stand.art === "laedt" ? { version: stand.version } : {})}
+            </span>
+          </>
+        )}
+      </div>
+      <div className="einstellungen-zeile hilfe-aktualisierung">
+        <span className="wachsen">
+          {t("aktualisierung.von_selbst")}
+          <span className="einstellungen-info" title={t("aktualisierung.von_selbst_hilfe")} aria-label={t("aktualisierung.von_selbst_hilfe")}>
+            {" "}
+            <Icon name="info" groesse={15} />
+          </span>
+        </span>
+        <button type="button" role="switch" className={an ? "schalter an" : "schalter"} aria-checked={an} aria-label={t("aktualisierung.von_selbst")} onClick={() => void window.turnedAktualisierung?.setzen(!an)}>
+          <span />
+        </button>
+      </div>
+    </>
+  );
+}

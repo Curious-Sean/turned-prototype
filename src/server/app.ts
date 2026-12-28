@@ -18,6 +18,7 @@ import { tagebuchRouten } from "./tagebuch";
 import { todosRouten } from "./todos";
 import { aktivitaetRouten } from "./aktivitaet";
 import { profilRouten } from "./profil";
+import { schachRouten } from "./schach";
 import { attrappenRouten } from "./attrappen";
 import { vorbilderRouten } from "./vorbilder";
 import { freundeRouten } from "./freunde";
@@ -100,6 +101,7 @@ import type { Modellwahl } from "./modellwahl";
 import type { EigenerSchluessel } from "./eigener-schluessel";
 import { chatgptRueckkehrRoute, modellzugangRouten } from "./modellzugang";
 import type { ChatGptZugang } from "./chatgpt-zugang";
+import type { LokalerZugang } from "./lokaler-zugang";
 import { dienstschluesselRouten, type Dienstschluessel } from "./dienstschluessel";
 import { umschriftRouten } from "./umschrift";
 import { anweisungenRouten } from "./anweisungen-routen";
@@ -144,6 +146,7 @@ async function ichLesen(tx: AppDb, personId: string): Promise<Ich | null> {
     mitschriftAutomatisch: p.mitschriftAutomatisch,
     zwischenfrage: p.zwischenfrage,
     zwischenfrageSekunden: p.zwischenfrageSekunden,
+    zusammenfassenAb: p.zusammenfassenAb,
     karteikartenAlleThemen: p.karteikartenAlleThemen,
     zahlenImZusammenhang: p.zahlenImZusammenhang,
     xpAnzeigen: p.xpAnzeigen,
@@ -207,6 +210,7 @@ export function appErstellen({
   eigenerSchluessel,
   claudeCode,
   chatgpt,
+  lokal,
   dienstschluessel,
   diensteVonTurned,
   umschreiber = deepgramErstellen({ schluessel: null }),
@@ -241,6 +245,8 @@ export function appErstellen({
   claudeCode?: ClaudeCodeZugang;
   /** Ticket 584: "Sign in with ChatGPT" als Modellzugang. Ohne gibt es ihn nicht. */
   chatgpt?: ChatGptZugang;
+  /** Ticket 634: ein Modellserver unter eigener Adresse. Ohne gibt es ihn nicht. */
+  lokal?: LokalerZugang;
   /** Tickets 202 und 203: die eigenen Schlüssel der Person für Jev und Deepgram. Ohne sie gibt es /api/dienstschluessel nicht. */
   dienstschluessel?: Dienstschluessel;
   /** Ticket 261: die Schlüssel von turned für Cohere, Jev und Deepgram auf der Seite "Modelle". Ohne Angabe nur aus keiner Umgebung. */
@@ -604,6 +610,7 @@ export function appErstellen({
   geschuetzt.route("/", karteikartenRouten({ db, gateway }));
   geschuetzt.route("/", lesezeichenRouten(db));
   geschuetzt.route("/", wiederholenRouten(db));
+  geschuetzt.route("/", schachRouten(db));
   geschuetzt.route("/", vorlagenRouten(db));
   geschuetzt.route("/", anweisungenRouten(db));
   geschuetzt.route("/", fehlerRouten(db));
@@ -655,7 +662,7 @@ export function appErstellen({
       }),
     );
   }
-  if (eigenerSchluessel) geschuetzt.route("/", modellzugangRouten(eigenerSchluessel, modellwahl, claudeCode, chatgpt));
+  if (eigenerSchluessel) geschuetzt.route("/", modellzugangRouten(eigenerSchluessel, modellwahl, claudeCode, chatgpt, lokal));
   if (dienstschluessel) geschuetzt.route("/", dienstschluesselRouten(dienstschluessel));
 
   app.route("/api", geschuetzt);

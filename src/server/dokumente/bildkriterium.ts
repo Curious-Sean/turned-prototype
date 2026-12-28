@@ -1,3 +1,4 @@
+import { dateiseite } from "../../shared/seitenbereich";
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { alsPerson, type Datenbank } from "../db/client";
@@ -50,7 +51,7 @@ export async function bildkriteriumVorschlagen(
   const ids = [...new Set(seiten.map((s) => s.dokumentId))];
   const { dokumente, sprache } = await alsPerson(db, personId, async (tx) => {
     const dokumente = await tx
-      .select({ id: dokument.id, art: dokument.art, ersteSeite: dokument.ersteSeite, seitenzahl: dokument.seitenzahl })
+      .select({ id: dokument.id, art: dokument.art, ersteSeite: dokument.ersteSeite, originalseiten: dokument.originalseiten, seitenzahl: dokument.seitenzahl })
       .from(dokument)
       .where(and(inArray(dokument.id, ids), isNull(dokument.geloeschtAm)));
     const [p] = await tx.select({ sprache: person.sprache }).from(person).where(eq(person.id, personId));
@@ -60,8 +61,8 @@ export async function bildkriteriumVorschlagen(
   const bilder: Uint8Array[] = [];
   for (const s of seiten) {
     const d = dokumente.find((x) => x.id === s.dokumentId);
-    const inDatei = d ? s.seite - d.ersteSeite + 1 : 0;
-    if (!d || d.art !== "pdf" || inDatei < 1 || inDatei > d.seitenzahl) throw new BeispielseiteFehlt(`${s.dokumentId} S. ${String(s.seite)}`);
+    const inDatei = d ? dateiseite(d, s.seite) : null;
+    if (!d || d.art !== "pdf" || inDatei === null) throw new BeispielseiteFehlt(`${s.dokumentId} S. ${String(s.seite)}`);
     for await (const { png } of seitenAlsBilder(await ablage.lesen(personId, d.id), [inDatei])) bilder.push(png);
   }
   const [erstes, ...weitere] = bilder;
@@ -91,7 +92,7 @@ export async function bildkriteriumVorschlagen(
 export function beispieldokumenteLesen(db: Datenbank, personId: string): Promise<Beispieldokument[]> {
   return alsPerson(db, personId, (tx) =>
     tx
-      .select({ id: dokument.id, dateiname: dokument.dateiname, ersteSeite: dokument.ersteSeite, seitenzahl: dokument.seitenzahl })
+      .select({ id: dokument.id, dateiname: dokument.dateiname, ersteSeite: dokument.ersteSeite, originalseiten: dokument.originalseiten, seitenzahl: dokument.seitenzahl })
       .from(dokument)
       .where(and(eq(dokument.art, "pdf"), isNull(dokument.geloeschtAm)))
       .orderBy(desc(dokument.hochgeladenAm), desc(dokument.id)),

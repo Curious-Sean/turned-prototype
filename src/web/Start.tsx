@@ -1,6 +1,6 @@
 import { KartenErstellenOhneThema } from "./Karteikarten";
 import { Hinweise } from "./Hinweise";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   GespeicherteVorlage,
   InhaltArt,
@@ -49,8 +49,10 @@ import { NeueSession } from "./NeueSession";
 import { NeuesThema } from "./NeuesThema";
 import { Demo } from "./Demo";
 import { Diagrammansicht } from "./Diagrammansicht";
+import { Aktualisierungsfrage } from "./Aktualisierung";
 import { MeldenAnbieter, MeldenKnopf } from "./Meldefenster";
 import { Notizansicht } from "./Notizansicht";
+import { durchgangFortsetzen, letzteKartenLesen, letzteKartenSchreiben } from "./letzte-karten";
 import { Pomodoro } from "./Pomodoro";
 
 const LETZTE_SESSION_SPEICHER = "turned.pomodoro.letzteSession";
@@ -92,6 +94,9 @@ import {
 } from "./Wiederholen";
 import type { WiederholSession, WiederholWahl } from "../shared/schemas";
 
+/** Lädt mit den Schachregeln erst, wenn die Person spielt. */
+const Schachseite = lazy(() => import("./Schach"));
+
 /** Was "Neue Session" zum Starten liefert: die Felder der Session und die neuen Lernziele für das Thema (Ticket 237). */
 interface Startbereit {
   eingabe: SessionStarten;
@@ -122,6 +127,8 @@ type Ansicht =
   | { art: "liste" }
   | { art: "durchgang"; plan: Durchgangsplan; zurueck: Ansicht }
   | { art: "streak" }
+  /** Ticket 626. */
+  | { art: "schach" }
   /** Ticket 39: "Gemeinsam lernen" mit der Challenge. Ticket 42: `link`, ein angeklickter Link zu einem E-Learning. */
   | { art: "gemeinsam"; link?: string }
   /** Ticket 42: der Assistent "Neues E-Learning". */
@@ -204,28 +211,43 @@ export function Start(props: {
     setAbbrueche((n) => n + 1);
   }, []);
   const offeneSession = ansicht.art === "session" ? ansicht.id : null;
-  const sessionVorher = useRef(offeneSession);
+  /**
+   * Ticket 631, entschieden am 28.12.2026 vom Gründer: Kartenlernen wirkt im Pomodoro wie eine Session. Der gemerkte Stand
+   * des Durchgangs führt dorthin zurück, bis er fertig oder beendet ist oder die Person eine Session öffnet.
+   */
+  const [letzteKarten, setLetzteKarten] = useState(letzteKartenLesen);
   useEffect(() => {
-    if (sessionVorher.current !== null && sessionVorher.current !== offeneSession) abbrechen();
-    sessionVorher.current = offeneSession;
-  }, [offeneSession, abbrechen]);
+    letzteKartenSchreiben(letzteKarten);
+  }, [letzteKarten]);
+  const imDurchgang = ansicht.art === "durchgang";
+  const kartenLaufen = imDurchgang && letzteKarten !== null;
+  const lernort = offeneSession ?? (kartenLaufen ? "karten" : null);
+  const lernortVorher = useRef(lernort);
+  useEffect(() => {
+    const vorher = lernortVorher.current;
+    lernortVorher.current = lernort;
+    // Nach der letzten Karte steht die Statistik da. Der Durchgang ist fertig, nicht abgebrochen.
+    if (vorher !== null && vorher !== lernort && !(vorher === "karten" && imDurchgang)) abbrechen();
+  }, [lernort, imDurchgang, abbrechen]);
   /**
    * Ticket 327, entschieden am 21.12.2026 vom Gründer: die zuletzt geöffnete Session. Ausserhalb einer Session führt
    * "Weiter" im Pomodoro dorthin zurück. Eine abgeschlossene oder gelöschte Session vergisst die App.
    */
   const [letzteSession, setLetzteSession] = useState<string | null>(() => localStorage.getItem(LETZTE_SESSION_SPEICHER));
   useEffect(() => {
-    if (offeneSession !== null) setLetzteSession(offeneSession);
+    if (offeneSession === null) return;
+    setLetzteSession(offeneSession);
+    setLetzteKarten(null);
   }, [offeneSession]);
   useEffect(() => {
     if (sessionsteuerung?.abgeschlossen) setLetzteSession(null);
   }, [sessionsteuerung?.abgeschlossen]);
   // Ticket 388, entschieden am 22.12.2026 vom Gründer: Die Session übersteht den Neustart, im Browser wie der Wert
   // "Zeit sichtbar" des Pomodoro. Nach dem Neustart prüft die App einmal, ob es sie noch gibt und ob sie offen ist.
-  const [nachNeustart, setNachNeustart] = useState(letzteSession !== null);
+  const [nachNeustart, setNachNeustart] = useState(letzteSession !== null || letzteKarten !== null);
   useEffect(() => {
-    if (offeneSession !== null) setNachNeustart(false);
-  }, [offeneSession]);
+    if (lernort !== null) setNachNeustart(false);
+  }, [lernort]);
   useEffect(() => {
     if (letzteSession === null) localStorage.removeItem(LETZTE_SESSION_SPEICHER);
     else localStorage.setItem(LETZTE_SESSION_SPEICHER, letzteSession);
@@ -239,8 +261,8 @@ export function Start(props: {
   }, []);
   useGeoeffnet();
   useLernzeit(
-    (ansicht.art === "session" && !sessionRuht && !pomodoroPause) || ansicht.art === "durchgang",
-    ansicht.art === "durchgang",
+    ((ansicht.art === "session" && !sessionRuht) || imDurchgang) && !pomodoroPause,
+    imDurchgang,
     ansicht.art === "session" ? ansicht.id : null,
   );
   const [reiter, setReiter] = useState<string[]>([]);
@@ -275,6 +297,8 @@ export function Start(props: {
   const [listenreiter, setListenreiter] = useState<Reiter>("alles");
   /** Ticket 350: "Dokument hochladen" aus dem Plus an "Quellen" in der Seitenleiste. */
   const [hochladenOffen, setHochladenOffen] = useState(false);
+  /** Ticket 628: steigt mit jedem Hochladen, dann lädt die Seite "Quellen" neu. */
+  const [quellenfassung, setQuellenfassung] = useState(0);
   // Ticket 309: Die Vorwahl aus der Seitenleiste gilt nur für dieses eine Öffnen der Dialoge.
   useEffect(() => {
     if (!sessionOffen) setSessionVorwahl(null);
@@ -408,6 +432,36 @@ export function Start(props: {
     },
     [melden, t],
   );
+
+  /** Ticket 631: "Weiter" im Pomodoro führt zu den Karten oder in die Session, je nachdem, was zuletzt offen war. */
+  async function weiterlernen() {
+    if (letzteKarten !== null) {
+      const plan = await durchgangFortsetzen(letzteKarten);
+      if (plan === "fehler") {
+        melden(t("fehler.allgemein"), true);
+        return;
+      }
+      if (plan !== "leer") {
+        setAnsicht({ art: "durchgang", plan, zurueck: nachDurchgang(plan, { art: "heute" }) });
+        return;
+      }
+      setLetzteKarten(null);
+    }
+    if (letzteSession !== null) setAnsicht({ art: "session", id: letzteSession });
+  }
+  const kartensteuerung: Sessionsteuerung | null =
+    kartenLaufen
+      ? {
+          laeuft: true,
+          abschliessbar: false,
+          abgeschlossen: false,
+          karten: true,
+          pausieren: () => {
+            setAnsicht(ansicht.zurueck);
+          },
+          abschliessen: () => undefined,
+        }
+      : null;
 
   /** Ticket 99: nach "Löschen" einer Notiz oder eines Diagramms die Meldung aus dem Mockup und zurück zu heute. */
   const geloescht = useCallback(() => {
@@ -795,21 +849,17 @@ export function Start(props: {
                 </button>
                 <span className="luecke" />
                 <Pomodoro
-                  lernt={ansicht.art === "session" && !sessionRuht}
+                  lernt={(ansicht.art === "session" && !sessionRuht) || kartenLaufen}
                   sessionId={ansicht.art === "session" ? ansicht.id : null}
                   einstellungen={einstellungen}
                   aendern={einstellungenSpeichern}
                   melden={melden}
                   pause={setPomodoroPause}
                   abbrueche={abbrueche}
-                  session={ansicht.art === "session" ? sessionsteuerung : null}
+                  session={ansicht.art === "session" ? sessionsteuerung : kartensteuerung}
                   zurSessionBeiNull={nachNeustart}
                   zurSession={
-                    ansicht.art !== "session" && letzteSession !== null
-                      ? () => {
-                          setAnsicht({ art: "session", id: letzteSession });
-                        }
-                      : null
+                    lernort === null && (letzteKarten !== null || letzteSession !== null) ? () => void weiterlernen() : null
                   }
                 />
                 {/* Ticket 311, entschieden am 21.12.2026 vom Gründer: Kein Knopf "Auswahl" mehr in der Kopfleiste. Zum
@@ -856,8 +906,8 @@ export function Start(props: {
                   art={ansicht.was}
                   anfrage={ansicht.anfrage ?? ""}
                   neu={ansicht.neu ?? false}
-                  tagebuchStand={tagebuchStand}
-                  neueNotiz={() => void notizNeu()}
+                  stand={tagebuchStand + kartenfassung + quellenfassung}
+                  anlegen={neuAnlegen}
                   oeffnen={(eintrag) => {
                     eintragOeffnen(ansicht.was, eintrag);
                   }}
@@ -1058,7 +1108,9 @@ export function Start(props: {
               ) : ansicht.art === "durchgang" ? (
                 <Durchgang
                   plan={ansicht.plan}
+                  merken={setLetzteKarten}
                   beenden={() => {
+                    setLetzteKarten(null);
                     setAnsicht(ansicht.zurueck);
                   }}
                   melden={melden}
@@ -1074,7 +1126,20 @@ export function Start(props: {
                   melden={melden}
                   tagebuchStand={tagebuchStand}
                   tagebuchGeaendert={tagebuchGeaendert}
+                  schachOeffnen={() => {
+                    setAnsicht({ art: "schach" });
+                  }}
                 />
+              ) : ansicht.art === "schach" ? (
+                <Suspense fallback={<main className="streak-seite" />}>
+                  <Schachseite
+                    themen={uebersicht.themen}
+                    zurueck={() => {
+                      setAnsicht({ art: "streak" });
+                    }}
+                    melden={melden}
+                  />
+                </Suspense>
               ) : ansicht.art === "gemeinsam" ? (
                 <Gemeinsam
                   zurueck={() => {
@@ -1480,6 +1545,7 @@ export function Start(props: {
                     melden(meldung.text, meldung.stoerung);
                     if (hochgeladen(ergebnisse).length === 0) return;
                     setHochladenOffen(false);
+                    setQuellenfassung((n) => n + 1);
                     void neuLaden();
                   }}
                 />
@@ -1531,6 +1597,7 @@ export function Start(props: {
                   }}
                 />
               )}
+              <Aktualisierungsfrage verborgen={einstellungenOffen} />
               {meldung && !meldung.stoerung && !meldung.zurueck && (
                 <div className="meldung" role="status">
                   {meldung.text}

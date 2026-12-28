@@ -439,3 +439,16 @@ test("Hinzufügen und Suchfeld stehen in jeder Ansicht gleich, die Beschriftung 
   }
   for (const lage of lagen) expect(lage).toEqual(lagen[0]);
 });
+
+test("Karten, Sessions und Quellen haben auf ihrer Seite ein Plus", async ({ person: { page } }) => {
+  for (const [art, knopf, titel] of [
+    ["karten", "wiederholen.neue_karte", "karten.erstellen"],
+    ["sessions", "leiste.plus_session", "neue_session.titel"],
+    ["quellen", "start.erstellen.dokument", "upload.titel"],
+  ] as const) {
+    const seite = await seiteOeffnen(page, de[`leiste.inhalte.${art}`]);
+    await seite.getByRole("button", { name: de[knopf], exact: true }).click();
+    await expect(page.getByRole("dialog", { name: de[titel] })).toBeVisible();
+    await page.reload();
+  }
+});

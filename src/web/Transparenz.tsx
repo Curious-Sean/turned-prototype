@@ -52,6 +52,8 @@ export function Transparenzseite() {
         <h3>{t("transparenz.tavily.titel")}</h3>
         <p>{t("transparenz.tavily.text")}</p>
         <p>{t("transparenz.weitere.text")}</p>
+        <h3>{t("transparenz.github.titel")}</h3>
+        <p>{t("transparenz.github.text")}</p>
       </Abschnitt>
 
       <Abschnitt titel="transparenz.infrastruktur.titel">

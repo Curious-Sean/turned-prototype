@@ -38,6 +38,7 @@ async function materialText(tx: AppDb, dokumente: SessionDokument[], nurVerzeich
         id: dokument.id,
         seitenzahl: dokument.seitenzahl,
         ersteSeite: dokument.ersteSeite,
+        originalseiten: dokument.originalseiten,
         inhaltsverzeichnis: dokument.inhaltsverzeichnis,
       })
       .from(dokument)
@@ -49,6 +50,7 @@ async function materialText(tx: AppDb, dokumente: SessionDokument[], nurVerzeich
           ...d,
           seitenzahl: z?.seitenzahl ?? 0,
           ersteSeite: z?.ersteSeite ?? 1,
+          originalseiten: z?.originalseiten,
           inhaltsverzeichnis: z?.inhaltsverzeichnis ?? [],
         };
       }),

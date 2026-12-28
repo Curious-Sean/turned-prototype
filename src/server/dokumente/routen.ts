@@ -1,3 +1,4 @@
+import { dateiseite } from "../../shared/seitenbereich";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { bodyLimit } from "hono/body-limit";
@@ -6,7 +7,7 @@ import { alsPerson, type Datenbank } from "../db/client";
 import { dokument, person, seite, thema } from "../db/schema";
 import { zustimmungenSpeichern } from "../einwilligung";
 import { idAusPfad, istFremdschluesselFehler, type Angemeldet, eingabeLesen, idPflicht } from "../http";
-import { loeschenAntwort, mitPapierkorb } from "../papierkorb";
+import { loeschenAntwort } from "../papierkorb";
 import {
   dokumentEinordnenSchema,
   zeitstempelformatSchema,
@@ -23,6 +24,7 @@ import { ausschnittKuerzen, ersterSatz, zeilenBereich } from "../../shared/seite
 import { stelleAufSeite } from "./belegstelle";
 import { textfassung } from "../../shared/zustimmungen";
 import type { Ablage } from "./ablage";
+import { dateienSchreiben } from "./dateisperre";
 import {
   besitzerVorhanden,
   besitzerSpalten,
@@ -52,6 +54,7 @@ export const DOKUMENT_SPALTEN = {
   dateiname: dokument.dateiname,
   seitenzahl: dokument.seitenzahl,
   ersteSeite: dokument.ersteSeite,
+  originalseiten: dokument.originalseiten,
   woerter: dokument.woerter,
   status: dokument.status,
   webadresse: dokument.webadresse,
@@ -102,59 +105,52 @@ export function dokumentRouten({
     const { lesart } = geprueft;
     if (!ausschnittPasst(ausschnitt, lesart.art, geprueft.seitenzahl)) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
 
-    const ergebnis = await alsPerson(db, personId, async (tx): Promise<Dokument | Fehler["code"]> => {
-      if (!(await besitzerVorhanden(tx, besitzer))) return "nicht_gefunden";
-      const [p] = await tx.select({ sprache: person.sprache }).from(person).where(eq(person.id, personId));
-      const sprache = p?.sprache ?? "de";
-      await zustimmungenSpeichern(tx, personId, ["nicht_vertraulich"], sprache);
+    // Zeile, Datei und Auftrag unter der Sperre der Person: "Konto löschen" und "Turned zurücksetzen" in einem zweiten Tab
+    // löschen alle drei oder keines davon (Ticket 636, dateisperre.ts).
+    const gespeichert = await dateienSchreiben(personId, async () => {
+      const ergebnis = await alsPerson(db, personId, async (tx): Promise<Dokument | Fehler["code"]> => {
+        if (!(await besitzerVorhanden(tx, besitzer))) return "nicht_gefunden";
+        const [p] = await tx.select({ sprache: person.sprache }).from(person).where(eq(person.id, personId));
+        const sprache = p?.sprache ?? "de";
+        await zustimmungenSpeichern(tx, personId, ["nicht_vertraulich"], sprache);
 
-      const [neu] = await tx
-        .insert(dokument)
-        .values({
-          personId,
-          ...besitzerSpalten(besitzer),
-          ...lesart,
-          dateiname: datei.name,
-          seitenzahl: geprueft.seitenzahl,
-          ...ausschnitt,
-          woerter: geprueft.woerter,
-          nichtVertraulichAm: new Date(),
-          nichtVertraulichFassung: textfassung("nicht_vertraulich", sprache),
-        })
-        .returning(DOKUMENT_SPALTEN);
-      if (!neu) throw new Error("Dokument nicht gespeichert");
-      return neu;
+        const [neu] = await tx
+          .insert(dokument)
+          .values({
+            personId,
+            ...besitzerSpalten(besitzer),
+            ...lesart,
+            dateiname: datei.name,
+            seitenzahl: geprueft.seitenzahl,
+            ...ausschnitt,
+            woerter: geprueft.woerter,
+            nichtVertraulichAm: new Date(),
+            nichtVertraulichFassung: textfassung("nicht_vertraulich", sprache),
+          })
+          .returning(DOKUMENT_SPALTEN);
+        if (!neu) throw new Error("Dokument nicht gespeichert");
+        return neu;
+      });
+      if (typeof ergebnis === "string") return ergebnis;
+      // Die Datei kommt erst nach dem Speichern des Dokuments in die Ablage: Ein abgelehnter Upload hinterlässt nichts.
+      let gestartet = true;
+      try {
+        await ablage.speichern(personId, ergebnis.id, daten);
+        await warteschlange.einreihen({ dokumentId: ergebnis.id, personId });
+      } catch (fehler) {
+        console.error("Einlesen nicht gestartet:", fehler);
+        await alsPerson(db, personId, (tx) =>
+          tx.update(dokument).set({ status: "fehlgeschlagen" }).where(eq(dokument.id, ergebnis.id)),
+        );
+        gestartet = false;
+      }
+      return { ergebnis, gestartet };
     });
 
-    if (ergebnis === "nicht_gefunden") return c.json<Fehler>({ code: ergebnis }, 404);
-    if (typeof ergebnis === "string") return c.json<Fehler>({ code: ergebnis }, 400);
-
+    if (gespeichert === "nicht_gefunden") return c.json<Fehler>({ code: gespeichert }, 404);
+    if (typeof gespeichert === "string") return c.json<Fehler>({ code: gespeichert }, 400);
+    const { ergebnis, gestartet } = gespeichert;
     const ohneZeitmarken = geprueft.zeitmarken === 0;
-    // Die Datei kommt erst nach dem Speichern des Dokuments in die Ablage: Ein abgelehnter Upload hinterlässt nichts.
-    let gestartet = true;
-    try {
-      await ablage.speichern(personId, ergebnis.id, daten);
-      await warteschlange.einreihen({ dokumentId: ergebnis.id, personId });
-    } catch (fehler) {
-      console.error("Einlesen nicht gestartet:", fehler);
-      await alsPerson(db, personId, (tx) =>
-        tx.update(dokument).set({ status: "fehlgeschlagen" }).where(eq(dokument.id, ergebnis.id)),
-      );
-      gestartet = false;
-    }
-    // Hat "Konto löschen" in einem anderen Tab den Upload überholt, räumt er Datei und Auftrag selbst weg (Ticket 166).
-    // Gibt es die Person hier noch, kommt das Löschen erst danach und findet beide selbst. Nach "Turned zurücksetzen"
-    // (Ticket 623) fehlt nur das Dokument, dann geht nur seine Datei. Sein Auftrag endet ohne Dokument von selbst.
-    const { nochDa, dokumentDa } = await alsPerson(db, personId, async (tx) => ({
-      nochDa: (await tx.select({ id: person.id }).from(person).where(eq(person.id, personId))).length > 0,
-      dokumentDa: (await mitPapierkorb(tx, () => tx.select({ id: dokument.id }).from(dokument).where(eq(dokument.id, ergebnis.id)))).length > 0,
-    }));
-    if (!nochDa) {
-      await warteschlange.personEntfernen(personId);
-      await ablage.allesLoeschen(personId);
-    } else if (!dokumentDa) {
-      await ablage.loeschen(personId, ergebnis.id);
-    }
     if (!gestartet) return c.json<DokumentHochgeladen>({ ...ergebnis, status: "fehlgeschlagen", ohneZeitmarken }, 201);
     return c.json<DokumentHochgeladen>({ ...ergebnis, ohneZeitmarken }, 201);
   }
@@ -354,32 +350,37 @@ function angabeLesen(formular: Record<string, unknown>): Angabe | null {
   };
 }
 
-/**
- * Der Seitenbereich aus dem Formular des Uploads (Ticket 66): `ersteSeite`, die erste Seite im Original, und
- * `bildseiten`, die Seiten mit eigenem Bild als JSON-Liste. Ohne beides ein ganzes Dokument. Null bei einer ersten Seite,
- * die keine ganze Zahl ab 1 ist, oder bei Bildseiten, die keine Liste ganzer Zahlen sind.
- */
-function ausschnittLesen(formular: Record<string, unknown>): Ausschnitt | null {
-  const { ersteSeite, bildseiten } = formular;
-  if (ersteSeite === undefined && bildseiten === undefined) return GANZ;
-  const erste = z.coerce.number().int().positive().safeParse(ersteSeite ?? "1");
-  if (!erste.success) return null;
-  if (bildseiten === undefined) return { ersteSeite: erste.data, bildseiten: null };
-  if (typeof bildseiten !== "string") return null;
-  let liste: unknown;
+/** Eine Liste ganzer Zahlen als JSON aus dem Formular. null: fehlt oder ist keine. */
+function zahlenLesen(feld: unknown): number[] | null {
+  if (typeof feld !== "string") return null;
   try {
-    liste = JSON.parse(bildseiten);
+    return z.array(z.number().int().positive()).parse(JSON.parse(feld));
   } catch {
     return null;
   }
-  const geprueft = z.array(z.number().int()).safeParse(liste);
-  return geprueft.success ? { ersteSeite: erste.data, bildseiten: geprueft.data } : null;
 }
 
-/** Ein Seitenbereich gibt es nur bei PDFs, und jede Bildseite liegt im Bereich. */
+/**
+ * Die gewählten Seiten aus dem Formular des Uploads (Tickets 66 und 629): `ersteSeite`, die erste Seite im Original,
+ * `originalseiten`, alle Seiten im Original bei Lücken, und `bildseiten`, die Seiten mit eigenem Bild, beide als
+ * JSON-Liste. Ohne alles ein ganzes Dokument. Null, wenn ein Feld nicht passt oder die Seiten nicht aufsteigen.
+ */
+function ausschnittLesen(formular: Record<string, unknown>): Ausschnitt | null {
+  if (formular.ersteSeite === undefined && formular.originalseiten === undefined && formular.bildseiten === undefined) return GANZ;
+  const erste = z.coerce.number().int().positive().safeParse(formular.ersteSeite ?? "1");
+  if (!erste.success) return null;
+  const bildseiten = zahlenLesen(formular.bildseiten);
+  if (formular.bildseiten !== undefined && bildseiten === null) return null;
+  if (formular.originalseiten === undefined) return { ersteSeite: erste.data, originalseiten: null, bildseiten };
+  const originalseiten = zahlenLesen(formular.originalseiten);
+  if (originalseiten?.[0] !== erste.data || originalseiten.some((s, i) => i > 0 && s <= (originalseiten[i - 1] ?? 0))) return null;
+  return { ersteSeite: erste.data, originalseiten, bildseiten };
+}
+
+/** Einen Ausschnitt gibt es nur bei PDFs. Jede Seite der Datei hat eine im Original, und jede Bildseite gehört dazu. */
 function ausschnittPasst(ausschnitt: Ausschnitt, art: Dokumentart, seitenzahl: number): boolean {
   if (ausschnitt === GANZ) return true;
   if (art !== "pdf") return false;
-  const letzte = ausschnitt.ersteSeite + seitenzahl - 1;
-  return (ausschnitt.bildseiten ?? []).every((nr) => nr >= ausschnitt.ersteSeite && nr <= letzte);
+  if (ausschnitt.originalseiten && ausschnitt.originalseiten.length !== seitenzahl) return false;
+  return (ausschnitt.bildseiten ?? []).every((nr) => dateiseite({ ...ausschnitt, seitenzahl }, nr) !== null);
 }

@@ -1,3 +1,4 @@
+import { alleOriginalseiten } from "../shared/seitenbereich";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   COUNTDOWN_SEKUNDEN_MAX,
@@ -12,6 +13,8 @@ import {
   ZEITFAKTOR_MAX,
   ZEITFAKTOR_MIN,
   ZEITFAKTOR_SCHRITT,
+  ZUSAMMENFASSEN_AB_MAX,
+  ZUSAMMENFASSEN_AB_MIN,
   ZWISCHENFRAGE_SEKUNDEN_MAX,
   ZWISCHENFRAGE_SEKUNDEN_MIN,
   websiteNormalisieren,
@@ -57,6 +60,7 @@ export type Einstellungen = Pick<
   | "mitschriftAutomatisch"
   | "zwischenfrage"
   | "zwischenfrageSekunden"
+  | "zusammenfassenAb"
   | "karteikartenAlleThemen"
   | "zahlenImZusammenhang"
   | "xpAnzeigen"
@@ -87,6 +91,7 @@ const STANDARD: Einstellungen = {
   mitschriftAutomatisch: false,
   zwischenfrage: true,
   zwischenfrageSekunden: 5,
+  zusammenfassenAb: ZUSAMMENFASSEN_AB_MAX,
   karteikartenAlleThemen: false,
   zahlenImZusammenhang: true,
   xpAnzeigen: true,
@@ -450,6 +455,18 @@ export function Einstellungsfenster(props: {
             <>
               {/* Ticket 332: dieselbe Übersicht wie in der Verwaltung, Mistral OCR steht nicht im Weg. */}
               {zugang && dienste && <Modellbereich zugang={zugang} geaendert={setZugang} dienste={dienste} diensteGeaendert={setDienste} />}
+              <Zahlzeile
+                name="einstellungen.zusammenfassen_ab"
+                hilfe="einstellungen.zusammenfassen_ab_hilfe"
+                einheit="einstellungen.tokens"
+                wert={e.zusammenfassenAb}
+                min={ZUSAMMENFASSEN_AB_MIN}
+                max={ZUSAMMENFASSEN_AB_MAX}
+                schritt={1000}
+                aendern={(n) => {
+                  props.aendern({ zusammenfassenAb: n });
+                }}
+              />
               {dienste && (
                 <Dienstschluesselbereich
                   dienst="mistral"
@@ -860,17 +877,15 @@ function Bildkriterium(props: { satz: string; aendern: (neu: string) => void }) 
                     </option>
                   ))}
                 </select>
-                <input
-                  type="number"
+                <select
                   aria-label={t("einstellungen.bilder_seite")}
-                  min={d?.ersteSeite ?? 1}
-                  max={d ? d.ersteSeite + d.seitenzahl - 1 : undefined}
                   value={s.seite}
                   onChange={(ereignis) => {
-                    const n = Number(ereignis.target.value);
-                    if (Number.isInteger(n) && n >= 1) setzen(i, { seite: n });
+                    setzen(i, { seite: Number(ereignis.target.value) });
                   }}
-                />
+                >
+                  {d && alleOriginalseiten(d).map((n) => <option key={n}>{n}</option>)}
+                </select>
                 <button
                   type="button"
                   className="symbol"
@@ -1190,6 +1205,7 @@ function Zeitfaktor(props: { wert: number; aendern: (n: number) => void }) {
  */
 function Zahlzeile(props: {
   name: Schluessel;
+  hilfe?: Schluessel;
   einheit: Schluessel;
   wert: number;
   min: number;
@@ -1205,7 +1221,15 @@ function Zahlzeile(props: {
   }, [props.wert]);
   return (
     <div className={props.unter ? "einstellungen-zeile einstellungen-unter" : "einstellungen-zeile"}>
-      <span className="wachsen">{t(props.name)}</span>
+      <span className="wachsen">
+        {t(props.name)}
+        {props.hilfe && (
+          <span className="einstellungen-info" title={t(props.hilfe)} aria-label={t(props.hilfe)}>
+            {" "}
+            <Icon name="info" groesse={15} />
+          </span>
+        )}
+      </span>
       <input
         type="number"
         min={props.min}
@@ -1238,6 +1262,7 @@ export function einstellungenAus(ich: Ich): Einstellungen {
     mitschriftAutomatisch: ich.mitschriftAutomatisch,
     zwischenfrage: ich.zwischenfrage,
     zwischenfrageSekunden: ich.zwischenfrageSekunden,
+    zusammenfassenAb: ich.zusammenfassenAb,
     karteikartenAlleThemen: ich.karteikartenAlleThemen,
     zahlenImZusammenhang: ich.zahlenImZusammenhang,
     xpAnzeigen: ich.xpAnzeigen,
@@ -1266,6 +1291,7 @@ const VERBRAUCHSTEXT = {
   eigenerSchluessel: "einstellungen.verbrauch_beim_anbieter",
   claudeCode: "einstellungen.verbrauch_im_abo",
   chatgpt: "einstellungen.verbrauch_im_chatgpt",
+  lokal: "einstellungen.verbrauch_lokal",
 } as const;
 
 /**

@@ -6,7 +6,7 @@ You need Windows 10 or 11 on a 64-bit computer with an Intel or AMD processor an
 
 ## Installing
 
-1. **Get the file.** You receive `Turned-Setup-0.4.0.exe` from the person who runs the test. Only open it if it comes from them.
+1. **Get the file.** You receive `Turned-Setup-0.5.0.exe` from the person who runs the test. Only open it if it comes from them.
 2. **Double-click the file.** Windows probably shows "Windows protected your PC". This appears because the file has no signature. A signature is a paid proof of who published a program. Click "More info", then "Run anyway". Your browser can also warn you when downloading: choose "Keep".
 3. **Choose the folder.** The suggested folder is fine for almost everyone. If you choose another one, Turned creates its own folder `Turned` in it. Your documents and learning progress do not go there, see [Your data](#your-data). You can also untick the desktop icon. "Cancel" closes the window and changes nothing. Turned installs for your Windows account only and never asks for administrator rights.
 4. **Click "Install" and wait.** You cannot cancel from here on. At the end, click "Finish". Turned opens if you leave the tick.
@@ -56,6 +56,7 @@ Everything is in one folder: `%LOCALAPPDATA%\Turned`. In Turned, open it with "F
 | `sicherungen` | Copies of the database that Turned makes before an update changes it. It keeps the last three. |
 | `protokoll` | Logs |
 | `erinnerung.json`, `lernstand.json` | Study reminder: your choice, the day of the last one, the last check and until when your goal is reached. No names, no content. |
+| `aktualisierung`, `aktualisierung.json` | The downloaded new version, and whether Turned checks by itself |
 | `claude-code` | Claude Code, only if Turned downloaded it for you |
 | `fenster` | Browser data of the window |
 
@@ -69,7 +70,11 @@ The folder is not encrypted. Anyone who can use your Windows account can read it
 
 ## New version
 
-There are no automatic updates. Close Turned and double-click the new installation file. It suggests the folder you use now and replaces the old version. "Cancel" on this page keeps the old version. Your data stays. If the new version changes the database, Turned makes a copy first. An older version does not open data from a newer one.
+Turned checks for a new version at startup and once a day, and downloads it. Then it asks "Update to version …?". Click "Update": Turned closes, installs the new version without further questions and opens again. If you click the question away, nothing happens, and Turned asks again the next time you start it. This works from version 0.5.0 on.
+
+Open "Settings", "Help" to check yourself or to turn the automatic check off. Turned asks GitHub, which sees your IP address. Before installing, Turned compares the checksum of the file with the one from GitHub. This detects a damaged download. It does not replace a signature: whoever controls the project's GitHub account can publish a version.
+
+**Updating by hand.** Close Turned and double-click the new installation file. It suggests the folder you use now and replaces the old version. "Cancel" on this page keeps the old version. Your data stays. If the new version changes the database, Turned makes a copy first. An older version does not open data from a newer one.
 
 You see your version under "Settings", "Help".
 

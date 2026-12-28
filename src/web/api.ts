@@ -1,3 +1,5 @@
+import type { Partiewahl, Schachzug } from "../shared/schach-formen";
+import { schachAntwortSchema, type SchachAntwort, type SchachkarteEingabe } from "../shared/schemas";
 import { betreiberAntwortSchema, type BetreiberAntwort } from "../shared/betreiber";
 import { kontenSchema, startpasswortSchema, type Konten, type KontoAendern, type KontoAnlegen, type Startpasswort } from "../shared/schemas";
 import { z } from "zod";
@@ -214,7 +216,11 @@ import {
   dienstschluesselSchema,
   type Dienst,
   type DienstschluesselStand,
+  lokaleModelleSchema,
   type ChatGptModelle,
+  type LokaleModelle,
+  type LokaleModelleSuchen,
+  type LokalSpeichern,
   type ClaudeCodeSpeichern,
   type ClaudeCodeVorgang,
   claudeCodeVorgangSchema,
@@ -638,6 +644,21 @@ export async function chatgptModelleSpeichern(wahl: ChatGptModelle): Promise<Erg
 /** Ticket 584: lädt die Modellliste neu und startet den Selbsttest. */
 export async function chatgptPruefen(): Promise<Ergebnis<Modellzugang>> {
   return lesen(await senden("/api/modellzugang/chatgpt/pruefen", {}), modellzugangSchema);
+}
+
+/** Ticket 634: die Modelle, die der Server unter der eigenen Adresse nennt. */
+export async function lokaleModelleSuchen(suche: LokaleModelleSuchen): Promise<Ergebnis<LokaleModelle>> {
+  return lesen(await senden("/api/modellzugang/lokal/modelle", suche), lokaleModelleSchema);
+}
+
+/** Ticket 634: prüft beide Modelle und schaltet die eigene Adresse ein. Das kann Minuten dauern, bis das Modell geladen ist. */
+export async function lokalSpeichern(wahl: LokalSpeichern): Promise<Ergebnis<Modellzugang>> {
+  return lesen(await senden("/api/modellzugang/lokal", wahl, "PUT"), modellzugangSchema);
+}
+
+/** Ticket 634: schaltet die eigene Adresse aus. */
+export async function lokalAusschalten(): Promise<Ergebnis<Modellzugang>> {
+  return lesen(await abrufen("/api/modellzugang/lokal", { method: "DELETE", credentials: "same-origin" }), modellzugangSchema);
 }
 
 /** Ticket 584: meldet ChatGPT ab und widerruft die Anmeldung bei OpenAI. */
@@ -1262,14 +1283,15 @@ export async function dokumentHochladen(
   datei: File,
   nichtVertraulich: boolean,
   transkript: TranskriptAngabe | null = null,
-  ausschnitt: { ersteSeite: number; bildseiten: number[] } | null = null,
+  ausschnitt: { ersteSeite: number; originalseiten: number[] | null; bildseiten: number[] } | null = null,
 ): Promise<Ergebnis<DokumentHochgeladen>> {
   const formular = new FormData();
   formular.set("datei", datei);
   if (nichtVertraulich) formular.set("nichtVertraulich", "true");
-  // Ticket 66: `datei` ist dann schon der geschnittene Seitenbereich.
+  // Tickets 66 und 629: `datei` enthält dann schon nur die gewählten Seiten.
   if (ausschnitt) {
     formular.set("ersteSeite", String(ausschnitt.ersteSeite));
+    if (ausschnitt.originalseiten) formular.set("originalseiten", JSON.stringify(ausschnitt.originalseiten));
     formular.set("bildseiten", JSON.stringify(ausschnitt.bildseiten));
   }
   if (transkript) {
@@ -1859,6 +1881,28 @@ export async function kartenFrageLaden(id: string): Promise<Ergebnis<KartenFrage
 /** Hält die Selbstbewertung fest. Der Server rechnet daraus die nächste Fälligkeit nach FSRS. */
 export async function wiederholungSenden(id: string, eingabe: WiederholungEingabe): Promise<Ergebnis<Karteikarte>> {
   return lesen(await senden(`/api/karten/${encodeURIComponent(id)}/wiederholung`, eingabe), karteikarteSchema);
+}
+
+/** Ticket 626: die Schachpartie gegen den Bot. Jeder Weg gibt den neuen Stand zurück. */
+export async function schachLaden(): Promise<Ergebnis<SchachAntwort>> {
+  return lesen(await holen("/api/schach"), schachAntwortSchema);
+}
+
+/** Beginnt eine Partie und ersetzt die bisherige. Ohne passende Karte "keine_karten". */
+export async function schachBeginnen(wahl: Partiewahl): Promise<Ergebnis<SchachAntwort>> {
+  return lesen(await senden("/api/schach", wahl), schachAntwortSchema);
+}
+
+export async function schachZiehen(zug: Schachzug): Promise<Ergebnis<SchachAntwort>> {
+  return lesen(await senden("/api/schach/zug", zug), schachAntwortSchema);
+}
+
+export async function schachkarteBewerten(eingabe: SchachkarteEingabe): Promise<Ergebnis<SchachAntwort>> {
+  return lesen(await senden("/api/schach/karte", eingabe), schachAntwortSchema);
+}
+
+export async function schachAufgeben(): Promise<Ergebnis<SchachAntwort>> {
+  return lesen(await senden("/api/schach/aufgeben", {}), schachAntwortSchema);
 }
 
 /** Adresse der Textdatei für Anki mit allen Karten des Themas. */

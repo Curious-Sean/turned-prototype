@@ -59,6 +59,18 @@ export function Abschlusszug(props: {
 }
 
 /**
+ * Die Frage zur Nacherzählung aus den Namen der Lernzielgruppen, ohne Modell. Derselbe Satz wie `abruf.frage`, während
+ * Turny den Plan baut (entschieden am 28.12.2026 vom Gründer, Ticket 628).
+ */
+export function nacherzaehlfrage(t: ReturnType<typeof useT>, schritte: string[]): string {
+  const namen = schritte.map((s) => `„${s}“`);
+  const letzter = namen.pop() ?? "";
+  return t("abschluss.nacherzaehlung_frage", {
+    schritte: namen.length === 0 ? letzter : t("abschluss.nacherzaehlung_und", { vorne: namen.join(", "), letzter }),
+  });
+}
+
+/**
  * Die Nacherzählung als Text, Skizze oder beides, wie im Mockup. `nachholen`: Die Person holt eine übersprungene
  * Nacherzählung nach, Überspringen gibt es dann nicht mehr. Ticket 33: Beim Wiederholen (`frage` gesetzt) steht die Frage
  * aus dem Mockup da, ohne Marke und ohne Überspringen. `weiter` bekommt den Abschluss mit Turnys Rückmeldung.
@@ -121,9 +133,7 @@ export function Nacherzaehlung(props: {
         )}
         <p className="zug-frage">
           {props.frage ??
-            t("abschluss.nacherzaehlung_frage", {
-              schritte: props.schritte.map((s) => `„${s}“`).join(", "),
-            })}
+            nacherzaehlfrage(t, props.schritte)}
         </p>
         <textarea
           aria-label={t("abschluss.nacherzaehlung")}

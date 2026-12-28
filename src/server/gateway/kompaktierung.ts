@@ -5,15 +5,17 @@ import type { VerlaufsEintrag } from "./index";
 // Kompaktierung, Ticket 34. Siehe 01-architektur.md, "Kompaktierung". Das Gateway ruft sie auf; hier steht, was ohne
 // Modell geht: wann der Kontext zu lang ist, wo der Schnitt liegt, was im Wortlaut bleibt und was ein Verweis wird.
 
-/** Ab so vielen Tokens Eingabe kompaktiert das Gateway. Feste Grenze, entschieden am 09.12.2026 vom Gründer. */
-export const KOMPAKTIERUNG_AB = 170_000;
-
 /**
  * So viele geschätzte Tokens am Ende des Verlaufs bleiben unverändert, mindestens aber die letzte Nachricht. Wert
  * `keepRecentTokens` aus pi (github.com/badlogic/pi-mono, packages/coding-agent/src/core/compaction/compaction.ts),
  * Startwert ohne eigene Messung.
  */
-export const BLEIBT_AM_ENDE_TOKENS = 20_000;
+const BLEIBT_AM_ENDE_TOKENS = 20_000;
+
+/** Ticket 634: Beginnt die Kompaktierung früh, bleibt höchstens ein Viertel stehen, sonst gewänne sie keinen Platz. */
+export function bleibtAmEnde(ab: number): number {
+  return Math.min(BLEIBT_AM_ENDE_TOKENS, Math.floor(ab / 4));
+}
 
 /**
  * Meldungen "Kontext zu lang" der fünf Anbieter von turned, nach pi (packages/ai/src/utils/overflow.ts, Commit e2e8a4f
@@ -30,6 +32,9 @@ const ZU_LANG = [
   /too large for model with \d+ maximum context length/i,
   /maximum context length is \d+ tokens/i,
   /context[_ ]length[_ ]exceeded/i,
+  // Ticket 634: llama.cpp und LM Studio, nach derselben Quelle.
+  /exceeds the available context size/i,
+  /greater than the context length/i,
 ];
 
 /** Ratenlimits klingen ähnlich, sind aber kein zu langer Kontext. */
@@ -56,10 +61,12 @@ export function bilderAbgelehnt(fehler: unknown): boolean {
   return /image|media/i.test(`${fehler.message}\n${fehler.responseBody ?? ""}`);
 }
 
-/** Zeichen pro Token und Tokens pro Bild, wie in der Schätzung des Gateways. */
+/** Zeichen pro Token und Tokens pro Bild wie in der Schätzung des Gateways, dazu, was am Ende bleibt. */
 export interface Schaetzung {
   zeichenProToken: number;
   bildTokens: number;
+  /** So viele Tokens am Ende bleiben, aus `bleibtAmEnde`. */
+  bleibtTokens: number;
 }
 
 function tokensVon(e: VerlaufsEintrag, s: Schaetzung): number {
@@ -68,7 +75,7 @@ function tokensVon(e: VerlaufsEintrag, s: Schaetzung): number {
 
 /**
  * Wie viele Einträge vom Anfang die Kompaktierung ersetzt: alle vor dem längsten Ende, das höchstens
- * `BLEIBT_AM_ENDE_TOKENS` hat. Die letzte Nachricht bleibt immer.
+ * `bleibtTokens` hat. Die letzte Nachricht bleibt immer.
  */
 export function schnitt(verlauf: VerlaufsEintrag[], s: Schaetzung): number {
   let summe = 0;
@@ -77,7 +84,7 @@ export function schnitt(verlauf: VerlaufsEintrag[], s: Schaetzung): number {
     const eintrag = verlauf[ab - 1];
     if (!eintrag) break;
     summe += tokensVon(eintrag, s);
-    if (ab < verlauf.length && summe > BLEIBT_AM_ENDE_TOKENS) break;
+    if (ab < verlauf.length && summe > s.bleibtTokens) break;
     ab--;
   }
   return ab;

@@ -108,6 +108,7 @@ export function Profilseite(props: {
   /** Ticket 582: zählt Änderungen am Tagebuch. */
   tagebuchStand: number;
   tagebuchGeaendert: () => void;
+  schachOeffnen: () => void;
 }) {
   const t = useT();
   /** Ticket 601: der Rückblick, der unter der Heatmap offen steht. */
@@ -189,6 +190,12 @@ export function Profilseite(props: {
             )}
           </section>
           <Freunde profil={profil} freunde={freunde} oeffnen={setVerlauf} melden={props.melden} />
+          <section className="streak-karte schach-kasten" aria-labelledby="schach-titel">
+            <h2 id="schach-titel">{t("schach.titel")}</h2>
+            <button type="button" className="haupt" onClick={props.schachOeffnen}>
+              {t("schach.spielen")}
+            </button>
+          </section>
           <Vorbilder themen={props.themen} melden={props.melden} />
         </>
       )}

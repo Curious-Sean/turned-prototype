@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import type { Schluessel } from "../shared/woerterbuch";
 import { useT } from "./sprache";
 import { Ablaufbereich } from "./Ablaeufe";
+import { Aktualisierungszeilen } from "./Aktualisierung";
 import { Icon } from "./Icon";
 import { demoStarten } from "./Demo";
 import { Erklaerfilm } from "./Erklaerfilm";
@@ -127,6 +128,7 @@ export function Hilfebereich(props: {
         </button>
         {/* Ticket 585: aus package.json, siehe vite.config.ts. Das Schaufenster hat keine Version. */}
         {VERSION !== undefined && <span className="hilfe-version klein leise">{t("hilfe.version", { version: VERSION })}</span>}
+        <Aktualisierungszeilen />
       </div>
     </>
   );

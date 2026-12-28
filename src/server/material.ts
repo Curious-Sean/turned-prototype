@@ -30,6 +30,8 @@ export interface MaterialDokument {
   seitenzahl: number;
   /** Erste Seite im Original, Ticket 66. */
   ersteSeite: number;
+  /** Die Seiten im Original, nur bei Lücken (Ticket 629). */
+  originalseiten: number[] | null;
   inhaltsverzeichnis: Inhaltseintrag[];
   /** `bild`: Beschreibung des günstigen Modells, wenn die Seite bildlastig ist (Ticket 08). */
   seiten: { nr: number; text: string; bild: string | null }[];
@@ -44,6 +46,7 @@ export async function materialLesen(tx: AppDb, wo: SQL | undefined): Promise<{ m
       dateiname: dokument.dateiname,
       seitenzahl: dokument.seitenzahl,
       ersteSeite: dokument.ersteSeite,
+      originalseiten: dokument.originalseiten,
       status: dokument.status,
       inhaltsverzeichnis: dokument.inhaltsverzeichnis,
     })
@@ -76,6 +79,7 @@ export async function materialLesen(tx: AppDb, wo: SQL | undefined): Promise<{ m
       dateiname: d.dateiname,
       seitenzahl: d.seitenzahl,
       ersteSeite: d.ersteSeite,
+      originalseiten: d.originalseiten,
       inhaltsverzeichnis: d.inhaltsverzeichnis,
       seiten: seiten.filter((s) => s.dokumentId === d.id).map(({ nr, text, bild }) => ({ nr, text, bild })),
     })),

@@ -215,10 +215,15 @@ export function claudeCodeDesktopErstellen({
     },
     aktualisieren: async () => {
       if (abbruch !== null || imHintergrund !== null) return;
-      await aufgeraeumt;
-      if ((await eigeneFassungen(ordner)).length === 0 || (await vorhandenes()).stand.stand === "bereit") return;
+      // Schon die Suche zählt als laufend, sie dauert mit `vorhandenes` Sekunden: Ein Klick auf "holen" bricht sie so ab
+      // und wartet, statt parallel zu laden (Ticket 632). Bis zum ersten `await` läuft der Block ohne Unterbruch.
       const meiner = new AbortController();
-      const ende = fassungHolen({ ordner, plattform: system, signal: meiner.signal, ...holAngaben }).catch((fehler: unknown) => {
+      const ende = (async () => {
+        await aufgeraeumt;
+        if ((await eigeneFassungen(ordner)).length === 0 || (await vorhandenes()).stand.stand === "bereit") return;
+        meiner.signal.throwIfAborted();
+        await fassungHolen({ ordner, plattform: system, signal: meiner.signal, ...holAngaben });
+      })().catch((fehler: unknown) => {
         if (!meiner.signal.aborted) console.error("Claude Code nicht aktualisiert, die bisherige Fassung bleibt:", fehler);
       });
       imHintergrund = { abbruch: meiner, ende };

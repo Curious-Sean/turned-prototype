@@ -335,14 +335,14 @@ This lets the phone reach Turned without any change to your firewall or Wi-Fi. A
 
 ## Updating
 
-Turned does not update itself. Security fixes only reach you when you update. Stop Turned and back up `.env`, `.db` and `daten` first, then:
+From version 0.5.0, the desktop app asks when there is a new version. All other ways do not update by themselves, and security fixes only reach you when you update. Stop Turned and back up `.env`, `.db` and `daten` first, then:
 
 | How you got Turned | How you update |
 |---|---|
 | `git clone` | Run `git pull`, then `npm ci`, then `npm run dev`. |
 | ZIP | Download and unpack the new ZIP. Move `.env`, `.db` and `daten` from the old folder into the new one. Then run `npm ci` and `npm run dev` there. Files starting with a dot can be hidden. |
-| Windows app | Download the new file from [Releases](https://github.com/Curious-Sean/turned-prototype/releases), close Turned and open the file. Your data stays, see [docs/windows.md](docs/windows.md). |
-| Mac app | Download the new file from [Releases](https://github.com/Curious-Sean/turned-prototype/releases), close Turned, unpack the file and replace "Turned" in "Applications". Your data stays, see [docs/mac.md](docs/mac.md). |
+| Windows app | From 0.5.0: click "Update" when Turned asks. Before 0.5.0: download the new file from [Releases](https://github.com/Curious-Sean/turned-prototype/releases), close Turned and open the file. Your data stays, see [docs/windows.md](docs/windows.md). |
+| Mac app | From 0.5.0, Turned tells you about a new version. Download the new file from [Releases](https://github.com/Curious-Sean/turned-prototype/releases), close Turned, unpack the file and replace "Turned" in "Applications". Your data stays, see [docs/mac.md](docs/mac.md). |
 | Docker | Get the new code as above, keep your `.env`, then choose "Update" in the start script or run `docker compose up -d --build`. The data is in the volumes. With a ZIP, the new folder needs the same name as the old one, otherwise Docker creates new, empty volumes. |
 
 ### Versions

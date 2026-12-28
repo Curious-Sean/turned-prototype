@@ -4,6 +4,7 @@ import type { WeitererBeleg } from "../versuch";
 import type { Mangel } from "../fragepruefung";
 import type { VerlaufsEintrag } from "../gateway";
 import type { Planstand } from "../planaenderung";
+import type { Partie } from "../../shared/schach-formen";
 import type { ThemaFachzeichen } from "../../shared/fachzeichen";
 import type { Abrufantwort, ExaktVorschlag, ELearningNeueFassung, ThemaAusELearning, Zitat } from "../../shared/schemas";
 import type { ELearningFassung, KopieInhalt } from "../e-learning-fassung";
@@ -161,6 +162,8 @@ export const person = pgTable("person", {
   zwischenfrage: boolean("zwischenfrage").notNull().default(true),
   /** Ticket 40: "Erscheint nach", Sekunden bis zur Zwischenfrage. Standard 5 (04-oberflaeche.md, "Einstellungen"). */
   zwischenfrageSekunden: integer("zwischenfrage_sekunden").notNull().default(5),
+  /** Ticket 634: "Gespräch zusammenfassen ab", in Tokens der Eingabe. Startwert `ZUSAMMENFASSEN_AB_MAX`. */
+  zusammenfassenAb: integer("zusammenfassen_ab").notNull().default(170_000),
   /**
    * Ticket 154: "Karteikarten aus allen Themen". An: Die Zwischenfrage nimmt fällige Karten aus allen Themen der Person,
    * auch in einer Session ohne Thema. Standard aus: nur aus dem Thema der Session (03-lernablauf.md, "Zwischenfrage").
@@ -529,7 +532,7 @@ export const tokenverbrauch = pgTable(
      * Wer den Aufruf bezahlt hat, ADR 0007, Ticket 51. Das Kostenlimit zählt nur Aufrufe im Modus "turned".
      * Leere `kosten_dollar` gibt es im Modus "eigenerSchluessel", wenn der Modellkatalog für das Modell keinen Preis
      * nennt, bei Jev (Anbieter "typesafe"), wenn seine Antwort keine Tokens meldet (Ticket 133), und in den Modi
-     * "claudeCode" (Ticket 466) und "chatgpt" (Ticket 584) immer: Das Abo rechnet nicht nach Tokens ab.
+     * "claudeCode" (Ticket 466) "chatgpt" (Ticket 584) und "lokal" (Ticket 634) immer: Niemand rechnet dort nach Tokens ab.
      */
     modus: text("modus", { enum: werteliste(modusSchema.options) }).notNull().default("turned"),
     zeitpunkt: timestamp("zeitpunkt", { withTimezone: true }).notNull().defaultNow(),
@@ -1175,6 +1178,8 @@ export const dokument = pgTable(
     seitenzahl: integer("seitenzahl").notNull(),
     /** Ticket 66: die erste hochgeladene Seite im Original, wenn die Person nur einen Seitenbereich eines PDFs hochlud. */
     ersteSeite: integer("erste_seite").notNull().default(1),
+    /** Ticket 629: die Seiten im Original, nur wenn die gewählten Seiten Lücken haben. Umrechnung in src/shared/seitenbereich.ts. */
+    originalseiten: jsonb("originalseiten").$type<number[]>(),
     /**
      * Ticket 66: die Seiten mit eigenem Bild, gezählt im Original, wie der Browser sie am ganzen PDF bestimmt hat. Leer
      * bei einem ganzen PDF, dann bestimmt der Worker sie selbst.
@@ -1908,6 +1913,23 @@ export const chatgptZugang = pgTable("chatgpt_zugang", {
   /** Der Selbsttest nach der Anmeldung. Danach richtet sich, was das Gateway an OpenAI schickt. */
   ergebnisse: jsonb("ergebnisse").$type<ChatGptErgebnis[]>().notNull(),
   geprueftAm: timestamp("geprueft_am", { withTimezone: true }),
+  geaendertAm: timestamp("geaendert_am", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
+ * Ticket 634: Turny läuft für diese Person über einen Modellserver unter ihrer eigenen Adresse. Höchstens eine Zeile pro
+ * Person, solange sie besteht, gilt der Modus "lokal". `schluessel` ist mit AES-256-GCM verschlüsselt, leer ohne.
+ * `ergebnisse`: der Selbsttest beim Speichern, danach richtet sich, was das Gateway schickt.
+ */
+export const lokalerZugang = pgTable("lokaler_zugang", {
+  personId: text("person_id")
+    .primaryKey()
+    .references(() => person.id, { onDelete: "cascade" }),
+  adresse: text("adresse").notNull(),
+  schluessel: text("schluessel"),
+  modellGut: text("modell_gut").notNull(),
+  modellGuenstig: text("modell_guenstig").notNull(),
+  ergebnisse: jsonb("ergebnisse").$type<ChatGptErgebnis[]>().notNull(),
   geaendertAm: timestamp("geaendert_am", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -3007,6 +3029,20 @@ export const gluecksradDreh = pgTable("gluecksrad_dreh", {
   zeitpunkt: timestamp("zeitpunkt", { withTimezone: true }).notNull().defaultNow(),
   ansicht: text("ansicht").notNull(),
   ergebnis: text("ergebnis").notNull(),
+});
+
+/**
+ * Ticket 626: die Schachpartie der Person gegen den Bot (03-lernablauf.md, "Schach"), höchstens eine. `partie` ist der
+ * ganze Stand nach `partieSchema` in shared/schach.ts, nur die Regeln dort ändern ihn.
+ */
+export const schachpartie = pgTable("schachpartie", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  personId: text("person_id")
+    .notNull()
+    .unique()
+    .references(() => person.id, { onDelete: "cascade" }),
+  partie: jsonb("partie").$type<Partie>().notNull(),
+  begonnenAm: timestamp("begonnen_am", { withTimezone: true }).notNull().defaultNow(),
 });
 
 /**

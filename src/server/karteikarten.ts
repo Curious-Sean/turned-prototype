@@ -150,6 +150,46 @@ function ankiText(karten: Karteikarte[], sprache: Sprache): string {
 }
 
 /** Wege zu den Karteikarten. */
+/**
+ * Hält die Selbstbewertung einer Karte fest: die nächste Fälligkeit nach FSRS (Ticket 32), den Versuch ohne Session und den
+ * Stand des Lernziels wie in der Zwischenfrage (Ticket 156). null: Die Karte gibt es nicht.
+ */
+export async function wiederholungFesthalten(
+  tx: AppDb,
+  personId: string,
+  id: string,
+  { ergebnis, sicherheit, antwort }: z.output<typeof wiederholungSchema>,
+): Promise<typeof karteikarte.$inferSelect | null> {
+  const [bisher] = await tx.select().from(karteikarte).where(eq(karteikarte.id, id)).for("update");
+  if (!bisher) return null;
+  const jetzt = new Date();
+  const [zeile] = await tx
+    .update(karteikarte)
+    .set(wiederholt(bisher, STUFE_NACH_ERGEBNIS[ergebnis], jetzt))
+    .where(eq(karteikarte.id, id))
+    .returning();
+  await fehlerGeuebt(tx, bisher.fehlerVersuchId, ergebnis);
+  const [v] = await tx
+    .insert(versuch)
+    .values({
+      personId,
+      sessionId: null,
+      art: "karteikarte",
+      frage: bisher.frage,
+      lernzielId: bisher.lernzielId,
+      karteikarteId: bisher.id,
+      gestelltAm: jetzt,
+      antwort: antwort === "" ? null : antwort,
+      sicherheit,
+      beantwortetAm: jetzt,
+    })
+    .returning({ id: versuch.id });
+  if (!v) throw new Error("Versuch beim Wiederholen nicht gespeichert");
+  await tx.insert(bewertungspunkt).values({ personId, versuchId: v.id, nr: 1, wortlaut: bisher.antwort, pruefergebnis: "unbelegt" });
+  await selbstbewertungFesthalten(tx, { id: v.id, lernzielId: bisher.lernzielId, sicherheit }, selbstbewertungFolgen(ergebnis, sicherheit, "karteikarte"));
+  return zeile ?? null;
+}
+
 export function karteikartenRouten({ db, gateway }: { db: Datenbank; gateway: Gateway }) {
   const routen = new Hono<Angemeldet>();
 
@@ -316,39 +356,12 @@ export function karteikartenRouten({ db, gateway }: { db: Datenbank; gateway: Ga
     }
   });
 
-  // Die Selbstbewertung beim Wiederholen: Sie schreibt die nächste Fälligkeit nach FSRS fest (Ticket 32) und setzt den Stand
-  // des Lernziels wie in der Zwischenfrage. Der Versuch hat keine Session (Ticket 156).
+  // Die Selbstbewertung beim Wiederholen.
   routen.post("/karten/:id/wiederholung", async (c) => {
     const id = idPflicht(c);
-    const { ergebnis, sicherheit, antwort } = await eingabeLesen(c, wiederholungSchema);
+    const wiederholung = await eingabeLesen(c, wiederholungSchema);
     const karte = await alsPerson(db, c.var.personId, async (tx) => {
-      const [bisher] = await tx.select().from(karteikarte).where(eq(karteikarte.id, id)).for("update");
-      if (!bisher) return null;
-      const jetzt = new Date();
-      const [zeile] = await tx
-        .update(karteikarte)
-        .set(wiederholt(bisher, STUFE_NACH_ERGEBNIS[ergebnis], jetzt))
-        .where(eq(karteikarte.id, id))
-        .returning();
-      await fehlerGeuebt(tx, bisher.fehlerVersuchId, ergebnis);
-      const [v] = await tx
-        .insert(versuch)
-        .values({
-          personId: c.var.personId,
-          sessionId: null,
-          art: "karteikarte",
-          frage: bisher.frage,
-          lernzielId: bisher.lernzielId,
-          karteikarteId: bisher.id,
-          gestelltAm: jetzt,
-          antwort: antwort === "" ? null : antwort,
-          sicherheit,
-          beantwortetAm: jetzt,
-        })
-        .returning({ id: versuch.id });
-      if (!v) throw new Error("Versuch beim Wiederholen nicht gespeichert");
-      await tx.insert(bewertungspunkt).values({ personId: c.var.personId, versuchId: v.id, nr: 1, wortlaut: bisher.antwort, pruefergebnis: "unbelegt" });
-      await selbstbewertungFesthalten(tx, { id: v.id, lernzielId: bisher.lernzielId, sicherheit }, selbstbewertungFolgen(ergebnis, sicherheit, "karteikarte"));
+      const zeile = await wiederholungFesthalten(tx, c.var.personId, id, wiederholung);
       return zeile ? karteMitNummer(tx, zeile) : null;
     });
     if (!karte) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);

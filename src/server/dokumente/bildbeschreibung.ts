@@ -1,3 +1,4 @@
+import { dateiseite, originalseite, type Seitenlage } from "../../shared/seitenbereich";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { alsPerson, type Datenbank } from "../db/client";
@@ -147,10 +148,10 @@ export interface Beschreibauftrag {
   /** Alle eingelesenen Seiten. Jev und das Modell sehen nur die gemeldeten (`meldegruende`, Ticket 342). */
   seiten: EingeleseneSeite[];
   /**
-   * Die Seitenzahl der ersten Seite der Datei im Original (Ticket 66). `seiten` zählen wie das Original, die Datei ab 1.
-   * Ohne Angabe 1.
+   * Welche Seiten des Originals die Datei enthält (Tickets 66 und 629). `seiten` zählen wie das Original, die Datei ab 1.
+   * Ohne Angabe das ganze PDF.
    */
-  ersteSeite?: number;
+  lage?: Seitenlage;
 }
 
 /**
@@ -167,9 +168,10 @@ export interface Beschreibauftrag {
  */
 export async function bilderBeschreiben(
   { db, gateway, leser = null }: { db: Datenbank; gateway: Gateway; leser?: Leserwahl | null },
-  { personId, dokumentId, daten, seiten, ersteSeite = 1 }: Beschreibauftrag,
+  { personId, dokumentId, daten, seiten, lage = { ersteSeite: 1 } }: Beschreibauftrag,
 ): Promise<void> {
-  const versatz = ersteSeite - 1;
+  /** Die Seite der Datei zu einer Seite im Original. `seiten` hat eine Zeile je Seite der Datei. */
+  const inDateiZu = (nr: number) => dateiseite({ ...lage, seitenzahl: seiten.length }, nr) ?? 0;
   const markiert = new Map(seiten.filter((s) => s.meldegruende.length > 0).map((s) => [s.nr, s]));
   if (markiert.size === 0) return;
   const frage = leser === null ? LESERFRAGE : leserfrageMit(await bildkriteriumLesen(db, personId));
@@ -193,8 +195,8 @@ export async function bilderBeschreiben(
     return true;
   };
   try {
-    for await (const { nr: inDatei, png } of seitenAlsBilder(daten, [...markiert.keys()].map((nr) => nr - versatz))) {
-      const nr = inDatei + versatz;
+    for await (const { nr: inDatei, png } of seitenAlsBilder(daten, [...markiert.keys()].map(inDateiZu))) {
+      const nr = originalseite(lage, inDatei);
       try {
         const gewaehlt = await leserWaehlen(leser, personId, png, frage);
         await alsPerson(db, personId, (tx) => tx.insert(leserwahl).values({ personId, dokumentId, nr, ...gewaehlt }));
@@ -216,12 +218,12 @@ export async function bilderBeschreiben(
 
   let gelesen: Map<number, string> | null = null;
   try {
-    gelesen = await mistral.lesen(personId, daten, fuerMistral.map(({ nr }) => nr - versatz));
+    gelesen = await mistral.lesen(personId, daten, fuerMistral.map(({ nr }) => inDateiZu(nr)));
   } catch (fehler) {
     console.error(`Mistral für Dokument ${dokumentId} gescheitert, es liest das günstige Modell:`, fehler instanceof Error ? fehler.message : fehler);
   }
   for (const { nr, png } of fuerMistral) {
-    const text = gelesen?.get(nr - versatz);
+    const text = gelesen?.get(inDateiZu(nr));
     if (text === undefined) {
       if (!(await guenstigLesen(nr, png))) return;
       continue;

@@ -46,6 +46,11 @@ Var oeffnenFeld
     StrCpy $eingabe $INSTDIR
     Call zielPruefen
     ${if} $fehler != ""
+      ; Ticket 633: Turned hat sich zum Aktualisieren beendet. Es geht mit der alten Version wieder auf.
+      ${if} ${isForceRun}
+      ${andIf} $bisher != ""
+        Exec '"$bisher\${APP_EXECUTABLE_FILENAME}"'
+      ${endIf}
       SetErrorLevel 3
       Quit
     ${endIf}

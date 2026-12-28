@@ -279,7 +279,7 @@ export class Nachbau {
     if (pfad === "/api/weitermachen") return this.json(this.weitermachen());
     if (pfad === "/api/aktivitaet") return this.json({ minuten: [] });
     if (pfad === "/api/modellzugang") {
-      return this.json({ verfuegbar: false, stand: { modus: "turned" }, auswahl: { gut: [], guenstig: [] }, standard: null, claudeCode: null, chatgpt: null });
+      return this.json({ verfuegbar: false, stand: { modus: "turned" }, auswahl: { gut: [], guenstig: [] }, standard: null, claudeCode: null, chatgpt: null, lokal: null });
     }
     if (pfad === "/api/dienstschluessel") {
       const keiner = { typesafe: false, deepgram: false, tavily: false, mistral: false, cohere: false };

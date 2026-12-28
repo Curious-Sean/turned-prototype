@@ -22,17 +22,18 @@ import { z } from "zod";
 import { alsPerson, type Datenbank } from "../db/client";
 import { tokenverbrauch } from "../db/schema";
 import { svgBloeckeKuerzen } from "../../shared/svg-diagramm";
-import type { Arbeitsschritt, Modus, ZweckDesAufrufs, Rolle, VerbrauchAnbieter } from "../../shared/schemas";
-import { sprachmodell, type Anbieter, type ModellZugang } from "./anbieter";
+import type { Arbeitsschritt, Modellquelle, Modus, ZweckDesAufrufs, Rolle, VerbrauchAnbieter } from "../../shared/schemas";
+import { sprachmodell, type ModellZugang } from "./anbieter";
 import { chatgptKatalog } from "./chatgpt";
 import { CLAUDE_CODE_KATALOG } from "./claude-code";
+import { lokalerKatalog } from "./lokal";
 import type { Kostenlimit } from "./kostenlimit";
 import { kostenBerechnen, type Grenzen, type Modellkatalog, type Preis } from "./katalog";
 import { werkzeugListe, type Werkzeuge } from "./werkzeuge";
 import { AnbieterFehler, wortlautVon } from "../fehlergrund";
 import {
   behandeln,
-  KOMPAKTIERUNG_AB,
+  bleibtAmEnde,
   kontextZuLang,
   bilderAbgelehnt,
   protokollZeile,
@@ -45,7 +46,6 @@ export { KeinSchluessel } from "./anbieter";
 export { kostenlimitAusDatenbank, type Kostenlimit, type Kostenstand, type Wochenkosten } from "./kostenlimit";
 export type { Grenzen, Modellkatalog, Preis } from "./katalog";
 export { ZEICHEN_PRO_AUFRUF, type SeitenWahl, type Werkzeuge, type Werkzeugergebnis } from "./werkzeuge";
-export { KOMPAKTIERUNG_AB } from "./kompaktierung";
 
 // Modell-Gateway, siehe 01-architektur.md, "Modell-Gateway": Auftrag hinein, geprüfte Antwort heraus.
 // Dahinter liegt die API des eingestellten Anbieters mit dem Schlüssel von turned (ADR 0006, Ticket 43).
@@ -93,6 +93,8 @@ export interface VerlaufsEintrag {
  * beginnt. Das volle Protokoll bleibt beim Aufrufer.
  */
 export interface Kompaktierbar {
+  /** Ab so vielen Tokens Eingabe kompaktiert das Gateway, die Einstellung "Gespräch zusammenfassen ab" (Ticket 634). */
+  ab: number;
   /** Eingabe-Tokens des letzten Aufrufs in diesem Gespräch, wie der Anbieter sie meldete. null: Das Gateway schätzt. */
   zuletztGemeldet: number | null;
   /** Ab jetzt stehen statt der ersten `ersetzt` Einträge des übergebenen Verlaufs die Einträge `durch`. */
@@ -129,7 +131,7 @@ export interface Auftrag {
    */
   werkzeuge?: Werkzeuge;
   /**
-   * Erreicht die Eingabe `KOMPAKTIERUNG_AB` Tokens oder meldet der Anbieter "Kontext zu lang", fasst das Lehrmodell den
+   * Erreicht die Eingabe `ab` Tokens oder meldet der Anbieter "Kontext zu lang", fasst das Lehrmodell den
    * älteren Verlauf zusammen. Ohne Angabe kompaktiert das Gateway nie.
    */
   kompaktierung?: Kompaktierbar;
@@ -242,7 +244,7 @@ export interface Verbrauch {
   ausgabeTokens: number | null;
   /** Dauer der Tonaufnahme in Sekunden, nur bei Deepgram (Ticket 203). Fehlt oder null bei allen übrigen Aufrufen. */
   tonSekunden?: number | null;
-  /** null: Der Modellkatalog nennt keinen Preis, nur im Modus "eigenerSchluessel" (Ticket 51), der Aufruf lief über Claude Code (Ticket 466) oder ChatGPT (Ticket 584), oder Jev meldet keine Tokens (Ticket 133). */
+  /** null: Der Modellkatalog nennt keinen Preis, nur im Modus "eigenerSchluessel" (Ticket 51), der Aufruf lief über Claude Code (Ticket 466) oder ChatGPT (Ticket 584) oder eine eigene Adresse (Ticket 634), oder Jev meldet keine Tokens (Ticket 133). */
   kostenDollar: number | null;
   /** Wer den Aufruf bezahlt, ADR 0007. Das Kostenlimit zählt nur "turned". */
   modus: Modus;
@@ -262,7 +264,7 @@ export type GatewayEinstellungen = ModellZugang & {
    * Wer zahlt, ADR 0007, Ticket 51. Ohne Angabe "turned": Das Gateway prüft das Kostenlimit und braucht den Preis.
    * "eigenerSchluessel": kein Kostenlimit, und ein Modell ohne Preis im Katalog antwortet mit leeren Kosten.
    * "claudeCode" (Ticket 466): kein Kostenlimit, Kosten immer leer, Fähigkeiten aus `CLAUDE_CODE_KATALOG`.
-   * "chatgpt" (Ticket 584): ebenso, Fähigkeiten aus dem Selbsttest (`chatgptKatalog`).
+   * "chatgpt" (Ticket 584) und "lokal" (Ticket 634): ebenso, Fähigkeiten aus dem Selbsttest.
    */
   modus?: Modus;
   /**
@@ -443,7 +445,7 @@ function gemeldeteKosten(metadaten: ProviderMetadata | undefined): number | null
 
 function verbrauchAus(
   auftrag: Auftrag,
-  anbieter: Anbieter,
+  anbieter: Modellquelle,
   modell: string,
   usage: LanguageModelUsage,
   preis: Preis | undefined,
@@ -485,7 +487,9 @@ export function gatewayErstellen({
   ...zugang
 }: GatewayEinstellungen): Gateway {
   const modell = sprachmodell(zugang);
-  const katalog = modus === "claudeCode" ? CLAUDE_CODE_KATALOG : zugang.chatgpt ? chatgptKatalog(zugang.chatgpt.faehigkeiten) : modellkatalog;
+  const katalog = modus === "claudeCode" ? CLAUDE_CODE_KATALOG : zugang.chatgpt ? chatgptKatalog(zugang.chatgpt.faehigkeiten) : zugang.lokal ? lokalerKatalog(zugang.lokal.faehigkeiten) : modellkatalog;
+  /** Der Name für Protokoll, Verbrauch und Fehler. */
+  const anbieter: Modellquelle = zugang.lokal ? "lokal" : zugang.anbieter;
   const bilder = () => katalog.bilder(zugang.anbieter, zugang.modell);
 
   /**
@@ -518,18 +522,19 @@ export function gatewayErstellen({
       if (stand.erreicht) throw new KostenlimitErreicht(stand.bis);
     }
     if (mitTon(auftrag) && !katalog.ton(zugang.anbieter, zugang.modell)) {
-      throw new KeinAudio(`${zugang.modell} von ${zugang.anbieter} versteht laut Modellkatalog keinen Ton`);
+      throw new KeinAudio(`${zugang.modell} von ${anbieter} versteht laut Modellkatalog keinen Ton`);
     }
     if (auftrag.zweck === "bildbeschreibung" && !bilder()) {
-      throw new KeineBilder(`${zugang.modell} von ${zugang.anbieter} liest laut Modellkatalog keine Bilder`);
+      throw new KeineBilder(`${zugang.modell} von ${anbieter} liest laut Modellkatalog keine Bilder`);
     }
     const preis = katalog.preis(zugang.anbieter, zugang.modell);
-    if (preis === undefined && modus === "turned") throw new Error(`Der Modellkatalog nennt keinen Preis für ${zugang.modell} von ${zugang.anbieter}`);
+    if (preis === undefined && modus === "turned") throw new Error(`Der Modellkatalog nennt keinen Preis für ${zugang.modell} von ${anbieter}`);
     const instructions = systemNachrichten(auftrag);
     const eingabe = eingabeSchaetzen(instructions, messages, form && form.weg !== "text" ? form.schema : undefined);
     const ergebnis = streamText({
       model: modell,
-      maxOutputTokens: ausgabegrenze(katalog.grenzen(zugang.anbieter, zugang.modell), eingabe),
+      // Ticket 634: Das Kontextfenster eines lokalen Modells kennt nur sein Server, er begrenzt die Ausgabe selbst.
+      ...(zugang.lokal ? {} : { maxOutputTokens: ausgabegrenze(katalog.grenzen(zugang.anbieter, zugang.modell), eingabe) }),
       instructions,
       messages,
       stopWhen: isStepCount(form?.weg === "werkzeug" && !auftrag.werkzeuge ? 1 : MAX_RUNDEN + 1),
@@ -563,7 +568,7 @@ export function gatewayErstellen({
         reasoningTokens = plus(reasoningTokens, teil.usage.outputTokenDetails.reasoningTokens);
         await protokoll(
           auftrag.personId,
-          verbrauchAus(auftrag, zugang.anbieter, teil.response.modelId, teil.usage, preis, modus, jetzt()),
+          verbrauchAus(auftrag, anbieter, teil.response.modelId, teil.usage, preis, modus, jetzt()),
           gemeldeteKosten(teil.providerMetadata),
         );
       } else if (teil.type === "error" && form?.weg === "werkzeug" && ToolChoiceViolationError.isInstance(teil.error)) {
@@ -600,7 +605,7 @@ export function gatewayErstellen({
   async function kompaktieren(auftrag: Auftrag, k: Kompaktierbar): Promise<Auftrag> {
     const bisher = angewandt.get(k);
     const verlauf = bisher ? [...bisher.durch, ...auftrag.verlauf.slice(bisher.ersetzt)] : auftrag.verlauf;
-    const ab = schnitt(verlauf, { zeichenProToken: ZEICHEN_PRO_TOKEN, bildTokens: BILD_TOKENS });
+    const ab = schnitt(verlauf, { zeichenProToken: ZEICHEN_PRO_TOKEN, bildTokens: BILD_TOKENS, bleibtTokens: bleibtAmEnde(k.ab) });
     if (ab === 0) return auftrag;
     const alt: Behandlung[] = verlauf.slice(0, ab).map((e) => behandeln(e, auftrag.werkzeuge !== undefined));
     const durch: VerlaufsEintrag[] = [];
@@ -641,7 +646,7 @@ export function gatewayErstellen({
   }
 
   /**
-   * Führt `lauf` mit dem Auftrag aus, kompaktiert vorher ab `KOMPAKTIERUNG_AB` Tokens und nach der Meldung "Kontext zu
+   * Führt `lauf` mit dem Auftrag aus, kompaktiert vorher ab `Kompaktierbar.ab` Tokens und nach der Meldung "Kontext zu
    * lang" einmal, mit neuem Versuch. Hat das Modell schon Text gezeigt, versucht es nicht neu: Die Person sähe ihn
    * doppelt. Ohne `kompaktierung` im Auftrag ruft es nur `lauf`.
    */
@@ -652,12 +657,12 @@ export function gatewayErstellen({
     let a: Auftrag = bisher ? { ...auftrag, verlauf: [...bisher.durch, ...auftrag.verlauf.slice(bisher.ersetzt)] } : auftrag;
     // Nach einer Kompaktierung ist die gemeldete Zahl veraltet, dann gilt die Schätzung.
     const stand = (bisher ? null : k.zuletztGemeldet) ?? eingabeSchaetzen(systemNachrichten(a), nachrichten(a, bilder()));
-    if (stand >= KOMPAKTIERUNG_AB) a = await kompaktieren(auftrag, k);
+    if (stand >= k.ab) a = await kompaktieren(auftrag, k);
     try {
       return await lauf(a);
     } catch (fehler) {
       if (!kontextZuLang(fehler) || gezeigt()) throw fehler;
-      melden(`Kontext zu lang laut ${zugang.anbieter} ${zugang.modell}, Zweck ${auftrag.zweck}: kompaktiere und versuche einmal neu`);
+      melden(`Kontext zu lang laut ${anbieter} ${zugang.modell}, Zweck ${auftrag.zweck}: kompaktiere und versuche einmal neu`);
       return lauf(await kompaktieren(auftrag, k));
     }
   }
@@ -669,7 +674,7 @@ export function gatewayErstellen({
     } catch (fehler) {
       const mitBild = bilder() && auftrag.verlauf.some((n) => n.bild ?? n.weitereBilder?.length);
       if (!mitBild || !bilderAbgelehnt(fehler)) throw fehler;
-      throw new BilderAbgelehnt(`${zugang.anbieter} ${zugang.modell} lehnt die Bilder ab: ${fehler instanceof Error ? fehler.message : String(fehler)}`, { cause: fehler });
+      throw new BilderAbgelehnt(`${anbieter} ${zugang.modell} lehnt die Bilder ab: ${fehler instanceof Error ? fehler.message : String(fehler)}`, { cause: fehler });
     }
   }
 
@@ -687,7 +692,7 @@ export function gatewayErstellen({
       const vomAnbieterGemeldet = APICallError.isInstance(roh) || (fehler instanceof Error && vomAnbieter.has(fehler));
       if (!vomAnbieterGemeldet) throw fehler;
       const status = APICallError.isInstance(roh) ? roh.statusCode : undefined;
-      throw new AnbieterFehler(zugang.anbieter, zugang.modell, status, wortlautVon(roh), { cause: fehler });
+      throw new AnbieterFehler(anbieter, zugang.modell, status, wortlautVon(roh), { cause: fehler });
     }
   }
 
@@ -741,7 +746,7 @@ export function gatewayErstellen({
       fehler = geprueft.fehler;
       melden(
         `Antwort ohne verlangte Form, Versuch ${String(versuch)} von 2, Zweck ${auftrag.zweck}, ` +
-          `${zugang.anbieter} ${zugang.modell}: ${fehler}\n${abbruchText(runde)}\nRohantwort: ${gekuerzt(text)}`,
+          `${anbieter} ${zugang.modell}: ${fehler}\n${abbruchText(runde)}\nRohantwort: ${gekuerzt(text)}`,
       );
       if (formAufruf) {
         // Der Fehler geht als Ergebnis des Aufrufs zurück, so wie die API einen gescheiterten Aufruf erwartet.

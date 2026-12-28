@@ -2,7 +2,7 @@
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
-import { lernstandHinterlegen } from "../desktop/dienst/lernstand";
+import { lernstandHinterlegen, zielErreichtBis } from "../desktop/dienst/lernstand";
 import { testordnerAnlegen } from "../scripts/testablage";
 import { freieSession, personAnmelden, umgebungErstellen, type Umgebung } from "./umgebung";
 
@@ -62,4 +62,9 @@ test("offen ist die Session auch in der Pause, danach oder nach dem Abschluss ni
   await u.alsVerwaltung("UPDATE session SET status = 'laeuft'; DELETE FROM aktivitaet");
   await lernen(8, 1, sessionId);
   expect(await stand()).toMatchObject({ sessionOffen: false });
+});
+
+test("ein Ziel pro Woche gilt bis Sonntag, auch wenn die Woche im Vormonat begann (Ticket 632)", () => {
+  const woche = { art: "woche" as const, minuten: 60 };
+  expect(zielErreichtBis(woche, { heute: 0, woche: 60 }, new Date(2027, 0, 1, 12))).toBe("2027-01-03");
 });

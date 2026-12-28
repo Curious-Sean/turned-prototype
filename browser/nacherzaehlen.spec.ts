@@ -45,7 +45,7 @@ test("eine abgeschlossene Session aus der grossen Ansicht nacherzählen, Turny b
   await expect(liste.getByRole("list", { name: de["grosse_liste.jetzt"] }).getByRole("listitem")).toHaveText([/Herzinsuffizienz verstehen/]);
   await liste.getByRole("button", { name: `${de["start.nacherzaehlen"]}: ${SESSION.name}` }).click();
 
-  await expect(page.getByText(/Nacherzählung „Herzinsuffizienz verstehen“/)).toBeVisible();
+  await expect(page.getByText(/^Was weisst du noch über „/)).toBeVisible();
   await page.getByRole("textbox", { name: de["abschluss.nacherzaehlung"] }).fill("Vorlast, Nachlast, ACE-Hemmer senken die Nachlast.");
   await page.getByRole("button", { name: de["abschluss.senden"] }).click();
 
@@ -71,7 +71,7 @@ test("eine fällige Nacherzählung steht auf der Übersicht, der Filter blendet 
   await expect(start.getByRole("listitem")).toHaveText([/Herzinsuffizienz verstehen/, /Freie Session/]);
 
   await start.getByRole("button", { name: `${de["start.nacherzaehlen"]}: ${SESSION.name}` }).click();
-  await expect(page.getByText(/Nacherzählung „Herzinsuffizienz verstehen“/)).toBeVisible();
+  await expect(page.getByText(/^Was weisst du noch über „/)).toBeVisible();
   await page.getByRole("button", { name: de["wiederholen.beenden"], exact: true }).click();
   await expect(start).toBeVisible();
 });
@@ -103,7 +103,7 @@ test("die Themenseite hat je abgeschlossene Session einen Knopf Nacherzählen (T
   await expect(sessions.getByText(de["wiederholen.session.offen_nacherzaehlung"])).toBeVisible();
   await sessions.getByRole("button", { name: de["thema.nacherzaehlen"], exact: true }).click();
 
-  await expect(page.getByText(/Nacherzählung „Herzinsuffizienz verstehen“/)).toBeVisible();
+  await expect(page.getByText(/^Was weisst du noch über „/)).toBeVisible();
   await page.getByRole("button", { name: de["wiederholen.beenden"], exact: true }).click();
   await expect(page.getByRole("heading", { name: "Kardiologie" })).toBeVisible();
 });

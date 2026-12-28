@@ -63,6 +63,7 @@ export const eLearningFassungSchema = z.object({
       zeitstempelPosition: zeitstempelPositionSchema.nullable(),
       seitenzahl: z.number().int(),
       ersteSeite: z.number().int(),
+      originalseiten: z.array(z.number().int()).nullish(),
       bildseiten: z.array(z.number().int()).nullable(),
       woerter: z.number().int().nullable(),
       nichtVertraulichAm: z.string(),

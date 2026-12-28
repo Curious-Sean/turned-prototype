@@ -985,8 +985,12 @@ label.dateiwahl:focus-within { outline: 2px solid var(--gruen-hell); }
 .dateiwahl-reihe label.dateiwahl { flex: 1; }
 label.dateiwahl.darueber { border-color: var(--gruen-hell); background: var(--flaeche-tief); }
 /* Ticket 66: "von Seite" und "bis Seite" nebeneinander unter der Dateiwahl. */
-.seitenbereich { display: flex; gap: 12px; }
-.seitenbereich .feld { flex: 1; }
+/* Ticket 629: Seiten eines PDFs wählen, als Text oder in der Vorschau. */
+.seitenwahl { display: flex; flex-direction: column; gap: 10px; }
+.seitenwahl-vorschau { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; max-height: 42vh; overflow-y: auto; padding: 3px; }
+.seitenwahl-vorschau button { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 5px; border: 2px solid transparent; border-radius: 6px; background: var(--flaeche-tief); color: var(--tinte-leise); font-size: var(--s-neben); cursor: pointer; }
+.seitenwahl-vorschau button[aria-pressed="true"] { border-color: var(--gruen); color: var(--tinte); font-weight: 600; }
+.seitenwahl-vorschau canvas { width: 100% !important; aspect-ratio: 210 / 297; background: #fff; }
 .datei-gewaehlt { font-size: var(--s-text); display: flex; flex-direction: column; gap: 2px; }
 /* Ticket 492: Vorschlag der Probe-PDFs in "Neues Thema". */
 .probe-pdfs { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--gruen-hell); border-radius: 5px; padding: 12px; }
@@ -2473,6 +2477,8 @@ button.plan-knopf.an { background: var(--kopf); color: var(--weiss); }
   width: 52px; border: 1px solid var(--rand); background: var(--weiss); border-radius: 3px; padding: 4px 6px;
   font-family: var(--schrift-marke); font-size: var(--s-ziffer); text-align: right;
 }
+/* Sechsstellige Zahlen, etwa Tokens (Ticket 634). */
+.einstellungen-zeile input[type="number"][max="170000"] { width: 92px; }
 .einstellungen-einheit { color: var(--tinte-leise); width: 24px; }
 /* Ticket 305: die Websites für "Leitlinien & Behörden" unter "Externe Evidenz". */
 .einstellungen-websites ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -2533,6 +2539,13 @@ button.plan-knopf.an { background: var(--kopf); color: var(--weiss); }
 .hilfe-eintrag:hover { background: var(--flaeche-tief); }
 .hilfe-eintrag > .leise-symbol:first-child { color: var(--tinte-leise); }
 .hilfe-version { padding: 7px 4px; }
+.hilfe-aktualisierung { padding: 5px 4px; font-size: var(--s-text); }
+/* Ticket 633: die Frage nach dem Aktualisieren. Rechts, damit die Einblendung in der Mitte frei bleibt. */
+.aktualisierungsfrage {
+  position: fixed; right: 24px; bottom: 24px; z-index: 89; display: flex; align-items: center; gap: 12px; max-width: min(420px, calc(100vw - 48px));
+  box-sizing: border-box; background: var(--weiss); border: 1px solid var(--rand-karte); border-radius: 6px; padding: 10px 10px 10px 14px;
+  font-size: var(--s-text); box-shadow: 0 10px 26px rgba(0, 0, 0, .2);
+}
 .hilfe-faq { display: flex; flex-direction: column; padding: 0 4px 6px 32px; }
 .hilfe-frage { border-bottom: 1px solid var(--flaeche-tief); }
 .hilfe-frage > button {
@@ -2812,6 +2825,8 @@ main.textseite p.klein { font-size: var(--s-neben); color: var(--tinte-leise); }
 .modellzugang-modus { display: flex; flex-direction: column; gap: 6px; font-size: var(--s-text); }
 .modellzugang-modus label { display: flex; align-items: center; gap: 8px; }
 .modellzugang-form { display: flex; flex-direction: column; gap: 8px; }
+/* Ticket 634: "Modelle laden" ist ein Nebenknopf, der Rand macht ihn neben den Feldern als Knopf erkennbar. */
+.modellzugang-form .lokal-laden { align-self: flex-start; border: 1px solid var(--rand); border-radius: 3px; padding: 6px 12px; }
 /* Ticket 618: Fortschritt beim Holen von Claude Code. */
 .claudecode-fortschritt { width: 100%; height: 8px; appearance: none; border: 0; border-radius: 4px; background: var(--linie); overflow: hidden; }
 .claudecode-fortschritt::-webkit-progress-bar { background: var(--linie); }
@@ -3860,3 +3875,38 @@ main.session-seite .abschnitt-titel { font-size: var(--s-neben); font-weight: va
 .ablauf-fuss { display: flex; justify-content: space-between; gap: 12px; }
 .ablauf-fuss .link { min-height: 32px; }
 .hinweis-ablauf { margin-top: 4px; }
+
+/* Ticket 626: Schach. Breit steht die Karte neben dem Brett, schmal darüber. */
+.schach-kasten { flex-direction: row; align-items: center; }
+.schach-titel { font-weight: var(--normal); font-size: var(--s-titel); margin: 0; }
+.schach-wahl { max-width: 560px; gap: 14px; }
+.schach-zeile { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; font-size: var(--s-text); }
+.schach-zeile select { border: 1px solid var(--rand); border-radius: 4px; padding: 6px 10px; font-size: var(--s-neben); background: var(--weiss); max-width: 100%; }
+.schach-wahl > button.haupt { align-self: flex-end; }
+.schach-regeln summary { cursor: pointer; font-size: var(--s-neben); color: var(--tinte-leise); }
+.schach-regeln .schach-zeile { margin-top: 12px; }
+.schach-neu { align-self: flex-start; }
+.schach-tisch { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 22px; align-items: start; }
+.schach-brett { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); border: 1px solid var(--rand-karte); border-radius: 6px; overflow: hidden; box-shadow: 0 2px 0 var(--kante); }
+.schach-feld { aspect-ratio: 1; border: 0; padding: 4%; margin: 0; background: var(--flaeche); position: relative; cursor: pointer; display: block; min-width: 0; }
+.schach-feld.dunkel-feld { background: var(--kopf-leise); }
+.schach-feld.letzter { box-shadow: inset 0 0 0 100px color-mix(in srgb, var(--kopf) 16%, transparent); }
+.schach-feld.gewaehlt { box-shadow: inset 0 0 0 100px color-mix(in srgb, var(--gruen-hell) 55%, transparent); }
+.schach-feld.bedroht { box-shadow: inset 0 0 0 4px var(--fehler); }
+.schach-feld:focus-visible { outline: 3px solid var(--kopf); outline-offset: -3px; z-index: 1; }
+.schach-feld.ziel::after { content: ""; position: absolute; inset: 36%; border-radius: 50%; background: var(--gruen); }
+.schach-feld.ziel-figur::after { content: ""; position: absolute; inset: 4%; border-radius: 50%; border: 3px solid var(--gruen); }
+.schach-figur { width: 100%; height: 100%; display: block; stroke-width: 3; stroke-linejoin: round; }
+.schach-figur.weiss { fill: var(--weiss); stroke: var(--kopf); }
+.schach-figur.schwarz { fill: var(--kopf); stroke: var(--weiss); stroke-width: 1.5; }
+.schach-seite { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.schach-stand { display: flex; align-items: center; gap: 12px; }
+.schach-stand h2 { font-weight: var(--normal); font-size: var(--s-titel); margin: 0; }
+.schach-uhr { font-family: var(--schrift-marke); font-size: var(--s-titel); font-weight: var(--halbfett); }
+.schach-uhr.steht { color: var(--tinte-leise); }
+.schach-umwandlung { display: flex; gap: 8px; }
+.schach-umwandlung button { flex: 1; padding: 6px; }
+@media (max-width: 760px) {
+  .schach-tisch { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .schach-seite { order: -1; }
+}

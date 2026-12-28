@@ -27,7 +27,7 @@ Turned has no single sign-on. An administrator creates each account.
 
 **Not yet tested.** Nobody has followed this guide on a real server yet. Expect gaps and report them as an issue.
 
-- At least 4 GB of memory and 40 GB of disk space. Measured without Docker, Turned and its database used up to 2 GB while three large PDFs of 90 MB were read at the same time, and building the image takes up to 1.2 GB more. Uploaded documents take about as much space as the files themselves.
+- At least 4 GB of memory, and 10 GB of disk space for the system and Turned, plus about the size of everyone's documents, twice if you keep backups on the server. Measured without Docker, Turned and its database used up to 2 GB while three large PDFs of 90 MB were read at the same time, and building the image takes up to 1.2 GB more. Uploaded documents take about as much space as the files themselves.
 - A Linux server with [Docker Engine](https://docs.docker.com/engine/install/) and a current version of Docker Compose, and `git`.
 - A domain name, for example `learn.example.org`, whose DNS records point to this server.
 - Ports 80 and 443 reachable from the internet, so that Caddy can get a certificate. Close all other incoming ports except the one for your own access. If the server is only reachable in your internal network, this guide does not work as written.

@@ -6,7 +6,8 @@ import { ausGezogenem, ausOrdnerwahl, einzelneDatei, seitenzahl, type Auswahl } 
 import { DokumentLoeschen } from "./DokumentLoeschen";
 import { useT } from "./sprache";
 import { eigeneBildseiten, pdfSchneiden, pdfSeitenzahl } from "../shared/pdf-schneiden";
-import { bereichPruefen } from "../shared/seitenbereich";
+import { lageAus, seitenLesen } from "../shared/seitenbereich";
+import { Seitenwahl } from "./Seitenwahl";
 import { Fehlermeldung } from "./Meldefenster";
 import { Icon, type IconName } from "./Icon";
 import { DialogHintergrund } from "./DialogHintergrund";
@@ -271,49 +272,6 @@ function TranskriptWahl(props: { angabe: TranskriptAngabe | null; aendern: (anga
   );
 }
 
-/** Was die Person in "von Seite" und "bis Seite" tippt. Leer heisst: vom Anfang oder bis zum Ende des PDFs. */
-export interface BereichEingabe {
-  von: string;
-  bis: string;
-}
-
-/**
- * Zwei schlichte Zahlenfelder "von Seite" und "bis Seite" unter der Dateiwahl, nur bei einem PDF (Ticket 66). Beide leer
- * heisst: das ganze PDF. Das Mockup hat sie nicht, siehe Ticket.
- */
-function SeitenbereichWahl(props: { bereich: BereichEingabe; aendern: (bereich: BereichEingabe) => void }) {
-  const t = useT();
-  const { bereich, aendern } = props;
-  return (
-    <div className="seitenbereich">
-      <label className="feld">
-        <span className="feldname">{t("upload.von_seite")}</span>
-        <input
-          type="number"
-          min={1}
-          step={1}
-          value={bereich.von}
-          onChange={(e) => {
-            aendern({ ...bereich, von: e.target.value });
-          }}
-        />
-      </label>
-      <label className="feld">
-        <span className="feldname">{t("upload.bis_seite")}</span>
-        <input
-          type="number"
-          min={1}
-          step={1}
-          value={bereich.bis}
-          onChange={(e) => {
-            aendern({ ...bereich, bis: e.target.value });
-          }}
-        />
-      </label>
-    </div>
-  );
-}
-
 /** Ein eigenes Format braucht ein Beispiel mit mindestens einer Ziffer, sonst lehnt der Server ab. */
 function angabeVollstaendig(angabe: TranskriptAngabe | null): boolean {
   return angabe?.zeitstempelformat !== "eigen" || /\d/.test(angabe.zeitstempelBeispiel);
@@ -335,13 +293,14 @@ export function HochladenDialog(props: {
 }) {
   const t = useT();
   const [auswahl, setAuswahl] = useState<Auswahl | null>(null);
-  /** Die einzeln gewählte Datei. Nur bei ihr gibt es Seitenbereich und Transkript. */
+  /** Die einzeln gewählte Datei. Nur bei ihr gibt es die Wahl der Seiten und Transkript. */
   const datei = auswahl && !auswahl.ordner ? (auswahl.dateien[0]?.datei ?? null) : null;
   const [transkript, setTranskript] = useState<TranskriptAngabe | null>(null);
-  const [bereich, setBereich] = useState<BereichEingabe>({ von: "", bis: "" });
+  /** Das Feld "Seiten", etwa "1-3, 7". Leer heisst das ganze PDF. */
+  const [seitentext, setSeitentext] = useState("");
   const [nichtVertraulich, setNichtVertraulich] = useState(false);
   const [sendet, setSendet] = useState(false);
-  /** Warum der Dialog den Upload vor dem Senden abgelehnt hat, etwa ein Seitenbereich ausserhalb des PDFs. */
+  /** Warum der Dialog den Upload vor dem Senden abgelehnt hat, etwa eine Seite, die es im PDF nicht gibt. */
   const [abgelehnt, setAbgelehnt] = useState<string | null>(null);
   /** Nur .txt und .md lassen sich als Transkript angeben. */
   const textdatei = datei !== null && artAusName(datei.name) === "text";
@@ -392,33 +351,23 @@ export function HochladenDialog(props: {
     setSendet(true);
     setAbgelehnt(null);
     let senden: File = datei;
-    let ausschnitt: { ersteSeite: number; bildseiten: number[] } | null = null;
-    if (pdf && (bereich.von.trim() !== "" || bereich.bis.trim() !== "")) {
+    let ausschnitt: Parameters<typeof dokumentHochladen>[4] = null;
+    if (pdf && seitentext.trim() !== "") {
       const daten = new Uint8Array(await datei.arrayBuffer());
       const seitenzahl = await pdfSeitenzahl(daten);
-      if (seitenzahl === null) {
+      const gewaehlt = seitenzahl === null ? null : seitenLesen(seitentext, seitenzahl);
+      if (seitenzahl === null || gewaehlt === null) {
         setSendet(false);
-        setAbgelehnt(t("upload.fehler.datei_unlesbar"));
+        setAbgelehnt(seitenzahl === null ? t("upload.fehler.datei_unlesbar") : t("upload.fehler.seiten", { n: String(seitenzahl) }));
         return;
       }
-      const geprueft = bereichPruefen(bereich, seitenzahl);
-      if (!geprueft.ok) {
-        setSendet(false);
-        setAbgelehnt(
-          geprueft.grund === "ausserhalb"
-            ? t("upload.fehler.seitenbereich_ausserhalb", { n: String(seitenzahl) })
-            : t("upload.fehler.seitenbereich_verkehrt"),
-        );
-        return;
-      }
-      // Nur der Bereich verlässt den Rechner. Die Seiten mit eigenem Bild bestimmt der Browser am ganzen PDF, nur er
-      // sieht, ob ein Logo auch ausserhalb des Bereichs wiederkehrt. Ein Bereich über das ganze PDF ist das ganze PDF.
-      const gewaehlt = geprueft.bereich;
-      if (gewaehlt && (gewaehlt.von > 1 || gewaehlt.bis < seitenzahl)) {
+      // Nur die gewählten Seiten verlassen den Rechner. Die Seiten mit eigenem Bild bestimmt der Browser am ganzen PDF, nur
+      // er sieht, ob ein Logo auch auf den übrigen Seiten wiederkehrt. Alle Seiten gewählt ist das ganze PDF.
+      if (gewaehlt.length > 0 && gewaehlt.length < seitenzahl) {
         try {
           const [geschnitten, bildseiten] = await Promise.all([pdfSchneiden(daten, gewaehlt), eigeneBildseiten(daten, gewaehlt)]);
           senden = new File([new Uint8Array(geschnitten)], datei.name, { type: datei.type });
-          ausschnitt = { ersteSeite: gewaehlt.von, bildseiten };
+          ausschnitt = { ...lageAus(gewaehlt), bildseiten };
         } catch {
           setSendet(false);
           setAbgelehnt(t("upload.fehler.datei_unlesbar"));
@@ -441,8 +390,15 @@ export function HochladenDialog(props: {
           </button>
         </div>
         <span className="erklaerung">{t("upload.erklaerung")}</span>
-        <DateiWahl auswahl={auswahl} waehlen={setAuswahl} />
-        {pdf && <SeitenbereichWahl bereich={bereich} aendern={setBereich} />}
+        <DateiWahl
+          auswahl={auswahl}
+          waehlen={(neu) => {
+            setAuswahl(neu);
+            setSeitentext("");
+            setAbgelehnt(null);
+          }}
+        />
+        {pdf && <Seitenwahl datei={datei} text={seitentext} aendern={setSeitentext} />}
         {textdatei && <TranskriptWahl angabe={transkript} aendern={setTranskript} />}
         <NichtVertraulich an={nichtVertraulich} aendern={setNichtVertraulich} />
         {abgelehnt && (

@@ -12,7 +12,11 @@ const SPIELRAUM_MINUTEN = 2;
  * Ein offenes Ziel pro Woche nennt keinen Anteil für heute, darum genügt dort, dass die Person heute gelernt hat.
  */
 export function zielErreichtBis(ziel: { art: "tag" | "woche"; minuten: number }, gelernt: { heute: number; woche: number }, jetzt: Date): string | null {
-  if (ziel.art === "woche" && gelernt.woche >= ziel.minuten) return alsTag(new Date(jetzt.getFullYear(), jetzt.getMonth(), wochenbeginn(jetzt).getDate() + 6));
+  if (ziel.art === "woche" && gelernt.woche >= ziel.minuten) {
+    // Jahr, Monat und Tag alle vom Montag: Liegt er im Vormonat, fiele das Ende sonst einen Monat zu spät (Ticket 632).
+    const montag = wochenbeginn(jetzt);
+    return alsTag(new Date(montag.getFullYear(), montag.getMonth(), montag.getDate() + 6));
+  }
   return gelernt.heute >= (ziel.art === "tag" ? ziel.minuten : 1) ? alsTag(jetzt) : null;
 }
 

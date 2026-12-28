@@ -1,3 +1,4 @@
+import { originalseite, type Seitenlage } from "../../shared/seitenbereich";
 import { z } from "zod";
 import type { Dokumentart, Inhaltseintrag, Seite, Zeitstempelformat, ZeitstempelPosition } from "../../shared/schemas";
 import { seitentext } from "../../shared/seitentext";
@@ -139,11 +140,11 @@ export async function vorpruefen(dateiname: string, daten: Uint8Array, angabe = 
 
 /**
  * Ein PDF als Seitenbereich aus einem grösseren PDF (Ticket 66). `ersteSeite`: die erste hochgeladene Seite im Original.
+ * `originalseiten`: alle Seiten im Original, wenn sie Lücken haben (Ticket 629).
  * `bildseiten`: die Seiten mit eigenem Bild, gezählt im Original, wie der Browser sie am ganzen PDF bestimmt hat. Null
  * heisst: nach den Bildern dieser Datei bestimmen, wie bei einem ganzen PDF.
  */
-export interface Ausschnitt {
-  ersteSeite: number;
+export interface Ausschnitt extends Seitenlage {
   bildseiten: number[] | null;
 }
 
@@ -164,17 +165,17 @@ export async function einlesen(
 ): Promise<Einlesung> {
   if (lesart.art !== "pdf") return transkriptEinlesen(dateiname, daten, lesart);
   const [ergebnis, liteparse] = await Promise.all([pdfEinlesen(daten, bildregeln), liteparseGruende(daten)]);
-  const { ersteSeite, bildseiten } = ausschnitt;
-  const versatz = ersteSeite - 1;
+  const { bildseiten } = ausschnitt;
   return {
     ...ergebnis,
     seiten: ergebnis.seiten.map((s) => {
-      const bildlastig = bildseiten === null ? s.bildlastig : bildseiten.includes(s.nr + versatz);
+      const nr = originalseite(ausschnitt, s.nr);
+      const bildlastig = bildseiten === null ? s.bildlastig : bildseiten.includes(nr);
       // LiteParse zählt die Seiten der Datei, nicht des Originals. Ohne LiteParse gilt nur das Skript.
       const meldegruende = [...(liteparse?.[s.nr - 1] ?? []), ...(bildlastig ? [EIGENES_BILD] : [])];
-      return { ...s, nr: s.nr + versatz, bildlastig, meldegruende };
+      return { ...s, nr, bildlastig, meldegruende };
     }),
-    inhaltsverzeichnis: ergebnis.inhaltsverzeichnis.map((e) => ({ ...e, seite: e.seite + versatz })),
+    inhaltsverzeichnis: ergebnis.inhaltsverzeichnis.map((e) => ({ ...e, seite: originalseite(ausschnitt, e.seite) })),
   };
 }
 

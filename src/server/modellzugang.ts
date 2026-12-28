@@ -1,9 +1,10 @@
 import { Hono } from "hono";
 import { html } from "hono/html";
 import { uebersetzen } from "../shared/woerterbuch";
-import { chatgptAnmeldenSchema, chatgptModelleSchema, claudeCodeAnmeldenSchema, claudeCodeSpeichernSchema, modellzugangSpeichernSchema, type ClaudeCodeVorgang, type Fehler, type Modellzugang } from "../shared/schemas";
+import { chatgptAnmeldenSchema, chatgptModelleSchema, claudeCodeAnmeldenSchema, claudeCodeSpeichernSchema, lokaleModelleSuchenSchema, lokalSpeichernSchema, modellzugangSpeichernSchema, type ClaudeCodeVorgang, type Fehler, type LokaleModelle, type Modellzugang } from "../shared/schemas";
 import { SchluesselAbgelehnt, type EigenerSchluessel, type ZugangOhneStandard } from "./eigener-schluessel";
 import { RUECKKEHR_PFAD, type ChatGptZugang } from "./chatgpt-zugang";
+import type { LokalerZugang } from "./lokaler-zugang";
 import type { ClaudeCodeDesktop } from "./claude-code-desktop";
 import type { ClaudeCodeZugang } from "./claude-code-zugang";
 import type { Angemeldet } from "./http";
@@ -40,13 +41,17 @@ export async function standardLesen(modellwahl: Pick<Modellwahl, "seite">): Prom
  *
  * POST /api/modellzugang/chatgpt/anmelden, PUT …/modelle, POST …/pruefen und DELETE /api/modellzugang/chatgpt: "Sign in
  * with ChatGPT" (Ticket 584), nur wenn Turned lokal läuft. Abmelden geht immer.
+ *
+ * POST /api/modellzugang/lokal/modelle, PUT und DELETE /api/modellzugang/lokal: ein Modellserver unter eigener Adresse
+ * (Ticket 634), nur wenn Turned lokal läuft. Ausschalten geht immer.
  */
-export function modellzugangRouten(eigenerSchluessel: EigenerSchluessel, modellwahl?: Pick<Modellwahl, "seite">, claudeCode?: ClaudeCodeZugang, chatgpt?: ChatGptZugang) {
+export function modellzugangRouten(eigenerSchluessel: EigenerSchluessel, modellwahl?: Pick<Modellwahl, "seite">, claudeCode?: ClaudeCodeZugang, chatgpt?: ChatGptZugang, lokal?: LokalerZugang) {
   const routen = new Hono<Angemeldet>();
   const ergaenzt = async (personId: string, zugang: ZugangOhneStandard): Promise<Modellzugang> => {
     const { cli, stand } = (await claudeCode?.lesen(personId)) ?? { cli: null, stand: null };
     const abo = (await chatgpt?.lesen(personId)) ?? { chatgpt: null, stand: null };
-    return { ...zugang, stand: stand ?? abo.stand ?? zugang.stand, chatgpt: abo.chatgpt, standard: modellwahl ? await standardLesen(modellwahl) : null, claudeCode: cli };
+    const server = (await lokal?.lesen(personId)) ?? { lokal: null, stand: null };
+    return { ...zugang, stand: stand ?? abo.stand ?? server.stand ?? zugang.stand, chatgpt: abo.chatgpt, lokal: server.lokal, standard: modellwahl ? await standardLesen(modellwahl) : null, claudeCode: cli };
   };
 
   routen.get("/modellzugang", async (c) => c.json<Modellzugang>(await ergaenzt(c.var.personId, await eigenerSchluessel.lesen(c.var.personId))));
@@ -142,6 +147,36 @@ export function modellzugangRouten(eigenerSchluessel: EigenerSchluessel, modellw
 
     routen.delete("/modellzugang/chatgpt", async (c) => {
       await chatgpt.abmelden(c.var.personId);
+      return c.json<Modellzugang>(await antwort(c.var.personId));
+    });
+  }
+
+  if (lokal) {
+    const antwort = async (personId: string) => ergaenzt(personId, await eigenerSchluessel.lesen(personId));
+
+    routen.post("/modellzugang/lokal/modelle", async (c) => {
+      const eingabe = await eingabeLesen(c, lokaleModelleSuchenSchema);
+      try {
+        return c.json<LokaleModelle>(await lokal.modelle(c.var.personId, eingabe));
+      } catch (fehler) {
+        if (fehler instanceof SchluesselAbgelehnt) return c.json<Fehler>({ code: "schluessel_abgelehnt", meldung: fehler.message }, 400);
+        throw fehler;
+      }
+    });
+
+    routen.put("/modellzugang/lokal", async (c) => {
+      const eingabe = await eingabeLesen(c, lokalSpeichernSchema);
+      try {
+        await lokal.speichern(c.var.personId, eingabe);
+      } catch (fehler) {
+        if (fehler instanceof SchluesselAbgelehnt) return c.json<Fehler>({ code: "schluessel_abgelehnt", meldung: fehler.message }, 400);
+        throw fehler;
+      }
+      return c.json<Modellzugang>(await antwort(c.var.personId));
+    });
+
+    routen.delete("/modellzugang/lokal", async (c) => {
+      await lokal.loeschen(c.var.personId);
       return c.json<Modellzugang>(await antwort(c.var.personId));
     });
   }

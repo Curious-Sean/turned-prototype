@@ -38,7 +38,23 @@ export async function seiteZeichnen(
     offen.set(adresse, pdf);
     pdf.catch(() => offen.delete(adresse));
   }
-  const s = await (await pdf).getPage(seite);
+  await seiteVonPdfZeichnen(zeichenflaeche, await pdf, seite, breite, abbruch);
+}
+
+/** Öffnet eine Datei der Person im Browser, ohne sie hochzuladen (Ticket 629). Wer sie öffnet, ruft danach `destroy`. */
+export async function pdfAusDatei(datei: File): Promise<PDFDocumentProxy> {
+  return getDocument({ data: new Uint8Array(await datei.arrayBuffer()), verbosity: 0, ...PDFJS_DATEIEN }).promise;
+}
+
+/** Wie `seiteZeichnen`, für ein schon geöffnetes PDF. */
+export async function seiteVonPdfZeichnen(
+  zeichenflaeche: HTMLCanvasElement,
+  pdf: PDFDocumentProxy,
+  seite: number,
+  breite: number,
+  abbruch?: AbortSignal,
+): Promise<void> {
+  const s = await pdf.getPage(seite);
   if (abbruch?.aborted) return;
   const ohneMass = s.getViewport({ scale: 1 });
   const dichte = window.devicePixelRatio || 1;

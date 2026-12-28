@@ -1,3 +1,4 @@
+import { dateiseite } from "../shared/seitenbereich";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { createReactBlockSpec } from "@blocknote/react";
 import { abschnittAus, DIAGRAMM_EINBETTUNG, MITSCHRIFT_EINBETTUNG, NOTIZ_EINBETTUNG, SEITEN_EINBETTUNG } from "../shared/notiz-links";
@@ -140,12 +141,11 @@ function SeiteEingebettet(props: { dokumentId: string; seite: number }) {
   const flaeche = useRef<HTMLCanvasElement>(null);
   const [kaputt, setKaputt] = useState(false);
   const pdf = andere?.dokumente.find((d) => d.id === props.dokumentId);
-  const imPdf = pdf ? props.seite - pdf.ersteSeite + 1 : 0;
-  const gibtEs = pdf !== undefined && imPdf >= 1 && imPdf <= pdf.seitenzahl;
+  const imPdf = pdf ? dateiseite(pdf, props.seite) : null;
 
   useEffect(() => {
     const ziel = flaeche.current;
-    if (!gibtEs || !ziel) return;
+    if (imPdf === null || !ziel) return;
     const breite = Math.min(SEITE_BREITE, ziel.parentElement?.clientWidth ?? SEITE_BREITE);
     // Ticket 398: React ruft den Effekt in der Entwicklung zweimal auf. Das Aufräumen bricht das erste Zeichnen ab, sonst
     // wirft PDF.js beim zweiten, und die Seite zeigt "Ziel nicht gefunden".
@@ -156,7 +156,7 @@ function SeiteEingebettet(props: { dokumentId: string; seite: number }) {
     return () => {
       abbruch.abort();
     };
-  }, [gibtEs, props.dokumentId, imPdf]);
+  }, [props.dokumentId, imPdf]);
 
   if (andere === null) return <div className="einbettung hinweis" contentEditable={false}>{t("notiz.laedt")}</div>;
   const geloescht = pdf ? undefined : imPapierkorb(andere, { art: "dokumentseite", zielId: props.dokumentId, seite: props.seite }, t);
@@ -167,7 +167,7 @@ function SeiteEingebettet(props: { dokumentId: string; seite: number }) {
       </div>
     );
   }
-  if (!pdf || !gibtEs || kaputt) return <div className="einbettung hinweis" contentEditable={false}>{t("link.fehlt")}</div>;
+  if (!pdf || imPdf === null || kaputt) return <div className="einbettung hinweis" contentEditable={false}>{t("link.fehlt")}</div>;
   const name = t("link.dokumentseite", { datei: pdf.dateiname, n: String(props.seite) });
   return (
     <button

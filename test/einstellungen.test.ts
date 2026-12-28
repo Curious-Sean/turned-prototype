@@ -32,7 +32,7 @@ describe("Einstellungen", () => {
     const antwort = await u.anfrage("/api/ich", {
       cookie,
       methode: "PATCH",
-      body: { sprache: "en", zwischenfrage: false, zwischenfrageSekunden: 12, xpAnzeigen: false, nachfrageBeiStille: false, stricken: false, kontextGetrennt: true, uebersichtAusgeblendet: ["themen", "todos"] },
+      body: { sprache: "en", zwischenfrage: false, zwischenfrageSekunden: 12, zusammenfassenAb: 16_000, xpAnzeigen: false, nachfrageBeiStille: false, stricken: false, kontextGetrennt: true, uebersichtAusgeblendet: ["themen", "todos"] },
     });
 
     expect(antwort.status).toBe(200);
@@ -43,6 +43,7 @@ describe("Einstellungen", () => {
       uebersichtAusgeblendet: ["themen", "todos"],
       zwischenfrage: false,
       zwischenfrageSekunden: 12,
+      zusammenfassenAb: 16_000,
       xpAnzeigen: false,
       nachfrageBeiStille: false,
       stricken: false,
@@ -95,7 +96,7 @@ describe("Einstellungen", () => {
     expect((await ich(cookie))[name as keyof z.infer<typeof ichSchema>]).toBe(!vorher);
   });
 
-  test.each([{ zwischenfrageSekunden: 0 }, { zwischenfrageSekunden: 61 }, { zwischenfrageSekunden: 1.5 }, { sprache: "fr" }, { uebersichtAusgeblendet: ["gespraech"] }])(
+  test.each([{ zwischenfrageSekunden: 0 }, { zwischenfrageSekunden: 61 }, { zwischenfrageSekunden: 1.5 }, { sprache: "fr" }, { zusammenfassenAb: 7999 }, { zusammenfassenAb: 170_001 }, { uebersichtAusgeblendet: ["gespraech"] }])(
     "ausserhalb von 1 bis 60 Sekunden oder einer bekannten Sprache lehnt der Server ab: %o",
     async (body) => {
       const cookie = await personAnmelden(u, `wert${String(Object.values(body)[0]).replace(".", "")}`);

@@ -1,8 +1,20 @@
-// Ticket 611: der einzige Zugang des Fensters mit Turned zu Electron, für Schalter und Uhrzeit der Erinnerung. haupt.ts
-// prüft Absender und Werte.
+// Der einzige Zugang des Fensters mit Turned zu Electron: die Erinnerung (Ticket 611) und das Aktualisieren (Ticket 633).
+// haupt.ts prüft Absender und Werte.
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("turnedErinnerung", {
   lesen: () => ipcRenderer.invoke("erinnerung-lesen"),
   setzen: (an, uhrzeit) => ipcRenderer.invoke("erinnerung-setzen", an === true, String(uhrzeit)),
+});
+
+contextBridge.exposeInMainWorld("turnedAktualisierung", {
+  lesen: () => ipcRenderer.invoke("aktualisierung-lesen"),
+  setzen: (an) => ipcRenderer.invoke("aktualisierung-setzen", an === true),
+  suchen: () => ipcRenderer.invoke("aktualisierung-suchen"),
+  ausfuehren: () => ipcRenderer.invoke("aktualisierung-ausfuehren"),
+  beobachten: (melden) => {
+    const hoerer = (_ereignis, neu) => { melden(neu); };
+    ipcRenderer.on("aktualisierung", hoerer);
+    return () => { ipcRenderer.off("aktualisierung", hoerer); };
+  },
 });

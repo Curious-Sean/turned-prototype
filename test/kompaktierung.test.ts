@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "vitest";
 import type { Auftrag, Kompaktierbar, VerlaufsEintrag, Werkzeuge } from "../src/server/gateway";
 import { kontoAnlegen } from "../src/server/konto";
+import { ZUSAMMENFASSEN_AB_MAX } from "../src/shared/schemas";
 import { umgebungErstellen, type Umgebung } from "./umgebung";
 
 // Kompaktierung im Gateway, Ticket 34. Siehe 01-architektur.md, "Kompaktierung" und "Was der Code dem Modell mitgibt".
@@ -26,6 +27,7 @@ type Gespeichert = { ersetzt: number; durch: VerlaufsEintrag[] }[];
 function kompaktierbar(zuletztGemeldet: number | null = null): Kompaktierbar & { gespeichert: Gespeichert } {
   const gespeichert: Gespeichert = [];
   return {
+    ab: ZUSAMMENFASSEN_AB_MAX,
     zuletztGemeldet,
     gespeichert,
     speichern: (ersetzt, durch) => {
@@ -119,6 +121,17 @@ describe("Grenze von 170 000 Tokens", () => {
     expect(u.api.anfragen).toHaveLength(2);
     expect(k.gespeichert).toHaveLength(1);
     expect(texte(u.api.anfragen[1])[0]).toContain("<zusammenfassung>");
+  });
+
+  test("Ticket 634: stellt die Person den Wert tiefer, kompaktiert das Gateway schon dort", async () => {
+    u = await umgebungErstellen(["zusammenfassung.sse", "hallo.sse"]);
+    const k = { ...kompaktierbar(8000), ab: 8000 };
+    const auftrag = await auftragFuer("kira", { verlauf: gespraech(), kompaktierung: k });
+
+    await u.gateway.antworten(auftrag, nichts);
+
+    expect(u.api.anfragen).toHaveLength(2);
+    expect(k.gespeichert).toHaveLength(1);
   });
 
   test("bei 169 999 gemeldeten Tokens geht der Auftrag unverändert hinaus", async () => {

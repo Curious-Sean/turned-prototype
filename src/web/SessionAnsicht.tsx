@@ -75,6 +75,8 @@ export interface Sessionsteuerung {
   pausieren: () => void;
   /** Startet nach der Rückfrage im Pomodoro die Nacherzählung. */
   abschliessen: () => void;
+  /** Ticket 631: Es ist ein Durchgang mit Karten, keine Session. Der Pomodoro nennt es dann so. */
+  karten?: true;
 }
 
 export function SessionAnsicht(props: {

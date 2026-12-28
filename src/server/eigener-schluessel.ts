@@ -35,7 +35,7 @@ export type EigenerZugang = Omit<ModellZugang, "fetch">;
 export type Pruefaufruf = (zugang: EigenerZugang) => Promise<void>;
 
 /** Der Modellzugang ohne die Wahl der Verwaltung, die ergänzt `modellzugangRouten` (Ticket 332). */
-export type ZugangOhneStandard = Omit<Modellzugang, "standard" | "claudeCode" | "chatgpt">;
+export type ZugangOhneStandard = Omit<Modellzugang, "standard" | "claudeCode" | "chatgpt" | "lokal">;
 
 export interface EigenerSchluessel {
   /** Ob SCHLUESSEL_GEHEIMNIS gesetzt ist. Sonst bietet die Oberfläche den eigenen Schlüssel nicht an. */
@@ -199,7 +199,7 @@ export function eigenerSchluesselErstellen({
 }
 
 /**
- * Der Zugang für das Gateway: Claude Code, wenn die Person es eingeschaltet hat (Ticket 466), ChatGPT, solange sie dort angemeldet ist (Ticket 584), mit eigenem Schlüssel der der Person, sonst `turned`, die Wahl des Administrators
+ * Der Zugang für das Gateway: Claude Code, wenn die Person es eingeschaltet hat (Ticket 466), ChatGPT, solange sie dort angemeldet ist (Ticket 584), ihre eigene Adresse (Ticket 634), mit eigenem Schlüssel der der Person, sonst `turned`, die Wahl des Administrators
  * (ADR 0007). Das Gateway fragt vor jedem Aufruf.
  */
 export function zugangNachModus(
@@ -208,12 +208,15 @@ export function zugangNachModus(
   turned: () => Promise<EigenerZugang>,
   claudeCode?: { zugang: (personId: string, art: Modellart) => Promise<EigenerZugang | null> },
   chatgpt?: { zugang: (personId: string, art: Modellart) => Promise<EigenerZugang | null> },
+  lokal?: { zugang: (personId: string, art: Modellart) => Promise<EigenerZugang | null> },
 ): (personId: string) => Promise<EigenerZugang & { modus: Modus }> {
   return async (personId) => {
     const cli = await claudeCode?.zugang(personId, art);
     if (cli) return { ...cli, modus: "claudeCode" };
     const abo = await chatgpt?.zugang(personId, art);
     if (abo) return { ...abo, modus: "chatgpt" };
+    const server = await lokal?.zugang(personId, art);
+    if (server) return { ...server, modus: "lokal" };
     const eigen = await eigener.zugang(personId, art);
     return eigen ? { ...eigen, modus: "eigenerSchluessel" } : { ...(await turned()), modus: "turned" };
   };

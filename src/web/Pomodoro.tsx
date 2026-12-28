@@ -154,7 +154,8 @@ export function Pomodoro(props: {
   session?: Sessionsteuerung | null;
   /**
    * Ticket 327, entschieden am 21.12.2026 vom Gründer: Ausserhalb einer Session öffnet "Weiter" die zuletzt geöffnete
-   * Session, der Timer läuft dort weiter. null: keine Session, zu der "Weiter" führt.
+   * Session, der Timer läuft dort weiter. Ticket 631: ebenso den zuletzt offenen Durchgang
+   * mit Karten. null: nichts, wohin "Weiter" führt.
    */
   zurSession?: (() => void) | null;
   /**
@@ -379,6 +380,7 @@ export function Pomodoro(props: {
   }
 
   const session = props.session ?? null;
+  const pauseHilfe = t(session?.karten ? "pomodoro.anhalten_karten_hilfe" : "pomodoro.anhalten_session_hilfe");
   /** Ticket 252: Die Pause führt zum Thema oder zur Übersicht. Das Fenster schliesst, damit es die Seite nicht verdeckt. */
   function sessionPausieren() {
     session?.pausieren();
@@ -524,7 +526,7 @@ export function Pomodoro(props: {
               type="button"
               className="pomodoro-knopf"
               aria-label={t(uhr.laeuft ? "pomodoro.anhalten" : "pomodoro.starten")}
-              title={uhr.laeuft && session?.laeuft ? t("pomodoro.anhalten_session_hilfe") : t("pomodoro.starten_anhalten")}
+              title={uhr.laeuft && session?.laeuft ? pauseHilfe : t("pomodoro.starten_anhalten")}
               onClick={startenAnhalten}
             >
               {uhr.laeuft ? "❚❚" : "▶"}
@@ -727,7 +729,7 @@ export function Pomodoro(props: {
                 <button
                   type="button"
                   className="pomodoro-start"
-                  title={uhr.laeuft && session?.laeuft ? t("pomodoro.anhalten_session_hilfe") : undefined}
+                  title={uhr.laeuft && session?.laeuft ? pauseHilfe : undefined}
                   onClick={startenAnhalten}
                 >
                   <span aria-hidden="true">{uhr.laeuft ? "❚❚" : "▶"}</span>
@@ -736,9 +738,9 @@ export function Pomodoro(props: {
               </div>
             )}
             {session?.laeuft && !uhr.laeuft && !abschlussFrage && (
-              <button type="button" className="pomodoro-session-pause" title={t("pomodoro.anhalten_session_hilfe")} onClick={sessionPausieren}>
+              <button type="button" className="pomodoro-session-pause" title={pauseHilfe} onClick={sessionPausieren}>
                 <Icon name="pause" groesse={15} />
-                {t("pomodoro.session_pausieren")}
+                {t(session.karten ? "pomodoro.karten_pausieren" : "pomodoro.session_pausieren")}
               </button>
             )}
           </div>,

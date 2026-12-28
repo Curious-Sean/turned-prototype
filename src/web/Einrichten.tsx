@@ -67,7 +67,7 @@ function Verbinden(props: { zugang: Modellzugang; geaendert: (neu: Modellzugang)
   }, []);
   // Escape trifft nichts unter diesem Fenster, wie bei der Begrüssung.
   useEscape(true, () => undefined);
-  const name = { claudeCode: "Claude", chatgpt: "ChatGPT", eigenerSchluessel: t("verbinden.schluessel") };
+  const name = { claudeCode: "Claude", chatgpt: "ChatGPT", lokal: t("lokal.titel"), eigenerSchluessel: t("verbinden.schluessel") };
   return (
     <div className="begruessung-hintergrund">
       <div ref={fenster} tabIndex={-1} className="begruessung verbinden" role="dialog" aria-modal="true" aria-label={t("verbinden.titel")}>

@@ -17,6 +17,7 @@ import { dokumentEinbetten, type Bedeutung } from "./bedeutung";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import { bildbeschreibung, dokument, person, seite } from "./db/schema";
 import type { Ablage } from "./dokumente/ablage";
+import { dateienSchreiben } from "./dokumente/dateisperre";
 import { besitzerSpalten, besitzerVorhanden, vonBesitzer, type Besitzer } from "./dokumente/besitz";
 import type { EingeleseneSeite } from "./dokumente/material";
 import { DOKUMENT_SPALTEN } from "./dokumente/routen";
@@ -117,40 +118,43 @@ export function probePdfRouten({ db, ablage, bedeutung }: { db: Datenbank; ablag
     );
 
     const jetzt = Date.now();
-    const neue = await alsPerson(db, personId, async (tx) => {
-      if (!(await besitzerVorhanden(tx, besitzer))) return null;
-      const [p] = await tx.select({ sprache: person.sprache }).from(person).where(eq(person.id, personId));
-      const liste: DokumentHochgeladen[] = [];
-      for (const [i, { auszug, daten, einlesung }] of auszuege.entries()) {
-        const dokumentId = randomUUID();
-        const { seiten, inhaltsverzeichnis, bilder } = einlesung;
-        const [d] = await tx
-          .insert(dokument)
-          .values({
-            id: dokumentId,
-            personId,
-            ...besitzerSpalten(besitzer),
-            art: "pdf",
-            dateiname: auszugDateiname(auszug, p?.sprache ?? "de"),
-            probeAuszug: auszug.id,
-            seitenzahl: seiten.length,
-            inhaltsverzeichnis,
-            status: "bereit",
-            nichtVertraulichAm: new Date(jetzt),
-            nichtVertraulichFassung: PROBE_FASSUNG,
-            // Je 1 ms später: Listen ordnen nach dem Zeitpunkt, so bleibt die Reihenfolge der Auszüge.
-            hochgeladenAm: new Date(jetzt + i),
-          })
-          .returning(DOKUMENT_SPALTEN);
-        if (!d) throw new Error("Probe-PDF nicht gespeichert");
-        await tx.insert(seite).values(seiten.map((s) => ({ ...s, personId, dokumentId })));
-        if (bilder.length > 0) await tx.insert(bildbeschreibung).values(bilder.map((b) => ({ ...b, personId, dokumentId })));
-        // In der Transaktion: Scheitert die Ablage, bleibt kein Dokument ohne Datei zurück.
-        await ablage.speichern(personId, dokumentId, daten);
-        liste.push({ ...d, ohneZeitmarken: false });
-      }
-      return liste;
-    });
+    // Zeilen und Dateien unter der Sperre der Person (Ticket 636, dokumente/dateisperre.ts).
+    const neue = await dateienSchreiben(personId, () =>
+      alsPerson(db, personId, async (tx) => {
+        if (!(await besitzerVorhanden(tx, besitzer))) return null;
+        const [p] = await tx.select({ sprache: person.sprache }).from(person).where(eq(person.id, personId));
+        const liste: DokumentHochgeladen[] = [];
+        for (const [i, { auszug, daten, einlesung }] of auszuege.entries()) {
+          const dokumentId = randomUUID();
+          const { seiten, inhaltsverzeichnis, bilder } = einlesung;
+          const [d] = await tx
+            .insert(dokument)
+            .values({
+              id: dokumentId,
+              personId,
+              ...besitzerSpalten(besitzer),
+              art: "pdf",
+              dateiname: auszugDateiname(auszug, p?.sprache ?? "de"),
+              probeAuszug: auszug.id,
+              seitenzahl: seiten.length,
+              inhaltsverzeichnis,
+              status: "bereit",
+              nichtVertraulichAm: new Date(jetzt),
+              nichtVertraulichFassung: PROBE_FASSUNG,
+              // Je 1 ms später: Listen ordnen nach dem Zeitpunkt, so bleibt die Reihenfolge der Auszüge.
+              hochgeladenAm: new Date(jetzt + i),
+            })
+            .returning(DOKUMENT_SPALTEN);
+          if (!d) throw new Error("Probe-PDF nicht gespeichert");
+          await tx.insert(seite).values(seiten.map((s) => ({ ...s, personId, dokumentId })));
+          if (bilder.length > 0) await tx.insert(bildbeschreibung).values(bilder.map((b) => ({ ...b, personId, dokumentId })));
+          // In der Transaktion: Scheitert die Ablage, bleibt kein Dokument ohne Datei zurück.
+          await ablage.speichern(personId, dokumentId, daten);
+          liste.push({ ...d, ohneZeitmarken: false });
+        }
+        return liste;
+      }),
+    );
     if (!neue) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
     void einbetten(personId, neue.map((d) => d.id));
     return c.json<DokumentHochgeladen[]>(neue, 201);

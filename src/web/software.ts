@@ -23,6 +23,7 @@ export const SOFTWARE = [
   { paket: "abcjs", lizenz: "MIT" },
   { paket: "ai", lizenz: "Apache-2.0" },
   { paket: "better-auth", lizenz: "MIT" },
+  { paket: "chess.js", lizenz: "BSD-2-Clause" },
   { paket: "drizzle-orm", lizenz: "Apache-2.0" },
   { paket: "hono", lizenz: "MIT" },
   { paket: "jose", lizenz: "MIT" },
@@ -43,7 +44,7 @@ export const SOFTWARE = [
 /** Ticket 602: was turned mitliefert, ohne dass es ein Paket ist. `diagram-design`: die Zeichenregeln in diagramm-anleitung.ts. */
 export const VORLAGEN = [{ paket: "diagram-design", lizenz: "MIT" }] as const satisfies readonly { paket: string; lizenz: Lizenz }[];
 
-export type Lizenz = "MIT" | "Apache-2.0" | "MPL-2.0" | "LPPL-1.3c";
+export type Lizenz = "MIT" | "Apache-2.0" | "MPL-2.0" | "LPPL-1.3c" | "BSD-2-Clause";
 
 /** Reihenfolge der Lizenzen im Impressum, wie im Mockup zuerst MIT, dann Apache. */
-export const LIZENZEN = ["MIT", "Apache-2.0", "MPL-2.0", "LPPL-1.3c"] as const satisfies readonly Lizenz[];
+export const LIZENZEN = ["MIT", "Apache-2.0", "MPL-2.0", "LPPL-1.3c", "BSD-2-Clause"] as const satisfies readonly Lizenz[];

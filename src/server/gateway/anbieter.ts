@@ -7,6 +7,7 @@ import type { LanguageModel } from "ai";
 import type { Anbieter } from "../../shared/schemas";
 import { chatgptModell, type ChatGptAnschluss } from "./chatgpt";
 import { claudeCodeModell } from "./claude-code";
+import { lokalesModell, type LokalAnschluss } from "./lokal";
 
 // Die Modellanbieter hinter dem Gateway (Ticket 43). Jeder spricht seine eigene API über ein Paket des AI SDK.
 
@@ -51,14 +52,17 @@ export interface ModellZugang {
   claudeCode?: string;
   /** Ticket 584: Der Aufruf läuft über das ChatGPT-Abo der Person. `schluessel` ist dann leer, `fetch` ohne Wirkung. */
   chatgpt?: ChatGptAnschluss;
+  /** Ticket 634: Der Aufruf geht an die eigene Adresse der Person. `anbieter` ist dann ohne Bedeutung, `schluessel` darf leer sein. */
+  lokal?: LokalAnschluss;
   /** Ersetzt `fetch` für die API des Anbieters. Tests spielen damit Aufnahmen ab. */
   fetch?: (eingabe: string | URL | Request, init?: RequestInit) => Promise<Response>;
 }
 
 /** Das Sprachmodell des eingestellten Anbieters. */
-export function sprachmodell({ anbieter, modell, schluessel, claudeCode, chatgpt, fetch }: ModellZugang): LanguageModel {
+export function sprachmodell({ anbieter, modell, schluessel, claudeCode, chatgpt, lokal, fetch }: ModellZugang): LanguageModel {
   if (claudeCode !== undefined) return claudeCodeModell(claudeCode, modell);
   if (chatgpt !== undefined) return chatgptModell(chatgpt, modell);
+  if (lokal !== undefined) return lokalesModell({ ...lokal, schluessel }, modell);
   const zugang = { apiKey: schluessel, ...(fetch ? { fetch } : {}) };
   switch (anbieter) {
     case "anthropic":

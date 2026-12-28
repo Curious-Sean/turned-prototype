@@ -67,6 +67,10 @@ export async function rlsPruefen(adminUrl: string, verbindungen: Verbindungen): 
       "INSERT INTO chatgpt_zugang (person_id, stand, client_id, geheimnis, modelle, ergebnisse) VALUES ($1, 'abgemeldet', 'a', '', '[]', '[]'), ($2, 'abgemeldet', 'b', '', '[]', '[]')",
       [a, b],
     );
+    await admin.query(
+      "INSERT INTO lokaler_zugang (person_id, adresse, modell_gut, modell_guenstig, ergebnisse) VALUES ($1, 'http://127.0.0.1:1/v1', 'a', 'a', '[]'), ($2, 'http://127.0.0.1:1/v1', 'b', 'b', '[]')",
+      [a, b],
+    );
     await verhaltenPruefen(admin, verbindungen.app, tabellen, a, b, probleme);
     await administratorPruefen(admin, verbindungen.app, a, probleme);
     await meldungPruefen(admin, verbindungen.app, a, probleme);
@@ -768,6 +772,13 @@ async function testdatenAnlegen(verbindungen: Verbindungen): Promise<[string, st
         body: JSON.stringify({ schluessel: `dg-${benutzername}` }),
       });
       if (deepgram.status !== 200) throw new Error(`Testdaten: Deepgram-Schlüssel gab ${String(deepgram.status)}`);
+      // Ticket 626: eine Schachpartie gegen den Bot.
+      const schach = await app.request(`${ursprung}/api/schach`, {
+        method: "POST",
+        headers: { ...kopf, cookie },
+        body: JSON.stringify({ staerke: "leicht", themaId: null, zuegeProKarte: 1, falscheBisWechsel: 4, uhrMinuten: null }),
+      });
+      if (!schach.ok) throw new Error(`Testdaten: Schachpartie gab ${String(schach.status)}`);
       ids.push(personId);
     }
   } finally {

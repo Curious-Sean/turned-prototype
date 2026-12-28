@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { partieEndeSchema, partiewahlSchema, schachzugSchema } from "./schach-formen";
 import { istSvgDiagramm } from "./svg-diagramm";
 import { SCHALTPLAN_LAENGE_MAX, THEMA_FACHZEICHEN } from "./fachzeichen";
 
@@ -112,6 +113,7 @@ export const ichSchema = z.object({
   /** Ticket 40: "Zwischenfrage beim Warten" an oder aus, und nach wie vielen Sekunden sie erscheint. */
   zwischenfrage: z.boolean(),
   zwischenfrageSekunden: z.number().int(),
+  zusammenfassenAb: z.number().int(),
   /** Ticket 154: "Karteikarten aus allen Themen" für die Zwischenfrage. Standard aus: nur aus dem Thema der Session. */
   karteikartenAlleThemen: z.boolean(),
   /** Ticket 419: "Zahlen nur im Zusammenhang abfragen". Aus: Turny darf jede Zahl für sich allein abfragen. */
@@ -189,6 +191,13 @@ export const POMODORO_PAUSE_MIN = 1;
 export const POMODORO_PAUSE_MAX = 60;
 export const COUNTDOWN_SEKUNDEN_MIN = 10;
 export const COUNTDOWN_SEKUNDEN_MAX = 600;
+/**
+ * Ticket 634: "Gespräch zusammenfassen ab", in Tokens. Oben die Grenze, die der Gründer am 09.12.2026 für alle festlegte:
+ * Die Modelle von turned haben 200 000 Tokens Kontextfenster.
+ */
+export const ZUSAMMENFASSEN_AB_MIN = 8_000;
+export const ZUSAMMENFASSEN_AB_MAX = 170_000;
+
 /** "Erscheint nach" der Zwischenfrage, Grenzen wie im Mockup (Ticket 40). */
 export const ZWISCHENFRAGE_SEKUNDEN_MIN = 1;
 export const ZWISCHENFRAGE_SEKUNDEN_MAX = 60;
@@ -262,7 +271,7 @@ export const beispielseiteSchema = z.object({ dokumentId: z.uuid(), seite: z.num
 export type Beispielseite = z.infer<typeof beispielseiteSchema>;
 
 /** Ticket 345: ein PDF der Person, aus dem sie Beispielseiten wählen kann. Seiten zählen ab `ersteSeite`. */
-export const beispieldokumentSchema = z.object({ id: z.uuid(), dateiname: z.string(), ersteSeite: z.number().int(), seitenzahl: z.number().int() });
+export const beispieldokumentSchema = z.object({ id: z.uuid(), dateiname: z.string(), ersteSeite: z.number().int(), originalseiten: z.array(z.number().int()).nullish(), seitenzahl: z.number().int() });
 export type Beispieldokument = z.infer<typeof beispieldokumentSchema>;
 
 /** Ticket 345: höchstens so viele Beispielseiten, entschieden am 21.12.2026 vom Gründer (Ticket 259). */
@@ -326,6 +335,7 @@ export const ichAendernSchema = z.object({
   sprache: spracheSchema.optional(),
   zwischenfrage: z.boolean().optional(),
   zwischenfrageSekunden: z.number().int().min(ZWISCHENFRAGE_SEKUNDEN_MIN).max(ZWISCHENFRAGE_SEKUNDEN_MAX).optional(),
+  zusammenfassenAb: z.number().int().min(ZUSAMMENFASSEN_AB_MIN).max(ZUSAMMENFASSEN_AB_MAX).optional(),
   karteikartenAlleThemen: z.boolean().optional(),
   zahlenImZusammenhang: z.boolean().optional(),
   xpAnzeigen: z.boolean().optional(),
@@ -458,13 +468,15 @@ export type Umschrift = z.infer<typeof umschriftSchema>;
 /** Wer das Modell betreibt, das antwortet. Spalte `anbieter` in `tokenverbrauch`, Einstellung TURNY_ANBIETER. */
 export const anbieterSchema = z.enum(["anthropic", "openai", "mistral", "google", "openrouter"]);
 export type Anbieter = z.infer<typeof anbieterSchema>;
+/** Woher eine Antwort von Turny kommt: von einem Anbieter oder vom Modellserver unter der eigenen Adresse (Ticket 634). */
+export type Modellquelle = Anbieter | "lokal";
 
 /**
  * Wer einen erfassten Aufruf beantwortet hat, Spalte `anbieter` in `tokenverbrauch`: die Anbieter des Gateways und
  * TypeSafe für Jev (Ticket 133), Cohere für Embeddings und Reranker (Ticket 158) und Deepgram für die Umschrift des
  * Mikrofons (Ticket 203), Tavily für die Websuche (Ticket 291), Mistral OCR zum Einlesen (Ticket 344). Keiner ist ein wählbarer Anbieter, darum nicht in `anbieterSchema`.
  */
-export const verbrauchAnbieterSchema = z.enum([...anbieterSchema.options, "typesafe", "cohere", "deepgram", "tavily", "mistral-ocr"]);
+export const verbrauchAnbieterSchema = z.enum([...anbieterSchema.options, "typesafe", "cohere", "deepgram", "tavily", "mistral-ocr", "lokal"]);
 export type VerbrauchAnbieter = z.infer<typeof verbrauchAnbieterSchema>;
 
 /**
@@ -1119,6 +1131,8 @@ export const dokumentSchema = z.object({
    * Seiten zählen 22 bis 37. Sonst 1.
    */
   ersteSeite: z.number().int().positive(),
+  /** Ticket 629: die Seiten im Original, nur bei Lücken. */
+  originalseiten: z.array(z.number().int()).nullish(),
   woerter: z.number().int().nonnegative().nullable(),
   status: einlesestatusSchema,
   /** Ticket 303: die Adresse eines Funds aus "Externe Evidenz suchen". Fehlt oder null bei hochgeladenen Dokumenten. */
@@ -2711,6 +2725,8 @@ export const fehlerSchema = z.object({
     "schon_beigetreten",
     // Ticket 385: Ein Dreh am Glücksrad braucht eine Socke im Besitz.
     "keine_socke",
+    /** Ticket 626: Zur Auswahl für die Schachpartie gibt es keine Karteikarte. */
+    "keine_karten",
     // Ticket 393: externer Kalender über einen iCal-Link.
     "kalender_link_ungueltig",
     "kalender_link_intern",
@@ -2946,8 +2962,8 @@ export type MeldungVorschau = z.infer<typeof meldungVorschauSchema>;
 export const meldungLeserSchema = z.object({ administratoren: z.array(z.string()) });
 export type MeldungLeser = z.infer<typeof meldungLeserSchema>;
 
-/** Wie Turny die Person erreicht (ADR 0007, 0012 und 0014, Tickets 51, 466 und 584). Spalte `modus` in `tokenverbrauch`. */
-export const modusSchema = z.enum(["turned", "eigenerSchluessel", "claudeCode", "chatgpt"]);
+/** Wie Turny die Person erreicht (ADR 0007, 0012 und 0014, Tickets 51, 466, 584 und 634). Spalte `modus` in `tokenverbrauch`. */
+export const modusSchema = z.enum(["turned", "eigenerSchluessel", "claudeCode", "chatgpt", "lokal"]);
 export type Modus = z.infer<typeof modusSchema>;
 
 /** Ticket 466: die Modelle der Claude Code CLI. Die CLI nimmt zu jedem Kurznamen die neueste Fassung. */
@@ -3059,8 +3075,32 @@ export const modellzugangStandSchema = z.discriminatedUnion("modus", [
   z.object({ modus: z.literal("claudeCode"), gut: claudeCodeModellSchema, guenstig: claudeCodeModellSchema }),
   // Ticket 584: gilt, solange die Person mit ChatGPT angemeldet ist, auch wenn die Anmeldung abgelaufen ist. Leer ohne Modellliste.
   z.object({ modus: z.literal("chatgpt"), gut: z.string().nullable(), guenstig: z.string().nullable() }),
+  // Ticket 634: gilt, solange eine eigene Adresse gespeichert ist. `endung` leer: ohne Schlüssel.
+  z.object({ modus: z.literal("lokal"), adresse: z.string(), gut: z.string(), guenstig: z.string(), endung: z.string() }),
 ]);
 export type ModellzugangStand = z.infer<typeof modellzugangStandSchema>;
+
+/** Ticket 634: höchste Länge einer Adresse und einer Kennung eines Modells. */
+const lokaleAngabe = z.string().trim().min(1).max(500);
+const lokalerSchluesselSchema = z.string().trim().max(1000);
+
+/** Anfrage an POST /api/modellzugang/lokal/modelle. Ohne `schluessel` gilt der gespeicherte, wenn er zur selben Adresse gehört. */
+export const lokaleModelleSuchenSchema = z.object({ adresse: lokaleAngabe, schluessel: lokalerSchluesselSchema.optional() });
+export type LokaleModelleSuchen = z.infer<typeof lokaleModelleSuchenSchema>;
+/** Antwort darauf: die geprüfte Adresse und die Modelle, die der Server nennt. */
+export const lokaleModelleSchema = z.object({ adresse: z.string(), modelle: z.array(z.string()) });
+export type LokaleModelle = z.infer<typeof lokaleModelleSchema>;
+
+/** Anfrage an PUT /api/modellzugang/lokal: prüft beide Modelle und schaltet die eigene Adresse ein. */
+export const lokalSpeichernSchema = lokaleModelleSuchenSchema.extend({ gut: lokaleAngabe, guenstig: lokaleAngabe });
+export type LokalSpeichern = z.infer<typeof lokalSpeichernSchema>;
+
+/**
+ * Ticket 634: die eigene Adresse in den Einstellungen. `nutzbar` falsch: Turned läuft nicht mehr nur auf diesem Rechner,
+ * die Person kann sie nur noch ausschalten. `ergebnisse`: der Selbsttest beim Speichern.
+ */
+export const lokalSchema = z.object({ nutzbar: z.boolean(), ergebnisse: z.array(chatgptErgebnisSchema) });
+export type Lokal = z.infer<typeof lokalSchema>;
 
 /** Ticket 332: ein Modell aus der Wahl der Verwaltung. Der Anbieter ist frei, eine gespeicherte Wahl kann einen alten nennen. */
 const standardModellSchema = z.object({
@@ -3102,6 +3142,8 @@ export const modellzugangSchema = z.object({
   claudeCode: claudeCodeCliSchema.nullable(),
   /** Ticket 584: ChatGPT als Modellzugang. null: Turned läuft nicht lokal, dann bieten die Einstellungen ihn nicht an. */
   chatgpt: chatgptSchema.nullable(),
+  /** Ticket 634: eine eigene Adresse. null: wie bei `chatgpt`. */
+  lokal: lokalSchema.nullable(),
 });
 export type Modellzugang = z.infer<typeof modellzugangSchema>;
 
@@ -3319,7 +3361,7 @@ export type VerlinktVonNachZiel = z.infer<typeof verlinktVonNachZielSchema>;
  * Antwort von GET /api/links/ziele (Ticket 101): was die Person ausser eigenen Notizen verlinken kann. Dokumente sind
  * nur PDFs, ihre Seiten zählen ab `ersteSeite` wie im Viewer. `markierungen[].seite` ebenso.
  */
-const linkPdfSchema = z.object({ id: z.uuid(), dateiname: z.string(), ersteSeite: z.number().int(), seitenzahl: z.number().int() });
+const linkPdfSchema = z.object({ id: z.uuid(), dateiname: z.string(), ersteSeite: z.number().int(), originalseiten: z.array(z.number().int()).nullish(), seitenzahl: z.number().int() });
 const linkMarkierungSchema = z.object({ id: z.uuid(), dokumentId: z.uuid(), seite: z.number().int(), text: z.string() });
 export const linkZieleSchema = z.object({
   /** Ticket 292, ADR 0011: Ein Lernziel einer Session ohne Thema trägt `sessionId` statt `themaId` und `thema`. */
@@ -4074,6 +4116,29 @@ export const papierkorbEintragSchema = z.object({
   geloeschtAm: z.string(),
 });
 export type PapierkorbEintrag = z.infer<typeof papierkorbEintragSchema>;
+
+/** Ticket 626: die Schachpartie, wie die Ansicht sie zeigt. Zeiten gelten im Moment der Antwort. */
+export const schachstandSchema = z.object({
+  wahl: partiewahlSchema,
+  fen: z.string(),
+  letzterZug: schachzugSchema.pick({ von: true, nach: true }).nullable(),
+  vorgemerkt: schachzugSchema.nullable(),
+  /** Die offene Karte. `nr` zählt die gestellten Karten, eine doppelt gesendete Bewertung verbucht der Server so nur einmal. */
+  karte: z.object({ nr: z.number().int(), wiederholt: z.boolean(), inhalt: wiederholKarteSchema }).nullable(),
+  /** Züge ohne weitere Karte. */
+  frei: z.number().int(),
+  falsche: z.number().int(),
+  /** Die Person verlor eben ihren Zug. */
+  ausgesetzt: z.boolean(),
+  uhr: z.object({ restMs: z.number(), pauseMs: z.number() }).nullable(),
+  ende: partieEndeSchema.nullable(),
+});
+export type Schachstand = z.infer<typeof schachstandSchema>;
+/** null: noch keine Partie. */
+export const schachAntwortSchema = z.object({ stand: schachstandSchema.nullable() });
+export type SchachAntwort = z.infer<typeof schachAntwortSchema>;
+export const schachkarteSchema = wiederholungSchema.extend({ nr: z.number().int() });
+export type SchachkarteEingabe = z.input<typeof schachkarteSchema>;
 
 /** Ticket 385: höchstens 8 Felder auf dem Glücksrad, mindestens 2. */
 export const GLUECKSRAD_FELDER_MAX = 8;

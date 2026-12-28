@@ -27,6 +27,7 @@ import { mistralEingeschaltet, mistralLeserErstellen } from "./dokumente/mistral
 import { meldungAnhaengeAufraeumen } from "./meldungen";
 import { aufraeumenStarten, papierkorbAufraeumen } from "./papierkorb";
 import { chatgptZugangErstellen, lokalerRuecksprung } from "./chatgpt-zugang";
+import { lokalerZugangErstellen } from "./lokaler-zugang";
 import { aktualisierungPlanen, claudeCodeDesktopErstellen } from "./claude-code-desktop";
 import { desktopApp } from "./desktop";
 import { claudeCodeZugangErstellen } from "./claude-code-zugang";
@@ -78,9 +79,11 @@ if (claudeCodeDesktop) aktualisierungPlanen(claudeCodeDesktop, k.DATABASE_URL);
 const claudeCode = claudeCodeZugangErstellen({ db, desktop: claudeCodeDesktop });
 // Ticket 584, ADR 0014: "Sign in with ChatGPT", nur wenn BASE_URL und VERTRAUTE_URSPRUENGE auf diesen Rechner zeigen.
 const chatgpt = chatgptZugangErstellen({ db, geheimnis: k.BETTER_AUTH_SECRET, ruecksprung: lokalerRuecksprung(k.BASE_URL, k.vertrauteUrspruenge) });
+// Ticket 634: ein Modellserver unter eigener Adresse, unter derselben Bedingung.
+const lokal = lokalerZugangErstellen({ db, geheimnis: k.BETTER_AUTH_SECRET, nutzbar: lokalerRuecksprung(k.BASE_URL, k.vertrauteUrspruenge) !== null });
 // Beide Gateways lesen vor jedem Aufruf den Modus der Person und die Wahl, so gilt eine neue Wahl ohne Neustart.
 const gateway = gatewayMitWahl({
-  zugang: zugangNachModus(eigenerSchluessel, "gut", () => modellwahl.zugang("gut"), claudeCode, chatgpt),
+  zugang: zugangNachModus(eigenerSchluessel, "gut", () => modellwahl.zugang("gut"), claudeCode, chatgpt, lokal),
   katalog,
   protokoll,
   kostenlimit,
@@ -88,7 +91,7 @@ const gateway = gatewayMitWahl({
 // Bildbeschreibungen beim Upload und Kurzbeschreibungen schreibt das günstige Modell (Tickets 08, 11 und 48). Im Modus
 // "Modell von turned" zählt es ins selbe Kostenlimit.
 const guenstigesGateway = gatewayMitWahl({
-  zugang: zugangNachModus(eigenerSchluessel, "guenstig", () => modellwahl.zugang("guenstig"), claudeCode, chatgpt),
+  zugang: zugangNachModus(eigenerSchluessel, "guenstig", () => modellwahl.zugang("guenstig"), claudeCode, chatgpt, lokal),
   katalog,
   protokoll,
   kostenlimit,
@@ -178,16 +181,16 @@ const warteschlange = await warteschlangeStarten(
   verbindungen.app,
   einleserErstellen({ db, ablage, guenstig: guenstigesGateway, bedeutung, leser: { jev, kostenlimit, mistral } }),
 );
-// Ticket 584: Mit ChatGPT angemeldet entscheidet das Lehrmodell über das Abo, ausser die Person hat einen eigenen Jev-Schlüssel.
+// Ticket 584: Mit ChatGPT angemeldet entscheidet das Lehrmodell über das Abo, mit eigener Adresse (Ticket 634) das Modell dort, ausser die Person hat einen eigenen Jev-Schlüssel.
 const entscheider = entscheiderJeNachJev({
-  jevAn: async (personId) => (await jevAn()) && (!(await chatgpt.aktiv(personId)) || (await dienstschluessel.schluessel(personId, "typesafe")) !== null),
+  jevAn: async (personId) => (await jevAn()) && (!((await chatgpt.aktiv(personId)) || (await lokal.aktiv(personId))) || (await dienstschluessel.schluessel(personId, "typesafe")) !== null),
   mitJev: entscheiderMitJev({ jev, lehrmodell: entscheiderMitLehrmodell(gateway), schwelle }),
   lehrmodell: entscheiderMitLehrmodell(gateway),
 });
 console.log((await jevAn()) ? `Entscheider: Jev, unter Schwelle ${String(schwelle)} das Lehrmodell` : "Entscheider: Lehrmodell, bis ein Jev-Schlüssel eingetragen ist");
 const handyfotos = handyfotosErstellen();
 const handyweg = k.HANDY_TUNNEL ? wegPerTunnel(k.HANDY_TUNNEL) : () => Promise.resolve({ adresse: k.HANDY_ADRESSE ?? null, ueberCloudflare: false });
-const app = appErstellen({ db, auth, gateway, guenstig: guenstigesGateway, dokumente: { ablage, warteschlange }, modellwahl, eigenerSchluessel, claudeCode, chatgpt, dienstschluessel, diensteVonTurned: dienste, einbettenNachholen: einbettenNachholenErstellen({ db, bedeutung, verwaltungUrl: k.DATABASE_URL }), umschreiber, websuche, entscheider, bedeutung, handyfotos, handyweg, vertrauterVermittler: k.VERTRAUTER_VERMITTLER, betreiber, zeitzone: k.KOSTENLIMIT_ZEITZONE, wochenkosten: kostenlimit.woche, jev, kostenlimit });
+const app = appErstellen({ db, auth, gateway, guenstig: guenstigesGateway, dokumente: { ablage, warteschlange }, modellwahl, eigenerSchluessel, claudeCode, chatgpt, lokal, dienstschluessel, diensteVonTurned: dienste, einbettenNachholen: einbettenNachholenErstellen({ db, bedeutung, verwaltungUrl: k.DATABASE_URL }), umschreiber, websuche, entscheider, bedeutung, handyfotos, handyweg, vertrauterVermittler: k.VERTRAUTER_VERMITTLER, betreiber, zeitzone: k.KOSTENLIMIT_ZEITZONE, wochenkosten: kostenlimit.woche, jev, kostenlimit });
 
 // Gebaute Oberfläche aus `npm run build`. In der Entwicklung liefert Vite sie aus.
 // Ticket 621: Ohne diese Angabe hält der Browser die Seite eine Weile für aktuell und zeigt nach einer neuen Version die alte.

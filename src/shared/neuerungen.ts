@@ -11,6 +11,18 @@ export interface Neuerung {
 
 export const NEUERUNGEN: Neuerung[] = [
   {
+    version: "0.5.0",
+    datum: "2026-12-28",
+    punkte: [
+      { de: "Turned fragt, ob es auf eine neue Version aktualisieren soll. Unter Windows genügt ein Klick, auf dem Mac lädst du die Datei.", en: "Turned asks whether to update to a new version. On Windows one click is enough, on a Mac you download the file." },
+      { de: "Du spielst Schach gegen den Bot, mit deinen Karteikarten vor jedem Zug.", en: "You can play chess against the bot, with your flashcards before each move." },
+      { de: "Turny läuft auf Wunsch mit lokaler KI auf deinem Computer.", en: "If you like, Turny runs on local AI on your own computer." },
+      { de: "Du stellst ein, ab welcher Länge Turny ein Gespräch zusammenfasst.", en: "You choose the length from which Turny summarises a conversation." },
+      { de: "Beim Hochladen eines PDFs wählst du einzelne Seiten.", en: "When uploading a PDF, you can choose single pages." },
+      { de: "Karten lernen zählt im Pomodoro, und \"Weiter\" führt an den letzten Ort.", en: "Studying cards counts in the Pomodoro, and \"Continue\" returns you to where you were." },
+    ],
+  },
+  {
     version: "0.4.0",
     datum: "2026-12-28",
     punkte: [

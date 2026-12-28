@@ -1,3 +1,4 @@
+import { dateiseite } from "../shared/seitenbereich";
 import { Hono } from "hono";
 import { and, asc, eq, inArray, isNotNull, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
@@ -57,7 +58,7 @@ async function gueltigeZiele(tx: AppDb, links: ZielLink[]): Promise<ZielLink[]> 
     (dokIds.length === 0
       ? []
       : await tx
-          .select({ id: dokument.id, ersteSeite: dokument.ersteSeite, seitenzahl: dokument.seitenzahl })
+          .select({ id: dokument.id, ersteSeite: dokument.ersteSeite, originalseiten: dokument.originalseiten, seitenzahl: dokument.seitenzahl })
           .from(dokument)
           .where(and(inArray(dokument.id, dokIds), eq(dokument.art, "pdf")))
     ).map((d) => [d.id, d]),
@@ -68,9 +69,12 @@ async function gueltigeZiele(tx: AppDb, links: ZielLink[]): Promise<ZielLink[]> 
     if (l.art === "markierung") return markierungen.has(l.zielId);
     if (l.art === "diagramm") return diagramme.has(l.zielId);
     const d = pdfs.get(l.zielId);
-    return d !== undefined && l.seite >= d.ersteSeite && l.seite < d.ersteSeite + d.seitenzahl;
+    return d !== undefined && dateiseite(d, l.seite) !== null;
   });
 }
+
+/** Die Seite einer Markierung im Original, wie `originalseite`. Markierungen zählen ihre Seite in der Datei. */
+const ORIGINALSEITE = sql<number>`coalesce((${dokument.originalseiten} ->> (${markierung.seite} - 1))::int, ${markierung.seite} + ${dokument.ersteSeite} - 1)`;
 
 /** Ticket 101: "Verlinkt von" je Lernziel des Themas. Lernziele ohne Links fehlen. */
 async function verlinktVonLernziele(tx: AppDb, themaId: string): Promise<VerlinktVonNachZiel> {
@@ -135,18 +139,19 @@ async function mitschriftenBenennen<Z extends { id: string; titel: string }>(tx:
  * der Seite, auf der sie steht. Seiten ohne Links fehlen.
  */
 async function verlinktVonDokument(tx: AppDb, dokumentId: string): Promise<VerlinktVonNachZiel> {
-  const [d] = await tx.select({ ersteSeite: dokument.ersteSeite }).from(dokument).where(eq(dokument.id, dokumentId));
+  const [d] = await tx.select({ id: dokument.id }).from(dokument).where(eq(dokument.id, dokumentId));
   if (!d) return {};
   const zeilen = await tx
     .selectDistinct({
       // Markierungen zählen ihre Seite in der Datei, der Viewer zeigt sie ab der ersten Seite im Original.
-      ziel: sql<string>`coalesce(${markierung.seite} + ${d.ersteSeite - 1}, nullif(${link.anker}, '')::int)::text`,
+      ziel: sql<string>`coalesce(${ORIGINALSEITE}, nullif(${link.anker}, '')::int)::text`,
       id: notiz.id,
       titel: notiz.titel,
     })
     .from(link)
     .innerJoin(notiz, eq(notiz.id, link.notizId))
     .leftJoin(markierung, and(eq(link.zielArt, "markierung"), eq(markierung.id, link.zielId)))
+    .leftJoin(dokument, eq(dokument.id, markierung.dokumentId))
     .where(
       or(
         and(eq(link.zielArt, "dokumentseite"), eq(link.zielId, dokumentId)),
@@ -239,12 +244,12 @@ async function mitschriftenImPapierkorb(tx: AppDb): Promise<LinkZiele["papierkor
 /** Die PDFs der Person, für die `bedingung` gilt, und ihre Markierungen, Seiten gezählt wie im Viewer. */
 async function pdfsLesen(tx: AppDb, bedingung: SQL): Promise<Pick<LinkZiele, "dokumente" | "markierungen">> {
   const dokumente = await tx
-    .select({ id: dokument.id, dateiname: dokument.dateiname, ersteSeite: dokument.ersteSeite, seitenzahl: dokument.seitenzahl })
+    .select({ id: dokument.id, dateiname: dokument.dateiname, ersteSeite: dokument.ersteSeite, originalseiten: dokument.originalseiten, seitenzahl: dokument.seitenzahl })
     .from(dokument)
     .where(and(eq(dokument.art, "pdf"), bedingung))
     .orderBy(asc(dokument.dateiname), asc(dokument.id));
   const markierungen = await tx
-    .select({ id: markierung.id, dokumentId: markierung.dokumentId, seite: sql<number>`${markierung.seite} + ${dokument.ersteSeite} - 1`, text: markierung.text })
+    .select({ id: markierung.id, dokumentId: markierung.dokumentId, seite: ORIGINALSEITE, text: markierung.text })
     .from(markierung)
     .innerJoin(dokument, eq(dokument.id, markierung.dokumentId))
     .where(bedingung)
@@ -287,7 +292,7 @@ export async function zielNamenLesen(tx: AppDb, inhalt: NotizBlock[]): Promise<M
     (
       await lesen(ids("markierung"), (i) =>
         tx
-          .select({ id: markierung.id, text: markierung.text, dateiname: dokument.dateiname, seite: sql<number>`${markierung.seite} + ${dokument.ersteSeite} - 1` })
+          .select({ id: markierung.id, text: markierung.text, dateiname: dokument.dateiname, seite: ORIGINALSEITE })
           .from(markierung)
           .innerJoin(dokument, eq(dokument.id, markierung.dokumentId))
           .where(inArray(markierung.id, i)),
@@ -361,6 +366,7 @@ export async function notizenZumDokument(tx: AppDb, dokumentId: string): Promise
       .selectDistinct({ id: link.notizId })
       .from(link)
       .leftJoin(markierung, and(eq(link.zielArt, "markierung"), eq(markierung.id, link.zielId)))
+    .leftJoin(dokument, eq(dokument.id, markierung.dokumentId))
       .where(
         or(
           and(eq(link.zielArt, "dokumentseite"), eq(link.zielId, dokumentId)),

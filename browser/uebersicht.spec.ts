@@ -352,7 +352,7 @@ test("ohne Karten stehen keine Reiter, ohne Offenes nur der Weg zur grossen Ansi
   const gross = await listeVergroessern(page);
   await expect(gross.getByRole("list", { name: de["grosse_liste.spaeter"] }).getByRole("listitem")).toHaveText([/Reizleitung/]);
   await gross.getByRole("button", { name: `${de["start.nacherzaehlen"]}: Reizleitung` }).click();
-  await expect(page.getByText(/Nacherzählung „Reizleitung“/)).toBeVisible();
+  await expect(page.getByText(/^Was weisst du noch über „/)).toBeVisible();
 });
 
 test("Play öffnet die angefangene Session", async ({ person: { page } }) => {

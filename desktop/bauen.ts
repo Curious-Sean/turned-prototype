@@ -11,9 +11,11 @@
 // `node bauen.ts linux` packt dieselbe App ohne Installationsdatei für Linux, um Start und Ende ohne Windows zu prüfen.
 import { Arch, build as packen, Platform, type Configuration } from "electron-builder";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { build } from "vite";
+import { angabenDatei, type Angaben } from "./fenster/aktualisierung.ts";
 import { architekturBehalten, programmLesen } from "./mac/macho.ts";
 import { paketPruefen, signieren } from "./mac/signieren.ts";
 
@@ -325,5 +327,14 @@ if (mac) {
   signieren(app);
   console.log(`${paketPruefen(app, prozessor, KLEINSTES_MACOS)} Programme geprüft: Architektur, Bibliotheken und Signatur`);
   ergebnis = await packen({ targets: plattform.createTarget("zip", Arch[prozessor]), prepackaged: app, publish: "never", config: { ...einstellungen, directories: { ...einstellungen.directories, output: join(HIER, "ergebnis") } } });
+}
+// Ticket 633: Damit findet Turned die neue Version. Beide Dateien gehören zusammen in die Veröffentlichung auf GitHub.
+const installation = ergebnis.find((datei) => /\.(exe|zip)$/.test(datei));
+if (!installation && system !== "linux") throw new Error("Die Installationsdatei fehlt im Ergebnis.");
+if (installation && system !== "linux") {
+  const angaben: Angaben = { version: paket.version, datei: basename(installation), bytes: statSync(installation).size, sha512: createHash("sha512").update(readFileSync(installation)).digest("hex") };
+  const ziel = join(HIER, "ergebnis", angabenDatei(system, prozessor));
+  writeFileSync(ziel, `${JSON.stringify(angaben, null, 2)}\n`);
+  ergebnis = [...ergebnis, ziel];
 }
 for (const datei of ergebnis) console.log(resolve(datei));

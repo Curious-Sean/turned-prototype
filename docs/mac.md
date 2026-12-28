@@ -8,8 +8,8 @@ You need macOS 13 or later and about 2 GB of free space.
 
 1. **Find out which chip your Mac has.** Open the Apple menu at the top left, then "About This Mac". "Chip" with a name like "Apple M2" means Apple chip. "Processor" with "Intel" means Intel.
 2. **Get the file.** You receive it from the person who runs the test. Only open it if it comes from them.
-   - Apple chip: `Turned-0.4.0-Mac-Apple-Chip.zip`
-   - Intel: `Turned-0.4.0-Mac-Intel.zip`
+   - Apple chip: `Turned-0.5.0-Mac-Apple-Chip.zip`
+   - Intel: `Turned-0.5.0-Mac-Intel.zip`
 3. **Unpack it.** Double-click the file, if your browser has not unpacked it already. You get the program "Turned".
 4. **Move "Turned" to the "Applications" folder.** Do this before you open it for the first time.
 5. **Open it once.** Double-click "Turned". macOS blocks it, because Apple has not checked this program. That check, called notarization, needs a paid account with Apple. Close the message. Do not choose "Move to Trash".
@@ -59,6 +59,7 @@ Everything is in one folder: `~/Library/Application Support/Turned`. In Turned, 
 | `sicherungen` | Copies of the database that Turned makes before an update changes it. It keeps the last three. |
 | `protokoll` | Logs |
 | `erinnerung.json`, `lernstand.json` | Study reminder: your choice, the day of the last one, the last check and until when your goal is reached. No names, no content. |
+| `aktualisierung.json` | Whether Turned checks for new versions by itself |
 | `claude-code` | Claude Code, only if Turned downloaded it for you |
 | `fenster` | Browser data of the window |
 
@@ -74,7 +75,11 @@ Do not copy the folder between Windows and a Mac. The two databases sort text di
 
 ## New version
 
-There are no automatic updates. Close Turned, unpack the new file and replace "Turned" in "Applications". macOS blocks the new version once more, so repeat steps 5 and 6. Your data stays. If the new version changes the database, Turned makes a copy first. An older version does not open data from a newer one.
+Turned checks for a new version at startup and once a day, from version 0.5.0 on. It then asks "Update to version …?". Click "Download", and your browser downloads the file. macOS only lets signed programs replace themselves, so you do the rest by hand.
+
+Open "Settings", "Help" to check yourself or to turn the automatic check off. Turned asks GitHub, which sees your IP address.
+
+Close Turned, unpack the new file and replace "Turned" in "Applications". macOS blocks the new version once more, so repeat steps 5 and 6. Your data stays. If the new version changes the database, Turned makes a copy first. An older version does not open data from a newer one.
 
 You see your version under "Settings", "Help".
 

@@ -2,19 +2,20 @@ import { randomBytes } from "node:crypto";
 import { APICallError, RetryError } from "ai";
 import type { Context, MiddlewareHandler } from "hono";
 import { HTTPException } from "hono/http-exception";
-import { fehlerSchema, type Anbieter, type Fehler, type Fehlergrund, type Fehlerherkunft } from "../shared/schemas";
+import { fehlerSchema, type Fehler, type Fehlergrund, type Fehlerherkunft, type Modellquelle } from "../shared/schemas";
 
 // Ticket 333, entschieden am 21.12.2026 vom Gründer: ein Weg für alle Fehler. Jede Fehlerantwort trägt einen Grund mit
 // Herkunft, Wortlaut der Ursache und ID. Kein Filter nach Inhalten: Die Person sieht nur ihre eigenen Fehler. Einzige
 // Ausnahme sind Zeichenfolgen, die wie ein API-Schlüssel aussehen.
 
 /** Die Namen der Anbieter, wie die Oberfläche sie in "OpenRouter meldet: …" zeigt. */
-const ANBIETER_NAME: Record<Anbieter, string> = {
+const ANBIETER_NAME: Record<Modellquelle, string> = {
   anthropic: "Anthropic",
   openai: "OpenAI",
   mistral: "Mistral",
   google: "Google",
   openrouter: "OpenRouter",
+  lokal: "LLM-Server",
 };
 
 /**
@@ -25,7 +26,7 @@ const ANBIETER_NAME: Record<Anbieter, string> = {
 export class AnbieterFehler extends Error {
   override name = "AnbieterFehler";
   constructor(
-    readonly anbieter: Anbieter,
+    readonly anbieter: Modellquelle,
     readonly modell: string,
     readonly status: number | undefined,
     meldung: string,
@@ -100,6 +101,8 @@ export function grundAus(fehler: unknown): Fehlergrund {
   });
   if (fehler instanceof AnbieterFehler) {
     const mehr = { quelle: ANBIETER_NAME[fehler.anbieter], modell: fehler.modell, ...(fehler.status === undefined ? {} : { status: fehler.status }) };
+    // Ticket 634: Der Modellserver der Person, meist auf diesem Rechner. Ein Hinweis auf das Internet führte in die Irre.
+    if (fehler.anbieter === "lokal" && fehler.status === undefined && ohneVerbindung(fehler)) return grund("anbieter", "Der Modellserver antwortet nicht. Läuft er?", mehr);
     return grund(fehler.status === undefined && ohneVerbindung(fehler) ? "netz" : "anbieter", fehler.message, mehr);
   }
   if (RetryError.isInstance(fehler)) return grundAus(fehler.lastError);

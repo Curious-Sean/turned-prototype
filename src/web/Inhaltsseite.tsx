@@ -10,11 +10,17 @@ import { Info } from "./Rahmenfelder";
 import { Skizzeneditor, type Vorlage } from "./Skizzeneditor";
 import { Diagramm } from "./TurnyFragen";
 import type { Schluessel } from "../shared/woerterbuch/de";
+import { PLUS_ARTEN } from "./Seitenleiste";
 import { useSprache, useT } from "./sprache";
 import { DokumentLoeschen } from "./DokumentLoeschen";
 import { Loeschen } from "./Loeschen";
 import { Fehlermeldung } from "./Meldefenster";
 import { Icon } from "./Icon";
+
+/** Was diese Seite über das Plus der Seitenleiste anlegt. Diagramme, Skizzen und Todos haben hier einen eigenen Knopf. */
+const ANLEGEN = ["karten", "sessions", "quellen", "notizen"] as const;
+type Anlegen = (typeof ANLEGEN)[number];
+const hatAnlegen = (art: InhaltArt): art is Anlegen => ANLEGEN.some((a) => a === art);
 
 /** Länge des Textauszugs unter dem Titel eines Eintrags. */
 const AUSZUG_ZEICHEN = 160;
@@ -40,12 +46,12 @@ export function Inhaltsseite(props: {
   diagrammOeffnen: (id: string) => void;
   /** Ticket 187: die Anfrage, mit der die Seite aufgeht, etwa aus der Suche der Seitenleiste. */
   anfrage: string;
-  /** Ticket 188: legt eine eigene Notiz an und öffnet sie, wie das + in der Seitenleiste. */
-  neueNotiz: () => void;
+  /** Tickets 188 und 628: legt dasselbe an wie das Plus dieser Art in der Seitenleiste. */
+  anlegen: (art: Anlegen) => void;
   /** Ticket 350: Die Seite öffnet mit offenem "+ Neue Skizze" oder "+ Neues Todo", aus dem Plus der Seitenleiste. */
   neu: boolean;
-  /** Ticket 582: zählt Änderungen am Tagebuch, etwa im Kalender über dieser Seite. */
-  tagebuchStand: number;
+  /** Tickets 582 und 628: zählt Änderungen von ausserhalb dieser Seite, etwa im Kalender oder über das Plus. */
+  stand: number;
 }) {
   const t = useT();
   const [eintraege, setEintraege] = useState<InhaltEintrag[] | null>(null);
@@ -64,7 +70,7 @@ export function Inhaltsseite(props: {
 
   useEffect(() => {
     void laden();
-  }, [laden, props.tagebuchStand]);
+  }, [laden, props.stand]);
 
   // Ticket 108: Themen und Ordner für den Ort eines Todos.
   const [orte, setOrte] = useState<ThemenUebersicht>({ themen: [], ordner: [] });
@@ -96,12 +102,6 @@ export function Inhaltsseite(props: {
           </div>
           {art === "diagramme" && <EigenesDiagramm oeffnen={props.diagrammOeffnen} />}
           {art === "skizzen" && <NeueSkizze offen={props.neu} gespeichert={() => void laden()} />}
-          {art === "notizen" && (
-            <button type="button" className="inhalte-knopf dunkel" onClick={props.neueNotiz}>
-              <Icon name="add" groesse={17} />
-              {t("leiste.inhalte.neue_notiz")}
-            </button>
-          )}
           {art === "todos" && (
             <button
               type="button"
@@ -119,6 +119,12 @@ export function Inhaltsseite(props: {
             <button type="button" className="inhalte-knopf" onClick={props.zurAuswahl}>
               <Icon name="check_box" groesse={17} />
               {t("inhalte.karten.zur_auswahl")}
+            </button>
+          )}
+          {hatAnlegen(art) && (
+            <button type="button" className="inhalte-knopf dunkel" onClick={() => { props.anlegen(art); }}>
+              <Icon name="add" groesse={17} />
+              {t(PLUS_ARTEN[art])}
             </button>
           )}
         </div>

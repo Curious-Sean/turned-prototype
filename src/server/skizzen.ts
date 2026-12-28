@@ -1,3 +1,4 @@
+import { dateiseite } from "../shared/seitenbereich";
 import { Hono } from "hono";
 import { z } from "zod";
 import { bodyLimit } from "hono/body-limit";
@@ -101,11 +102,11 @@ export function skizzenRouten(db: Datenbank) {
       // Ticket 105: Nur ein eigenes PDF und nur eine Seite, die es hat. Die Skizze einer Seite liegt unter Skizzen.
       if (seite) {
         const [d] = await tx
-          .select({ ersteSeite: dokument.ersteSeite, seitenzahl: dokument.seitenzahl })
+          .select({ ersteSeite: dokument.ersteSeite, originalseiten: dokument.originalseiten, seitenzahl: dokument.seitenzahl })
           .from(dokument)
           .where(and(eq(dokument.id, seite.dokumentId), eq(dokument.art, "pdf")));
         if (!d) return "nicht_gefunden" as const;
-        if (seite.seite < d.ersteSeite || seite.seite >= d.ersteSeite + d.seitenzahl) return "ungueltige_eingabe" as const;
+        if (dateiseite(d, seite.seite) === null) return "ungueltige_eingabe" as const;
       }
       const [zeile] = await tx
         .insert(skizze)
