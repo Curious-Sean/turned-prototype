@@ -10,6 +10,7 @@ import { SUCHE_WARTET_MS, useZurSession, type ZurSession } from "./Leistensuche"
 import { useT } from "./sprache";
 import { Laufname } from "./Laufname";
 import { Icon } from "./Icon";
+import { SESSION_SYMBOL, THEMA_SYMBOL } from "./inhalt-symbole";
 
 /** Meldung, wenn ein Dokument nicht in die Session geht. Andere Fehler melden "fehler.allgemein". */
 const EINORDNEN_FEHLER: Partial<Record<string, Schluessel>> = {
@@ -204,7 +205,7 @@ function NotizZeile(props: {
           ))}
           {props.themen.map((th) => (
             <button key={th.id} type="button" onClick={() => void verschieben({ themaId: th.id })}>
-              <Icon name="book_2" groesse={16} className="leise-symbol" /> {th.name}
+              <Icon name={THEMA_SYMBOL} groesse={16} className="leise-symbol" /> {th.name}
             </button>
           ))}
         </div>
@@ -317,12 +318,12 @@ export function DokumentZeile(props: {
           <span className="klein leise">{t("leiste.nicht_zugeordnet.hinzufuegen")}</span>
           {props.themen.map((th) => (
             <button key={th.id} type="button" onClick={() => void einordnen({ themaId: th.id }, th.name)}>
-              <Icon name="book_2" groesse={16} className="leise-symbol" /> {th.name}
+              <Icon name={THEMA_SYMBOL} groesse={16} className="leise-symbol" /> {th.name}
             </button>
           ))}
           {sessions.map((s) => (
             <button key={s.id} type="button" onClick={() => void einordnen({ sessionId: s.id }, s.name)}>
-              <Icon name="forum" groesse={16} className="leise-symbol" /> {s.name}
+              <Icon name={SESSION_SYMBOL} groesse={16} className="leise-symbol" /> {s.name}
             </button>
           ))}
           {props.themen.length === 0 && sessions.length === 0 && (

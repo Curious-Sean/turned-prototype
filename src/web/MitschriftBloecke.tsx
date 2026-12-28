@@ -1,5 +1,7 @@
 import { createReactBlockSpec } from "@blocknote/react";
-import { ABSCHNITT_BLOCK, DIAGRAMM_BLOCK } from "../shared/mitschrift-inhalt";
+import { FACHZEICHEN_ARTEN } from "../shared/fachzeichen";
+import { ABSCHNITT_BLOCK, DIAGRAMM_BLOCK, FACHZEICHEN_BLOCK } from "../shared/mitschrift-inhalt";
+import { Fachzeichenbild } from "./Fachzeichen";
 import { useT } from "./sprache";
 import { Diagramm } from "./TurnyFragen";
 
@@ -29,4 +31,10 @@ function Abschnittsname(props: { abschnitt: string }) {
 export const diagrammBlock = createReactBlockSpec(
   { type: DIAGRAMM_BLOCK, propSchema: { mermaid: { default: "" } }, content: "none" },
   { render: (props) => <Diagramm quelltext={props.block.props.mermaid} /> },
+);
+
+/** Ticket 555: eine Formel, Strukturformel oder Notenzeile, wie Turny sie in die Mitschrift schreibt. */
+export const fachzeichenBlock = createReactBlockSpec(
+  { type: FACHZEICHEN_BLOCK, propSchema: { art: { default: "formel", values: FACHZEICHEN_ARTEN }, quelltext: { default: "" } }, content: "none" },
+  { render: (props) => <Fachzeichenbild art={props.block.props.art} quelltext={props.block.props.quelltext} /> },
 );

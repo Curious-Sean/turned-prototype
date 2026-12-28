@@ -1,5 +1,5 @@
 import type { Abschluss, ThemenSession, WiederholSessionEintrag } from "../src/shared/schemas";
-import { de, expect, leisteOeffnen, test, themaVorbereiten, listeVergroessern } from "./fixtures";
+import { de, expect, imThemaGross, leisteOeffnen, listeVergroessern, test, themaVorbereiten } from "./fixtures";
 
 // Ticket 33: Eine abgeschlossene Session beim Wiederholen nacherzählen. Turny ist im Browser-Test nicht erreichbar,
 // darum kommen die Liste der Sessions und Turnys Bewertung abgefangen. Die Wege dahinter prüft test/nacherzaehlen.test.ts.
@@ -97,6 +97,7 @@ test("die Themenseite hat je abgeschlossene Session einen Knopf Nacherzählen (T
 
   const nav = await leisteOeffnen(page);
   await nav.getByRole("button", { name: "Kardiologie", exact: true }).click();
+  await imThemaGross(page, "sessions");
   const sessions = page.getByRole("region", { name: de["thema.sessions"] });
   await expect(sessions.getByText(SESSION.name)).toBeVisible();
   await expect(sessions.getByText(de["wiederholen.session.offen_nacherzaehlung"])).toBeVisible();

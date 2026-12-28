@@ -135,3 +135,48 @@ test("am Handy steht der rechte Bereich unter dem Gespräch, ab 760 px daneben",
   expect(await breite(gespraech)).toBeGreaterThanOrEqual(300);
   expect(await breite(seite)).toBeGreaterThanOrEqual(330);
 });
+
+test("der Griff am rechten Rand macht die Session breiter, auch nach dem Neuladen, unabhängig von der Übersicht", async ({ person: { page } }) => {
+  const { seite, griff } = await sessionOeffnen(page);
+  await page.setViewportSize({ width: 1920, height: 900 });
+  const schritt = page.locator(".schritt");
+  const rand = page.getByRole("separator", { name: de["session.breite"], exact: true });
+  await expect.poll(() => breite(schritt)).toBe(1240);
+  const rechts = await breite(seite);
+
+  const kasten = await rand.boundingBox();
+  if (!kasten) throw new Error("Griff ohne Kasten");
+  const y = kasten.y + kasten.height / 2;
+  await page.mouse.move(kasten.x + kasten.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(1915, y, { steps: 5 });
+  await page.mouse.up();
+  // Auf beiden Seiten bleiben 28 px, nichts läuft hinaus. Den Platz verteilt der Griff in der Mitte.
+  await expect.poll(() => breite(schritt)).toBe(1864);
+  expect(await breite(seite)).toBe(rechts);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+  await griff.focus();
+  for (let i = 0; i < 20; i++) await page.keyboard.press("ArrowLeft");
+  expect(await breite(seite)).toBe(rechts + 400);
+  if (process.env.BILDER) {
+    await page.screenshot({ path: `${process.env.BILDER}/1920.png` });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.screenshot({ path: `${process.env.BILDER}/1280.png` });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.screenshot({ path: `${process.env.BILDER}/390.png` });
+    await page.setViewportSize({ width: 1920, height: 900 });
+  }
+
+  await page.setViewportSize({ width: 980, height: 900 });
+  await expect(rand).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+
+  await page.setViewportSize({ width: 1920, height: 900 });
+  expect(await page.evaluate(() => [localStorage.getItem("turned.session.breite"), localStorage.getItem("turned.uebersicht.breite")])).toEqual(["1864", null]);
+  await page.reload();
+  await sessionOeffnen(page);
+  await page.setViewportSize({ width: 1920, height: 900 });
+  await expect.poll(() => breite(schritt)).toBe(1864);
+  await rand.dblclick();
+  await expect.poll(() => breite(schritt)).toBe(1240);
+});

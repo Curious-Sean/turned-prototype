@@ -5,6 +5,7 @@ import { todosOrdnen } from "../shared/todos";
 import { antwortDiagrammeSpeichern, diagrammAnlegen, inhalteLaden, inPapierkorbLegen, mitschriftEintragen, skizzeBildAdresse, skizzeLaden, themenLaden } from "./api";
 import { TodoFormular, Todoliste } from "./Todos";
 import { TagesTodosAbschnitt } from "./TagesTodos";
+import { Tagebuchliste } from "./Tagebuchliste";
 import { Info } from "./Rahmenfelder";
 import { Skizzeneditor, type Vorlage } from "./Skizzeneditor";
 import { Diagramm } from "./TurnyFragen";
@@ -43,6 +44,8 @@ export function Inhaltsseite(props: {
   neueNotiz: () => void;
   /** Ticket 350: Die Seite öffnet mit offenem "+ Neue Skizze" oder "+ Neues Todo", aus dem Plus der Seitenleiste. */
   neu: boolean;
+  /** Ticket 582: zählt Änderungen am Tagebuch, etwa im Kalender über dieser Seite. */
+  tagebuchStand: number;
 }) {
   const t = useT();
   const [eintraege, setEintraege] = useState<InhaltEintrag[] | null>(null);
@@ -61,7 +64,7 @@ export function Inhaltsseite(props: {
 
   useEffect(() => {
     void laden();
-  }, [laden]);
+  }, [laden, props.tagebuchStand]);
 
   // Ticket 108: Themen und Ordner für den Ort eines Todos.
   const [orte, setOrte] = useState<ThemenUebersicht>({ themen: [], ordner: [] });
@@ -181,6 +184,8 @@ export function Inhaltsseite(props: {
         <p className="leise">{t("skizze.keine")}</p>
       ) : eintraege && eintraege.length === 0 && art === "todos" ? (
         <p className="leise">{t("todo.keine")}</p>
+      ) : art === "tagebuch" ? (
+        eintraege && <Tagebuchliste name={name} eintraege={eintraege} anfrage={anfrage} oeffnen={props.oeffnen} />
       ) : eintraege && gefunden.length === 0 ? (
         <p className="leise">{t("inhalte.nichts")}</p>
       ) : art === "diagramme" ? (
@@ -364,11 +369,7 @@ function Reiter(props: {
         ))}
       </div>
       <Info text={props.hilfe} />
-      {props.standHilfe && (
-        <span className="info hilfe" title={t("inhalte.stand_hilfe")} aria-label={t("inhalte.stand_hilfe")} role="img">
-          ?
-        </span>
-      )}
+      {props.standHilfe && <Info text={t("inhalte.stand_hilfe")} />}
     </div>
   );
 }
@@ -612,7 +613,7 @@ function Diagrammraster(props: {
             </div>
             <span className="mitschrift-karte-meta">{quelle}</span>
             <div className="diagramm-karte-bild">
-              <Diagramm quelltext={e.text} />
+              <Diagramm quelltext={d.quelltext} />
             </div>
             <div className="skizzen-karte-knoepfe">
               {!d.gespeichert && d.nachrichtId && <DiagrammAusChatSpeichern nachrichtId={d.nachrichtId} gespeichert={props.gespeichert} />}

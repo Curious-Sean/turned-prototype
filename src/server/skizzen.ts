@@ -4,11 +4,13 @@ import { bodyLimit } from "hono/body-limit";
 import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
-import { dokument, nachricht, nebenfrage, session, skizze } from "./db/schema";
-import { type Angemeldet, idPflicht } from "./http";
+import { dokument, nachricht, nebenfrage, ordner, session, skizze } from "./db/schema";
+import { eingabeLesen, type Angemeldet, idPflicht } from "./http";
 import { markdownMitSkizzeErneuern, stehtInNotiz } from "./notizen";
+import { ordnerPasst } from "./ordner";
 import { ausPapierkorbHolen, inPapierkorbLegen, loeschenAntwort, mitPapierkorb } from "./papierkorb";
 import {
+  skizzeEinordnenSchema,
   skizzeSzeneSchema,
   skizzeTitelSchema,
   type Fehler,
@@ -45,11 +47,13 @@ export function skizzenRouten(db: Datenbank) {
           titel: skizze.titel,
           dokumentId: dokument.id,
           themaId: dokument.themaId,
-          ordnerId: dokument.ordnerId,
+          // Ticket 577: Ein Dokument mit Thema liegt in keinem Ordner, dann gilt der Ordner der Skizze in diesem Thema.
+          ordnerId: sql<string | null>`coalesce(${dokument.ordnerId}, ${ordner.id})`,
           sessionId: dokument.sessionId,
         })
         .from(skizze)
         .leftJoin(dokument, eq(dokument.id, skizze.dokumentId))
+        .leftJoin(ordner, and(eq(ordner.id, skizze.ordnerId), eq(ordner.themaId, dokument.themaId)))
         .where(eq(skizze.unterSkizzen, true))
         .orderBy(desc(skizze.angelegtAm), desc(skizze.id)),
     );
@@ -133,6 +137,22 @@ export function skizzenRouten(db: Datenbank) {
     });
     if (!geaendert) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
     return c.json<Pick<Skizze, "id">>({ id: geaendert.id });
+  });
+
+  // Ticket 577: legt die Skizze einer Seite in einen Ordner des Themas, in dem ihr Dokument liegt, mit null direkt ins Thema.
+  routen.patch("/skizzen/:id/ordner", async (c) => {
+    const id = idPflicht(c);
+    const { ordnerId } = await eingabeLesen(c, skizzeEinordnenSchema);
+    const gelegt = await alsPerson(db, c.var.personId, async (tx) => {
+      const [ort] = await tx
+        .select({ themaId: dokument.themaId })
+        .from(skizze)
+        .innerJoin(dokument, eq(dokument.id, skizze.dokumentId))
+        .where(eq(skizze.id, id));
+      if (!ort?.themaId || (ordnerId !== null && !(await ordnerPasst(tx, ordnerId, ort.themaId)))) return false;
+      return (await tx.update(skizze).set({ ordnerId }).where(eq(skizze.id, id)).returning({ id: skizze.id })).length > 0;
+    });
+    return gelegt ? c.body(null, 204) : c.json<Fehler>({ code: "nicht_gefunden" }, 404);
   });
 
   // Ticket 36: "Speichern" an einer Skizze aus einer Antwort legt eine Kopie unter Skizzen ab. Die Skizze der Antwort

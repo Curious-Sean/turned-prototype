@@ -6,6 +6,7 @@ import { Fehlermeldung } from "./Meldefenster";
 import { useSprache, useT } from "./sprache";
 import { TodoFormular, todoZeitText, usePrioritaetRand, ZustandKnopf } from "./Todos";
 import { Icon } from "./Icon";
+import { THEMA_SYMBOL } from "./inhalt-symbole";
 import { TagesTodosLasche } from "./TagesTodos";
 import { DialogHintergrund } from "./DialogHintergrund";
 
@@ -95,6 +96,7 @@ export function TodosHeute(props: {
                   props.themaOeffnen(thema.id);
                 }}
               >
+                <Icon name={THEMA_SYMBOL} groesse={15} />
                 {name}
               </button>
             ) : (

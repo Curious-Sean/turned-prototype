@@ -24,6 +24,17 @@ const alsPng = exportToBlob as (optionen: {
   maxWidthOrHeight: number;
 }) => Promise<Blob>;
 
+/** Das PNG einer Szene, auf weissem Grund und nie im dunklen Modus. */
+export function bildDerSzene(elements: readonly unknown[], files: unknown, appState: object = {}): Promise<Blob> {
+  return alsPng({
+    elements,
+    files,
+    appState: { ...appState, exportBackground: true, exportWithDarkMode: false },
+    mimeType: "image/png",
+    maxWidthOrHeight: LAENGSTE_KANTE,
+  });
+}
+
 /** Was "Als Bild senden" aus der Zeichenfläche holt. null: Die Fläche ist leer. */
 export type Zeichnung = { szene: SkizzeSzene; bild: Blob } | null;
 
@@ -37,18 +48,22 @@ export default function Zeichenflaeche(props: {
   sprache: Sprache;
   bereit: (holen: () => Promise<Zeichnung>) => void;
 }) {
+  const anfang = props.anfang as ExcalidrawInitialDataState | null;
+
   function verbinden(api: ExcalidrawImperativeAPI) {
+    // Ticket 604: Eine grosse Zeichnung wird beim Öffnen so verkleinert, dass sie ganz zu sehen ist.
+    if (anfang?.elements?.length) {
+      const abmelden = api.onChange((elemente, { isLoading }) => {
+        if (isLoading || elemente.length === 0) return;
+        abmelden();
+        api.scrollToContent(elemente, { fitToContent: true, animate: false });
+      });
+    }
     props.bereit(async () => {
       const elemente = api.getSceneElements();
       if (elemente.length === 0) return null;
       const files = api.getFiles();
-      const bild = await alsPng({
-        elements: elemente,
-        files,
-        appState: { ...api.getAppState(), exportBackground: true, exportWithDarkMode: false },
-        mimeType: "image/png",
-        maxWidthOrHeight: LAENGSTE_KANTE,
-      });
+      const bild = await bildDerSzene(elemente, files, api.getAppState());
       return { szene: { elements: elemente.map((e) => ({ ...e })), files: { ...files } }, bild };
     });
   }
@@ -56,7 +71,8 @@ export default function Zeichenflaeche(props: {
   return (
     <Excalidraw
       excalidrawAPI={verbinden}
-      initialData={props.anfang as ExcalidrawInitialDataState | null}
+      // Ohne scrollToContent liegt der Anfang der Zeichnung unter der Werkzeugleiste (Ticket 556).
+      initialData={anfang && { ...anfang, scrollToContent: true }}
       langCode={props.sprache === "de" ? "de-DE" : "en"}
       UIOptions={{
         canvasActions: { loadScene: false, saveToActiveFile: false, export: false, saveAsImage: false, toggleTheme: false },

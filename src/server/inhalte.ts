@@ -5,9 +5,11 @@ import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import { dokument, karteikarte, lernziel, mitschrift, notiz, ordner, seite, session, sessionLernziel, skizze, thema } from "./db/schema";
 import type { Angemeldet } from "./http";
 import { mitPapierkorb } from "./papierkorb";
+import { tagebuchLesen } from "./tagebuch";
 import { todosLesen } from "./todos";
 import { aufraeumen, type Tagesuhr } from "./tages-todos";
 import { inhaltArtSchema, type Fehler, type InhaltArt, type InhaltEintrag, type SkizzeSzene } from "../shared/schemas";
+import { svgBloeckeKuerzen, svgSuchtext } from "../shared/svg-diagramm";
 import { alleEintraegeLesen } from "./mitschrift";
 
 /**
@@ -27,7 +29,8 @@ export function inhalteRouten(db: Datenbank, uhr: Tagesuhr) {
       if (art.data === "todos") await aufraeumen(tx, personId, uhr);
       return LESEN[art.data](tx, personId);
     });
-    return c.json<InhaltEintrag[]>(liste);
+    // Ticket 602: Von einem SVG zählt für Suche und Vorschau nur sein lesbarer Text.
+    return c.json<InhaltEintrag[]>(liste.map((e) => ({ ...e, text: svgBloeckeKuerzen(e.text, svgSuchtext) })));
   });
 
   return routen;
@@ -53,6 +56,9 @@ const LESEN: Record<InhaltArt, (tx: AppDb, personId: string) => Promise<InhaltEi
 
   // Ticket 108: alle Todos, älteste zuerst. Die Oberfläche ordnet sie nach `todosOrdnen`.
   todos: (tx) => todosLesen(tx),
+
+  // Ticket 582: Rückblicke auf Tage und Wochen, neueste zuerst.
+  tagebuch: tagebuchLesen,
 
   // Wie GET /api/skizzen: nur Skizzen unter Skizzen, neueste zuerst. Text sind die Textelemente der Zeichnung.
   skizzen: async (tx) => {

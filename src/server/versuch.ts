@@ -330,9 +330,15 @@ export async function offeneFrageErsetzen(
 }
 
 /** Ticket 110: der offene Versuch des Schritts, soweit die leichtere Frage ihn kennen muss. null: keiner. */
-export async function offenerVersuchKurz(tx: AppDb, schrittId: string): Promise<{ lernzielId: string | null; aufgabe: boolean } | null> {
+export async function offenerVersuchKurz(tx: AppDb, schrittId: string): Promise<{ lernzielId: string | null; punkte: string[] } | null> {
   const offen = await offenerVersuch(tx, schrittId);
-  return offen ? { lernzielId: offen.lernzielId, aufgabe: offen.art === "aufgabe" } : null;
+  if (!offen) return null;
+  const punkte = await tx
+    .select({ wortlaut: bewertungspunkt.wortlaut })
+    .from(bewertungspunkt)
+    .where(eq(bewertungspunkt.versuchId, offen.id))
+    .orderBy(asc(bewertungspunkt.nr));
+  return { lernzielId: offen.lernzielId, punkte: punkte.map((p) => p.wortlaut) };
 }
 
 /**

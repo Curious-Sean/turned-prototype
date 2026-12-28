@@ -224,7 +224,13 @@ describe("erneut lesen", () => {
     expect((await aktualisieren()).termine.map((t) => t.name)).toEqual(["Neu"]);
     uhr = new Date(uhr.getTime() + 61 * 60 * 1000);
     dateien.set(link, new KalenderAbrufFehler("nicht_erreichbar"));
-    expect((await aktualisieren()).termine.map((t) => t.name)).toEqual(["Neu"]);
+    const alt = await aktualisieren();
+    expect(alt.termine.map((t) => t.name)).toEqual(["Neu"]);
+    // Ticket 594: Die Planung sagt, dass der Stand alt ist, bis ein Abruf wieder klappt.
+    expect(alt.kalender.map((k) => k.veraltet)).toEqual([true]);
+    uhr = new Date(uhr.getTime() + 61 * 60 * 1000);
+    dateien.set(link, ics("Kim", ["Neu", "20270112"]));
+    expect((await aktualisieren()).kalender.map((k) => k.veraltet)).toEqual([false]);
   });
 });
 

@@ -14,6 +14,7 @@ const BLEIBT = [
   "verifikation",
   "einwilligung",
   "eigener_schluessel",
+  "chatgpt_zugang",
   "dienstschluessel",
   "modellwahl",
   "anbieterschluessel",

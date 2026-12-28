@@ -113,21 +113,21 @@ describe("Diagramme", () => {
         text: "flowchart LR\n  A[Begriff] --> B[Begriff]",
         ort: "",
         sessionId: null,
-        diagramm: { herkunft: "eigen", gespeichert: true, inMitschrift: false, nachrichtId: null },
+        diagramm: { quelltext: "flowchart LR\n  A[Begriff] --> B[Begriff]", herkunft: "eigen", gespeichert: true, inMitschrift: false, nachrichtId: null },
       },
       {
         titel: "Vorlast",
         text: ZWEITES,
         ort: s.session.name,
         sessionId: s.session.id,
-        diagramm: { herkunft: "mitschrift", gespeichert: false, inMitschrift: true, nachrichtId: null },
+        diagramm: { quelltext: ZWEITES, herkunft: "mitschrift", gespeichert: false, inMitschrift: true, nachrichtId: null },
       },
       {
         titel: "Ablauf: wie die Vorlast wirkt",
         text: ABLAUF,
         ort: s.session.name,
         sessionId: s.session.id,
-        diagramm: { herkunft: "chat", gespeichert: false, inMitschrift: false, nachrichtId: s.nachrichtId },
+        diagramm: { quelltext: ABLAUF, herkunft: "chat", gespeichert: false, inMitschrift: false, nachrichtId: s.nachrichtId },
       },
     ]);
     await ausAntwort(u, s.cookie, s.nachrichtId);
@@ -138,6 +138,31 @@ describe("Diagramme", () => {
       ["Eigenes", "eigen", true],
       ["Vorlast", "mitschrift", false],
     ]);
+  });
+
+  // Ticket 602: Turnys Diagramme sind SVG. Titel und Suchtext kommen aus dem SVG, den Code ändert niemand.
+  test("ein SVG aus dem Chat: gespeichert mit seinem Titel, durchsuchbar nach seiner Beschriftung, der Code bleibt fest", async () => {
+    const SVG = `<svg viewBox="0 0 720 88"><title>Druck und Arbeit</title><desc>Mehr Druck, mehr Arbeit.</desc><rect width="99" height="40"/><rect x="200" width="99" height="40"/><text x="9" y="20">Vorlast</text></svg>`;
+    const s = await antwortMitDiagramm(`\`\`\`svg\n${SVG}\n\`\`\``, "Und wie hängt das zusammen?", ["mitschrift-erklaerung.sse"]);
+    u = s.umgebung;
+
+    const [d] = diagrammSchema.array().parse(await (await ausAntwort(u, s.cookie, s.nachrichtId)).json());
+
+    expect(d?.titel).toBe("Druck und Arbeit");
+    const [e] = await inhalte(u, s.cookie);
+    expect(e?.text).toContain("Vorlast");
+    expect(e?.text).not.toContain("<");
+    expect(e?.diagramm?.quelltext).toMatch(/^<svg/);
+    const pfad = `/api/diagramme/${d?.id ?? ""}`;
+    expect((await u.anfrage(pfad, { cookie: s.cookie, methode: "PATCH", body: { mermaid: ABLAUF } })).status).toBe(400);
+    expect((await u.anfrage(pfad, { cookie: s.cookie, methode: "PATCH", body: { titel: "Neu" } })).status).toBe(200);
+
+    // In die Mitschrift setzt es der Code. Das günstige Modell sieht nur den Platzhalter, auch wenn es ihn vergisst.
+    await u.anfrage(`/api/sessions/${s.session.id}/mitschrift/eintraege`, { cookie: s.cookie, body: { nachrichtId: s.nachrichtId } });
+    expect(JSON.stringify(u.api.anfragen[0])).toContain("[Neues Diagramm 1]");
+    expect(JSON.stringify(u.api.anfragen[0])).not.toContain("viewBox");
+    const inMitschrift = (await inhalte(u, s.cookie)).find((x) => x.diagramm?.herkunft === "mitschrift");
+    expect(inMitschrift?.diagramm?.quelltext).toMatch(/^<svg/);
   });
 
   test("ein Diagramm aus dem Chat steht in der Mitschrift, sobald seine Antwort über „In die Mitschrift“ hineinging", async () => {

@@ -69,6 +69,17 @@ test("die Karte zeigt höchstens 8 Felder von Heute, ein Feld geht per Klick und
 
   await felder(page).nth(1).click();
   await expect(felder(page).nth(1)).toHaveClass(/kreuz/);
+  // Ein Klick auf ein anderes Feld verschiebt das Kreuz, ein Klick daneben und Escape heben es auf.
+  await felder(page).nth(2).click();
+  await expect(karte(page).locator(".feld.kreuz")).toHaveCount(1);
+  await expect(felder(page).nth(2)).toHaveClass(/kreuz/);
+  await karte(page).getByRole("heading").click();
+  await expect(karte(page).locator(".feld.kreuz")).toHaveCount(0);
+  await felder(page).nth(1).click();
+  await page.keyboard.press("Escape");
+  await expect(karte(page).locator(".feld.kreuz")).toHaveCount(0);
+  await expect(felder(page)).toHaveCount(8);
+  await felder(page).nth(1).click();
   await felder(page).nth(1).click();
   await expect(felder(page)).toHaveCount(7);
   await expect(felder(page).nth(1).locator("text")).toHaveText("Hörsturz");

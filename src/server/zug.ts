@@ -1,3 +1,4 @@
+import { umbauen } from "./als-naechstes";
 import { naechsteEtappe, type NaechsteEtappe } from "./aufgabe";
 import { abfrageZiel, lernzielfrageDavor, lernzieleDesPlans, type AbfrageVersuch } from "./abfrage";
 import type { Pruefgrundlage } from "./fragepruefung";
@@ -44,6 +45,14 @@ export function einschaetzungAus(plan: readonly PlanSchritt[], nr: number): numb
     stelle += s.lernziele.length;
   }
   return nr;
+}
+
+/**
+ * Die Einschätzung, mit der das Stück `nr` beginnt, null ohne. Ticket 553: Ein Stück, das die Person mit "Als Nächstes
+ * lernen" unterbrochen hat, trägt schon eine eigene.
+ */
+function geltendeEinschaetzung(plan: readonly PlanSchritt[], nr: number, einschaetzungen: ReadonlyMap<number, string | null>): string | null {
+  return einschaetzungen.get(nr) ?? einschaetzungen.get(einschaetzungAus(plan, nr)) ?? null;
 }
 
 /** So viele Probefragen stellt Turny, wenn die Person Vorwissen nennt. "Wenige kurze Fragen", 03-lernablauf.md. */
@@ -195,8 +204,7 @@ function schrittwechsel(
   if (lernziele.length === 0 || anstehendesLernziel(lernziele, versuche)) return null;
   const plan = lage.session.plan ?? [];
   const naechster = plan.find((p) => p.status === "offen") ?? null;
-  const bezug = naechster && einschaetzungAus(plan, naechster.nr);
-  const einschaetzung = bezug !== null && bezug !== naechster?.nr ? (einschaetzungen.get(bezug) ?? null) : null;
+  const einschaetzung = naechster && geltendeEinschaetzung(plan, naechster.nr, einschaetzungen);
   return { erledigt: aktuell, naechster, ausgelassen: false, einschaetzung };
 }
 
@@ -212,6 +220,14 @@ function lageNachWechsel(lage: Lage, w: Wechsel): Lage {
   return { ...lage, session: { ...lage.session, plan } };
 }
 
+/** Die Vorgabe, mit der ein Stück beginnt. `davor`: warum. Gilt schon eine Einschätzung, beginnt es mit der Vermutung. */
+function ueberleitung(davor: string, naechster: PlanSchritt, einschaetzung: string | null): Vorgabe {
+  const zeile = `${davor} Überleitung zu Lernzielgruppe ${String(naechster.nr)}. ${naechster.name}.`;
+  return einschaetzung
+    ? { art: "ueberleitung_vermutung", zeile: `${zeile} Die Antwort auf die Einstiegsfrage von vorher gilt. Bitte danach um eine Vermutung zum nächsten Denkschritt.` }
+    : { art: "ueberleitung", zeile };
+}
+
 /**
  * <sitzung> beim Wechsel. Sie zeigt schon den neuen Schritt und dessen anstehendes Lernziel. Nach dem letzten Schritt
  * stehen alle Lernziele des Plans darin, wie beim Abschluss (Ticket 93). Ticket 27: Nach der Abschlussfrage die Vorgabe
@@ -221,15 +237,12 @@ function sitzungBeimWechsel(lage: Lage, w: Wechsel, versuche: Versuch[]): string
   const neu = lageNachWechsel(lage, w);
   const erledigt = `Vorgabe: Lernzielgruppe ${String(w.erledigt.nr)} ist erledigt.`;
   if (w.naechster) {
-    const ueberleitung = `${erledigt} Überleitung zu Lernzielgruppe ${String(w.naechster.nr)}. ${w.naechster.name}.`;
     return sitzungText(
       neu,
       w.naechster,
       lernzieleImLaufendenSchritt(neu, w.naechster, versuche),
       w.einschaetzung ?? null,
-      w.einschaetzung
-        ? { art: "ueberleitung_vermutung", zeile: `${ueberleitung} Die Antwort auf die Einstiegsfrage von vorher gilt. Bitte danach um eine Vermutung zum nächsten Denkschritt.` }
-        : { art: "ueberleitung", zeile: ueberleitung },
+      ueberleitung(erledigt, w.naechster, w.einschaetzung ?? null),
       [],
     );
   }
@@ -305,6 +318,48 @@ export interface Zug {
   etappe?: NaechsteEtappe | null;
 }
 
+/** Was `zugZumGewaehlten` vom laufenden Schritt braucht. */
+export type Sprunglage = Pick<Zuglage, "lage" | "schritt" | "einschaetzung" | "offen" | "versuche" | "zusammenhang"> & {
+  einschaetzungen: ReadonlyMap<number, string | null>;
+};
+
+/** Der Zug zum gewählten Lernziel. `schrittName`: die Lernzielgruppe, in der es liegt. */
+export type Sprung = Zug & { art: "einschaetzung" | "vermutung"; schrittName: string };
+
+/**
+ * Tickets 553 und 593: der Zug, mit dem Turny sofort zum gewählten Lernziel wechselt, ohne Eingabe der Person. In einer
+ * anderen Lernzielgruppe beginnt ein Stück wie beim Schrittwechsel. In derselben geht es mit der Vermutung zum gewählten
+ * weiter. Nur wenn dort die Einstiegsfrage noch aussteht, kommt sie zuerst, denn sie gilt der ganzen Gruppe. null: Es gibt
+ * nichts zu wechseln.
+ */
+export function zugZumGewaehlten(z: Sprunglage, wahl: string): Sprung | null {
+  const umbau = umbauen(z.lage, wahl, z.versuche);
+  if (!umbau) return null;
+  const { plan, ziel, unterbrochen, kurznummer } = umbau;
+  const lage: Lage = { ...z.lage, session: { ...z.lage.session, plan } };
+  const lernziele = lernzieleImLaufendenSchritt(lage, ziel, z.versuche);
+  const gewaehlt = `Vorgabe: Die Person hat ${kurznummer} als Nächstes gewählt. Deine offene Frage entfällt ohne Antwort, beginne direkt bei ${kurznummer}.`;
+  const immer = { abfrage: null, pruefung: null, schrittName: ziel.name };
+  if (!umbau.wechsel) {
+    const einstieg = z.zusammenhang || z.offen === "einschaetzung";
+    const vorgabe: Vorgabe = einstieg
+      ? ueberleitung(gewaehlt, ziel, null)
+      : { art: "vermutung", zeile: `${gewaehlt} Bitte um eine Vermutung zum nächsten Denkschritt.` };
+    return { ...immer, art: einstieg ? "einschaetzung" : "vermutung", wechsel: null, sitzung: sitzungText(lage, ziel, lernziele, z.einschaetzung, vorgabe, []) };
+  }
+  const einschaetzungen = new Map(umbau.zeilen.map((n) => [n.schritt.nr, z.einschaetzungen.get(n.alt ?? n.einschaetzungVon ?? 0) ?? null]));
+  const einschaetzung = geltendeEinschaetzung(plan, ziel.nr, einschaetzungen);
+  const davor = unterbrochen
+    ? `Lernzielgruppe ${String(unterbrochen.nr)}. ${unterbrochen.name} ist unterbrochen und noch nicht zu Ende, sie kommt danach wieder dran.`
+    : `Die Lernzielgruppe ${z.schritt.name} ist erledigt.`;
+  return {
+    ...immer,
+    art: einschaetzung ? "vermutung" : "einschaetzung",
+    wechsel: { erledigt: z.schritt, naechster: ziel, ausgelassen: false, einschaetzung },
+    sitzung: sitzungText(lage, ziel, lernziele, einschaetzung, ueberleitung(`${gewaehlt} ${davor}`, ziel, einschaetzung), []),
+  };
+}
+
 /**
  * Der nächste Zug nach einer Eingabe der Person. Die Reihenfolge der Regeln:
  * 1. Nach einer Bewertung mit offenen Punkten folgt die Schleife oder der zweite Ausgang, im selben Schritt.
@@ -327,12 +382,12 @@ export function naechsterZug(z: Zuglage): Zug {
     const sitzung = sitzungText(lage, schritt, lernziele, einschaetzung, vorgabe(danach.art, 0, danach.lage), []);
     return { art: danach.art, wechsel: null, abfrage: null, sitzung, pruefung: null };
   }
+  const etappe = z.zusammenhang ? null : naechsteEtappe(versuche, z.offen);
   // Ticket 94: Nach der Frage zum Zusammenhang, auch übersprungen, beginnt der erste Schritt mit der Einschätzung.
   if (z.zusammenhang) {
     const ueberleitung: Vorgabe = { art: "ueberleitung", zeile: `Vorgabe: Die Frage zum Zusammenhang ist beendet. Überleitung zu Lernzielgruppe ${String(schritt.nr)}. ${schritt.name}.` };
     return { art: "einschaetzung", wechsel: null, abfrage: null, sitzung: sitzungText(lage, schritt, imSchritt, null, ueberleitung, []), pruefung: null };
   }
-  const etappe = naechsteEtappe(versuche, z.offen);
   if (etappe) {
     const sitzung = sitzungText(lage, schritt, imSchritt, einschaetzung, etappenVorgabe(etappe), []);
     return { art: "aufgabe", wechsel: null, abfrage: null, sitzung, pruefung: null, etappe };

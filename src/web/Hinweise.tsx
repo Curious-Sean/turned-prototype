@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import type { Schluessel } from "../shared/woerterbuch";
+import { AblaufLink, type AblaufId } from "./Ablaeufe";
 import { Icon } from "./Icon";
 import { useT } from "./sprache";
 import { escapeAnmelden } from "./escape";
-import { demoLaeuft } from "./Demo";
+import { demoLaeuft, UEBERSICHT } from "./Demo";
 
 /**
  * Ticket 315, entschieden vom Gründer am 21.12.2026, ersetzt die Tour aus Ticket 226: Hinweise statt Tour. Jeder Hinweis
@@ -22,10 +23,17 @@ import { demoLaeuft } from "./Demo";
  * Ticket 494, entschieden am 25.12.2026 vom Gründer: Ein Hinweis erscheint, wenn die Person die Funktion gebrauchen kann.
  * Die Bedingung kennt nur die Komponente mit den Daten. Sie setzt `data-hinweis` an die Stelle, sobald die Bedingung gilt.
  * Tippt die Person gerade, wartet der Hinweis, denn er nimmt den Fokus.
+ *
+ * Ticket 564, entschieden am 27.12.2026 vom Gründer: Hinweise zum Glücksrad und zu den beiden Suchfeldern. Die zu den
+ * Suchfeldern sind leise: Sie erscheinen beim ersten Klick ins leere Feld, ohne Abdunkeln und ohne Sperre, und lassen den
+ * Fokus im Feld. Sie gelten als gesehen, sobald das Feld den Fokus verliert.
+ *
+ * Ticket 580, entschieden am 27.12.2026 vom Gründer: Passt ein Ablauf genau, führt "Ablauf ansehen" dorthin. Der Hinweis
+ * wartet unter dem Fenster des Ablaufs.
  */
 
 export type HinweisId =
-  "thema" | "lernziele" | "plan" | "session" | "antwort" | "beleg" | "abschliessen" | "wiederholen" | "gross" | "filter" | "termin" | "ordner" | "elearning";
+  "thema" | "lernziele" | "plan" | "session" | "antwort" | "beleg" | "abschliessen" | "wiederholen" | "gross" | "filter" | "termin" | "ordner" | "elearning" | "gluecksrad" | "lernsuche" | "suche";
 
 interface Hinweis {
   id: HinweisId;
@@ -35,29 +43,46 @@ interface Hinweis {
   nach?: Hinweis["id"][];
   /** Nur wenn das zusätzlich stimmt, etwa nur in einer Session. */
   wenn?: () => boolean;
+  /** Ticket 564: kein Abdunkeln, keine Sperre, der Fokus bleibt in der Stelle. Bleibt, solange sie den Fokus hat. */
+  leise?: true;
+  /** Ticket 580: der Ablauf, der genau zu diesem Hinweis passt. Die Karte zeigt dann "Ablauf ansehen". */
+  ablauf?: AblaufId;
 }
 
 const da = (sel: string) => document.querySelector(sel) !== null;
 
+const SUCHE_UEBERSICHT = 'main:not(.themenseite) .lernfeld input[type="search"]';
+const SUCHE_LEISTE = '.leiste-suche input[type="search"]';
+/** Ticket 564: Die Person hat eben ins leere Suchfeld geklickt. */
+const leerImFokus = (sel: string) => () => {
+  const el = document.activeElement;
+  return el instanceof HTMLInputElement && el.matches(sel) && el.value === "";
+};
+
 export const HINWEISE: Hinweis[] = [
   {
     id: "thema",
+    ablauf: "pruefung",
     // Hat die Person den Startkasten ausgeblendet, zeigt der Hinweis auf das Plus der Kopfleiste.
-    ziel: [".startkasten .start-haupt", ".startkasten .start-neue-session", 'body:not(:has(.startkasten)) [data-tour="neu"]'],
-    wenn: () => da(".start-spalten"),
+    ziel: [".startkasten .start-haupt", ".startkasten .reiter-plus", ".startkasten .start-neue-session", 'body:not(:has(.startkasten)) [data-tour="neu"]'],
+    wenn: () => da(UEBERSICHT),
   },
   { id: "lernziele", ziel: ['[data-tour="lernziele"]'] },
-  { id: "plan", ziel: ['[data-tour="plan"]'] },
-  { id: "session", ziel: ['[data-tour="neue-session"]'] },
+  { id: "plan", ablauf: "plan", ziel: ['[data-tour="plan"]'] },
+  { id: "session", ablauf: "kurz", ziel: ['[data-tour="neue-session"]'] },
   { id: "antwort", ziel: [".schritt .zug-form .sicher-regler"] },
   { id: "beleg", ziel: ["button.beleg:not([disabled])"] },
   { id: "abschliessen", ziel: [".pomodoro-kopf"], nach: ["antwort"], wenn: () => da(".schritt") },
-  { id: "wiederholen", ziel: ['[data-hinweis="wiederholen"]'] },
-  { id: "gross", ziel: ['.startkasten [data-tour="gross"]'], wenn: () => da("[data-nur-spaeter]") },
+  { id: "wiederholen", ablauf: "morgen", ziel: ['[data-hinweis="wiederholen"]'] },
+  { id: "gross", ziel: ['main:not(.themenseite) .startkasten [data-tour="gross"]'], wenn: () => da("[data-nur-spaeter]") },
   { id: "filter", ziel: ['[data-hinweis="filter"]'] },
   { id: "termin", ziel: ['[data-hinweis="termin"]'] },
   { id: "ordner", ziel: ['[data-hinweis="ordner"]'] },
   { id: "elearning", ziel: [".gemeinsam-knopf"], wenn: () => da("[data-eigenes-thema-gelernt]") },
+  // Ticket 564: Ohne Socke ist das Symbol grau (`leer`), ist "Turny strickt" aus, fehlt es.
+  { id: "gluecksrad", ziel: ["main:not(.themenseite) .rad-knopf:not(.leer)"] },
+  { id: "lernsuche", ablauf: "unterwegs", ziel: [SUCHE_UEBERSICHT], wenn: leerImFokus(SUCHE_UEBERSICHT), leise: true },
+  { id: "suche", ablauf: "nachschlagen", ziel: [SUCHE_LEISTE], wenn: leerImFokus(SUCHE_LEISTE), leise: true },
 ];
 
 const GESEHEN = "turned-hinweise";
@@ -134,7 +159,7 @@ export function HinweisZaehler(props: { vorher: () => void }) {
           window.dispatchEvent(new Event(DURCHGANG));
         }}
       >
-        <Icon name="tour" groesse={18} className="fuss-symbol" />
+        <Icon name="signpost" groesse={18} className="fuss-symbol" />
         {zahl === 1 ? t("hinweis.zaehler_eins") : t("hinweis.zaehler", { n: String(zahl) })}
       </button>
       <button
@@ -182,6 +207,9 @@ export function hinweiseZuruecksetzen() {
   window.dispatchEvent(new Event(EREIGNIS));
 }
 
+/** Ticket 580: Das Fenster der Abläufe liegt über dem Hinweis. Solange es offen ist, wartet der Hinweis und sperrt nichts. */
+const ABLAUF_FENSTER = ".ablauf-hintergrund";
+
 interface Rechteck {
   x: number;
   y: number;
@@ -227,7 +255,8 @@ function naechster(): Hinweis | null {
   // Ticket 493: Während der Demo erscheinen keine Hinweise.
   if (!hinweiseAn() || demoLaeuft()) return null;
   const schon = gesehen();
-  for (const h of HINWEISE) {
+  // Ticket 564: Ein leiser Hinweis antwortet auf den Klick ins Feld, er geht den übrigen vor.
+  for (const h of [...HINWEISE.filter((x) => x.leise), ...HINWEISE.filter((x) => !x.leise)]) {
     if (schon.has(h.id)) continue;
     if (h.nach && !h.nach.every((n) => schon.has(n))) continue;
     if (h.wenn && !h.wenn()) continue;
@@ -287,12 +316,20 @@ export function Hinweise() {
   useEffect(() => {
     if (durchgang) return;
     const takt = window.setInterval(() => {
+      if (da(ABLAUF_FENSTER)) return;
       if (hinweis) {
         const el = zielElement(hinweis);
         const r = el ? rechteck(el) : null;
         // Verschwindet die Stelle, etwa weil die Person die Ansicht wechselt, oder klappt das Pomodoro-Fenster über ihr auf,
         // wartet der Hinweis auf ihr nächstes freies Erscheinen.
         if (!r || !el || unterPomodoro(el) || demoLaeuft()) {
+          setHinweis(null);
+          return;
+        }
+        // Ticket 564: Verlässt die Person das Suchfeld, war der Hinweis da und ist gesehen.
+        if (hinweis.leise && document.activeElement !== el) {
+          alsGesehen(hinweis.id);
+          kandidat.current = null;
           setHinweis(null);
           return;
         }
@@ -309,7 +346,9 @@ export function Hinweise() {
         kandidat.current = { id: h.id, seit: jetzt };
         return;
       }
-      if (jetzt - kandidat.current.seit < RUHIG_MS || jetzt - getipptUm.current < TIPPPAUSE_MS) return;
+      if (jetzt - kandidat.current.seit < RUHIG_MS) return;
+      // Ein leiser Hinweis nimmt den Fokus nicht, er muss nicht aufs Ende des Tippens warten.
+      if (!h.leise && jetzt - getipptUm.current < TIPPPAUSE_MS) return;
       const el = zielElement(h);
       setZiel(el ? rechteck(el) : null);
       setHinweis(h);
@@ -330,7 +369,7 @@ export function Hinweise() {
     const wache = (e: Event) => {
       const el = e.target;
       if (!(el instanceof Node)) return;
-      if (karte.current?.contains(el)) return;
+      if (karte.current?.contains(el) || document.querySelector(ABLAUF_FENSTER)?.contains(el)) return;
       const z = zielElement(hinweis);
       if (z?.contains(el)) {
         if (e.type === "click") verstanden();
@@ -340,6 +379,8 @@ export function Hinweise() {
       e.stopPropagation();
     };
     const abmelden = escapeAnmelden(verstanden);
+    // Ticket 564: Ein leiser Hinweis sperrt nichts und lässt den Fokus im Feld.
+    if (hinweis.leise) return abmelden;
     const arten = ["click", "pointerdown", "mousedown", "dblclick", "contextmenu"];
     for (const a of arten) document.addEventListener(a, wache, true);
     const vorher = document.activeElement;
@@ -395,14 +436,18 @@ export function Hinweise() {
   // Die Karte steht direkt an der Stelle: darunter, wenn dort Platz ist, sonst darüber. Seitlich bleibt sie im Fenster.
   const breite = Math.min(340, W - 16);
   const unten = ziel.y + ziel.h + 200 < H;
-  const links = Math.max(8, Math.min(ziel.x, W - breite - 8));
-  const lage = unten ? { top: ziel.y + ziel.h + 10 } : { bottom: H - ziel.y + 10 };
+  // Ticket 564: Ein leiser Hinweis steht rechts neben dem Feld, wenn dort Platz ist, damit die Treffer darunter frei bleiben.
+  const rechts = hinweis.leise === true && ziel.x + ziel.w + 10 + breite + 8 < W;
+  const links = rechts ? ziel.x + ziel.w + 10 : Math.max(8, Math.min(ziel.x, W - breite - 8));
+  const lage = rechts ? { top: ziel.y } : unten ? { top: ziel.y + ziel.h + 10 } : { bottom: H - ziel.y + 10 };
 
   return (
     <>
-      <svg className="tour-abdunkeln" aria-hidden="true">
-        <path d={pfad} fillRule="evenodd" />
-      </svg>
+      {!hinweis.leise && (
+        <svg className="tour-abdunkeln" aria-hidden="true">
+          <path d={pfad} fillRule="evenodd" />
+        </svg>
+      )}
       <div className="tour-ring" style={{ left: ziel.x, top: ziel.y, width: ziel.w, height: ziel.h }} aria-hidden="true" />
       <div
         ref={karte}
@@ -420,6 +465,7 @@ export function Hinweise() {
             {t(`hinweis.${hinweis.id}.text` as Schluessel)}
           </p>
         </div>
+        {hinweis.ablauf && <AblaufLink ablauf={hinweis.ablauf} text="ablauf.ansehen" className="link hinweis-ablauf" />}
         <div className="hinweis-fuss">
           <button type="button" className="hinweis-ausschalten" onClick={ausschalten}>
             {t("hinweis.ausschalten")}
@@ -467,7 +513,7 @@ function Durchgang(props: { hinweis: Hinweis; letzter: boolean; weiter: () => vo
   // Klicks neben der Karte bewirken nichts, Escape schliesst.
   useEffect(() => {
     const wache = (e: Event) => {
-      if (e.target instanceof Node && karte.current?.contains(e.target)) return;
+      if (e.target instanceof Node && (karte.current?.contains(e.target) || document.querySelector(ABLAUF_FENSTER)?.contains(e.target))) return;
       e.preventDefault();
       e.stopPropagation();
     };
@@ -510,6 +556,7 @@ function Durchgang(props: { hinweis: Hinweis; letzter: boolean; weiter: () => vo
           </p>
           {!ziel && <p className="hinweis-wo">{t(`hinweis.${hinweis.id}.wo` as Schluessel)}</p>}
         </div>
+        {hinweis.ablauf && <AblaufLink ablauf={hinweis.ablauf} text="ablauf.ansehen" className="link hinweis-ablauf" />}
         <div className="hinweis-fuss">
           {/* Beim letzten Hinweis bleibt nur "Schliessen", dann als Hauptknopf. */}
           <button type="button" className={props.letzter ? "hinweis-verstanden" : "hinweis-ausschalten"} onClick={props.schliessen}>

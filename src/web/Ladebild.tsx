@@ -9,6 +9,7 @@ const AUSBLENDEN = 400;
  * Ticket 235: Beim Laden der Seite tanzt Turny über allem, wie `splash` im Mockup: dieselbe Grösse, Stelle, Bewegung und
  * Dauer. Die Seite lädt darunter weiter. Wer im System "weniger Bewegung" gewählt hat, sieht Turny sich langsam wiegen
  * (Ticket 265, Bewegung in `stil.css`) und nur so lange, wie die Seite wirklich lädt.
+ * Das Startfenster der Windows-App hat eine Kopie von Figur und Bewegung in `desktop/fenster` (Ticket 609).
  */
 export function Ladebild(props: { geladen: boolean }) {
   const t = useT();

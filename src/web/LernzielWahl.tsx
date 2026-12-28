@@ -1,6 +1,7 @@
 import type { Dispatch, SetStateAction } from "react";
 import { dokumentGrund } from "../shared/hervorheben";
-import type { LernzieleSpeichern, LernzielVorschlag, Prioritaet } from "../shared/schemas";
+import { einlesestand } from "../shared/einlesestand";
+import type { Dokument, LernzieleSpeichern, LernzielVorschlag, Prioritaet } from "../shared/schemas";
 import type { Schluessel } from "../shared/woerterbuch";
 import { Icon } from "./Icon";
 import { useT } from "./sprache";
@@ -9,9 +10,10 @@ import { Fehlermeldung } from "./Meldefenster";
 /**
  * Ein Lernziel im Dialog, bevor es gespeichert ist: ein Vorschlag von Turny oder ein eigenes der Person.
  * `grundlagen` zählt Stellen in der Liste des Dialogs. `an` heisst ausgewählt. Ticket 326: `prioritaet` und `aufgabe` setzt
- * die Person in "Neue Session" ohne Thema, sonst fehlen sie und es gilt der Standard.
+ * die Person in "Neue Session" ohne Thema, sonst fehlen sie und es gilt der Standard. Ticket 561: `dokumentId` nennt in "Neues Thema"
+ * das Dokument der Fundstelle, weil sich dessen Stelle ändert, wenn die Person Dokumente entfernt.
  */
-export type ZielEntwurf = LernzielVorschlag & { an: boolean; eigen: boolean; prioritaet?: Prioritaet; aufgabe?: boolean };
+export type ZielEntwurf = LernzielVorschlag & { an: boolean; eigen: boolean; prioritaet?: Prioritaet; aufgabe?: boolean; dokumentId?: string };
 
 /**
  * Die ausgewählten Lernziele als Anfrage zum Speichern, dazu ein Text, der noch im Eingabefeld steht. Grundlagen zählen
@@ -50,6 +52,23 @@ export function eigenesZiel(text: string): ZielEntwurf {
     an: true,
     eigen: true,
   };
+}
+
+/**
+ * Hängt einen Vorschlag von Turny an die Entwürfe an. Ticket 561: Alle bisherigen bleiben stehen, auch abgewählte, denn
+ * Turny kennt sie und schlägt nur vor, was fehlt. Die Grundlagen des Vorschlags zählen danach in der ganzen Liste.
+ */
+export function mitVorschlag(bisher: ZielEntwurf[], vorschlag: (LernzielVorschlag & { dokumentId?: string })[]): ZielEntwurf[] {
+  return [...bisher, ...vorschlag.map((v) => ({ ...v, grundlagen: v.grundlagen.map((g) => g + bisher.length), an: true, eigen: false }))];
+}
+
+/** Die Marke zeigt auf ihr Dokument, wie es jetzt in `dokumente` steht. Ist es entfernt, fällt die Marke weg. */
+function mitMarke(z: ZielEntwurf, dokumente: Dokument[]): ZielEntwurf {
+  if (z.dokumentId === undefined) return z;
+  const stelle = dokumente.findIndex((d) => d.id === z.dokumentId);
+  const { dokument, ...ohne } = z;
+  if (stelle < 0) return { ...ohne, fundstelle: null };
+  return dokument === undefined && dokumente.length < 2 ? ohne : { ...ohne, dokument: stelle };
 }
 
 /** Die Entwürfe zum An- und Abwählen, mit Fundstelle oder der Marke "eigenes". Ohne Entwürfe nichts. */
@@ -111,22 +130,30 @@ export function EigenesZielFeld(props: { wert: string; setWert: (text: string) =
 }
 
 /**
- * Schritt "Lernziele" in "Neues Thema", wie im Mockup: Mit Material die Vorschläge zum Abwählen, ohne Material ein
- * leerer Anfang mit dem Link "Allgemeinen Vorschlag holen". Darunter ein Feld für eigene Lernziele, Enter oder
- * Verlassen fügt sie an.
+ * Schritt "Lernziele" in "Neues Thema": Mit Material die Vorschläge zum Abwählen. Ohne Material zwei Wege, Ticket 561,
+ * entschieden am 27.12.2026 vom Gründer: ein Dokument hochladen, aus dem Turny extrahiert, oder ein Vorschlag ohne
+ * Dokument. Darunter ein Feld für eigene Lernziele, Enter oder Verlassen fügt sie an.
  */
 export function LernzielWahl(props: {
-  material: string | null;
+  /** Die Dokumente des Themas. Leer: ohne Material. */
+  dokumente: Dokument[];
   hinweis: string;
   laedt: boolean;
+  /** Turny antwortete, fand aber nichts, was in der Liste fehlt. */
+  nichtsNeues: boolean;
   fehler: Schluessel | null;
   ziele: ZielEntwurf[];
   setZiele: Dispatch<SetStateAction<ZielEntwurf[]>>;
   eigenes: string;
   setEigenes: (text: string) => void;
-  allgemeinHolen: () => void;
+  hochladen: () => void;
+  /** Holt den Vorschlag, mit Material aus dem Material, sonst aus Name, Zweck und Rahmen. */
+  vorschlagHolen: () => void;
 }) {
   const t = useT();
+  const lesbar = props.dokumente.filter((d) => einlesestand(d.status) !== "gescheitert");
+  const namen = (lesbar.length > 0 ? lesbar : props.dokumente).map((d) => d.dateiname).join(", ");
+  const mitMaterial = props.dokumente.length > 0;
 
   function eigenesAnfuegen() {
     if (props.eigenes.trim() === "") return;
@@ -139,35 +166,54 @@ export function LernzielWahl(props: {
     <>
       <span className="feldname" data-tour="lernziele">{t("neues_thema.schritt.lernziele")}</span>
       {props.hinweis !== "" && <p className="hinweis">{props.hinweis}</p>}
-      {props.laedt && props.material ? (
+      {mitMaterial && props.laedt && (
         <span className="erklaerung" role="status">
-          {t("lernziele.wird_extrahiert", { datei: props.material })}
-        </span>
-      ) : (
-        <span className="erklaerung">
-          {props.material ? t("lernziele.aus_datei", { datei: props.material }) : t("lernziele.ohne_material")}
+          {t("lernziele.wird_extrahiert", { datei: namen })}
         </span>
       )}
+      {mitMaterial && !props.laedt && !props.fehler && <span className="erklaerung">{t("lernziele.aus_datei", { datei: namen })}</span>}
+      {!mitMaterial && <span className="erklaerung">{t("lernziele.ohne_material")}</span>}
       {props.fehler && (
         <Fehlermeldung
-          text={t(props.fehler)}
+          text={t(props.fehler, { datei: namen })}
           meldbar={props.fehler !== "lernziele.kostenlimit" && props.fehler !== "lernziele.kein_schluessel"}
           // Ticket 493: Daran erkennt die Demo, dass Turny nicht antworten kann.
           {...(props.fehler === "lernziele.kostenlimit" || props.fehler === "lernziele.kein_schluessel" ? { klasse: "turny-gesperrt" } : {})}
         />
       )}
-      <ZielListe ziele={props.ziele} setZiele={props.setZiele} />
-      {props.ziele.length === 0 && !props.laedt && (!props.material || props.fehler) && (
-        <div className="kein-ziel">
-          <span>{t("lernziele.keine")}</span>
-          <button type="button" className="link" onClick={props.allgemeinHolen}>
-            {t("lernziele.allgemein_holen")}
+      <ZielListe ziele={props.ziele.map((z) => mitMarke(z, props.dokumente))} setZiele={props.setZiele} />
+      {props.nichtsNeues && (
+        <span className="leise klein" role="status">
+          {t("lernziele.weitere_keine")}
+        </span>
+      )}
+      {!props.laedt && !mitMaterial && (
+        <div className="ohne-dokument">
+          <div className="ohne-dokument-wege">
+            <button type="button" className="neben" onClick={props.hochladen}>
+              <Icon name="upload" groesse={16} />
+              {t("lernziele.dokument_hochladen")}
+            </button>
+            {/* Einmal reicht: Ohne neues Material fände Turny kaum Weiteres. */}
+            {props.ziele.every((z) => z.eigen) && (
+              <button type="button" className="link" onClick={props.vorschlagHolen}>
+                {t("lernziele.ohne_dokument")}
+              </button>
+            )}
+          </div>
+          {props.ziele.every((z) => z.eigen) && <span className="leise klein">{t("lernziele.ohne_dokument_hilfe")}</span>}
+        </div>
+      )}
+      {!props.laedt && mitMaterial && props.fehler && (
+        <div>
+          <button type="button" className="neben klein-knopf" onClick={props.vorschlagHolen}>
+            {t("lernziele.nochmals")}
           </button>
         </div>
       )}
-      {props.laedt && !props.material && (
+      {props.laedt && !mitMaterial && (
         <span className="erklaerung" role="status">
-          …
+          {t("lernziele.ohne_dokument_laedt")}
         </span>
       )}
       <EigenesZielFeld wert={props.eigenes} setWert={props.setEigenes} anfuegen={eigenesAnfuegen} beimVerlassen />

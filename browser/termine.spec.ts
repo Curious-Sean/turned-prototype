@@ -89,7 +89,7 @@ test("Lerntermin mit Uhrzeit für das offene Thema, ein übriger Termin steht nu
   await expect(page.getByRole("status")).toHaveText(de["termin.gespeichert"]);
 
   // Im Kalender: beide Termine am Tag, darunter nur die Art, beim Lerntermin mit Uhrzeit.
-  await kalender.locator(".kalender-tag").filter({ has: page.locator(".kalender-marke.lernen") }).click();
+  await kalender.locator(".kalender-tag").filter({ has: page.locator(`[data-iso="${inTagen(1)}"]`) }).click();
   await expect(kalender.getByRole("button", { name: /Hirnnerven/ })).toContainText(`${de["termin.art.lerntermin"]} · 14:30`);
   await expect(kalender.getByRole("button", { name: /Sprechstunde/ })).toContainText(de["termin.art.uebrige"]);
   await expect(kalender.getByRole("button", { name: /Neurologie/ })).toHaveCount(0);
@@ -189,7 +189,9 @@ test("Prüfung ohne Thema über mehrere Tage, das Thema kommt später", async ({
   // Im Kalender ein Balken über drei Tage.
   await page.getByRole("button", { name: de["kalender.titel"], exact: true }).click();
   const kalender = page.getByRole("dialog", { name: de["kalender.titel"] });
-  await expect(kalender.locator(".kalender-balken-teil.frist")).toHaveCount(3);
+  await expect(kalender.locator(".kalender-balken-teil")).toHaveCount(3);
+  // Ticket 601: Der Balken trägt die Farbe der Priorität Hoch, nicht der Art.
+  await expect(kalender.locator(".kalender-balken-teil").first()).toHaveCSS("background-color", "rgb(255, 0, 0)");
   await page.getByRole("button", { name: de["kalender.schliessen"] }).click();
 
   await termine.getByRole("button", { name: /OSCE/ }).click();
@@ -215,7 +217,7 @@ test("Name und Zweck eines Themas nachträglich ändern", async ({ person: { pag
   // Der Reiter oben trägt den neuen Namen.
   await expect(page.getByRole("banner").getByRole("button", { name: "Pharmakologie", exact: true })).toBeVisible();
 
-  await page.getByRole("button", { name: de["rahmen.titel"], exact: true }).click();
+  await page.getByRole("button", { name: de["rahmen.aendern"] }).click();
   const zweck = page.getByRole("radiogroup", { name: de["neues_thema.zweck"] });
   await expect(zweck.getByRole("radio", { name: de["neues_thema.zweck.beides"] })).toBeChecked();
   await zweck.getByRole("radio", { name: de["neues_thema.zweck.pruefung"] }).click();
@@ -224,7 +226,7 @@ test("Name und Zweck eines Themas nachträglich ändern", async ({ person: { pag
   await page.reload();
   await (await leisteOeffnen(page)).getByRole("button", { name: "Pharmakologie", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Pharmakologie");
-  await page.getByRole("button", { name: de["rahmen.titel"], exact: true }).click();
+  await page.getByRole("button", { name: de["rahmen.aendern"] }).click();
   await expect(page.getByRole("radiogroup", { name: de["neues_thema.zweck"] }).getByRole("radio", { name: de["neues_thema.zweck.pruefung"] })).toBeChecked();
 });
 

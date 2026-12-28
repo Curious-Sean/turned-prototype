@@ -23,17 +23,23 @@ const FEHLERTEXT: Partial<Record<Fehler["code"], Schluessel>> = {
 export function useExterneKalender(melden: (text: string, stoerung?: boolean) => void) {
   const t = useT();
   const [stand, setStand] = useState<ExterneKalender>({ kalender: [], termine: [] });
+  /** Ticket 594: ob der gespeicherte Stand da ist. Die Planung wartet darauf und sagt, wenn er fehlt. */
+  const [geladen, setGeladen] = useState<"laedt" | "ja" | "fehler">("laedt");
   useEffect(() => {
     // Eine Abfrage statt einer Variablen: Das Aufräumen kann den Wert nach jedem `await` geändert haben.
     const lauf = { aktiv: true };
     const aktiv = () => lauf.aktiv;
     void (async () => {
       const gelesen = await externeKalenderLaden();
-      if (!aktiv() || !gelesen.ok) return;
+      if (!aktiv()) return;
+      setGeladen(gelesen.ok ? "ja" : "fehler");
+      if (!gelesen.ok) return;
       setStand(gelesen.wert);
       if (gelesen.wert.kalender.length === 0) return;
       const neu = await externeKalenderAktualisieren();
-      if (aktiv() && neu.ok) setStand(neu.wert);
+      if (!aktiv()) return;
+      if (neu.ok) setStand(neu.wert);
+      else setStand((s) => ({ ...s, kalender: s.kalender.map((k) => ({ ...k, veraltet: true })) }));
     })();
     return () => {
       lauf.aktiv = false;
@@ -42,6 +48,7 @@ export function useExterneKalender(melden: (text: string, stoerung?: boolean) =>
 
   return {
     ...stand,
+    geladen,
     /** Verbindet den Link. Gibt zurück, ob es klappte; sonst steht die Meldung schon da. */
     verbinden: async (link: string): Promise<boolean> => {
       if (link.trim() === "") {

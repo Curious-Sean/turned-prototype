@@ -257,7 +257,7 @@ test("Eine Session zieht erst nach der Meldung in ein anderes Thema, Abbrechen �
   await expect(session("Herz")).toHaveCount(1);
 
   // Der Pfeil führt zur selben Meldung.
-  await menuePunkt(session("Herz"), de["leiste.session_verschieben"]);
+  await menuePunkt(session("Herz"), de["leiste.session_ort"]);
   await session("Herz").locator(".auswahl").getByRole("button", { name: "Niere" }).click();
   await expect(meldung).toContainText("die Vorlast erklären");
   await meldung.getByRole("button", { name: de["umzug.bestaetigen"], exact: true }).click();
@@ -266,11 +266,37 @@ test("Eine Session zieht erst nach der Meldung in ein anderes Thema, Abbrechen �
   await expect(meldung).toHaveCount(0);
 
   // Ticket 268: auf die oberste Ebene, die Lernziele gehen mit und gehören dann der Session.
-  await menuePunkt(session("Niere"), de["leiste.session_verschieben"]);
+  await menuePunkt(session("Niere"), de["leiste.session_ort"]);
   await session("Niere").locator(".auswahl").getByRole("button", { name: de["leiste.oberste_ebene"] }).click();
   await expect(meldung).toContainText(de["umzug.titel.oben"].replace("{name}", "Druck verstehen"));
   await expect(meldung).toContainText("die Vorlast erklären");
   await meldung.getByRole("button", { name: de["umzug.bestaetigen"], exact: true }).click();
   await expect(nav.locator(`.leiste-session[title="${de["leiste.session_ohne_thema"]}"]`).filter({ hasText: "Druck verstehen" })).toHaveCount(1);
   await expect(session("Niere")).toHaveCount(0);
+});
+
+// Ticket 576: Das Menü am Thema steht auch ohne Ordner da. Es benennt um und löscht.
+test("Thema ohne Ordner: Menü, umbenennen, löschen", async ({ person: { page } }) => {
+  await themaVorbereiten(page, "Herzinsuffizienz");
+  const nav = await leisteOeffnen(page);
+  const zeile = (name: string) => nav.locator(".leiste-thema > .zeile").filter({ hasText: name });
+  await zeile("Herzinsuffizienz").hover();
+  await zeile("Herzinsuffizienz").locator('button[aria-haspopup="menu"]').click();
+  await expect(zeile("Herzinsuffizienz").getByRole("menuitem")).toHaveText([de["thema.umbenennen"], de["leiste.ordner_im_thema"], de["leiste.thema_loeschen"]].map((x) => new RegExp(x)));
+  if (process.env["BILDER"]) await page.screenshot({ path: `${process.env["BILDER"]}/thema-menue.png` });
+  await page.keyboard.press("Escape");
+
+  // Die offene Themenseite dahinter zeigt den neuen Namen, nach dem Löschen steht die Übersicht da.
+  await zeile("Herzinsuffizienz").locator(".thema-name").click();
+  await expect(page.getByRole("heading", { level: 1, name: "Herzinsuffizienz" })).toBeVisible();
+  const wieder = await leisteOeffnen(page);
+  await menuePunkt(zeile("Herzinsuffizienz"), de["thema.umbenennen"]);
+  await wieder.getByRole("textbox", { name: de["thema.umbenennen"] }).fill("Herzschwäche");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { level: 1, name: "Herzschwäche", includeHidden: true })).toHaveCount(1);
+  await menuePunkt(zeile("Herzschwäche"), de["leiste.thema_loeschen"]);
+  if (process.env["BILDER"]) await page.screenshot({ path: `${process.env["BILDER"]}/thema-loeschen.png` });
+  await wieder.getByRole("alertdialog").getByRole("button", { name: de["loeschen"], exact: true }).click();
+  await expect(zeile("Herzschwäche")).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1, name: "Herzschwäche", includeHidden: true })).toHaveCount(0);
 });

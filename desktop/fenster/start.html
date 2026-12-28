@@ -1,0 +1,53 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'" />
+    <title>Turned</title>
+    <link rel="stylesheet" href="start.css" />
+  </head>
+  <body>
+    <main>
+      <!-- Turny wie in src/web/Ladebild.tsx, seine Bewegung steht in start.css. -->
+      <div id="warten">
+        <svg width="120" height="182" viewBox="0 0 120 182" aria-hidden="true">
+          <g class="kopf">
+            <path d="M0 0 H120 A60 60 0 0 1 0 0 Z" fill="#00A676" />
+            <g class="augen">
+              <circle cx="44" cy="22" r="5.5" fill="#0F2E27" />
+              <circle cx="76" cy="22" r="5.5" fill="#0F2E27" />
+              <circle cx="46" cy="20" r="1.8" fill="#fff" />
+              <circle cx="78" cy="20" r="1.8" fill="#fff" />
+            </g>
+            <circle cx="32" cy="32" r="5" fill="#F4A6A0" opacity=".7" />
+            <circle cx="88" cy="32" r="5" fill="#F4A6A0" opacity=".7" />
+            <path d="M53 34 Q60 41 67 34" fill="none" stroke="#0F2E27" stroke-width="3.2" stroke-linecap="round" />
+          </g>
+          <path class="arme" d="M0 120 A60 60 0 0 1 120 120 Z" fill="#00A676" />
+          <path class="fuesse" d="M0 182 A60 60 0 0 1 120 182 Z" fill="#00A676" />
+        </svg>
+      </div>
+      <img id="logo" src="logo.png" alt="" width="72" height="72" hidden />
+      <p id="stand" role="status"></p>
+      <form id="formular" hidden>
+        <h1 id="titel"></h1>
+        <p id="text"></p>
+        <label><span id="name-text"></span><input id="name" autocomplete="off" spellcheck="false" maxlength="30" required /></label>
+        <small id="regel"></small>
+        <p id="ablehnung" role="alert"></p>
+        <button id="absenden"></button>
+      </form>
+      <section id="ergebnis" hidden>
+        <p id="hinweis"></p>
+        <dl>
+          <dt id="name-titel"></dt><dd id="benutzername"></dd>
+          <dt id="passwort-titel"></dt><dd id="startpasswort"></dd>
+        </dl>
+        <p id="kopierfehler" role="alert"></p>
+        <button type="button" id="kopieren"></button>
+        <button type="button" id="weiter"></button>
+      </section>
+    </main>
+    <script src="start.js"></script>
+  </body>
+</html>

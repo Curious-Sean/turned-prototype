@@ -7,7 +7,10 @@ const SPEICHER = "turned.sprache";
 /** Sprache vor dem Login: zuletzt gewählte, sonst die des Browsers, sonst Deutsch. */
 function startSprache(): Sprache {
   const gespeichert = spracheSchema.safeParse(localStorage.getItem(SPEICHER));
-  if (gespeichert.success) return gespeichert.data;
+  return gespeichert.success ? gespeichert.data : spracheDesBrowsers();
+}
+
+export function spracheDesBrowsers(): Sprache {
   return navigator.language.toLowerCase().startsWith("en") ? "en" : "de";
 }
 

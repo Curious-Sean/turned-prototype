@@ -161,7 +161,7 @@ async function demoDurchspielen(page: Page, app: FrameLocator, sprache: "de" | "
   await fenster.getByRole("dialog", { name: buch["abschluss.frage"] }).getByRole("button", { name: buch["abschluss.abschliessen"], exact: true }).click();
   // Ticket 515: Nach "Abschliessen" geht es gleich zur Übersicht, ohne letzte Frage, Nacherzählung und Reibungsfrage.
   await station("wiederholen");
-  await expect(app.locator(".start-spalten")).toBeVisible();
+  await expect(app.locator("main:not(.themenseite) > .start-spalten")).toBeVisible();
   await expect(app.locator(".pomodoro-fenster")).toHaveCount(0);
   await demo.getByRole("button", { name: buch["demo.weiter"] }).click();
   // Ticket 529: Die Person öffnet die Seitenleiste selbst, nach "Ordner" geht sie wieder zu.
@@ -183,12 +183,12 @@ async function demoDurchspielen(page: Page, app: FrameLocator, sprache: "de" | "
     ["gemeinsam", app.getByRole("button", { name: buch["gemeinsam.oeffnen"] })],
   ] as const) {
     await oeffner.click();
-    await expect(app.locator(".start-spalten")).toHaveCount(0);
+    await expect(app.locator("main:not(.themenseite) > .start-spalten")).toHaveCount(0);
     await page.waitForTimeout(1200);
-    await expect(app.locator(".start-spalten")).toHaveCount(0);
+    await expect(app.locator("main:not(.themenseite) > .start-spalten")).toHaveCount(0);
     await knipsen(name);
     await app.locator(".kopf .marke").click();
-    await expect(app.locator(".start-spalten")).toBeVisible();
+    await expect(app.locator("main:not(.themenseite) > .start-spalten")).toBeVisible();
   }
   await expect(app.locator(".schaufenster-meldung")).toHaveCount(0);
   await app.getByRole("button", { name: buch["kopf.menue"], exact: true }).click();
@@ -228,17 +228,67 @@ test("Die Landingpage steht ohne Wahl deutsch da, die Wahl gilt auch im Schaufen
   await expect(page.locator("#hinweis")).toContainText("simulation");
   await page.locator("#zurueck").click();
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
-  // Aus der Demo zurück geht es in den Hauptstock zum Laptop, nicht vor die Tür.
-  await expect(page.locator(".laptop")).toBeInViewport();
+  // Aus der Demo zurück geht es ins Archiv, nicht vor die Tür.
+  await expect(page.locator('[data-box="win"]')).toBeInViewport();
   expect(fremd).toEqual([]);
 });
 
-test("Durch die Tür geht es ohne Pause, danach lädt die Demo voraus", async ({ page }) => {
+test("Durch die Tür geht es ohne Pause", async ({ page }) => {
   await page.goto(`${webserver}index.html`);
   const fassade = page.locator(".aussenSvg");
   await page.locator('[data-ein="still"]').click();
   // Ticket 537: Die Kamera fährt schon, solange die Tür noch aufgeht. Vorher stand das Bild gut eine Sekunde still.
   await expect(fassade).not.toHaveAttribute("style", /scale\(1\.0000\)/, { timeout: 1800 });
   await expect(page.locator("#st0")).toHaveClass(/hinein/, { timeout: 30_000 });
-  await expect(page.locator('link[rel="preload"][href="dateien/schaufenster.js"]')).toHaveCount(1);
+});
+
+// Ticket 625: Das Paket vor der Tür führt ins Archiv, dort liegt das Programm in einer Box.
+for (const [geraet, viewport] of [
+  ["Computer", { width: 1440, height: 810 }],
+  ["Handy", { width: 390, height: 780 }],
+] as const) {
+  test(`Vom Paket über die Box zum Download und zur Demo (${geraet})`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    const fremd = mithoeren(page, webserver);
+    await page.goto(`${webserver}index.html?sprache=en`);
+    await page.locator(".paket").click();
+    const akte = page.getByRole("dialog");
+    await page.locator('[data-fach="1"]').click();
+    await expect(akte).toContainText("ChatGPT plan");
+    await akte.getByRole("button", { name: "Close" }).click();
+    await expect(akte).toHaveCount(0);
+    await page.locator('[data-box="mac"]').click();
+    await expect(akte).toContainText("Turned for Mac");
+    await page.keyboard.press("Escape");
+    await expect(akte).toHaveCount(0);
+    await page.locator('[data-box="win"]').click();
+    await expect(akte).toContainText("Turned for Windows");
+    // Neben die Akte geklickt, geht sie zu.
+    await page.locator("#akte").click({ position: { x: 4, y: 4 } });
+    await expect(akte).toHaveCount(0);
+    await page.locator('[data-box="win"]').click();
+    if (geraet === "Handy") await expect(akte.getByRole("button", { name: "Send myself the link" })).toBeVisible();
+    else await expect(akte.getByRole("button", { name: "Coming soon" })).toBeDisabled();
+    await akte.getByRole("button", { name: "Open the demo" }).click();
+    await expect(page).toHaveURL(/schaufenster\.html\?sprache=en/);
+    expect(fremd).toEqual([]);
+  });
+}
+
+test("Mit eingetragener Adresse lädt jeder Knopf seine Datei", async ({ page }) => {
+  await page.route("**/texte.js", async (weg) => {
+    const text = await (await weg.fetch()).text();
+    await weg.fulfill({ contentType: "text/javascript", body: text.replace("win: '', mac: '', intel: ''", "win: 'https://example.org/w.exe', mac: 'https://example.org/m.zip', intel: 'https://example.org/i.zip'") });
+  });
+  await page.goto(`${webserver}index.html`);
+  await page.locator(".paket").click();
+  for (const [box, namen] of [
+    ["win", { Herunterladen: "w.exe" }],
+    ["mac", { "Herunterladen für Apple-Chip": "m.zip", "Für Intel-Prozessor": "i.zip" }],
+  ] as const) {
+    await page.locator(`[data-box="${box}"]`).click();
+    for (const [name, datei] of Object.entries(namen)) await expect(page.getByRole("dialog").getByRole("link", { name })).toHaveAttribute("href", `https://example.org/${datei}`);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  }
 });

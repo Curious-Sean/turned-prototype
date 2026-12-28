@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { ohneZitate, sichtbar } from "../shared/antwort";
+import { fachzeichenArt } from "../shared/fachzeichen";
+import { FACHZEICHEN_BLOCK } from "../shared/mitschrift-inhalt";
 import type { BelegDokument, NotizBlock } from "../shared/schemas";
 
 /**
@@ -47,7 +49,7 @@ type Inline =
 /**
  * Markdown als Blöcke von BlockNote, nur mit Blockarten, die der Editor kennt (`BLOCKARTEN` in `notiz-inhalt.ts`):
  * Absätze, Überschriften bis Stufe 3, Listen mit Einzug, Checklisten, Tabellen und Trennlinien. Zitate und Codeblöcke
- * werden Absätze mit ihrem Text. Fett, kursiv und durchgestrichen bleiben, Code wird Text, Links bleiben Links.
+ * werden Absätze mit ihrem Text, nur Fachzeichen bleiben ein eigener Block (Ticket 555). Fett, kursiv und durchgestrichen bleiben, Code wird Text, Links bleiben Links.
  */
 export function bloeckeAusMarkdown(markdown: string): NotizBlock[] {
   const zeilen = markdown.replaceAll("\r\n", "\n").split("\n");
@@ -70,6 +72,11 @@ export function bloeckeAusMarkdown(markdown: string): NotizBlock[] {
       i++;
       while (i < zeilen.length && !(zeilen[i] ?? "").trimStart().startsWith("```")) inhalt.push(zeilen[i++] ?? "");
       i++;
+      const art = fachzeichenArt(zeile);
+      if (art !== null) {
+        anhaengen({ id: randomUUID(), type: FACHZEICHEN_BLOCK, props: { art, quelltext: inhalt.join("\n") }, children: [] });
+        continue;
+      }
       anhaengen(block("paragraph", {}, [{ type: "text", text: inhalt.join("\n"), styles: {} }]));
       continue;
     }
@@ -141,6 +148,19 @@ function istTabellenzeile(zeile: string): boolean {
 
 function istTrennzeile(zeile: string): boolean {
   return /^\s*\|(\s*:?-{3,}:?\s*\|)+\s*$/.test(zeile);
+}
+
+/** Was das Modell liest, wenn `tabelleVerklebt` seine Antwort ablehnt. */
+export const TABELLE_VERKLEBT = "Zwischen Überschrift, Absatz und Tabelle und zwischen den Zeilen der Tabelle steht je ein Zeilenumbruch, im JSON als \\n.";
+
+/**
+ * Ob in `markdown` eine Tabelle am Text klebt: Die Trennzeile `|---|---|` steht mitten in einer Zeile und nirgends
+ * allein. Ein Modell verlor so alle Zeilenumbrüche (Ticket 440). Steht auch eine Trennzeile allein, kann `---` der
+ * Inhalt einer Zelle sein. Codeblöcke zählen nicht.
+ */
+export function tabelleVerklebt(markdown: string): boolean {
+  const zeilen = markdown.replace(/^\s*```[\s\S]*?^\s*```/gm, "").split(/\r?\n/);
+  return !zeilen.some(istTrennzeile) && zeilen.some((z) => /\|(\s*:?-{3,}:?\s*\|)+/.test(z));
 }
 
 /** Die Zellen einer Zeile `| a | b |`. `\|` ist ein Strich im Text. */

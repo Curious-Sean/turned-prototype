@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
-import { link, nachricht, NOTIZ_BILD_ARTEN, notiz, notizBild, person, session, skizze, thema } from "./db/schema";
+import { link, nachricht, NOTIZ_BILD_ARTEN, notiz, notizBild, ordner, person, session, skizze, thema } from "./db/schema";
 import type { Ablage } from "./dokumente/ablage";
 import { idAusPfad, istFremdschluesselFehler, type Angemeldet, eingabeLesen, idPflicht } from "./http";
 import { notizFuerObsidian } from "./notiz-export";
@@ -114,9 +114,12 @@ export function notizRouten({ db, ablage }: { db: Datenbank; ablage: Ablage }) {
       if (!ziel || ziel.mitschriftId !== null) return [];
       // Ticket 98: Verschieben ist keine Bearbeitung, `geaendert_am` bleibt.
       if (ordnerId !== undefined || themaId !== undefined) {
+        // Ticket 577: In einem Ordner innerhalb eines Themas liegt die Notiz auch im Thema.
+        const [o] = ordnerId ? await tx.select({ themaId: ordner.themaId }).from(ordner).where(eq(ordner.id, ordnerId)) : [];
+        if (ordnerId && !o) return [];
         const [n] = await tx
           .update(notiz)
-          .set({ ordnerId: ordnerId ?? null, themaId: themaId ?? null })
+          .set({ ordnerId: ordnerId ?? null, themaId: themaId ?? o?.themaId ?? null })
           .where(eq(notiz.id, id))
           .returning(KURZ);
         if (!n) return [];

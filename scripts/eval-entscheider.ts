@@ -2,7 +2,11 @@ import { existsSync, readFileSync } from "node:fs";
 import { z } from "zod";
 import { antwortBewerten, bewertungLage } from "../src/server/bewertung";
 import {
+  entscheiderMitJev,
   entscheiderMitLehrmodell,
+  type Entscheider,
+  ABSICHT_AB,
+  JEV_ABSICHTEN,
   JEV_EINORDNUNG,
   JEV_FORTSCHRITT,
   JEV_VERRATEN,
@@ -14,7 +18,7 @@ import {
 import { auswerten, bewertungsaufrufe, urteileVergleichen, type Messpunkt } from "../src/server/entscheider-eval";
 import { gatewayErstellen, type Kostenlimit, type Verbrauchsprotokoll } from "../src/server/gateway";
 import { katalogAus, katalogHolen, kopieLesen } from "../src/server/gateway/katalog";
-import { jevErstellen, type Wahl } from "../src/server/jev";
+import { JEV_PREIS, jevErstellen, type Jev, type Wahl } from "../src/server/jev";
 import { jevEinstellung, turnyZugang } from "../src/server/konfiguration";
 import { weiterleitungSchema, lernhandlungArtSchema, urteilSchema } from "../src/shared/schemas";
 
@@ -23,7 +27,7 @@ import { weiterleitungSchema, lernhandlungArtSchema, urteilSchema } from "../src
 // entscheiden an der Sammlung mit vermerkter Klasse, der Code zählt. Eine Messung der Klasse M mit echten Aufrufen,
 // darum kein Teil von `npm run pruefen`. Läuft nach jeder Änderung einer Beschreibung oder Schwelle.
 //
-//   npm run eval:entscheider -- [sammlung.json] [--laeufe 3]
+//   npm run eval:entscheider -- [sammlung.json] [--laeufe 3] [--nur-absichten] [--nur-weg]
 //
 // Schlüssel und Modelle aus der Umgebung und `.env`: TYPESAFE_API_KEY für Jev, TURNY_* für das Lehrmodell. Gesetzte
 // Umgebungsvariablen gehen `.env` vor. Ohne Datenbank, ohne Person, ohne Kostenlimit.
@@ -79,17 +83,30 @@ const sammlungSchema = z.object({
       }),
     )
     .default([]),
+  // Ticket 557: Eingaben mit keiner, einer oder mehreren Absichten. An "abgleich" sind die Schwellen eingestellt,
+  // "kontrolle" prüft sie an Sätzen, die beim Einstellen nicht dabei waren.
+  absichten: z
+    .array(
+      z.object({
+        herkunft: z.string(),
+        gruppe: z.enum(["abgleich", "kontrolle"]),
+        frage: z.string(),
+        text: z.string(),
+        erwartet: z.object({ antwort: z.boolean(), plan: z.boolean(), motivation: z.boolean() }),
+      }),
+    )
+    .default([]),
 });
 
 const SCHWELLEN = [0.5, 0.6, 0.7, 0.8, 0.9, 0.95];
 
-function argumente(): { pfad: string; laeufe: number } {
+function argumente(): { pfad: string; laeufe: number; nurAbsichten: boolean; nurWeg: boolean } {
   const roh = process.argv.slice(2);
   const i = roh.indexOf("--laeufe");
   const laeufe = i >= 0 ? Number(roh[i + 1]) : 1;
   if (!Number.isInteger(laeufe) || laeufe < 1) throw new Error("--laeufe braucht eine ganze Zahl ab 1");
-  const pfad = roh.find((a, j) => !a.startsWith("--") && j !== i + 1) ?? "eval/entscheider/sammlung.json";
-  return { pfad, laeufe };
+  const pfad = roh.find((a, j) => !a.startsWith("--") && (i < 0 || j !== i + 1)) ?? "eval/entscheider/sammlung.json";
+  return { pfad, laeufe, nurAbsichten: roh.includes("--nur-absichten"), nurWeg: roh.includes("--nur-weg") };
 }
 
 /** Jevs Wahl oder null, wenn der Aufruf scheiterte. */
@@ -128,13 +145,70 @@ function tabelle(name: string, punkte: Messpunkt[]): void {
   }
 }
 
+/** Ticket 557: Trefferquote der drei Ja-Nein-Fragen und die Werte, zwischen denen ihre Schwelle liegen muss. */
+async function absichtenMessen(jev: Jev, faelle: z.infer<typeof sammlungSchema>["absichten"], laeufe: number): Promise<void> {
+  const werte: { fall: (typeof faelle)[number]; w: Record<string, number> }[] = [];
+  let ausfaelle = 0;
+  for (let lauf = 1; lauf <= laeufe; lauf++) {
+    for (const fall of faelle) {
+      const eingabe = { personId: "eval", sessionId: "eval", frage: fall.frage, text: fall.text };
+      const w = await jev.bewerten(lageDerEingabe(eingabe), JEV_ABSICHTEN, eingabe).catch(() => null);
+      if (w) werte.push({ fall, w });
+      else ausfaelle += 1;
+    }
+  }
+  console.log(`\n## Absichten (Ticket 557): ${String(faelle.length)} Eingaben, ${String(ausfaelle)} Ausfälle`);
+  console.log("| Gruppe | Absicht | Schwelle | richtig | übersehen | falsches Ja | tiefstes Ja | höchstes Nein |");
+  console.log("|---|---|---|---|---|---|---|---|");
+  const fehler: string[] = [];
+  for (const gruppe of ["abgleich", "kontrolle"] as const) {
+    for (const absicht of ["antwort", "plan", "motivation"] as const) {
+      const zeilen = werte.filter((x) => x.fall.gruppe === gruppe).map((x) => ({ text: x.fall.text, soll: x.fall.erwartet[absicht], wert: x.w[absicht] ?? 0 }));
+      const ab = ABSICHT_AB[absicht];
+      const uebersehen = zeilen.filter((z) => z.soll && z.wert < ab);
+      const falsch = zeilen.filter((z) => !z.soll && z.wert >= ab);
+      const tiefstes = Math.min(...zeilen.filter((z) => z.soll).map((z) => z.wert));
+      const hoechstes = Math.max(...zeilen.filter((z) => !z.soll).map((z) => z.wert));
+      const richtig = zeilen.length - uebersehen.length - falsch.length;
+      console.log(`| ${gruppe} | ${absicht} | ${String(ab)} | ${String(richtig)} von ${String(zeilen.length)} (${prozent(richtig, zeilen.length)}) | ${String(uebersehen.length)} | ${String(falsch.length)} | ${tiefstes.toFixed(2)} | ${hoechstes.toFixed(2)} |`);
+      for (const z of [...uebersehen, ...falsch]) fehler.push(`${gruppe}, ${absicht}, "${z.text}": ${z.wert.toFixed(2)}, erwartet ${z.soll ? "ja" : "nein"}`);
+    }
+  }
+  console.log(`\nFehler:\n${fehler.map((f) => `- ${f}`).join("\n") || "keine"}`);
+}
+
+/** Ticket 612: die Weiterleitung, die in der App gilt: Wahl mit Schwelle, sonst Lehrmodell, danach die Absichten. */
+async function wegMessen(entscheider: Entscheider, faelle: z.infer<typeof sammlungSchema>["einordnung"], laeufe: number): Promise<void> {
+  const falsch: string[] = [];
+  for (let lauf = 1; lauf <= laeufe; lauf++) {
+    for (const f of faelle) {
+      const e = await lehrmodellWahl(() => entscheider.einordnen({ personId: "eval", sessionId: "eval", frage: f.frage, text: f.text }));
+      const dazu = e?.dazu?.length ? ` und danach ${e.dazu.join(", ")}` : "";
+      if (e?.weiterleitung !== f.erwartet.weiterleitung || dazu) falsch.push(`Lauf ${String(lauf)}, "${f.text}": erwartet ${f.erwartet.weiterleitung}, ist ${e?.weiterleitung ?? "Ausfall"}${dazu}`);
+    }
+  }
+  const alle = faelle.length * laeufe;
+  console.log(`\n## Weiterleitung in der App (Ticket 612): ${String(alle - falsch.length)} von ${String(alle)} richtig\n${falsch.map((x) => `- ${x}`).join("\n")}`);
+}
+
 async function main(): Promise<void> {
   if (existsSync(".env")) process.loadEnvFile(".env");
-  const { pfad, laeufe } = argumente();
+  const { pfad, laeufe, nurAbsichten, nurWeg } = argumente();
   const sammlung = sammlungSchema.parse(JSON.parse(readFileSync(pfad, "utf8")));
   const einstellung = jevEinstellung(process.env);
   if (!einstellung) throw new Error("TYPESAFE_API_KEY fehlt. Ohne Jev gibt es nichts zu vergleichen.");
-  const jev = jevErstellen({ schluessel: einstellung.schluessel });
+  let jevTokens = 0;
+  const jevProtokoll: Verbrauchsprotokoll = (_personId, v) => {
+    jevTokens += v.eingabeTokens ?? 0;
+    return Promise.resolve();
+  };
+  const jev = jevErstellen({ schluessel: einstellung.schluessel, protokoll: jevProtokoll });
+  if (!nurWeg) {
+    await absichtenMessen(jev, sammlung.absichten, laeufe);
+    const proTausend = (jevTokens / Math.max(1, sammlung.absichten.length * laeufe)) * 1000;
+    console.log(`\nJev-Tokens dafür: ${String(jevTokens)}, pro 1000 Eingaben ${((proTausend * JEV_PREIS.eingabe) / 1e6).toFixed(4)} USD.`);
+  }
+  if (nurAbsichten) return;
   const katalog = katalogAus((await katalogHolen(fetch, console.warn)) ?? kopieLesen());
   const zugang = turnyZugang(process.env, katalog);
   let kosten = 0;
@@ -145,6 +219,8 @@ async function main(): Promise<void> {
   const ohneLimit: Kostenlimit = { pruefen: () => Promise.resolve({ erreicht: false }) };
   const gateway = gatewayErstellen({ ...zugang, katalog, protokoll, kostenlimit: ohneLimit });
   const lehrmodell = entscheiderMitLehrmodell(gateway);
+  await wegMessen(entscheiderMitJev({ jev, lehrmodell, schwelle: einstellung.schwelle }), sammlung.einordnung, laeufe);
+  if (nurWeg) return;
   const ort = { personId: "eval", sessionId: "eval" };
 
   console.log(`# Eval des Entscheiders, ${new Date().toISOString()}`);

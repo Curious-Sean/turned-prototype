@@ -1,6 +1,7 @@
-import { useState, type SyntheticEvent } from "react";
-import { anbieterSchema, claudeCodeModellSchema, type Anbieter, type ClaudeCodeCli, type ClaudeCodeModell, type Dienst, type DienstschluesselStand, type Modellzugang, type StandardModell } from "../shared/schemas";
-import { claudeCodeAusschalten, claudeCodeSpeichern, dienstschluesselLoeschen, dienstschluesselSpeichern, modellzugangLaden, modellzugangLoeschen, modellzugangSpeichern } from "./api";
+import { useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
+import { anbieterSchema, claudeCodeModellSchema, type Anbieter, type ClaudeCodeCli, type ClaudeCodeModell, type ClaudeCodeVorgang, type Dienst, type DienstschluesselStand, type Modellzugang, type StandardModell } from "../shared/schemas";
+import { claudeCodeAbbrechen, claudeCodeAnmelden, claudeCodeAusschalten, claudeCodeHolen, claudeCodeImFenster, claudeCodeSpeichern, claudeCodeVorgangLaden, dienstschluesselLoeschen, dienstschluesselSpeichern, modellzugangLaden, modellzugangLoeschen, modellzugangSpeichern } from "./api";
+import { ChatGpt } from "./ChatGpt";
 import { Icon } from "./Icon";
 import { ANBIETERNAME, anbietername, Modellwahl } from "./Modellwahl";
 import { useT } from "./sprache";
@@ -8,6 +9,67 @@ import { STATION_ICON, Weg, type Station } from "./Weg";
 
 /** Meldet einer offenen Session, dass ein anderes Modell gilt. Davon hängt ab, ob sie Bilder annimmt (Ticket 264). */
 export const MODELL_GEWECHSELT = "turned:modell-gewechselt";
+
+/** Die Wege, auf denen eine Person Turny selbst verbindet (Ticket 610). */
+export type Verbindungsweg = Exclude<Modellzugang["stand"]["modus"], "turned">;
+
+/** Ticket 610: die Wege, die für diese Person gehen. Claude Code nur für Administratoren, ChatGPT nur lokal (ADR 0012, ADR 0014). */
+export function verbindungswege(zugang: Modellzugang): Verbindungsweg[] {
+  return [
+    ...(zugang.claudeCode ? (["claudeCode"] as const) : []),
+    ...(zugang.chatgpt?.nutzbar ? (["chatgpt"] as const) : []),
+    ...(zugang.verfuegbar ? (["eigenerSchluessel"] as const) : []),
+  ];
+}
+
+/** Was der Selbsttest über Text mit dem starken Modell im ChatGPT-Abo sagt. null: nicht getestet. */
+const chatgptText = ({ stand, chatgpt }: Modellzugang) =>
+  (stand.modus === "chatgpt" && chatgpt?.test.ergebnisse.find((e) => e.modell === stand.gut && e.punkt === "text")?.geht) || null;
+
+/** Ticket 610: Hat Turny für diese Person ein Modell, das antworten kann? Ohne startet die Demo nicht. */
+export function turnyVerbunden(zugang: Modellzugang): boolean {
+  const { stand, chatgpt } = zugang;
+  switch (stand.modus) {
+    case "turned":
+      return zugang.standard?.schluessel === true;
+    case "eigenerSchluessel":
+      return zugang.verfuegbar;
+    case "claudeCode":
+      return zugang.claudeCode?.stand === "bereit" && zugang.claudeCode.desktop?.angemeldet !== false;
+    case "chatgpt":
+      return chatgpt?.stand === "angemeldet" && stand.gut !== null && !chatgpt.test.laeuft && chatgptText(zugang) !== "nein";
+  }
+}
+
+/** Ticket 610: Beim Einrichten geht es von selbst weiter. Konnte der Selbsttest von ChatGPT Text nicht prüfen, liest die Person erst, warum. */
+export function geprueftVerbunden(zugang: Modellzugang): boolean {
+  return turnyVerbunden(zugang) && (zugang.stand.modus !== "chatgpt" || chatgptText(zugang) === "ja");
+}
+
+/** Der Bereich eines Weges, in den Einstellungen und beim Einrichten (Ticket 610). `kurz` kürzt dort den Text zu ChatGPT. */
+export function Zugangsbereich(props: { weg: Verbindungsweg; zugang: Modellzugang; kurz?: boolean; geaendert: (neu: Modellzugang) => void }) {
+  const { weg, zugang, geaendert } = props;
+  switch (weg) {
+    case "claudeCode":
+      return zugang.claudeCode && <ClaudeCode cli={zugang.claudeCode} zugang={zugang} geaendert={geaendert} />;
+    case "chatgpt":
+      return (
+        zugang.chatgpt && (
+          <ChatGpt
+            chatgpt={zugang.chatgpt}
+            zugang={zugang}
+            kurz={props.kurz}
+            geaendert={(neu) => {
+              geaendert(neu);
+              window.dispatchEvent(new Event(MODELL_GEWECHSELT));
+            }}
+          />
+        )
+      );
+    case "eigenerSchluessel":
+      return <Sprachmodelle zugang={zugang} geaendert={geaendert} />;
+  }
+}
 
 /**
  * Ticket 332, entschieden am 21.12.2026 vom Gründer: Bereich "Modelle und Schlüssel" der Einstellungen mit derselben
@@ -42,9 +104,13 @@ export function Modellbereich(props: {
         </div>
         {station === "sprach" ? (
           <>
-            {zugang.claudeCode && <ClaudeCode cli={zugang.claudeCode} zugang={zugang} geaendert={props.geaendert} />}
-            {/* Läuft Turny über Claude Code, gilt kein Schlüssel. */}
-            {zugang.stand.modus !== "claudeCode" && <Sprachmodelle zugang={zugang} geaendert={props.geaendert} />}
+            <Zugangsbereich weg="claudeCode" zugang={zugang} geaendert={props.geaendert} />
+            {/* Claude Code geht vor. Eine Anmeldung mit ChatGPT bleibt sichtbar, damit die Person sich abmelden kann. */}
+            {zugang.chatgpt && (zugang.stand.modus !== "claudeCode" || zugang.chatgpt.stand !== "abgemeldet") && (
+              <Zugangsbereich weg="chatgpt" zugang={zugang} geaendert={props.geaendert} />
+            )}
+            {/* Läuft Turny über ein Abo, gilt kein Schlüssel. */}
+            {zugang.stand.modus !== "claudeCode" && zugang.stand.modus !== "chatgpt" && <Zugangsbereich weg="eigenerSchluessel" zugang={zugang} geaendert={props.geaendert} />}
           </>
         ) : (
           <Dienstschluesselbereich key={station} dienst={station} stand={dienste} geaendert={props.diensteGeaendert} inTafel />
@@ -60,6 +126,8 @@ const CLAUDE_MODELL: Record<ClaudeCodeModell, string> = { opus: "Claude Opus", s
 /**
  * Ticket 466, ADR 0012: Turny über die Claude Code CLI, wie bei LearnHarness. Nur für Administratoren. Der Bereich sagt, ob
  * turned die CLI gefunden hat, und schaltet sie ein und aus. Angemeldet wird ausserhalb von turned, in Claude Code selbst.
+ * Ticket 618: Die Desktop-App holt Claude Code auf Klick und startet dessen Anmeldung. Danach schaltet sie es von selbst ein,
+ * der Hinweis dazu steht schon über dem ersten Knopf.
  */
 function ClaudeCode(props: { cli: ClaudeCodeCli; zugang: Modellzugang; geaendert: (neu: Modellzugang) => void }) {
   const t = useT();
@@ -82,6 +150,24 @@ function ClaudeCode(props: { cli: ClaudeCodeCli; zugang: Modellzugang; geaendert
     props.geaendert(ergebnis.wert);
     window.dispatchEvent(new Event(MODELL_GEWECHSELT));
   }
+
+  const { desktop } = cli;
+  const bereit = cli.stand === "bereit" && desktop?.angemeldet !== false;
+  // Nach dem Holen ist Claude Code da, auch wenn die Anmeldung noch läuft oder scheitert.
+  const standNachladen = () => {
+    void modellzugangLaden().then((neu) => {
+      if (neu.ok) props.geaendert(neu.wert);
+    });
+  };
+  const { vorgang, ausfuehren: vorgangStarten } = useClaudeCodeVorgang(desktop?.vorgang ?? null, setMeldung, standNachladen, () => {
+    void ausfuehren("speichern", async () => {
+      const neu = await modellzugangLaden();
+      if (!neu.ok || neu.wert.claudeCode?.stand !== "bereit" || neu.wert.claudeCode.desktop?.angemeldet === false || neu.wert.stand.modus === "claudeCode") return neu;
+      props.geaendert(neu.wert);
+      return claudeCodeSpeichern({ gut, guenstig });
+    });
+  });
+  const beschaeftigt = laeuft !== null || vorgang !== null;
 
   const wahl = (art: "gut" | "guenstig", wert: ClaudeCodeModell, waehlen: (m: ClaudeCodeModell) => void) => (
     <Modellwahl
@@ -112,24 +198,45 @@ function ClaudeCode(props: { cli: ClaudeCodeCli; zugang: Modellzugang; geaendert
       <div className="einstellungen-zeile">
         <span className="wachsen klein schluessel-gilt" role="status">
           {stand && `${t("claudecode.an")} `}
-          {t(`claudecode.stand.${cli.stand}`, { version: cli.version ?? "", mindestens: cli.mindestens })}
+          {t(cli.stand === "bereit" && !bereit ? "claudecode.stand.nicht_angemeldet" : `claudecode.stand.${cli.stand}`, { version: cli.version ?? "", mindestens: cli.mindestens })}
         </span>
-        <button type="button" className="einstellungen-abbrechen" disabled={laeuft !== null} onClick={() => void ausfuehren("anderes", modellzugangLaden)}>
+        <button type="button" className="einstellungen-abbrechen" disabled={beschaeftigt} onClick={() => void ausfuehren("anderes", modellzugangLaden)}>
           {t("claudecode.erneut")}
         </button>
       </div>
-      {cli.stand !== "bereit" && <span className="klein leise">{t("claudecode.anleitung")}</span>}
-      {cli.stand === "bereit" && (
-        <>
-          <div className="admin-zwei">
-            {wahl("gut", gut, setGut)}
-            {wahl("guenstig", guenstig, setGuenstig)}
-          </div>
-          <span className="klein leise">{t("claudecode.hinweis")}</span>
-          <button type="submit" className="haupt" disabled={laeuft !== null || (stand?.gut === gut && stand.guenstig === guenstig)}>
-            {laeuft === "speichern" ? t("modellzugang.prueft") : t(stand ? "modellzugang.speichern" : "claudecode.einschalten")}
-          </button>
-        </>
+      {cli.stand !== "bereit" && !desktop && <span className="klein leise">{t("claudecode.anleitung")}</span>}
+      {bereit && (
+        <div className="admin-zwei">
+          {wahl("gut", gut, setGut)}
+          {wahl("guenstig", guenstig, setGuenstig)}
+        </div>
+      )}
+      {(bereit || desktop) && <span className="klein leise">{t("claudecode.hinweis")}</span>}
+      {vorgang ? (
+        <VorgangAnzeige vorgang={vorgang} abbrechen={() => void vorgangStarten(claudeCodeAbbrechen)} imFenster={() => void vorgangStarten(claudeCodeImFenster)} />
+      ) : bereit ? (
+        <button type="submit" className="haupt" disabled={laeuft !== null || (stand?.gut === gut && stand.guenstig === guenstig)}>
+          {laeuft === "speichern" ? t("modellzugang.prueft") : t(stand ? "modellzugang.speichern" : "claudecode.einschalten")}
+        </button>
+      ) : (
+        desktop &&
+        (cli.stand === "bereit" ? (
+          <>
+            <button type="button" className="haupt" disabled={beschaeftigt} onClick={() => void vorgangStarten(() => claudeCodeAnmelden(false))}>
+              {t("claudecode.anmelden")}
+            </button>
+            <button type="button" className="einstellungen-abbrechen" disabled={beschaeftigt} onClick={() => void vorgangStarten(() => claudeCodeAnmelden(true))}>
+              {t("claudecode.anmelden_konsole")}
+            </button>
+          </>
+        ) : (
+          <>
+            <span className="klein leise">{t(cli.stand === "fehlt" ? "claudecode.holen_folge" : "claudecode.holen_folge_neben")}</span>
+            <button type="button" className="haupt" disabled={beschaeftigt} onClick={() => void vorgangStarten(claudeCodeHolen)}>
+              {t(cli.stand === "fehlt" ? "claudecode.holen" : "claudecode.holen_neu", { mb: String(desktop.mb) })}
+            </button>
+          </>
+        ))
       )}
       {meldung && <span className="klein" role="alert">{meldung}</span>}
       {stand && (
@@ -138,6 +245,97 @@ function ClaudeCode(props: { cli: ClaudeCodeCli; zugang: Modellzugang; geaendert
         </button>
       )}
     </form>
+  );
+}
+
+/** Abstand, in dem die Seite nachfragt, solange Turned Claude Code holt oder die Anmeldung offen ist. */
+const NACHFRAGEN_MS = 700;
+
+/**
+ * Ticket 618: der laufende Vorgang der Desktop-App, null, wenn keiner läuft. Endet er hier unter den Augen der Person, ruft
+ * der Hook `fertig` auf oder gibt den Grund an `melden`. `standNachladen` ruft er auf, wenn die Anmeldung beginnt und bei
+ * jedem anderen Ende. Ein Vorgang von vorher zeigt keine alte Meldung mehr.
+ */
+function useClaudeCodeVorgang(anfang: ClaudeCodeVorgang | null, melden: (text: string | null) => void, standNachladen: () => void, fertig: () => void) {
+  const t = useT();
+  const [vorgang, setVorgang] = useState(anfang?.art === "ruht" ? null : anfang);
+  const uebernehmen = (neu: ClaudeCodeVorgang) => {
+    if (neu.art !== "ruht") {
+      if (neu.art === "anmelden" && vorgang?.art !== "anmelden") standNachladen();
+      setVorgang(neu);
+      return;
+    }
+    setVorgang(null);
+    if (neu.ergebnis === "fertig") {
+      fertig();
+      return;
+    }
+    standNachladen();
+    if (neu.ergebnis !== null && neu.ergebnis !== "abgebrochen") melden(t(`claudecode.fehler.${neu.ergebnis}`));
+  };
+  const letzte = useRef(uebernehmen);
+  useEffect(() => {
+    letzte.current = uebernehmen;
+  });
+  useEffect(() => {
+    if (vorgang === null) return;
+    let aktiv = true;
+    const uhr = setTimeout(() => {
+      void claudeCodeVorgangLaden().then((ergebnis) => {
+        if (!aktiv) return;
+        // Ohne Antwort fragt die Seite weiter, der Vorgang läuft im Server.
+        if (ergebnis.ok) letzte.current(ergebnis.wert);
+        else setVorgang({ ...vorgang });
+      });
+    }, NACHFRAGEN_MS);
+    return () => {
+      aktiv = false;
+      clearTimeout(uhr);
+    };
+  }, [vorgang]);
+  return {
+    vorgang,
+    ausfuehren: async (aufruf: () => ReturnType<typeof claudeCodeHolen>) => {
+      melden(null);
+      const ergebnis = await aufruf();
+      if (ergebnis.ok) letzte.current(ergebnis.wert);
+      else melden(ergebnis.meldung ?? t("fehler.allgemein"));
+    },
+  };
+}
+
+function VorgangAnzeige(props: { vorgang: ClaudeCodeVorgang; abbrechen: () => void; imFenster: () => void }) {
+  const t = useT();
+  const { vorgang } = props;
+  const mb = (bytes: number) => String(Math.round(bytes / 1_000_000));
+  const text =
+    vorgang.art === "holen"
+      ? vorgang.groesse === null
+        ? t("claudecode.laedt")
+        : t("claudecode.laedt_mb", { geladen: mb(vorgang.geladen), groesse: mb(vorgang.groesse) })
+      : vorgang.art === "pruefen"
+        ? t("claudecode.prueft")
+        : t(vorgang.art === "anmelden" && vorgang.fenster === "offen" ? "claudecode.wartet_fenster" : "claudecode.wartet");
+  return (
+    <>
+      {vorgang.art === "holen" && (
+        <progress className="claudecode-fortschritt" aria-label={t("claudecode.laedt")} {...(vorgang.groesse === null ? {} : { value: vorgang.geladen, max: vorgang.groesse })} />
+      )}
+      <div className="einstellungen-zeile">
+        {/* Die Zahl ändert sich laufend, ein Bildschirmleser liest sie am Balken ab. */}
+        <span className="wachsen klein" role={vorgang.art === "holen" ? undefined : "status"}>
+          {text}
+        </span>
+        <button type="button" className="einstellungen-abbrechen" onClick={props.abbrechen}>
+          {t("einstellungen.abbrechen")}
+        </button>
+      </div>
+      {vorgang.art === "anmelden" && vorgang.fenster === "moeglich" && (
+        <button type="button" className="einstellungen-abbrechen" onClick={props.imFenster}>
+          {t("claudecode.im_fenster")}
+        </button>
+      )}
+    </>
   );
 }
 
@@ -398,12 +596,15 @@ const TEXTE = {
  * Anbieter laufen und nicht zum Kostenlimit zählen. Ein gespeicherter Schlüssel erscheint nur mit den letzten vier Zeichen.
  * `inTafel` (Ticket 332): in der Tafel einer Station, ohne eigene Überschrift und Einleitung, Löschen heisst "Zurück zum
  * Standard". Ohne Schlüssel sagt die Tafel dann trotzdem, was gilt. Mistral OCR steht nicht im Weg und bleibt ein Bereich.
+ * `schalter` (Ticket 562): Zeile zuoberst im Bereich, mit der die Person den Dienst ausschaltet. Aus blendet alles aus bis
+ * auf einen Satz und den gespeicherten Schlüssel, er lässt sich dann weiter löschen.
  */
 export function Dienstschluesselbereich(props: {
   dienst: Dienst;
   stand: DienstschluesselStand;
   geaendert: (neu: DienstschluesselStand) => void;
   inTafel?: boolean;
+  schalter?: { an: boolean; zeile: ReactNode };
 }) {
   const t = useT();
   const text = (k: string) => t(`${TEXTE[props.dienst]}.${k}` as Parameters<typeof t>[0]);
@@ -414,9 +615,11 @@ export function Dienstschluesselbereich(props: {
   const [laeuft, setLaeuft] = useState(false);
   const [loeschenFragen, setLoeschenFragen] = useState(false);
   const [ersetzenFragen, setErsetzenFragen] = useState(false);
+  const aus = props.schalter?.an === false;
 
-  // Ohne Geheimnis, bei Jev auch ohne Jev auf dem Server, bietet turned den Schlüssel nicht an. Ein gespeicherter lässt sich löschen.
-  if (!verfuegbar && !gespeichert && !props.inTafel) return null;
+  // Ohne Geheimnis, bei Jev auch ohne Jev auf dem Server, bietet turned den Schlüssel nicht an. Ein gespeicherter lässt sich
+  // löschen, und was über den Schlüssel von turned läuft, lässt sich mit `schalter` ausschalten.
+  if (!verfuegbar && !gespeichert && !props.inTafel && !(props.schalter && props.stand.vorgabe[props.dienst])) return null;
 
   async function speichern(e: SyntheticEvent) {
     e.preventDefault();
@@ -454,12 +657,14 @@ export function Dienstschluesselbereich(props: {
   const inhalt = (
     <>
         {/* Ticket 284: welcher Schlüssel gilt. Von der Vorgabe erfährt die Person nur, ob es sie gibt. */}
-        <span className="klein schluessel-gilt" role="status">
-          {t(gespeichert ? "schluessel.gilt_eigener" : props.stand.vorgabe[props.dienst] ? "schluessel.gilt_vorgabe" : "schluessel.gilt_keiner")}
-        </span>
+        {!aus && (
+          <span className="klein schluessel-gilt" role="status">
+            {t(gespeichert ? "schluessel.gilt_eigener" : props.stand.vorgabe[props.dienst] ? "schluessel.gilt_vorgabe" : "schluessel.gilt_keiner")}
+          </span>
+        )}
         {loeschenFragen && (
           <div className="einstellungen-loeschen-frage" role="group" aria-label={text("loeschen")}>
-            <span>{text("loeschen_frage")}</span>
+            <span>{text(aus ? "loeschen_frage_aus" : "loeschen_frage")}</span>
             <div className="einstellungen-loeschen-knoepfe">
               <button type="button" className="einstellungen-abbrechen" onClick={() => { setLoeschenFragen(false); }}>
                 {t("einstellungen.abbrechen")}
@@ -478,7 +683,7 @@ export function Dienstschluesselbereich(props: {
             </button>
           </div>
         )}
-        {verfuegbar && (
+        {verfuegbar && !aus && (
           <form className="modellzugang-form" aria-label={text("bereich")} onSubmit={(e) => void speichern(e)}>
             <label>
               {gespeichert ? text("ersetzen") : text("schluessel")}
@@ -507,7 +712,8 @@ export function Dienstschluesselbereich(props: {
     <>
       <span className="einstellungen-bereich">{text("bereich")}</span>
       <div className="einstellungen-karte modellzugang">
-        <span className="klein leise">{text("einleitung")}</span>
+        {props.schalter?.zeile}
+        <span className="klein leise">{text(aus ? "aus" : "einleitung")}</span>
         {inhalt}
       </div>
     </>

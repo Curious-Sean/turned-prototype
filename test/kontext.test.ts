@@ -345,6 +345,19 @@ describe("Was Turny in der Session liest", () => {
     expect(anfrage(u, 1)).toContain("Materialtreue: strikt");
   });
 
+  test("Turny bekommt nur die Anleitungen der gewählten Fachzeichen, Formeln immer (Ticket 555)", async () => {
+    u = await umgebungErstellen(["plan.sse", "schritt-probe-1.sse"]);
+    const cookie = await personAnmelden(u, "lena");
+    const id = await sessionMitPlan(u, cookie);
+    const { themaId } = sessionSchema.parse(await (await u.anfrage(`/api/sessions/${id}`, { cookie })).json());
+    await u.anfrage(`/api/themen/${themaId ?? ""}`, { cookie, methode: "PATCH", body: { fachzeichen: ["noten"] } });
+
+    await antworten(u, cookie, id, { text: "Den Kreislauf grob.", sicherheit: 50 });
+    expect(anfrage(u, 1)).toContain("```math");
+    expect(anfrage(u, 1)).toContain("```abc");
+    expect(anfrage(u, 1)).not.toContain("```smiles");
+  });
+
   test("einer fremden Session lässt sich nichts schalten", async () => {
     u = await umgebungErstellen(["plan.sse"]);
     const cookie = await personAnmelden(u, "lena");

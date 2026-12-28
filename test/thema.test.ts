@@ -52,6 +52,7 @@ describe("Thema anlegen", () => {
       rahmenAn: true,
       lernzeitFaktor: null,
       exaktVorschlaege: [],
+      fachzeichen: [],
       eLearning: null,
     });
   });

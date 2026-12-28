@@ -42,14 +42,14 @@
         de: {
           titel: "Turned: Demo",
           hinweis: "Demo: Das ist eine Simulation. Turnys Antworten sind aufgezeichnet, und nichts, was du eingibst, verlässt deinen Browser.",
-          zurueck: "Zurück zur Bibliothek",
+          zurueck: "Zurück zum Archiv",
           neu: "Neu beginnen",
           laden: "Die Demo lädt …",
         },
         en: {
           titel: "Turned: Demo",
           hinweis: "Demo: this is a simulation. Turny's answers are recorded, and nothing you enter leaves your browser.",
-          zurueck: "Back to the library",
+          zurueck: "Back to the archive",
           neu: "Start again",
           laden: "Loading the demo …",
         },
@@ -70,7 +70,7 @@
         document.documentElement.lang = sprache;
         document.title = t.titel;
         for (const id of ["hinweis", "zurueck", "neu", "laden"]) document.getElementById(id).textContent = t[id];
-        document.getElementById("zurueck").href = "index.html?sprache=" + sprache + "#hauptstock";
+        document.getElementById("zurueck").href = "index.html?sprache=" + sprache + "#archiv";
         for (const k of document.querySelectorAll("[data-sprache]")) k.setAttribute("aria-pressed", String(k.dataset.sprache === sprache));
         laden.hidden = false;
         app.src = "dateien/app.html?sprache=" + sprache + (neu ? "&neu=" + Date.now() : "");

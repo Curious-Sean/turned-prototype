@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { lernzielListeSchema, sessionSchema, themaSchema, type Gespraech, type PlanSchritt, type Zwischenfrage } from "../src/shared/schemas";
 import { pngBauen } from "../test/png";
-import { de, expect, leisteOeffnen, test } from "./fixtures";
+import { de, expect, imThemaGross, leisteOeffnen, test } from "./fixtures";
 
 // Tickets 26 und 140: Schreibt Turny länger als 5 Sekunden, erscheint die Zwischenfrage über dem Gespräch, die
 // Energiefrage in Turnys Fenster. Turny, Plan, Gespräch
@@ -459,6 +459,7 @@ test("Abruf während der Planerstellung (Tickets 366 und 504): Die vorgemerkte A
 
   await page.reload();
   await (await leisteOeffnen(page)).getByRole("button", { name: "Herzinsuffizienz", exact: true }).click();
+  await imThemaGross(page, "sessions");
   await page.getByRole("region", { name: de["thema.sessions"] }).getByRole("button", { name: de["thema.fortsetzen"] }).click();
   await expect(page.getByText(de["abruf.vorgemerkt"])).toBeVisible();
   await expect(page.getByText(ANTWORT)).toBeVisible();

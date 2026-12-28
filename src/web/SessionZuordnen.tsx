@@ -2,6 +2,8 @@ import { createContext, useState } from "react";
 import type { Session } from "../shared/schemas";
 import { sessionZuordnen } from "./api";
 import { DialogHintergrund } from "./DialogHintergrund";
+import { Icon } from "./Icon";
+import { THEMA_SYMBOL } from "./inhalt-symbole";
 import { SessionUmzugFrage } from "./SessionUmzugFrage";
 import { useT } from "./sprache";
 
@@ -55,6 +57,7 @@ export function SessionZuordnen(props: {
           <div className="themenwahl">
             {props.themen.map((th) => (
               <button key={th.id} type="button" className="neben" onClick={() => { setZiel(th); }}>
+                <Icon name={THEMA_SYMBOL} groesse={16} className="leise-symbol" />
                 {th.name}
               </button>
             ))}

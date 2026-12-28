@@ -40,10 +40,19 @@ test("Todo anlegen, weiterschalten und im Kalender finden", async ({ person: { p
 
   await page.getByRole("button", { name: de["kalender.titel"], exact: true }).click();
   const kalender = page.getByRole("dialog", { name: de["kalender.titel"] });
-  await kalender.locator(".kalender-tag").filter({ has: page.locator(".kalender-marke.todo") }).click();
+  await kalender.locator(".kalender-tag").filter({ has: page.locator(".kalender-marke.hoch") }).click();
   await expect(kalender.locator(".kalender-liste").getByText("15:00–16:00 Skript drucken")).toBeVisible();
   if (process.env.TURNED_BILDER_461) await page.screenshot({ path: `${process.env.TURNED_BILDER_461}/kalender.png` });
-  await kalender.getByRole("button", { name: new RegExp(`^${de["todo.zustand.in_bearbeitung"]}`) }).click();
+  // Ticket 601: Ein Klick auf das Todo zeigt die Symbole. "Ändern" öffnet das Formular im Popup.
+  await kalender.locator(".kalender-todo button.termin-text").click();
+  if (process.env.TURNED_BILDER_461) await page.screenshot({ path: `${process.env.TURNED_BILDER_461}/kalender-symbole.png` });
+  await kalender.getByRole("button", { name: de["termin.aendern"] }).click();
+  const popup = page.getByRole("dialog", { name: de["todo.titel_aendern"] });
+  await popup.getByLabel(de["todo.titel"]).fill("Skript binden");
+  await popup.getByRole("button", { name: de["todo.speichern"] }).click();
+  await expect(popup).toBeHidden();
+  await expect(kalender.locator(".kalender-liste").getByText("15:00–16:00 Skript binden")).toBeVisible();
+  await kalender.getByRole("button", { name: de["termin.erledigt"], exact: true }).last().click();
   await expect(kalender.getByRole("button", { name: new RegExp(`^${de["todo.zustand.erledigt"]}`) })).toBeVisible();
 });
 
@@ -80,7 +89,11 @@ test("der linke Rand eines Todos trägt die Farbe seiner Priorität: in der List
 
   await page.getByRole("button", { name: de["kalender.titel"], exact: true }).click();
   const kalender = page.getByRole("dialog", { name: de["kalender.titel"] });
-  await kalender.locator(".kalender-tag").filter({ has: page.locator(".kalender-marke.todo") }).click();
+  await kalender.locator(".kalender-tag").filter({ has: page.locator(".kalender-marke.hoch") }).click();
+  // Ticket 601: je Priorität ein Punkt in ihrer Farbe, die höchste zuerst.
+  const punkte = kalender.locator(".kalender-tag.gewaehlt .kalender-marke");
+  await expect(punkte).toHaveCount(4);
+  for (const [i, { farbe }] of stufen.entries()) await expect(punkte.nth(i)).toHaveCSS("background-color", farbe);
   for (const { titel, name, farbe } of stufen) {
     const zeile = kalender.locator(".kalender-todo").filter({ hasText: titel });
     await expect(zeile).toHaveCSS("border-left-color", farbe);

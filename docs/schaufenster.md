@@ -17,6 +17,7 @@ Bau das Schaufenster neu, wenn sich die Oberfläche, die Landingpage oder die Au
 | Teil | Ort |
 |---|---|
 | Landingpage, Texte deutsch und englisch | `src/schaufenster/landingpage/` |
+| Adressen und Version der Programmdateien | `DOWNLOAD` oben in `src/schaufenster/landingpage/texte.js` |
 | Ersatz für den Server | `src/schaufenster/nachbau.ts` |
 | Vorbereitete Antworten der Person | `src/schaufenster/antworten.de.json`, `antworten.en.json` |
 | Aufnahme von Turnys Antworten | `src/schaufenster/aufnahme.de.json`, `aufnahme.en.json` |
@@ -27,7 +28,7 @@ Das Webhosting muss nur Dateien ausliefern. Node.js, Docker und eine Datenbank b
 
 1. Lade den heutigen Inhalt des Webordners auf deinen Computer herunter. Das ist die Sicherung.
 2. Lade den ganzen Inhalt von `dist/schaufenster/` in den Webordner hoch, mit allen Unterordnern.
-3. Öffne die Website, drücke auf den Laptop und beantworte eine Frage.
+3. Öffne die Website, drücke auf das Paket vor der Tür, öffne eine Box und am Ende der Akte die Demo. Beantworte dort eine Frage.
 
 Damit Google die Seite findet:
 
@@ -38,6 +39,16 @@ Damit Google die Seite findet:
 Der Bau schreibt die Texte aus `texte.js` in den Quelltext von `index.html`, unsichtbar für Besucher, lesbar für Google und Vorleseprogramme.
 
 Zurück geht es, indem du die Sicherung wieder hochlädst.
+
+## Programme zum Herunterladen
+
+Im Archiv der Landingpage liegen die Programme für Windows und Mac.
+
+1. Veröffentliche die Dateien, siehe [windows.md](windows.md) und [mac.md](mac.md).
+2. Trag in `DOWNLOAD` die Version und die Adresse jeder Datei ein. Solange eine Adresse leer ist, steht auf ihrem Knopf "Folgt bald".
+3. Bau das Schaufenster neu und lade es hoch.
+
+Hinweise, die für alle gelten, stehen in den Schubladen (`faecher`), was nur ein Gerät betrifft, in seiner Box (`boxen`). Ändert sich etwas daran in `README.md`, `windows.md` oder `mac.md`, passe beide Sprachen in `texte.js` an.
 
 ## Aufnahme erneuern
 
@@ -57,7 +68,7 @@ npm run schaufenster:aufnehmen -- en
 Danach prüfen:
 
 1. **Turnys Berichtigung lesen.** Die vorbereitete Antwort in `antworten.*.json` ist halb richtig. Turnys zweite Nachricht muss den Fehler berichtigen und einen Beleg tragen.
-2. **Belege vergleichen.** Jede Aussage hinter einem Beleg muss in den genannten Zeilen von "Brot lagern" stehen. Das Schaufenster blendet die Warnung "nicht gestützt" aus, weil die App sie bei deutscher Antwort und englischem Material auch an richtigen Belegen zeigt. Zuletzt geprüft am 26.12.2026: alle Belege in Turnys Erklärungen, deutsch und englisch, alle richtig. Geprüft hat Claude Code, kein Mensch.
+2. **Belege vergleichen.** Jede Aussage hinter einem Beleg muss in den genannten Zeilen von "Brot lagern" stehen. Steht in einer neuen Aufnahme "nicht gestützt" an einem Beleg, hat der Entscheider ihn verworfen: Dann stimmt der Beleg nicht, oder der Entscheider irrt. In der deutschen Aufnahme vom Dezember 2026 stehen die Urteile seit Ticket 507 von Hand auf "gestützt", weil die App damals deutsche Sätze mit englischen Seiten verglich. Zuletzt geprüft am 26.12.2026: alle Belege in Turnys Erklärungen, deutsch und englisch, alle richtig. Geprüft hat Claude Code, kein Mensch.
 3. **Ablauf testen.** `npm run browser -- browser/schaufenster.spec`
 
 ## Was das Schaufenster nicht kann
@@ -76,5 +87,5 @@ Danach prüfen:
 ## Fahrt durch die Tür
 
 - Tür, Turny und Kamera hängen an einer Uhr (`zeit` in `landingpage/index.html`). Stockt ein Gerät, geht es danach im gewohnten Tempo weiter.
-- Weiche Schatten rechnet der Browser einmal nach dem Start als kleines Bild (`schattenBacken`). Bei jedem Einzelbild neu gerechnet, kosteten sie ohne Grafikkarte bis 300 ms statt 17 ms. Das gilt für alle Stockwerke. Was sich bewegt, etwa der Laptop, hat einen eigenen Schatten (`BEWEGT`).
-- Im Haus lädt die Demo im Hintergrund voraus, im Datensparmodus nicht.
+- Weiche Schatten rechnet der Browser einmal nach dem Start als kleines Bild (`schattenBacken`). Bei jedem Einzelbild neu gerechnet, kosteten sie ohne Grafikkarte bis 300 ms statt 17 ms. Das gilt für alle Stockwerke. Was sich bewegt, etwa ein Buch, hat einen eigenen Schatten (`BEWEGT`).
+- Sobald eine Box offen ist, lädt die Demo im Hintergrund voraus, im Datensparmodus nicht.

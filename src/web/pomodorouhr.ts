@@ -32,8 +32,8 @@ export interface Zeitplan {
   pause: number;
 }
 
-/** Lernzeit und Lernblock zu Beginn, wie im Mockup. */
-export const PLAN_START = { lernzeit: 90, lernblock: 25 };
+/** Lernzeit und Lernblock zu Beginn, wie im Mockup. Ticket 547: "Zurücksetzen" stellt alle drei Werte her. */
+export const PLAN_START: Zeitplan = { lernzeit: 90, lernblock: 25, pause: 5 };
 
 /** Ticket 228: ein Lernblock oder eine Pause der Lernzeit, in Sekunden ab ihrem Anfang. Wie `segsOf` im Mockup. */
 interface Abschnitt {
@@ -63,9 +63,11 @@ export interface Uhr {
   stueck: Stueck | null;
   /** Ticket 227: fertige Strickstücke seit dem Laden der Seite. Jede Erhöhung meldet ein Stück an den Server. */
   fertige: number;
+  /** Ticket 547: zu Ende gelaufene Pausen seit dem Laden der Seite. Jede Erhöhung meldet das Ende einer Pause. */
+  pausenVorbei: number;
 }
 
-export const UHR_START: Uhr = { vergangen: 0, laeuft: false, energie: ENERGIE_START, tief: false, stueck: null, fertige: 0 };
+export const UHR_START: Uhr = { vergangen: 0, laeuft: false, energie: ENERGIE_START, tief: false, stueck: null, fertige: 0, pausenVorbei: 0 };
 
 /** Wo die Lernzeit steht. */
 export interface Stand {
@@ -121,9 +123,9 @@ export function standVon({ vergangen }: Uhr, plan: Zeitplan): Stand {
 /**
  * Eine Sekunde weiter: Die Batterie sinkt oder lädt, am Ende eines Abschnitts beginnt der nächste, am Ende der Lernzeit
  * hält die Uhr an. Ticket 227: `strickt`, Turny strickt in dieser Sekunde. Endet der Lernblock mit einem angefangenen
- * Stück, ist es fertig.
+ * Stück, ist es fertig. Ticket 547: `inSession`, die Person lernt gerade. Ohne Session hält die Uhr am Ende der Pause an.
  */
-export function sekundeWeiter(u: Uhr, plan: Zeitplan, strickt: boolean): Uhr {
+export function sekundeWeiter(u: Uhr, plan: Zeitplan, strickt: boolean, inSession = true): Uhr {
   const jetzt = standVon(u, plan);
   if (jetzt.um) return { ...u, laeuft: false };
   const vergangen = u.vergangen + 1;
@@ -136,14 +138,16 @@ export function sekundeWeiter(u: Uhr, plan: Zeitplan, strickt: boolean): Uhr {
   // Ohne Stricken, etwa ausserhalb einer Session, endet ein ruhendes Stück mit dem Lernblock still.
   const blockEnde = lernt && (danach.um || danach.abschnitt.start !== jetzt.abschnitt.start);
   const fertig = weiter !== null && blockEnde && strickt;
+  const pauseVorbei = !lernt && (danach.um || danach.phase === "lernen");
   return {
     ...u,
     vergangen,
-    laeuft: !danach.um,
+    laeuft: !danach.um && (inSession || !pauseVorbei),
     energie,
     tief,
     stueck: blockEnde ? null : weiter,
     fertige: u.fertige + (fertig ? 1 : 0),
+    pausenVorbei: u.pausenVorbei + (pauseVorbei ? 1 : 0),
   };
 }
 
@@ -162,6 +166,12 @@ export function sekundenSeit(letzter: number, jetzt: number): number {
 /** Die Uhr läuft los, nach Ablauf der Lernzeit von vorn. */
 export function losgehen(u: Uhr, plan: Zeitplan): Uhr {
   return { ...(standVon(u, plan).um ? vonVorn(u) : u), laeuft: true };
+}
+
+/** Ticket 547: Die Person verlässt oder unterbricht die Session. Der Lernblock hält an, eine laufende Pause läuft weiter. */
+export function sessionVerlassen(u: Uhr, plan: Zeitplan): Uhr {
+  const { phase, um } = standVon(u, plan);
+  return !um && phase === "pause" ? u : { ...u, laeuft: false };
 }
 
 /** Der Knopf der Person: hält eine laufende Uhr an, lässt eine stehende oder abgelaufene loslaufen. */

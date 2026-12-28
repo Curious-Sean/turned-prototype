@@ -8,13 +8,15 @@ import { useMelden } from "./Meldefenster";
 import { dokumenteLaden, fehlerLaden, inhalteLaden, kontextAendern, notizenLaden, sessionLaden, skizzenLaden, suchen } from "./api";
 import { ExterneEvidenz } from "./ExterneEvidenz";
 import { hochgeladen, HochladenDialog, hochladenMeldungen, META, NACHSCHAUEN_MS } from "./Dokumente";
-import { SUCHE_WARTET_MS, SuchHinweis, useZurSession, type ELearningMaterial, type ZumELearning, type ZurSession } from "./Leistensuche";
+import { SUCHE_WARTET_MS, useZurSession, type ELearningMaterial, type ZumELearning, type ZurSession } from "./Leistensuche";
 import { NichtZugeordnetListe } from "./NichtZugeordnet";
 import { Ordnerreiter, ZeilenAktionen } from "./Ordnerreiter";
 import { useLeistenzustand } from "./leistenzustand";
-import { useT } from "./sprache";
+import { useSprache, useT } from "./sprache";
+import { mitTagebuchTitel } from "./Tagebuch";
 import type { Schluessel } from "../shared/woerterbuch";
 import { Icon } from "./Icon";
+import { Info } from "./Rahmenfelder";
 import { INHALT_SYMBOL } from "./inhalt-symbole";
 
 /**
@@ -46,6 +48,8 @@ export function Seitenleiste(props: {
   sessionUmgezogen: () => void;
   /** Ticket 516: Eine Session liegt im Papierkorb, gelöscht über das Menü ihrer Zeile. */
   sessionGeloescht: (id: string, name: string) => void;
+  /** Ticket 576: Ein Thema liegt im Papierkorb. */
+  themaGeloescht: (id: string, name: string) => void;
   geaendert: () => void;
   oeffnen: (themaId: string) => void;
   /** Öffnet ein Dokument unter "Nicht zugeordnet" oder in einem Ordner im Viewer. */
@@ -235,7 +239,7 @@ export function Seitenleiste(props: {
             <Icon name={vollbild ? "close_fullscreen" : "open_in_full"} groesse={18} />
           </button>
           {/* Ticket 425: Im Vollbild ein "i" am Feld, in der schmalen Leiste nur als `title` des Felds. */}
-          {vollbild && <SuchHinweis id={hinweisId} text="suche.hinweis" />}
+          {vollbild && <Info id={hinweisId} text={t("suche.hinweis")} />}
         </div>
         {vollbild && filterOffen && (
           <Kategoriechips
@@ -325,6 +329,7 @@ export function Seitenleiste(props: {
                   uebersicht={props.uebersicht}
                   sessionUmgezogen={props.sessionUmgezogen}
                   sessionGeloescht={props.sessionGeloescht}
+                  themaGeloescht={props.themaGeloescht}
                   geaendert={props.geaendert}
                   oeffnen={props.oeffnen}
                   sessionOeffnen={props.sessionOeffnen}
@@ -472,6 +477,7 @@ function FehlerAbschnitt(props: { oeffnen: (aufgeklappt?: string) => void }) {
           setZu(!zu);
         }}
       >
+        <Icon name={INHALT_SYMBOL.fehler} groesse={16} className="leise-symbol" />
         <span>{t("leiste.fehler.titel")}</span>
         <span className="anzahl">{String(offene.length)}</span>
         <Icon name={zu ? "chevron_right" : "expand_more"} groesse={18} />
@@ -523,7 +529,7 @@ const VOR_HOECHSTENS = 25;
  * Ticket 187: die Arten unter Inhalte, in denen die Seitenleiste ausser in den Dokumenten sucht, in der Reihenfolge der
  * Trefferliste. "quellen" fehlt: Dokumente findet die Suche auf dem Server.
  */
-const SUCH_ARTEN = ["notizen", "mitschriften", "sessions", "karten", "lernziele", "diagramme", "skizzen"] as const satisfies readonly InhaltArt[];
+const SUCH_ARTEN = ["notizen", "mitschriften", "sessions", "karten", "lernziele", "diagramme", "skizzen", "tagebuch"] as const satisfies readonly InhaltArt[];
 
 /** Höchstens so viele Treffer pro Art, damit die Dokumente darunter sichtbar bleiben. Startwert ohne Evidenz. */
 const TREFFER_PRO_ART = 5;
@@ -542,7 +548,7 @@ function umfeld(text: string, anfrage: string): string {
 type SuchArt = (typeof SUCH_ARTEN)[number];
 
 /** Ticket 320: die Kategorien der Suche in der Reihenfolge der Vorlage. */
-const KATEGORIEN = ["alle", "dokumente", "notizen", "mitschriften", "sessions", "karten", "lernziele", "diagramme", "skizzen", "nicht_zugeordnet"] as const;
+const KATEGORIEN = ["alle", "dokumente", "notizen", "mitschriften", "sessions", "karten", "lernziele", "diagramme", "skizzen", "tagebuch", "nicht_zugeordnet"] as const;
 type Kategorie = (typeof KATEGORIEN)[number];
 /** Ticket 483: die Auswahl für ein E-Learning in der Trefferliste. */
 interface ElWahl {
@@ -623,7 +629,7 @@ function TrefferSymbol(props: { art: SuchArt | "dokumente" }) {
 
 /**
  * Die Treffer der Suche. Ticket 187: zuerst die eigenen Inhalte, also Notizen, Mitschriften, Sessions, Karten, Lernziele,
- * Diagramme und Skizzen, gesucht im Browser über Titel und Text. Ticket 323: als Freitext mit Wortfolgen in
+ * Diagramme, Skizzen und das Tagebuch (Ticket 587), gesucht im Browser über Titel und Text. Ticket 323: als Freitext mit Wortfolgen in
  * Anführungszeichen (`freitextFiltern`), nicht wie auf den Seiten unter Inhalte, wo jedes Wort vorkommen muss.
  * Darunter die Treffer der Suche auf dem Server in allen Dokumenten der Person (Ticket 14), wie die Ergebnisliste im Mockup:
  * Name, darunter Seite und Ausschnitt als schlichter Text wie die Zeile im Mockup, ohne Gelb (Ticket 124).
@@ -656,6 +662,7 @@ function Trefferliste(props: {
   melden: (text: string, stoerung?: boolean) => void;
 }) {
   const t = useT();
+  const { sprache } = useSprache();
   const { anfrage, kategorie, mitOrtlosen, zahlenMelden } = props;
   const zurSession = props.zurSession;
   const hinzufuegen = useZurSession(zurSession, props.melden);
@@ -693,7 +700,7 @@ function Trefferliste(props: {
       if (d.ok) setOrtlose(d.wert);
     });
   }, [mitOrtlosen]);
-  const gefunden = inhalte.map(({ art, eintraege }) => ({ art, eintraege: freitextFiltern(eintraege, anfrage) }));
+  const gefunden = inhalte.map(({ art, eintraege }) => ({ art, eintraege: freitextFiltern(eintraege.map((e) => mitTagebuchTitel(t, sprache, e)), anfrage) }));
 
   /** Die letzte Anfrage, die der Server beantwortet hat. Nach "Nicht zugeordnet" zurück fragt die Liste nicht neu. */
   const beantwortet = useRef<string | null>(null);
@@ -822,20 +829,20 @@ function Trefferliste(props: {
 
 const REITER = ["ordner", "inhalte"] as const;
 /** Ticket 397: die Arten, deren Zahl die Seitenleiste von der Liste der Art holt; Notizen und Skizzen hat sie schon. */
-const ZAEHL_ARTEN = ["karten", "lernziele", "mitschriften", "diagramme", "quellen", "sessions", "todos"] as const satisfies readonly InhaltArt[];
+const ZAEHL_ARTEN = ["karten", "lernziele", "mitschriften", "diagramme", "quellen", "sessions", "todos", "tagebuch"] as const satisfies readonly InhaltArt[];
 type Reiter = (typeof REITER)[number];
 
 /** Die Gruppen des Reiters "Inhalte" in der Reihenfolge des Mockups. */
 const INHALTE_GRUPPEN = [
   { titel: "artefakte", eintraege: ["karten", "mitschriften", "diagramme", "quellen"] },
   { titel: "prozess", eintraege: ["lernziele", "fehler", "sessions"] },
-  { titel: "selbst_erstellt", eintraege: ["notizen", "skizzen", "todos"] },
+  { titel: "selbst_erstellt", eintraege: ["notizen", "skizzen", "todos", "tagebuch"] },
 ] as const;
 
 /**
  * Ticket 350: die Arten, an denen beim Darüberfahren ein Plus erscheint, mit seinem Tooltip. Es fehlt bei "Fehler", wie
  * vom Gründer gewünscht, und bei Mitschriften und Lernzielen: Beide entstehen nur in einem Thema oder einer Session, so
- * wie der Reiter "Ordner" an der Mitschrift kein Plus hat.
+ * wie der Reiter "Ordner" an der Mitschrift kein Plus hat. Ticket 582: Ins Tagebuch schreibt die Person im Kalender.
  */
 const PLUS_ARTEN = {
   karten: "wiederholen.neue_karte",

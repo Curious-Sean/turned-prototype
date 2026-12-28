@@ -1,6 +1,8 @@
 import { useRef, useState } from "react";
+import { FREITEXT_MAX } from "../shared/schemas";
 import { Info } from "./Rahmenfelder";
 import { useT } from "./sprache";
+import { Zeichengrenze } from "./Zeichengrenze";
 
 /**
  * "Dein Hintergrund" wie im Mockup: gilt für alle Themen der Person. Anzeige mit "Ändern", danach Eingabe mit "Fertig".
@@ -54,6 +56,7 @@ export function DeinHintergrund(props: { wert: string; speichern: (neu: string) 
       <>
         <input
           value={eingabe}
+          maxLength={FREITEXT_MAX}
           aria-label={t("hintergrund.titel")}
           className={gescheitert ? "ungespeichert" : ""}
           autoFocus={props.wert !== ""}
@@ -65,6 +68,7 @@ export function DeinHintergrund(props: { wert: string; speichern: (neu: string) 
             if (e.key === "Enter") void sichern(true);
           }}
         />
+        <Zeichengrenze wert={eingabe} max={FREITEXT_MAX} />
         {gescheitert && <span className="klein warnung">{t("rahmen.nicht_gespeichert")}</span>}
         <button type="button" className="neben" onClick={() => void sichern(true)}>
           {t("hintergrund.fertig")}

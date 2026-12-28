@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { z } from "zod";
-import { lernzielListeSchema, sessionSchema, sicherheitSchema, skizzeSchema, themaSchema, type Gespraech, type PlanSchritt } from "../src/shared/schemas";
+import { lernzielListeSchema, sessionSchema, sicherheitSchema, skizzeSchema, themaSchema, type Gespraech, type PlanSchritt, type TurnysZeichnung } from "../src/shared/schemas";
 import { pngBauen } from "../test/png";
 import { de, expect, test } from "./fixtures";
 
@@ -355,4 +355,47 @@ test("ein zweiter Klick auf „Unter Skizzen gespeichert“ entfernt die Kopie, 
   await warnung.getByRole("button", { name: de["speichern.zuruecknehmen_ja"] }).click();
   await expect(speichern).toBeVisible();
   expect(await titel()).toEqual([]);
+});
+
+// Ticket 556 und 604: Die Machart "Nachbearbeitbar" legt Turnys Zeichnung unter Skizzen ab und öffnet sie im Editor. Den Aufruf ans Modell
+// ersetzt eine feste Zeichnung, Umwandlung, Skizze und Bild sind echt.
+test("Nachbearbeitbar: Turnys Zeichnung geht im Editor auf, die Änderung bleibt unter Skizzen gespeichert", async ({ person: { page } }) => {
+  await themaMitLernziel(page);
+  await turnyAbfangen(page, []);
+  const zeichnung: TurnysZeichnung = {
+    titel: "Nachlast",
+    formen: [
+      { id: "a", form: "oval", spalte: 1, zeile: 1, text: "ACE-Hemmer", farbe: "gruen" },
+      { id: "b", form: "kasten", spalte: 2, zeile: 1, text: "Nachlast sinkt", farbe: "neutral" },
+    ],
+    pfeile: [{ von: "a", nach: "b", text: "senkt" }],
+  };
+  await page.route("**/api/sessions/*/zeichnung", (route) => route.fulfill({ json: zeichnung }));
+  await sessionStarten(page);
+  await page.getByRole("tabpanel").getByRole("button", { name: de["turny_fragen.knopf"] }).click();
+  await page.getByRole("menuitem", { name: de["turny_fragen.diagramm"] }).click();
+
+  const wahl = page.getByRole("region", { name: de["diagramm.titel"] });
+  await wahl.screenshot({ path: `${process.env.TURNED_BILDER ?? "browser/ergebnisse"}/diagramm-wahl.png` });
+  await expect(wahl.getByRole("button", { name: de["diagramm.machart.schnell"] })).toHaveAttribute("aria-pressed", "true");
+  await wahl.getByRole("button", { name: de["diagramm.machart.nachbearbeitbar"] }).press("Enter");
+  await wahl.getByRole("button", { name: de["diagramm.erzeugen"] }).click();
+
+  const editor = page.getByRole("dialog", { name: de["skizze.titel_bearbeiten"], exact: true });
+  await expect(editor.getByRole("textbox", { name: de["skizze.name"] })).toHaveValue("Nachlast (von Turny gezeichnet)");
+  await expect(editor.locator("canvas.interactive")).toBeVisible();
+  const lesen = async () => {
+    const [{ id } = { id: "" }] = z.array(z.object({ id: z.uuid() })).parse(await (await page.request.get("/api/skizzen")).json());
+    return skizzeSchema.parse(await (await page.request.get(`/api/skizzen/${id}`)).json());
+  };
+  const vorher = await lesen();
+  expect(vorher.szene.elements.map((e) => e.type).sort()).toEqual(["arrow", "ellipse", "rectangle", "text", "text", "text"]);
+  await page.screenshot({ path: `${process.env.TURNED_BILDER ?? "browser/ergebnisse"}/zeichnung-im-editor.png` });
+  await rechteckZeichnen(page, de["skizze.titel_bearbeiten"]);
+  await editor.getByRole("button", { name: de["skizze.speichern"] }).click();
+  await expect(editor).toHaveCount(0);
+
+  const nachher = await lesen();
+  expect(nachher.id).toBe(vorher.id);
+  expect(nachher.szene.elements.filter((e) => e.type === "rectangle")).toHaveLength(2);
 });

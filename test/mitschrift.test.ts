@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "vitest";
-import { gespraechSchema, lernzielListeSchema, mitschriftSchema, neuGruppiertSchema, sessionSchema, type Mitschrift, type SchrittEingabe } from "../src/shared/schemas";
+import { gespraechSchema, lernzielListeSchema, mitschriftSchema, neuGeordnetSchema, sessionSchema, type Mitschrift, type MitschriftOrdnen, type NotizBlock, type SchrittEingabe } from "../src/shared/schemas";
 import type { Aufnahme } from "../scripts/aufnahme";
 import { alleEreignisse, hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
 
@@ -108,6 +108,19 @@ async function zurueck(umgebung: Umgebung, cookie: string, id: string): Promise<
   return mitschriftSchema.parse(await antwort.json());
 }
 
+/** Ticket 201: "Neu ordnen" auf dem jetzigen Stand. */
+async function ordnen(umgebung: Umgebung, cookie: string, id: string, wahl: Omit<MitschriftOrdnen, "fassung">) {
+  const { fassung } = await mitschriftLesen(umgebung, cookie, id);
+  return umgebung.anfrage(`/api/sessions/${id}/mitschrift/neu-ordnen`, { cookie, body: { ...wahl, fassung } });
+}
+
+/** Der Block, dessen eigener Text `text` enthält. */
+function blockMit(m: Mitschrift, text: string): NotizBlock {
+  const b = m.inhalt.find((x) => JSON.stringify(x.content ?? "").includes(text));
+  if (!b) throw new Error(`Kein Block mit "${text}"`);
+  return b;
+}
+
 /** Der Text der n-ten Anfrage an die API, ab 0. */
 function anfrage(umgebung: Umgebung, n: number): string {
   return JSON.stringify(umgebung.api.anfragen[n]);
@@ -175,6 +188,40 @@ describe("Markierter Text und die zwei Wege (Ticket 186)", () => {
     const auftrag = anfrage(u, 3);
     expect(auftrag).toContain("Neu:\\nnur dieser Teil");
     expect(auftrag).not.toContain("ACE-Hemmer senken die Nachlast. [skript.txt S. 1]");
+  });
+});
+
+describe("Verlorene Zeilenumbrüche (Ticket 440)", () => {
+  // Wortlaut von nemotron-3.5-super vom 23.12.2026, gekürzt: Vor der Tabelle fehlt jeder Umbruch oder ist ein "n".
+  const VERKLEBT = {
+    abschnitt: "konzepte",
+    inhalt: "### HerzinsuffizienzDie Auswurffraktion ist der Anteil pro Schlag. (skript.txt S. 1)n| Form | Merkmal |n|---|---|n| reduziert | pumpt zu schwach |",
+  };
+  const RICHTIG = {
+    abschnitt: "konzepte",
+    inhalt: "### Herzinsuffizienz\n\nDie Auswurffraktion ist der Anteil pro Schlag. (skript.txt S. 1)\n\n| Form | Merkmal |\n| --- | --- |\n| reduziert | --- |",
+  };
+
+  test("klebt eine Tabelle am Text, schreibt das Modell noch einmal, und der Eintrag steht als Überschrift, Absatz und Tabelle da", async () => {
+    const s = await bisZurErklaerung([mitschriftAntwort([VERKLEBT]), mitschriftAntwort([RICHTIG])]);
+    u = s.umgebung;
+
+    const m = await eintragen(u, s.cookie, s.id, s.erklaerung.id);
+
+    expect(m.bloecke.map((b) => b.inhalt)).toEqual([RICHTIG.inhalt]);
+    const typen = m.inhalt.map((b) => b.type).filter((t) => t !== "mitschriftAbschnitt");
+    expect(typen).toEqual(["heading", "paragraph", "table"]);
+    expect(anfrage(u, 4)).toContain("Zeilenumbruch");
+  });
+
+  test("klebt sie auch beim zweiten Mal, meldet der Server den Fehler und die Mitschrift bleibt, wie sie war", async () => {
+    const s = await bisZurErklaerung([mitschriftAntwort([VERKLEBT]), mitschriftAntwort([VERKLEBT])]);
+    u = s.umgebung;
+
+    const antwort = await u.anfrage(`/api/sessions/${s.id}/mitschrift/eintraege`, { cookie: s.cookie, body: { nachrichtId: s.erklaerung.id } });
+
+    expect(antwort.ok).toBe(false);
+    expect((await mitschriftLesen(u, s.cookie, s.id)).bloecke).toEqual([]);
   });
 });
 
@@ -297,40 +344,49 @@ describe("Text von ausserhalb einer Antwort (Ticket 263)", () => {
   });
 });
 
-describe("Neu gruppieren (Ticket 137)", () => {
-  const VON_HAND = [
-    "## Konzepte",
-    "### Vorlast\n- von Hand",
-    "### Nachlast\n- ACE-Hemmer",
-    "### Vorlast, Folgen\n- Ödeme",
-    "## Fakten",
-    "### Druck\n- ein Fakt",
-  ].join("\n\n");
+/** Die Aufnahme mitschrift-erklaerung.sse mit einer anderen Antwort des Modells auf "Neu ordnen". */
+function ordnenAntwort(wert: unknown): Aufnahme {
+  const alsText = (w: unknown) => JSON.stringify(`${JSON.stringify(w)}\n`).slice(1, -1);
+  return { datei: "mitschrift-erklaerung.sse", ersetzen: { von: alsText({ bloecke: [ERKLAERUNG_BLOCK] }), durch: alsText(wert) } };
+}
 
-  /** Die Aufnahme mitschrift-erklaerung.sse mit der Antwort des Modells auf "Neu gruppieren". */
-  function gruppierAntwort(wert: Record<string, string[]>): Aufnahme {
-    const alsText = (w: unknown) => JSON.stringify(`${JSON.stringify(w)}\n`).slice(1, -1);
-    return { datei: "mitschrift-erklaerung.sse", ersetzen: { von: alsText({ bloecke: [ERKLAERUNG_BLOCK] }), durch: alsText(wert) } };
-  }
+describe("Neu ordnen: Neu gruppieren (Tickets 137 und 201)", () => {
+  const VORLAST = "### Vorlast\n- von Hand";
+  const NACHLAST = "### Nachlast\n- ACE-Hemmer";
+  const FOLGEN = "### Vorlast, Folgen\n- Ödeme";
+  const DRUCK = "### Druck\n- ein Fakt";
+  const VON_HAND = ["## Konzepte", VORLAST, NACHLAST, FOLGEN, "## Fakten", DRUCK].join("\n\n");
+  const stand = (m: Mitschrift) => m.bloecke.map((b) => [b.abschnitt, b.inhalt]);
+  const VORHER = [["konzepte", VORLAST], ["konzepte", NACHLAST], ["konzepte", FOLGEN], ["fakten", DRUCK]].map(([a, i = ""]) => [a, eintrag(i)]);
 
-  test("ordnet die Blöcke innerhalb ihres Abschnitts neu, der Inhalt bleibt gleich, Zurück nimmt die ganze Neugruppierung zurück", async () => {
-    // Das Modell setzt die Folgen der Vorlast neben die Vorlast und nennt einen Fakt im falschen Abschnitt, den der Code überhört.
-    const s = await bisZurErklaerung([gruppierAntwort({ konzepte: ["B1", "B3", "B2", "B4"], fakten: ["B4"] })]);
+  test("verschiebt ganze Blöcke, auch zwischen Abschnitten, der Inhalt bleibt gleich, Zurück nimmt den ganzen Lauf zurück", async () => {
+    const s = await bisZurErklaerung([ordnenAntwort({ konzepte: ["B1", "B3", "B4"], fakten: ["B2"] })]);
     u = s.umgebung;
     expect((await aendern(u, s.cookie, s.id, { markdown: VON_HAND })).status).toBe(200);
 
-    const antwort = await u.anfrage(`/api/sessions/${s.id}/mitschrift/neu-gruppieren`, { cookie: s.cookie, methode: "POST" });
+    const antwort = await ordnen(u, s.cookie, s.id, { art: "gruppieren", anweisung: "nach Prüfungsthema" });
 
     expect(antwort.status).toBe(200);
-    const { mitschrift, aenderungIds } = neuGruppiertSchema.parse(await antwort.json());
-    expect(mitschrift.bloecke.map((b) => b.inhalt)).toEqual(["### Vorlast\n- von Hand", "### Vorlast, Folgen\n- Ödeme", "### Nachlast\n- ACE-Hemmer", "### Druck\n- ein Fakt"].map(eintrag));
-    // Verschoben sind nur die Blöcke 2 und 3.
-    expect(aenderungIds).toHaveLength(2);
-    // Das Modell sieht die Blöcke mit Marken, nach Abschnitten.
+    const { mitschrift, verschoben } = neuGeordnetSchema.parse(await antwort.json());
+    expect(stand(mitschrift)).toEqual([["konzepte", eintrag(VORLAST)], ["konzepte", eintrag(FOLGEN)], ["konzepte", eintrag(DRUCK)], ["fakten", eintrag(NACHLAST)]]);
+    expect(verschoben).toBe(3);
+    // Das Modell sieht die Blöcke mit Marken und den Wunsch der Person.
     expect(anfrage(u, 3)).toContain("[B3]\\n### Vorlast, Folgen");
+    expect(anfrage(u, 3)).toContain("Wunsch der Person:\\nnach Prüfungsthema");
 
-    const danach = await zurueck(u, s.cookie, s.id);
-    expect(danach.bloecke.map((b) => b.inhalt)).toEqual(["### Vorlast\n- von Hand", "### Nachlast\n- ACE-Hemmer", "### Vorlast, Folgen\n- Ödeme", "### Druck\n- ein Fakt"].map(eintrag));
+    expect(stand(await zurueck(u, s.cookie, s.id))).toEqual(VORHER);
+  });
+
+  test("mit Auswahl bleibt jeder andere Block an seiner Stelle, auch wenn das Modell ihn verschiebt", async () => {
+    const s = await bisZurErklaerung([ordnenAntwort({ konzepte: ["B3", "B1"], fakten: ["B2", "B4"] })]);
+    u = s.umgebung;
+    const m = mitschriftSchema.parse(await (await aendern(u, s.cookie, s.id, { markdown: VON_HAND })).json());
+
+    const antwort = await ordnen(u, s.cookie, s.id, { art: "gruppieren", auswahl: [{ blockId: blockMit(m, "ACE-Hemmer").id }] });
+
+    const ergebnis = neuGeordnetSchema.parse(await antwort.json());
+    expect(stand(ergebnis.mitschrift)).toEqual([["konzepte", eintrag(VORLAST)], ["konzepte", eintrag(FOLGEN)], ["fakten", eintrag(NACHLAST)], ["fakten", eintrag(DRUCK)]]);
+    expect(ergebnis.verschoben).toBe(1);
   });
 
   test("gesperrt lehnt der Server ab, ohne Auftrag ans Modell", async () => {
@@ -338,11 +394,61 @@ describe("Neu gruppieren (Ticket 137)", () => {
     u = s.umgebung;
     await aendern(u, s.cookie, s.id, { markdown: VON_HAND, gesperrt: true });
 
-    const antwort = await u.anfrage(`/api/sessions/${s.id}/mitschrift/neu-gruppieren`, { cookie: s.cookie, methode: "POST" });
+    const antwort = await ordnen(u, s.cookie, s.id, { art: "gruppieren" });
 
     expect(antwort.status).toBe(409);
     expect(await antwort.json()).toMatchObject({ code: "mitschrift_gesperrt" });
     expect(u.api.anfragen).toHaveLength(3);
+  });
+});
+
+describe("Neu ordnen: Neu schreiben (Ticket 201)", () => {
+  const TEXT = [
+    "## Konzepte",
+    "### Vorlast",
+    "Die Vorlast ist die Dehnung vor der Kontraktion. Sie steigt mit dem Volumen, z. B. nach einer Infusion (folien.md S. 1). Im Stehen sinkt sie.",
+    "- Diuretika senken sie (skript.txt S. 1)\n- Nitrate auch",
+    "| Mittel | Wirkung |\n| --- | --- |\n| Nitrate | weniger Vorlast |",
+  ].join("\n\n");
+
+  test("ändert nur Satz, Listenpunkt und Zelle der Auswahl, Zurück stellt den Stand davor wieder her", async () => {
+    const s = await bisZurErklaerung([
+      // Ohne die Fundstellen und ohne A3 fordert das Gateway einmal neu an.
+      ordnenAntwort({ bloecke: [{ stelle: "A1", inhalt: "Volumen hebt sie." }, { stelle: "A2", inhalt: "" }] }),
+      ordnenAntwort({
+        bloecke: [
+          { stelle: "A1", inhalt: "**Volumen** hebt sie (folien.md S. 1)." },
+          { stelle: "A2", inhalt: "" },
+          { stelle: "A3", inhalt: "Vorlast sinkt" },
+          { abschnitt: "fakten", inhalt: "### Diuretika\n- senken die Vorlast (skript.txt S. 1)" },
+        ],
+      }),
+    ]);
+    u = s.umgebung;
+    const vorher = mitschriftSchema.parse(await (await aendern(u, s.cookie, s.id, { markdown: TEXT })).json());
+
+    const antwort = await ordnen(u, s.cookie, s.id, {
+      art: "schreiben",
+      auswahl: [
+        { blockId: blockMit(vorher, "Dehnung").id, teile: [1] },
+        { blockId: blockMit(vorher, "Diuretika").id },
+        { blockId: blockMit(vorher, "Wirkung").id, teile: [3] },
+      ],
+    });
+
+    expect(antwort.status).toBe(200);
+    const { mitschrift } = neuGeordnetSchema.parse(await antwort.json());
+    expect(anfrage(u, 3)).toContain("Kontraktion. [A1]Sie steigt mit dem Volumen, z. B. nach einer Infusion (folien.md S. 1).[/A1] Im Stehen");
+    expect(anfrage(u, 4)).toContain("folien.md S. 1; skript.txt S. 1");
+    expect(mitschrift.markdown).toContain("Kontraktion. Volumen hebt sie (folien.md S. 1). Im Stehen sinkt sie.");
+    expect(mitschrift.markdown).not.toContain("weniger Vorlast");
+    expect(mitschrift.bloecke.map((b) => b.abschnitt)).toEqual(["konzepte", "fakten"]);
+    for (const text of ["Nitrate auch"]) expect(blockMit(mitschrift, text)).toEqual(blockMit(vorher, text));
+
+    // Was die Person gleich danach von Hand schreibt, ist eine eigene Änderung.
+    await aendern(u, s.cookie, s.id, { markdown: "## Fakten\n\nvon Hand" });
+    expect((await zurueck(u, s.cookie, s.id)).inhalt).toEqual(mitschrift.inhalt);
+    expect((await zurueck(u, s.cookie, s.id)).inhalt).toEqual(vorher.inhalt);
   });
 });
 

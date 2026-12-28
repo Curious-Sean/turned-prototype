@@ -10,6 +10,8 @@
 // Ticket 17: Den Hinweis schreibt Turny in den Tag <hinweis kategorie="...">, vor die Frage. Die Oberfläche zeigt ihn
 // als eigene Karte mit seiner Kategorie. Ticket 88: ein Hinweis pro Turn. Schreibt Turny mehrere, gilt der erste.
 
+import { fachzeichenHerausnehmen, type Fachzeichen } from "./fachzeichen";
+import { svgBereinigen } from "./svg-diagramm";
 import { GUTTUN_LAENGE_MAX, guttunListeSchema, hinweisKategorieSchema, type GuttunListe, type HinweisKategorie } from "./schemas";
 
 /**
@@ -34,7 +36,8 @@ export function sichtbar(text: string): string {
     .replace(/\s*<merken\b[^>]*>[\s\S]*?<\/merken>/g, "")
     .replace(/\s*<merken\b[^>]*>[\s\S]*$/, "")
     .replace(/\s*<(planwahl|offene_frage|einstellungen|feiern)\s*\/>/g, "")
-    .replace(/<[^>]*$/, "");
+    // Ticket 555: Steht hinter dem "<" noch das Ende eines Codeblocks, ist es kein Tag, sondern ein Zeichen einer Formel.
+    .replace(/<[^>]*$/, (ende) => (ende.includes("```") ? ende : ""));
 }
 
 /** Ticket 110: die Vermutungen, die Turny in der Feinfrage anbietet, jede in ihrem Tag <vermutung>. */
@@ -99,8 +102,12 @@ export interface ZerlegteAntwort {
   hinweis?: ZerlegterHinweis;
   /** Die Frage an die Person. null, solange keine kam. */
   frage: string | null;
-  /** Ticket 120: der Mermaid-Text jedes fertigen Codeblocks ```mermaid. Fehlt, wenn keiner kam. */
+  /** Ticket 602: Turny schreibt gerade an einem SVG, der Codeblock am Ende ist noch offen. */
+  zeichnet?: true;
+  /** Ticket 120: der Quelltext jedes fertigen Diagramms, Mermaid oder bereinigtes SVG (Ticket 602). Fehlt, wenn keines kam. */
   diagramme?: string[];
+  /** Ticket 555: jede Formel, Strukturformel und Notenzeile. Fehlt, wenn keine kam. */
+  fachzeichen?: Fachzeichen[];
   /** Ticket 22: ein Widerspruch im Material mit beiden Fundstellen. Fehlt, wenn keiner kam. */
   widerspruch?: Widerspruch;
 }
@@ -129,8 +136,8 @@ function widerspruchLesen(inhalt: string, vorn: boolean): Widerspruch | null {
   return a && b ? { stellen: [a, b], vorschlag: vorschlag || null } : null;
 }
 
-/** Ein Mermaid-Codeblock, fertig oder am Ende des Texts noch offen. */
-const MERMAID = /```mermaid[^\S\n]*\n([\s\S]*?)(```|$)/g;
+/** Ein Codeblock mit einem Diagramm, SVG (Ticket 602) oder Mermaid, fertig oder am Ende des Texts noch offen. */
+const DIAGRAMM = /```(mermaid|svg)[^\S\n]*(?:\n([\s\S]*?)(```|$)|$)/g;
 
 /**
  * Der Kern einer Marke ohne Klammern: Kürzel, dann Seite oder Zeitmarke. Hinter der Seite stehen Zeilen wie Z2-3 oder
@@ -267,9 +274,17 @@ export function antwortZerlegen(text: string): ZerlegteAntwort {
   const vorFrage = start < 0 ? ohneHalbenTag : ohneHalbenTag.slice(0, start);
   const frage = start < 0 ? null : ohneHalbenTag.slice(start + "<frage>".length).replace("</frage>", "").trim();
   // Die Diagramme stehen ausserhalb der Abschnitte. Ein offener Block mitten im Stream erscheint erst, wenn er fertig ist.
+  const { rest, fachzeichen } = fachzeichenHerausnehmen(vorFrage, start >= 0);
   const diagramme: string[] = [];
-  const ohneDiagramme = vorFrage.replace(MERMAID, (_ganz, quelltext: string, ende: string) => {
-    if (ende === "```") diagramme.push(quelltext.trim());
+  let zeichnet = false as boolean;
+  const ohneDiagramme = rest.replace(DIAGRAMM, (_ganz, art: string, quelltext: string | undefined, ende: string | undefined) => {
+    if (ende !== "```") zeichnet = art === "svg";
+    else if (art === "mermaid") diagramme.push((quelltext ?? "").trim());
+    else {
+      // Das SVG ist fremder Inhalt: Hier kommt nur das neu geschriebene durch, auch mitten im Stream.
+      const svg = svgBereinigen(quelltext ?? "");
+      if (svg.ok) diagramme.push(svg.svg);
+    }
     return "";
   });
   const vorn = markenVorn(ohneHalbenTag);
@@ -300,6 +315,8 @@ export function antwortZerlegen(text: string): ZerlegteAntwort {
   const zerlegt: ZerlegteAntwort = { abschnitte: abschnitteAus(rumpf, vorn), frage };
   if (hinweis) zerlegt.hinweis = hinweis;
   if (diagramme.length > 0) zerlegt.diagramme = diagramme;
+  if (zeichnet) zerlegt.zeichnet = true;
+  if (fachzeichen.length > 0) zerlegt.fachzeichen = fachzeichen;
   if (widerspruch) zerlegt.widerspruch = widerspruch;
   return zerlegt;
 }

@@ -66,7 +66,7 @@ export function helferStarten(nachbau: Nachbau, sprache: Sprache): void {
   function zurUebersicht(): void {
     if (!nachbau.abgeschlossen) angekommen = false;
     if (!nachbau.abgeschlossen || angekommen || Date.now() - fuehrt < 400) return;
-    if (document.querySelector(".start-spalten")) {
+    if (document.querySelector("main:not(.themenseite) > .start-spalten")) {
       angekommen = true;
       return;
     }

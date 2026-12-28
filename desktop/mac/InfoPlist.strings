@@ -1,0 +1,2 @@
+/* Ticket 613: der Text, mit dem macOS nach dem Mikrofon fragt. Die englische Fassung steht in bauen.ts. */
+"NSMicrophoneUsageDescription" = "Turned nimmt dich nur auf, wenn du eine Antwort sprichst, und wandelt sie in Text um.";

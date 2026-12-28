@@ -20,7 +20,6 @@ import { zeilenTeilen } from "../shared/zeilenumbruch";
 import { dokumentDatei, dokumentInhaltLaden, suchen as suchenImServer, verlinktVonDokument } from "./api";
 import { VerlinktVonAbschnitt } from "./Verlinkt";
 import { MarkierungenAnbieter, Markierungsflaechen, Markierungsliste, Markierungsmenue } from "./Markierungen";
-import type { Schluessel } from "../shared/woerterbuch";
 import { useT } from "./sprache";
 import { Fehlermeldung } from "./Meldefenster";
 import { Skizzeneditor, type Vorlage } from "./Skizzeneditor";
@@ -28,6 +27,7 @@ import { seiteAlsBild, seitenSzene } from "./seitenskizze";
 import { VersatzKontext } from "./seitenversatz";
 import { PDFJS_DATEIEN } from "./pdfjs";
 import { Icon } from "./Icon";
+import { Zurueck, type ZurueckZiel } from "./Zurueck";
 
 /** Höchstens so viele Treffer zeigt die Liste. Startwert ohne Evidenz. */
 const HOECHSTENS_TREFFER = 50;
@@ -50,10 +50,9 @@ export function Dokumentansicht(props: {
   /** Ticket 101: "Verlinkt von" bei der Seite, die gerade offen ist. */
   verlinktZeigen?: boolean;
   zurueck: () => void;
-  /** Wohin "‹" führt. Vorgabe "Zum Thema", bei "Nicht zugeordnet" die Übersicht (Ticket 81). */
-  zurueckText?: Schluessel;
+  /** Ziel im Tooltip des Pfeils. Vorgabe "Zurück zum Thema", bei "Nicht zugeordnet" die Übersicht (Ticket 81). */
+  zurueckText?: ZurueckZiel;
 }) {
-  const t = useT();
   /** Ticket 396: Ein Treffer aus "Alle Dokumente" öffnet im selben Viewer, die Ansicht bleibt. */
   const [gewaehlt, setGewaehlt] = useState<Treffergewaehlt | null>(null);
   const suchstand = useState<Suchstand>(SUCHE_LEER);
@@ -62,12 +61,11 @@ export function Dokumentansicht(props: {
   return (
     <main className="seite">
       <div className="seiten-kopf">
-        <div className="seiten-titel">
-          <button type="button" className="zurueck" onClick={props.zurueck}>
-            <Icon name="chevron_left" groesse={16} />
-            {t(props.zurueckText ?? "dokument.zurueck")}
-          </button>
-          <h1>{dokument.dateiname}</h1>
+        <div className="titel-mit-pfeil">
+          <Zurueck ziel={props.zurueckText ?? "dokument.zurueck"} zurueck={props.zurueck} />
+          <div className="seiten-titel">
+            <h1>{dokument.dateiname}</h1>
+          </div>
         </div>
       </div>
       {dokument.art === "pdf" ? (
@@ -418,15 +416,35 @@ function SeiteSkizzieren(props: { dokument: Gezeigt; gespeichert: () => void }) 
   );
 }
 
+/** Woran der Viewer merkt, dass die Person selbst liest: Dann springt er nicht mehr zur Fundstelle. */
+const EINGABEN = ["wheel", "pointerdown", "keydown"] as const;
+
 /**
  * Markiert eine Fundstelle aus dem Seitentext kräftig gelb und springt hin. Der Seitentext hat an jedem Zeilenende
  * ein "\n", der Text von Lector nicht. `viewerBereich` rechnet den Bereich darum mit Lectors eigenen Zeilenenden um.
+ *
+ * Ticket 517: Lector passt die Seiten kurz nach dem Öffnen an die Breite an und setzt dabei die Rollhöhe. Das bricht ein
+ * weiches Rollen ab, der Viewer bliebe auf Seite 1. Darum springt er ohne Rollen und nach jeder Anpassung nochmals,
+ * bis die Person selbst etwas tut.
  */
 function Fundstellenmarke(props: { fundstelle: Fundstelle; markieren: (marken: Marke[]) => void }) {
   const { textContent } = useSearch();
   const seiteHolen = usePdf((s) => s.getPdfPageProxy);
+  const zoom = usePdf((s) => s.zoom);
   const { scrollToHighlightRects } = usePdfJump();
   const { fundstelle, markieren } = props;
+  const [rechtecke, setRechtecke] = useState<HighlightRect[]>([]);
+  const selbstBewegt = useRef(false);
+
+  useEffect(() => {
+    const merken = () => {
+      selbstBewegt.current = true;
+    };
+    for (const e of EINGABEN) window.addEventListener(e, merken, { capture: true, passive: true });
+    return () => {
+      for (const e of EINGABEN) window.removeEventListener(e, merken, { capture: true });
+    };
+  }, []);
 
   useEffect(() => {
     const seite = textContent.find((s) => s.pageNumber === fundstelle.seite);
@@ -438,15 +456,21 @@ function Fundstellenmarke(props: { fundstelle: Fundstelle; markieren: (marken: M
       text: seite.text.slice(von, bis),
       matchIndex: von,
       matchLength: bis - von,
-    }).then((rechtecke) => {
+    }).then((r) => {
       if (!gueltig) return;
-      markieren(rechtecke.map((r) => ({ ...r, aktuell: true })));
-      scrollToHighlightRects(rechtecke, "pixels", "center");
+      markieren(r.map((flaeche) => ({ ...flaeche, aktuell: true })));
+      // Der erste Sprung gilt immer, auch wenn die Person während des Ladens schon geklickt hat.
+      selbstBewegt.current = false;
+      setRechtecke(r);
     });
     return () => {
       gueltig = false;
     };
-  }, [fundstelle, textContent, seiteHolen, markieren, scrollToHighlightRects]);
+  }, [fundstelle, textContent, seiteHolen, markieren]);
+
+  useEffect(() => {
+    if (!selbstBewegt.current) scrollToHighlightRects(rechtecke, "pixels", "center", 0, "auto");
+  }, [rechtecke, zoom, scrollToHighlightRects]);
 
   return null;
 }

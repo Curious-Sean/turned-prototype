@@ -189,3 +189,100 @@ test("schreibt Turny gleichzeitig, nennt der Hinweis die nicht gespeicherte Eing
   await hinweis.getByRole("button", { name: de["mitschrift.veraltet.schliessen"] }).click();
   await expect(hinweis).toBeHidden();
 });
+
+/** Zieht mit der Maus von der Mitte des ersten Wortes bis zur Mitte des zweiten. */
+async function anstreichenVonBis(page: Page, von: string, bis: string) {
+  await page.locator(".mitschrift-text").getByText(von).first().scrollIntoViewIfNeeded();
+  const orte = await page.locator(".mitschrift-text").evaluate(
+    (wurzel, woerter) =>
+      woerter.map((wort) => {
+        const gang = document.createTreeWalker(wurzel, NodeFilter.SHOW_TEXT);
+        for (let k = gang.nextNode(); k; k = gang.nextNode()) {
+          const i = k.textContent?.indexOf(wort) ?? -1;
+          if (i < 0) continue;
+          const r = document.createRange();
+          r.setStart(k, i);
+          r.setEnd(k, i + wort.length);
+          const ort = r.getBoundingClientRect();
+          return { x: ort.x + ort.width / 2, y: ort.y + ort.height / 2 };
+        }
+        throw new Error(`"${wort}" fehlt`);
+      }),
+    [von, bis],
+  );
+  const [a, b] = orte;
+  if (!a || !b) throw new Error("Ort fehlt");
+  await page.mouse.move(a.x, a.y);
+  await page.mouse.down();
+  await page.mouse.move(b.x, b.y, { steps: 5 });
+  await page.mouse.up();
+}
+
+test("„Neu ordnen“: Anstreichen rastet auf Sätze, Listenpunkte und Zellen ein, der Text geht mit Anweisung ans Neuschreiben (Ticket 201)", async ({
+  person: { page },
+}) => {
+  const zelle = (wort: string) => [{ type: "text", text: wort, styles: {} }];
+  const bloecke: NotizBlock[] = [
+    text("k", "heading", "Vorlast", { level: 3 }),
+    {
+      id: "p",
+      type: "paragraph",
+      props: {},
+      content: [
+        { type: "text", text: "Die Vorlast ist die Dehnung vor der Kontraktion. Sie steigt mit dem ", styles: {} },
+        { type: "text", text: "Volumen", styles: { bold: true } },
+        { type: "text", text: ", z. B. nach einer Infusion (skript.pdf S. 1). Im Stehen sinkt sie.", styles: {} },
+      ],
+      children: [],
+    },
+    text("l1", "bulletListItem", "Diuretika senken die Vorlast"),
+    text("l2", "bulletListItem", "Nitrate erweitern die Venen"),
+    {
+      id: "t",
+      type: "table",
+      props: {},
+      content: { type: "tableContent", rows: [{ cells: [zelle("Mittel"), zelle("Wirkung")] }, { cells: [zelle("Digitalis"), zelle("Kontraktion hoch")] }] },
+      children: [],
+    },
+  ];
+  let stand = mitschrift({
+    inhalt: inhalt({ konzepte: bloecke }),
+    bloecke: [{ id: "k", blockIds: bloecke.map((b) => b.id), abschnitt: "konzepte", inhalt: "", angehaengt: false }],
+  });
+  await page.route("**/api/sessions/*/mitschrift", async (route) => {
+    await route.fulfill({ json: stand });
+  });
+  const anfragen: unknown[] = [];
+  await page.route("**/api/sessions/*/mitschrift/neu-ordnen", async (route) => {
+    anfragen.push(route.request().postDataJSON());
+    stand = { ...stand, fassung: 1, zurueckMoeglich: true, inhalt: inhalt({ konzepte: [text("k", "heading", "Vorlast neu", { level: 3 })] }) };
+    await route.fulfill({ json: { mitschrift: stand, verschoben: 0 } });
+  });
+  await sessionMitAntwort(page);
+  await imViewerOeffnen(page, de["viewer.mitschrift_eintrag"]);
+
+  // Aus der Leiste nach dem Anstreichen: Die Auswahl kommt mit.
+  await anstreichenVonBis(page, "steigt", "Infusion");
+  await page.getByRole("toolbar", { name: de["zitat.leiste"] }).getByRole("button", { name: de["mitschrift.ordnen"] }).click();
+  const leiste = page.getByRole("form", { name: de["mitschrift.ordnen"] });
+  await expect(leiste).toContainText(de["mitschrift.ordnen.bloecke"]);
+  await leiste.getByRole("button", { name: de["mitschrift.ordnen.schreiben"] }).first().click();
+  await expect(leiste).toContainText(de["mitschrift.ordnen.formatierung"]);
+  const hervorgehoben = () =>
+    page.evaluate(() => [...(CSS.highlights.get("mitschrift-auswahl") ?? [])].map((r) => (r as Range).toString()));
+  expect(await hervorgehoben()).toEqual(["Sie steigt mit dem Volumen, z. B. nach einer Infusion (skript.pdf S. 1)."]);
+
+  // Ein neues Anstreichen ersetzt die Auswahl, ohne die Leiste zum Zitieren.
+  await anstreichenVonBis(page, "Stehen", "Diuretika");
+  expect(await hervorgehoben()).toEqual(["Im Stehen sinkt sie."]);
+  await expect(page.getByRole("toolbar", { name: de["zitat.leiste"] })).toBeHidden();
+  await expect(leiste).not.toContainText(de["mitschrift.ordnen.formatierung"]);
+  await anstreichenVonBis(page, "Nitrate", "Digitalis");
+
+  await leiste.getByRole("textbox").fill("kürzer");
+  await leiste.getByRole("button", { name: de["mitschrift.ordnen.schreiben"], exact: true }).last().click();
+
+  await expect(page.getByText(de["mitschrift.ordnen.geschrieben"])).toBeVisible();
+  await expect(page.locator(".mitschrift-text")).toContainText("Vorlast neu");
+  expect(anfragen).toEqual([{ art: "schreiben", fassung: 0, anweisung: "kürzer", auswahl: [{ blockId: "l2" }, { blockId: "t", teile: [0, 1, 2] }] }]);
+});

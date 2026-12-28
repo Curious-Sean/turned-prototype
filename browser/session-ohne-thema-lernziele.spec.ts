@@ -63,11 +63,28 @@ test("eine Session ohne Thema zeigt ihre Lernziele im Plan", async ({ person: { 
   const nav = await leisteOeffnen(page);
   await nav.getByRole("button", { name: "Klappenfehler", exact: true }).click();
   await expect(page.getByRole("combobox", { name: de["session.thema"] })).toHaveValue("");
-  await page.getByRole("button", { name: de["session.plan"], exact: true }).click();
+  await page.getByRole("tab", { name: de["schritt.reiter.plan"], exact: true }).click();
+  await page.getByRole("button", { name: de["session.plan_vergroessern"] }).click();
   // Ticket 302: Der Plan ist das Netz, ohne Thema mit einer Gruppe je Stück und ohne Pfeile.
   const netz = page.getByRole("group", { name: de["lernziele.plan"], exact: true });
   await expect(netz.locator(".netz-ziel.laeuft")).toContainText("L1");
   await expect(netz).toContainText("L2");
   await expect(page.getByRole("group", { name: de["netz.gruppen"] })).toContainText("Einteilung");
   await page.screenshot({ path: `${BILDER}/1-plan-ohne-thema.png` });
+
+  // Ticket 550: Reiter, vergrösserter Plan und Verbinden gehen auch unter 760 px.
+  await page.keyboard.press("Escape");
+  await expect(netz).toHaveCount(0);
+  await page.screenshot({ path: `${BILDER}/2-reiter.png` });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("tab", { name: de["schritt.reiter.plan"], exact: true }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${BILDER}/3-reiter-handy.png` });
+  await page.getByRole("tabpanel").getByRole("button", { name: "Im Echo", exact: true }).click();
+  await page.screenshot({ path: `${BILDER}/4-plan-handy.png` });
+  // Ticket 605: ohne Stift, der Punkt steht am gewählten Lernziel.
+  await netz.locator("[data-lz]").filter({ hasText: "L1" }).click();
+  await netz.locator("[data-lz]").filter({ hasText: "L1" }).locator("[data-punkt]").click();
+  await netz.locator("[data-lz]").filter({ hasText: "L2" }).click();
+  await expect(netz.getByRole("button", { name: /L1 → L2/ })).toHaveCount(1);
+  await page.screenshot({ path: `${BILDER}/5-verbunden-handy.png` });
 });

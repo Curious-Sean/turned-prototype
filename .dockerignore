@@ -8,6 +8,7 @@ daten/
 .sandcastle/
 node_modules/
 dist/
+desktop/
 coverage/
 .pruefcache/
 test-results/

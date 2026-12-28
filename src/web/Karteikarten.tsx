@@ -9,7 +9,7 @@ import { DialogHintergrund } from "./DialogHintergrund";
 /**
  * Abschnitt "Karten" der Themenseite (Ticket 25), wie der Reiter "Karten" im Mockup: Frage, Lernziel und Fälligkeit
  * je Karte, dazu "?", Booster, Bearbeiten, Sperren und Löschen. Neue Karten sind gesperrt (Ticket 127). Löschen fragt
- * wie "Konto löschen" im Mockup in einer Zeile nach. "Karten erstellen" steht im Kopf der Themenseite (Ticket 249)
+ * wie "Konto löschen" im Mockup in einer Zeile nach. "Karten erstellen" steht als Plus neben dem Umschalter (Ticket 570)
  * und hier nur, solange das Thema keine Karte hat. "Export nach Anki" lädt alle Karten des Themas als Textdatei.
  */
 export function Karteikarten(props: {

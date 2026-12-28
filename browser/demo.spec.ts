@@ -82,6 +82,28 @@ test("Die Demo führt von der Begrüssung über Thema, Session und Abschliessen 
   await page.getByRole("dialog", { name: de["begruessung.titel"] }).getByRole("button", { name: de["begruessung.starten"] }).click();
   // Ticket 515: Jede Station verlangt eine Handlung.
   await station("start");
+  // Ticket 548: Ein gesperrter Klick zeigt die Meldung, jeder weitere neu. Der Hintergrund rollt nicht.
+  const meldung = page.getByRole("status").filter({ hasText: de["demo.nicht_verfuegbar"] });
+  const gesperrterKlick = () => page.mouse.click(BREITE / 2, 500);
+  await gesperrterKlick();
+  await expect(meldung).toBeVisible();
+  await meldung.evaluate((el) => {
+    el.setAttribute("data-alt", "1");
+  });
+  await gesperrterKlick();
+  await expect(meldung).toBeVisible();
+  await expect(meldung).not.toHaveAttribute("data-alt");
+  await expect(meldung).toHaveCount(0);
+  await page.evaluate(() => {
+    document.body.style.minHeight = "3000px";
+  });
+  await page.mouse.wheel(0, 600);
+  await page.keyboard.press("PageDown");
+  await page.waitForTimeout(200);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  await page.evaluate(() => {
+    document.body.style.minHeight = "";
+  });
   await page.getByRole("button", { name: de["kopf.neu"] }).click();
   await station("neuesThema");
   await page.getByRole("menuitem", { name: de["kopf.neu.thema"] }).click();
@@ -166,9 +188,12 @@ test("Die Demo führt von der Begrüssung über Thema, Session und Abschliessen 
       await page.getByRole("button", { name: de["kopf.menue"], exact: true }).click();
       continue;
     }
-    await demo.getByRole("button", { name: de[id === "termine" ? "demo.fertig" : "demo.weiter"] }).click();
+    await demo.getByRole("button", { name: de[id === "termine" ? "ablauf.weitere" : "demo.weiter"] }).click();
   }
   await expect(demo).toHaveCount(0);
+  // Ticket 580: Der Verweis am Ende beendet die Demo und öffnet die Liste der Abläufe.
+  await expect(page.getByRole("dialog", { name: de["ablauf.titel"] }).getByRole("listitem").first()).toBeVisible();
+  await page.keyboard.press("Escape");
   // Was die Demo erklärt hat, gilt als gesehener Hinweis.
   await page.waitForTimeout(1500);
   await expect(page.locator(".hinweis-karte")).toHaveCount(0);

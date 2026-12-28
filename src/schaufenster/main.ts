@@ -1,6 +1,6 @@
 import { spracheSchema, type Sprache } from "../shared/schemas";
 import { alsGesehen } from "../web/Hinweise";
-import { DEMO_ABGEFANGEN, STATIONEN } from "../web/Demo";
+import { DEMO_ABGEFANGEN, DEMO_ART, STATIONEN } from "../web/Demo";
 // PDF.js im selben Skript statt als eigener Arbeiter: Beim Öffnen per Doppelklick verbietet der Browser Arbeiter aus Dateien.
 import "pdfjs-dist/legacy/build/pdf.worker.mjs";
 import backen from "../server/probe-pdfs/brot-backen.pdf?inline";
@@ -114,8 +114,9 @@ if ("mediaDevices" in navigator) {
 
 woerterbuchAnpassen();
 // Ticket 527: Diese Hinweise kämen erst nach der Demo und fingen dort den ersten Klick ab.
+// Ticket 564: Die Hinweise zu Glücksrad und Suchfeldern gelten nur in der App, das Schaufenster bleibt unverändert.
 versuchen(() => {
-  for (const id of ["plan", "filter", "gross", "elearning"] as const) alsGesehen(id);
+  for (const id of ["plan", "filter", "gross", "elearning", "gluecksrad", "lernsuche", "suche"] as const) alsGesehen(id);
 });
 // Ticket 515: Nach "Abschliessen" geht es gleich zur Übersicht, die Stationen dazwischen fallen weg.
 for (const id of ["zurueck", "uebersicht"]) STATIONEN.splice(STATIONEN.findIndex((s) => s.id === id), 1);
@@ -145,6 +146,9 @@ for (const station of STATIONEN) {
   if (klickbar) station.klickbar = klickbar;
   delete station.warten;
 }
+// Ticket 548: Das Schaufenster bleibt vorerst, wie es ist.
+DEMO_ART.meldung = false;
+DEMO_ART.rollenSperren = false;
 window.addEventListener(DEMO_ABGEFANGEN, () => {
   melden(TEXTE[sprache].nichtVerfuegbar);
 });

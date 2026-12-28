@@ -125,6 +125,34 @@ test("startet mit dem Lernen in einer Session und stoppt beim Verlassen", async 
   await expect(minutenFeld(page)).toHaveValue("24:00");
 });
 
+test("die Pause läuft nach dem Verlassen der Session weiter und klappt das Fenster auf, Tippen geht weiter (Ticket 547)", async ({
+  person: { page },
+}) => {
+  await uhrStellen(page);
+  await lernblockSetzen(page, "1");
+  await sessionStarten(page);
+  const eingabe = page.getByRole("textbox", { name: de["schritt.eingabe"] });
+  await eingabe.fill("Der Sinusknoten");
+  await page.clock.runFor(60_000);
+  await expect(fenster(page)).toBeVisible();
+  await expect(eingabe).toBeFocused();
+
+  await page.getByTitle(de["kopf.uebersicht"]).click();
+  await fenster(page).getByRole("button", { name: de["pomodoro.schliessen"] }).click();
+  await page.clock.runFor(60_000);
+  await expect(timer(page)).toHaveText("04:00");
+  await page.clock.runFor(240_000);
+  await expect(fenster(page)).toBeVisible();
+  await expect(minutenFeld(page)).toHaveValue("01:00");
+
+  // Zurücksetzen stellt den Standard her.
+  await fenster(page).getByRole("button", { name: de["pomodoro.pause_mehr"] }).click();
+  await expect(fenster(page).getByText("6 Min", { exact: true })).toBeVisible();
+  await fenster(page).getByRole("button", { name: de["pomodoro.zuruecksetzen"] }).click();
+  await expect(fenster(page).getByText("5 Min", { exact: true })).toBeVisible();
+  await expect(minutenFeld(page)).toHaveValue("25:00");
+});
+
 test("Minuten direkt im Timer eintippbar, solange er nicht läuft", async ({ person: { page } }) => {
   await uhrStellen(page);
 

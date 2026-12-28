@@ -1,13 +1,14 @@
 import { useEffect, useState, type ReactNode } from "react";
-import type { Kartenthema, Ordner, Themenkarte, UebersichtKasten, Weitermachen, WiederholSessionEintrag } from "../shared/schemas";
+import type { Kartenthema, Lernziel, Ordner, Themenkarte, UebersichtKasten, Weitermachen, WiederholSessionEintrag } from "../shared/schemas";
 import { abstandAb, heuteIso, tageBis } from "../shared/termine";
 import { KARTEN_NACH_UHR, MINUTEN_JE_KARTE, uebersichtZeilen } from "../shared/wiederhol-filter";
-import { kartenthemenLaden, themenkartenLaden, weitermachenLaden, wiederholSessionsLaden } from "./api";
+import { kartenLaden, kartenthemenLaden, themenkartenLaden, themenSessionsLaden, weitermachenLaden, wiederholSessionsLaden } from "./api";
 import { useEinstellungen } from "./Einstellungen";
 import { useFilterwahl } from "./Filterwahl";
 import { Icon, type IconName } from "./Icon";
+import { SESSION_SYMBOL, THEMA_SYMBOL } from "./inhalt-symbole";
 import { useListenaktionen, type Listenwege } from "./listenaktionen";
-import type { Reiter } from "./Listenkopf";
+import type { Neu, Reiter } from "./Listenkopf";
 import { naechsterSchritt } from "./naechsterSchritt";
 import { useT } from "./sprache";
 import { TermineHeute, useTermine } from "./Termine";
@@ -20,13 +21,36 @@ import { Schritte, Uebersichtsliste, Zeit } from "./Uebersichtsliste";
 // zeigt gross den nächsten Schritt, darunter die Liste aus Ticket 482, siehe Uebersichtsliste.tsx.
 
 interface Wege extends Listenwege {
-  /** Mit Thema ist es im Dialog vorgewählt. */
-  neueSession: (themaId: string | null) => void;
+  /** Mit Thema ist es im Dialog vorgewählt, mit Lernziel von den Lernzielen nur dieses (Ticket 570). */
+  neueSession: (themaId: string | null, lernzielId?: string) => void;
   /** Der Reiter der Liste, er gilt auch in der grossen Ansicht. */
   reiter: Reiter;
   setReiter: (r: Reiter) => void;
   /** Öffnet die grosse Ansicht der Liste. */
   vergroessern: () => void;
+  /** Ticket 569: "Karten erstellen" mit Wahl des Themas (Ticket 314). */
+  neueKarte: () => void;
+}
+
+/**
+ * Ticket 567, entschieden am 27.12.2026 vom Gründer: Bis 900 px stehen die Kästen untereinander, und "Kästen anpassen"
+ * steht nach dem letzten. Es wandert dafür im Dokument hinter die Todos, so folgt der Tabulator der sichtbaren Reihenfolge.
+ * Die Grenze ist dieselbe wie in `stil.css`.
+ */
+function useUntereinander(): boolean {
+  const abfrage = "(max-width: 900px)";
+  const [untereinander, setUntereinander] = useState(() => window.matchMedia(abfrage).matches);
+  useEffect(() => {
+    const m = window.matchMedia(abfrage);
+    const wechsel = () => {
+      setUntereinander(m.matches);
+    };
+    m.addEventListener("change", wechsel);
+    return () => {
+      m.removeEventListener("change", wechsel);
+    };
+  }, []);
+  return untereinander;
 }
 
 /** Die Kästen der Übersicht: links Startkasten und Themen, rechts Termine und Todos. */
@@ -36,12 +60,13 @@ export function Uebersichtskaesten(
     ordner: Ordner[];
     themaOeffnen: (id: string) => void;
     neuesThema: () => void;
-    /** "Kästen anpassen", steht unter dem letzten Kasten der linken Spalte (Ticket 465). */
+    /** "Kästen anpassen", steht unter dem letzten Kasten der linken Spalte (Ticket 465), bis 900 px ganz unten (Ticket 567). */
     kaestenWahl: ReactNode;
   },
 ) {
   const t = useT();
   const { sichtbar, themen } = props;
+  const untereinander = useUntereinander();
   const [sessions, setSessions] = useState<Weitermachen | null>(null);
   const [karten, setKarten] = useState<Themenkarte[] | null>(null);
   const [abgeschlossen, setAbgeschlossen] = useState<WiederholSessionEintrag[] | null>(null);
@@ -84,34 +109,85 @@ export function Uebersichtskaesten(
           />
         )}
         {sichtbar("themen") && !nochNichts && <Themenkarten karten={karten} oeffnen={props.themaOeffnen} neuesThema={props.neuesThema} />}
-        {props.kaestenWahl}
+        {!untereinander && props.kaestenWahl}
       </div>
       <div className="start-spalte">
         {sichtbar("termine") && <TermineHeute nurMitInhalt={nochNichts} melden={props.melden} />}
         {sichtbar("todos") && (
           <TodosHeute themen={themen} ordner={props.ordner} nurMitInhalt={nochNichts} melden={props.melden} themaOeffnen={props.themaOeffnen} />
         )}
+        {untereinander && props.kaestenWahl}
       </div>
     </>
   );
 }
 
-/** Der runde dunkelgrüne Knopf des nächsten Schritts. Titel und Name nennen die Aktion. */
-function Rund(props: { symbol: IconName; name: string; aus?: boolean; tun: () => void }) {
+/**
+ * Ticket 570: der Startkasten der Themenseite, nur mit den Sessions und Karten dieses Themas. Was gross steht, entscheidet
+ * `naechsterSchritt` wie auf der Übersicht.
+ */
+export function StartkastenImThema(
+  props: Wege & {
+    /** Das Thema mit den Ständen seiner Lernziele. null, solange sie laden. */
+    thema: Themenkarte | null;
+    /** Das nächste Lernziel, dessen Grundlagen sitzen. null: keines. */
+    naechstes: Lernziel | null;
+    themaId: string;
+  },
+) {
+  const { themaId } = props;
+  const [geladen, setGeladen] = useState<{ sessions: Weitermachen; nacherzaehlungen: WiederholSessionEintrag[]; kartenthemen: Kartenthema[]; leer: boolean } | null>(null);
+  useEffect(() => {
+    let aktuell = true;
+    void Promise.all([weitermachenLaden(), wiederholSessionsLaden(), kartenthemenLaden(), themenSessionsLaden(themaId), kartenLaden(themaId)]).then(
+      ([weiter, abgeschlossen, kartenthemen, sessions, karten]) => {
+        if (!aktuell) return;
+        setGeladen({
+          sessions: weiter.ok ? weiter.wert.filter((s) => s.themaId === themaId) : [],
+          nacherzaehlungen: abgeschlossen.ok ? abgeschlossen.wert.filter((s) => s.themaId === themaId) : [],
+          kartenthemen: kartenthemen.ok ? kartenthemen.wert.filter((k) => k.themaId === themaId) : [],
+          // Auch gesperrte Karten zählen, sie stehen in "Gross öffnen".
+          leer: sessions.ok && sessions.wert.length === 0 && karten.ok && karten.wert.length === 0,
+        });
+      },
+    );
+    return () => {
+      aktuell = false;
+    };
+  }, [themaId]);
   return (
-    <button type="button" className="rund riesig" title={props.name} aria-label={props.name} disabled={props.aus} onClick={props.tun}>
+    <Startkasten
+      {...props}
+      bereit={geladen !== null && props.thema !== null}
+      neu={geladen?.leer ?? false}
+      sessions={geladen?.sessions ?? []}
+      nacherzaehlungen={geladen?.nacherzaehlungen ?? []}
+      kartenthemen={geladen?.kartenthemen ?? []}
+      themenkarten={props.thema ? [props.thema] : []}
+      imThema={{ id: themaId, naechstes: props.naechstes }}
+    />
+  );
+}
+
+/** Der runde dunkelgrüne Knopf des nächsten Schritts. Titel und Name nennen die Aktion. */
+function Rund(props: { symbol: IconName; name: string; aus?: boolean; tour?: string | undefined; tun: () => void }) {
+  return (
+    <button type="button" className="rund riesig" title={props.name} aria-label={props.name} data-tour={props.tour} disabled={props.aus} onClick={props.tun}>
       <Icon name={props.symbol} groesse={42} />
     </button>
   );
 }
 
-/** Was gross steht: `davor` klein über dem Titel, der Titel, darunter Angaben dazu, rechts der Hauptknopf. */
-function Gross(props: { titel: string; davor?: string | undefined; knopf: ReactNode; children?: ReactNode }) {
+/** Was gross steht: `davor` klein über dem Titel, der Titel mit `symbol`, darunter Angaben dazu, rechts der Hauptknopf. */
+function Gross(props: { titel: string; symbol?: IconName; davor?: string | undefined; knopf: ReactNode; children?: ReactNode }) {
   return (
     <div className="start-gross">
       <div className="start-gross-text">
         {props.davor && <p className="start-gross-davor">{props.davor}</p>}
-        <h2>{props.titel}</h2>
+        <h2 title={props.titel}>
+          {props.symbol && <Icon name={props.symbol} className="titel-symbol" />}
+          {props.titel}
+        </h2>
         <div className="start-gross-angaben">{props.children}</div>
       </div>
       {props.knopf}
@@ -129,6 +205,8 @@ function Startkasten(
     nacherzaehlungen: WiederholSessionEintrag[];
     kartenthemen: Kartenthema[];
     themenkarten: Themenkarte[];
+    /** Ticket 570: Der Kasten steht auf der Seite dieses Themas. */
+    imThema?: { id: string; naechstes: Lernziel | null };
   },
 ) {
   const t = useT();
@@ -136,7 +214,9 @@ function Startkasten(
   const { termine } = useTermine();
   const filter = useFilterwahl();
   const { werte } = filter;
-  const { sessions } = props;
+  const { sessions, imThema } = props;
+  const naechstes = imThema?.naechstes ?? null;
+  const themaId = imThema?.id ?? null;
   const heute = heuteIso();
 
   const { rest, themaName, mitThema, fortfahren, nacherzaehlen, wiederholen } = useListenaktionen(props, werte);
@@ -156,18 +236,25 @@ function Startkasten(
   if (props.bereit && zuerstFaellig === null) setZuerstFaellig(kartenzahl);
   const schritt = props.bereit ? naechsterSchritt({ sessions, faelligeKarten: zuerstFaellig ?? kartenzahl, themen: props.themenkarten, termine, heute }) : null;
 
+  const plus: Neu = {
+    session: () => {
+      props.neueSession(themaId);
+    },
+    karten: props.neueKarte,
+  };
   const neueSession = (
-    <button type="button" className="haupt start-haupt" onClick={() => { props.neueSession(null); }}>
+    <button type="button" className="haupt start-haupt" data-tour={imThema && "neue-session"} onClick={() => { props.neueSession(themaId, naechstes?.id); }}>
       <Icon name="play_arrow" groesse={20} />
       {t("kopf.neu.session")}
     </button>
   );
   const gross = () => {
     if (!schritt) return null;
-    if (props.neu)
+    // Im Thema geht eine nahe Prüfung auch der ersten Session vor, wie auf der Übersicht.
+    if (props.neu && (!imThema || schritt.art === "neu"))
       return (
-        <Gross titel={t("start.erste_titel")} knopf={neueSession}>
-          {t("start.erste_text")}
+        <Gross davor={imThema && t("start.thema_anfang")} titel={t("start.erste_titel")} knopf={neueSession}>
+          {!imThema ? t("start.erste_text") : naechstes ? t("start.thema_beginnt", { ziel: naechstes.wortlaut }) : t("start.thema_ohne_ziel")}
         </Gross>
       );
     switch (schritt.art) {
@@ -175,8 +262,12 @@ function Startkasten(
         const s = schritt.session;
         const thema = themaName(s);
         return (
-          <Gross titel={s.name} knopf={<Rund symbol="play_arrow" name={t("start.fortsetzen_name", { name: s.name })} tun={() => { fortfahren(s.id); }} />}>
-            {thema && <span>{thema}</span>}
+          <Gross symbol={SESSION_SYMBOL} titel={s.name} knopf={<Rund symbol="play_arrow" name={t("start.fortsetzen_name", { name: s.name })} tun={() => { fortfahren(s.id); }} />}>
+            {thema && !imThema && (
+              <span>
+                <Icon name={THEMA_SYMBOL} /> {thema}
+              </span>
+            )}
             <Schritte session={s} />
             <Zeit minuten={rest(s)} />
           </Gross>
@@ -186,7 +277,7 @@ function Startkasten(
         const titel =
           kartenzahl === 0 ? t("start.karten_passen_nicht") : kartenzahl === 1 ? t("start.karte_wiederholen") : t("start.karten_wiederholen", { anzahl: String(kartenzahl) });
         return (
-          <Gross titel={titel} knopf={<Rund symbol="cycle" name={titel} aus={kartenzahl === 0} tun={() => void wiederholen(null)} />}>
+          <Gross titel={titel} knopf={<Rund symbol="cycle" name={titel} aus={kartenzahl === 0} tun={() => void wiederholen(themaId === null ? null : [themaId])} />}>
             <Zeit minuten={kartenzahl * MINUTEN_JE_KARTE} />
           </Gross>
         );
@@ -195,13 +286,16 @@ function Startkasten(
         const { thema, pruefung, unsicher } = schritt;
         const tage = tageBis(abstandAb(pruefung, heute), heute);
         const ziele = Object.entries(thema.staende).flatMap(([stand, n]) => Array.from({ length: n }, () => ({ stand: stand as keyof Themenkarte["staende"] })));
+        const wann = tage <= 0 ? t("start.pruefung_heute") : tage === 1 ? t("start.pruefung_morgen") : t("start.pruefung_in", { tage: String(tage) });
         return (
           <Gross
-            davor={nichtsOffen ? t("start.nichts_offen") : undefined}
-            titel={thema.name}
-            knopf={<Rund symbol="play_arrow" name={t("start.session_beginnen", { name: thema.name })} tun={() => { props.neueSession(thema.id); }} />}
+            davor={imThema ? wann : nichtsOffen ? t("start.nichts_offen") : undefined}
+            symbol={SESSION_SYMBOL}
+            titel={naechstes?.wortlaut ?? t("start.session_zu", { name: thema.name })}
+            knopf={<Rund symbol="play_arrow" name={t("start.session_beginnen", { name: naechstes?.wortlaut ?? thema.name })} tour={imThema && "neue-session"} tun={() => { props.neueSession(thema.id, naechstes?.id); }} />}
           >
-            <span>{tage <= 0 ? t("start.pruefung_heute") : tage === 1 ? t("start.pruefung_morgen") : t("start.pruefung_in", { tage: String(tage) })}</span>
+            {!imThema && <span>{wann}</span>}
+            {naechstes && <span>{t("start.als_naechstes")}</span>}
             <span>{unsicher === 1 ? t("start.unsicher_eins") : t("start.unsicher", { anzahl: String(unsicher) })}</span>
             <Zeit minuten={angepassteMinuten(minutenBisAllesSitzt(ziele), thema.lernzeitFaktor, zeitfaktor)} />
           </Gross>
@@ -210,7 +304,7 @@ function Startkasten(
       case "neu":
         return (
           <Gross titel={t("start.neu_titel")} knopf={neueSession}>
-            {nichtsOffen && t("start.neu_text")}
+            {naechstes ? t("start.thema_beginnt", { ziel: naechstes.wortlaut }) : nichtsOffen && t("start.neu_text")}
           </Gross>
         );
     }
@@ -219,24 +313,33 @@ function Startkasten(
   return (
     <section className="kasten startkasten" aria-label={t("start.weitermachen")} aria-busy={!props.bereit}>
       {gross()}
-      {schritt && !props.neu && (
+      {schritt && (!props.neu || imThema) && (
         <>
           <Uebersichtsliste
             daten={daten}
             filter={filter}
+            imThema={imThema !== undefined}
             reiter={props.reiter}
             setReiter={props.setReiter}
-            vergroessern={sessions.length + props.nacherzaehlungen.length + props.kartenthemen.length > 0 ? props.vergroessern : null}
+            vergroessern={(imThema ? !props.neu : sessions.length + props.nacherzaehlungen.length + props.kartenthemen.length > 0) ? props.vergroessern : null}
             fortfahren={fortfahren}
             nacherzaehlen={nacherzaehlen}
             wiederholen={(stapel, ungefiltert = false) => void wiederholen(stapel, { ungefiltert })}
+            neu={plus}
           />
-          {schritt.art !== "neu" && (
+          {/* Ticket 569: Mit Liste steht das Plus am Reiter. Ohne Liste stehen hier beide Wege (Vorschlag von Claude). */}
+          {(schritt.art !== "neu" || imThema) && nichtsOffen && (
             <div className="start-unten">
-              <button type="button" className="link start-neue-session" onClick={() => { props.neueSession(null); }}>
+              <button type="button" className="link start-neue-karte" onClick={props.neueKarte}>
                 <Icon name="add" groesse={18} />
-                {t("kopf.neu.session")}
+                {t("karten.erstellen")}
               </button>
+              {schritt.art !== "neu" && (
+                <button type="button" className="link start-neue-session" onClick={plus.session}>
+                  <Icon name="add" groesse={18} />
+                  {t("kopf.neu.session")}
+                </button>
+              )}
             </div>
           )}
         </>

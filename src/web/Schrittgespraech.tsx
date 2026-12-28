@@ -13,6 +13,7 @@ import {
   type BelegAusschnitt,
   type BelegDokument,
   type DiagrammEingabe,
+  type DiagrammWahl,
   type Bewertungskarte,
   type Fundstellenpruefung,
   type Abschluss,
@@ -22,7 +23,9 @@ import {
   type HinweisKategorie,
   type Mitschrift,
   type MitschriftAendern,
+  type MitschriftOrdnen,
   type MitschriftWeg,
+  type NeuGeordnet,
   type Neben,
   type SessionNachricht,
   type Sicherheit,
@@ -36,12 +39,15 @@ import {
   type Zitat,
   ZITATE_HOECHSTENS,
 } from "../shared/schemas";
+import type { Schluessel } from "../shared/woerterbuch";
 import { kuerzelGrund } from "../shared/hervorheben";
+import { diagrammBitte } from "../shared/diagrammbitte";
 import {
   belegAusschnittLaden,
   diagrammAnfordern,
   frageUeberspringen,
   gespraechLaden,
+  alsNaechstesLernen,
   zusammenhangStellen,
   grobfrageVerwerfen,
   grobfrageZurueck,
@@ -54,7 +60,7 @@ import {
   mitschriftEintragen,
   mitschriftLaden,
   mitschriftZurueck,
-  mitschriftNeuGruppieren,
+  mitschriftNeuOrdnen,
   schrittAntworten,
   skizzeBildAdresse,
   skizzeUnterSkizzenSpeichern,
@@ -63,6 +69,7 @@ import {
   antwortDiagrammeZuruecknehmen,
   antwortNotizZuruecknehmen,
   skizzeUnterSkizzenZuruecknehmen,
+  planaenderungZuruecknehmen,
   sessionSkizzenLaden,
   skizzeLaden,
   sessionAbschliessen,
@@ -85,24 +92,27 @@ import { MitschriftWege } from "./MitschriftWege";
 import { AnstreichKontext, Anstreichleiste, Zitate, Zitatkarten, type Anstreichaktionen, type Herkunft, type Zitatziel } from "./Anstreichen";
 import { FotoVomHandy } from "./FotoVomHandy";
 import { alsAnhang, anhangText, bilderAnhaengen, bildEinfuegen, Bildkarte, bilderSpeichern, bildstandNachModell, nurEingefuegtMitText, ohneGesendete, OHNE_BILDER, type Anhang, type Bildstand } from "./Bildanhang";
+import { machartLesen } from "./machart";
 import { MODELL_GEWECHSELT } from "./Modellzugang";
 import { Breitengriff } from "./Breitengriff";
 import { Randleiste } from "./Randleiste";
 import { Sicherheitsregler, sicherheitAus } from "./Sicherheitsregler";
-import { Diagramm, Nebenfrageform, TurnyFragenPfeil, Visualisierungsauswahl, type NebenfrageLaufend, type TurnyFragenWeg } from "./TurnyFragen";
+import { Fachzeichenbild } from "./Fachzeichen";
+import { Diagramm, Nebenfrageform, NochmalZeichnen, TurnyFragenPfeil, Visualisierungsauswahl, Zeichnetkarte, type NebenfrageLaufend, type TurnyFragenWeg } from "./TurnyFragen";
 import { Nebenfenster, Nebenfrageblock, Nebenmarke, Nebenzeile, Zwischenfragerueckblick, type Nebenart, type Nebengroesse } from "./Nebenfenster";
 import { FeiernWahl, GuttunWahl, MerkenAngebot } from "./Guttun";
 import { Icon, type IconName } from "./Icon";
 import { EvidenzKontext, useEvidenzOeffnen, type EvidenzVorgabe } from "./ExterneEvidenz";
 import { useLeistensuche } from "./Leistensuche";
 import type { Abrufantwort } from "./Planabruf";
-import { Nebenkarte, type Ort } from "./Nebenkarte";
+import { Nebenkarte } from "./Nebenkarte";
+import { Nebenblock, Planaenderungszeile } from "./Nebenblock";
 import { useEscape, useSchliessenDaneben } from "./escape";
 
 
-/** Die letzte Eingabe der Person im Lerngespräch, also ohne das, was im Nebenfenster steht. */
+/** Die letzte Eingabe der Person im Lerngespräch, also ohne den Nebenkontext. Die Eingabe hinter einer Grobfrage zählt dazu. */
 function letzteEigene(g: Gespraech): SessionNachricht | undefined {
-  return g.nachrichten.filter((n) => n.rolle === "person" && !n.neben).at(-1);
+  return g.nachrichten.filter((n) => n.rolle === "person" && (!n.neben || g.grobfragen.some((f) => f.nachrichtId === n.id))).at(-1);
 }
 
 /** Ticket 222: Die Grobfrage wartet, solange die Person nichts gewählt hat und im Lerngespräch nichts Neueres schrieb. */
@@ -112,8 +122,8 @@ function grobfrageWartet(g: Gespraech): Grobfrage | undefined {
 }
 
 /**
- * Ticket 321: die Nachricht, an der eine Nebenfrage oder "Plan ändern" entsteht: Turnys letzte sichtbare Nachricht im
- * Lerngespräch, ohne sie die letzte Nachricht dort. Turnys Frage selbst steht in "Deine Antwort", nicht im Verlauf.
+ * Ticket 321: die Nachricht, an der eine Nebenfrage entsteht: Turnys letzte sichtbare Nachricht im
+ * Lerngespräch, ohne sie die letzte Nachricht dort. Turnys Frage selbst steht in "Frage", nicht im Verlauf.
  */
 function ankerNachricht(g: Gespraech): SessionNachricht | undefined {
   const haupt = g.nachrichten.filter((n) => !n.neben && !n.uebersprungen);
@@ -121,11 +131,12 @@ function ankerNachricht(g: Gespraech): SessionNachricht | undefined {
 }
 
 /**
- * Ticket 222: was im Nebenfenster auf die Person wartet, als Schlüssel, oder null. Solange etwas wartet, ist die
- * Eingabe in "Deine Antwort" gesperrt, Rückfrage und Zwischenfrage nur bei offenem Fenster (Ticket 475). Ändert sich der Schlüssel, öffnet sich das Fenster von selbst.
- * Die Zwischenfrage ist ein Angebot (03-lernablauf.md) und zählt darum nur, wenn die Person sie behalten hat.
+ * Tickets 222 und 554: was neben dem Lerngespräch auf die Person wartet, als Schlüssel, oder null: Plan und Abweichung im
+ * Block im Verlauf, Rückfrage und Zwischenfrage im Nebenfenster. Solange etwas wartet, ist die Eingabe in "Frage"
+ * gesperrt, Rückfrage und Zwischenfrage nur bei offenem Fenster (Ticket 475). Ändert sich der Schlüssel, öffnet sich das
+ * Fenster von selbst. Die Zwischenfrage ist ein Angebot (03-lernablauf.md) und zählt darum nur, wenn die Person sie behalten hat.
  */
-function wartetImNebenfenster(g: Gespraech | null, planmodus: boolean, zwischenfrage: boolean): string | null {
+function wartetNebenbei(g: Gespraech | null, planmodus: boolean, zwischenfrage: boolean): string | null {
   if (!g || g.abschluss) return null;
   if (planmodus) return "plan";
   if (g.grobfragen.some((f) => f.laeuft)) return "abweichung";
@@ -147,7 +158,7 @@ function wartetImNebenfenster(g: Gespraech | null, planmodus: boolean, zwischenf
  */
 /**
  * Das Gespräch im laufenden Schritt, Ticket 13. Aufbau wie die Session im Mockup: links das Gespräch, Turnys Aussagen
- * mit einem Beleg als Knopf dahinter. Rechts der Bereich mit den Reitern "Deine Antwort" mit Turnys offener Frage und
+ * mit einem Beleg als Knopf dahinter. Rechts der Bereich mit den Reitern "Frage" mit Turnys offener Frage und
  * "Viewer", wo ein Klick auf einen Beleg das Dokument an der Stelle öffnet (Ticket 217). Ticket 17: Hinweise stehen als eigene Karte
  * im Gespräch. Zu einer Frage mit Bewertungspunkten fordert die Person im Antwortbereich einen Hinweis einer Kategorie an.
  */
@@ -167,8 +178,10 @@ export function Schrittgespraech(props: {
    */
   vorgemerkt?: Abrufantwort;
   vorgemerktGesendet?: () => void;
-  /** Ticket 243: steht über dem Gespräch, etwa der Kopf des Schritts mit dem Plan. */
+  /** Ticket 243: steht über dem Gespräch, etwa der Kopf des Schritts. */
   kopf?: ReactNode;
+  /** Ticket 550: der Inhalt des Reiters "Plan" rechts neben "Viewer". */
+  plan: ReactNode;
   /** Ticket 253: öffnet "Session anpassen". Fehlt es, gibt es den Knopf nicht. */
   anpassen?: () => void;
   /** Ticket 256: die Materialtreue für die Liste am Knopf "Quellen". null: Die Session kann sie nicht ändern. */
@@ -184,23 +197,26 @@ export function Schrittgespraech(props: {
   /** Ticket 152, 217: Der Viewer zeigt die Mitschrift, wie "Öffnen" einer Mitschrift unter Inhalte im Mockup. */
   mitschriftZeigen?: boolean;
   /**
-   * Ticket 83: Die Person bespricht den Plan mit Turny. Statt der offenen Frage steht im Antwortfeld ein Feld für ihren
-   * Wunsch, und nach jeder Antwort von Turny kommt der Plan über `planGeaendert` neu.
+   * Ticket 83: Die Person bespricht den Plan mit Turny. Das Feld für ihren Wunsch steht im grauen
+   * Block im Verlauf (Ticket 554), und nach jeder Antwort von Turny kommt der Plan über `planGeaendert` neu.
    */
   planmodus?: boolean;
-  /** Ticket 376: Stelle des Symbols "Plan ändern", an der die Karte öffnet. */
-  planOrt?: Ort | null;
   /** Ticket 180: Plan und Lernziele der Session sind aus, die Person lernt frei. */
   frei?: boolean;
   planGeaendert?: () => Promise<void>;
+  /**
+   * Ticket 593: das Lernziel, zu dem die Person im Plan springt. Turny beginnt dort sofort, schreibt er gerade, nach dieser
+   * Antwort. `sprungBegonnen` meldet, dass der Sprung läuft, `schonAnDerReihe`, dass es nichts zu wechseln gab.
+   */
+  sprung?: string | null;
+  sprungBegonnen?: () => void;
+  schonAnDerReihe?: () => void;
   /** Ticket 110: "Plan anpassen" unter Turnys Vorschlag nach einer Abweichung schaltet den Planmodus an. */
   planAnpassen?: () => void;
-  /** Ticket 346: "Weiter lernen" in der Karte "Plan ändern" und das Schliessen der Karte beenden den Planmodus. */
+  /** Ticket 346: "Weiter lernen" im Block zum Plan beendet den Planmodus. */
   planBeenden?: () => void;
   /** Ticket 110: der Link zu den Einstellungen, wo die Person Countdown und XP ausschaltet. */
   einstellungenOeffnen?: () => void;
-  /** Ticket 121: Ein Wunsch zum Plan im Hauptchat hat den Planmodus angeschaltet. */
-  planmodusGeoeffnet?: () => Promise<void>;
   /**
    * Ticket 172: Nachfrage bei Stille. `ruht`: Die Session ist unterbrochen oder fertig. `pomodoroPause`: Der Pomodoro
    * steht in der Pause. Dann fragt Turny nicht nach, und nichts pausiert. `stillePause` pausiert die Session wie
@@ -221,50 +237,50 @@ export function Schrittgespraech(props: {
     eigene: SessionNachricht | null;
     turny: string;
     schritte: Arbeitsschritt[];
-    /** Ticket 222: Turny antwortet im Nebenfenster, im Planmodus oder nach einer Abweichung. */
+    /** Ticket 554: Turny antwortet im Block im Verlauf, zum Plan oder nach einer Abweichung. */
     neben: boolean;
+    /** Ticket 602: Turny zeichnet ein Diagramm. */
+    zeichnet?: boolean;
   } | null>(null);
-  /** Ticket 222: das Nebenfenster, sein eigenes Eingabefeld, die laufende Nebenfrage und der Stand der Zwischenfrage. */
+  /** Ticket 222: das Nebenfenster, das Eingabefeld neben dem Lerngespräch (dort oder im Block), die laufende Nebenfrage und der Stand der Zwischenfrage. */
   const [neben, setNeben] = useState<Nebengroesse>("zu");
   const [nebenEingabe, setNebenEingabe] = useState("");
   const [nebenLaufend, setNebenLaufend] = useState<NebenfrageLaufend | null>(null);
-  /** Ticket 379: Was gerade läuft, lässt sich abbrechen: der Hauptchat samt Plan in der Karte, die Nebenfrage. */
+  /** Ticket 379: Was gerade läuft, lässt sich abbrechen: der Hauptchat samt den Blöcken darin, die Nebenfrage. */
   const hauptAbbruch = useRef<AbortController | null>(null);
   const nebenAbbruch = useRef<AbortController | null>(null);
   const [zwischen, setZwischen] = useState<Zwischenfragestand>({ da: false, wartet: false, versuchId: null });
   const nebenVerlauf = useAmEndeBleiben();
   /**
-   * Ticket 321: die Karte unter der Nachricht für Nebenfrage und "Plan ändern". `anker`: die Nachricht, an der die
-   * Frage entstand. `marke`: die grün umrandete Nachricht. Sie bleibt nach dem Schliessen der Karte und nach "Plan
-   * ändern", bis die Person im Lerngespräch weiterschreibt, damit sie weiss, wo sie weiterliest.
+   * Ticket 321: die Karte unter der Nachricht für die Nebenfrage. `anker`: die Nachricht, an der die Frage entstand.
+   * `marke`: die grün umrandete Nachricht. Sie bleibt nach dem Schliessen der Karte, bis die Person im Lerngespräch
+   * weiterschreibt, damit sie weiss, wo sie weiterliest.
    */
-  const [karte, setKarte] = useState<{ art: "nebenfrage" | "plan"; anker: string | null; ort: Ort | null } | null>(null);
+  const [karte, setKarte] = useState<{ anker: string | null } | null>(null);
   const [marke, setMarke] = useState<string | null>(null);
   const [markeElement, setMarkeElement] = useState<HTMLDivElement | null>(null);
+  /** Ticket 201: öffnet "Neu ordnen" in der Mitschrift, solange sie offen steht. */
+  const ordnenOeffnen = useRef<(() => void) | null>(null);
   /** Ticket 321: Die Person hat die Karte rechts angedockt. Solange das Nebenfenster offen ist, öffnet sich keine Karte. */
   const angedockt = useRef(false);
   const rechtsAngedockt = angedockt.current && neben !== "zu";
-  // Ticket 346: Schliessen der Karte "Plan ändern" beendet den Planmodus wie "Weiter lernen".
-  const planBeenden = useRef(props.planBeenden);
-  planBeenden.current = props.planBeenden;
-  const karteArt = karte?.art ?? null;
+  /** Ticket 554: welche Blöcke die Person selbst auf- oder zugeklappt hat, je erste Nachricht. Sonst steht nur der jüngste offen. */
+  const [geklappt, setGeklappt] = useState<Record<string, boolean>>({});
   /** Ticket 475: Die Person hat Karte oder Nebenfenster geschlossen. Turnys Rückfrage öffnet sie dann nicht wieder. */
   const nebenGeschlossen = useRef(false);
   const karteSchliessen = useCallback(() => {
     setKarte(null);
     nebenGeschlossen.current = true;
-    if (karteArt === "plan") planBeenden.current?.();
-  }, [karteArt]);
+  }, []);
   /**
    * Ticket 379: Escape bricht ab, was Turny gerade schreibt. In der Karte bricht es zuerst deren Antwort ab und erst ein
    * zweites Escape schliesst sie (`true`: Escape ist verbraucht). Ohne Karte bricht es den Hauptchat ab.
    */
   const karteEscape = useCallback(() => {
-    const ziel = karteArt === "plan" ? hauptAbbruch : nebenAbbruch;
-    if (!ziel.current || ziel.current.signal.aborted) return false;
-    ziel.current.abort();
+    if (!nebenAbbruch.current || nebenAbbruch.current.signal.aborted) return false;
+    nebenAbbruch.current.abort();
     return true;
-  }, [karteArt]);
+  }, []);
   useEscape(
     true,
     () => {
@@ -286,6 +302,18 @@ export function Schrittgespraech(props: {
   const [stufe, setStufe] = useState<number | null>(null);
   const [stufeFehlt, setStufeFehlt] = useState(false);
   const [reiter, setReiter] = useState<keyof typeof REITER_NAME>(props.mitschriftZeigen ? "viewer" : "antwort");
+  // Ticket 550: Beginnt der Planmodus, zeigt der Reiter den Plan. Danach steht wieder da, was vorher offen war.
+  const planmodus = props.planmodus ?? false;
+  const vorPlanmodus = useRef<{ planmodus: boolean; reiter: keyof typeof REITER_NAME }>({ planmodus, reiter });
+  useEffect(() => {
+    const vorher = vorPlanmodus.current;
+    if (planmodus === vorher.planmodus) {
+      if (!planmodus) vorher.reiter = reiter;
+      return;
+    }
+    vorher.planmodus = planmodus;
+    setReiter((r) => (planmodus ? "plan" : r === "plan" ? vorher.reiter : r));
+  }, [planmodus, reiter]);
   /** Ticket 28: die Mitschrift der Session und die Antworten von Turny, die gerade hineingehen. */
   const [mitschrift, setMitschrift] = useState<Mitschrift | null>(null);
   const [eintragend, setEintragend] = useState<string[]>([]);
@@ -306,12 +334,16 @@ export function Schrittgespraech(props: {
     },
     [leistensuche, props.sessionId],
   );
-  const [fehler, setFehler] = useState<boolean | "kein_schluessel" | "bilder_abgelehnt">(false);
+  const [fehler, setFehler] = useState<boolean | "kein_schluessel" | "bilder_abgelehnt" | "diagramm_unbrauchbar" | "sprung_gescheitert">(false);
+  /** Ticket 602: die letzte Bitte über "Erzeugen", für "Nochmal versuchen". null nach einer getippten Bitte. */
+  const letztesDiagramm = useRef<DiagrammEingabe | null>(null);
   const [pausiertBis, setPausiertBis] = useState<string | null>(null);
   /** Ticket 120: das Menü "Turny soll …" und der geöffnete Weg mit vorausgefülltem Text. `nr` setzt das Feld neu auf. */
   const [turnyWeg, setTurnyWeg] = useState<{
     weg: TurnyFragenWeg;
     text: string;
+    /** Ticket 604: Die Auswahl zeichnet diese Art sofort zum Nachbearbeiten. */
+    zeichnen: DiagrammWahl | undefined;
     nr: number;
   } | null>(null);
   /** Ticket 263: die Zitate über dem Eingabefeld des Hauptchats und über dem der Nebenfrage, und die Meldung nach "Zitieren". */
@@ -459,26 +491,30 @@ export function Schrittgespraech(props: {
   function zitieren(ziel: Zitatziel, zitat: Zitat) {
     // Ticket 222: Das Zitat für das Nebenfenster öffnet das Fenster, der Reiter bleibt.
     if (ziel === "hauptchat") setReiter("antwort");
-    // Ticket 321: Das Feld für den Plan und die Nebenfrage steht in der Karte, ausser die Person hat rechts angedockt.
-    else if (!rechtsAngedockt && !gespraech?.grobfragen.some((g) => g.laeuft)) karteOeffnen(props.planmodus ? "plan" : "nebenfrage");
+    // Ticket 554: Das Feld für den Plan und nach einer Abweichung steht im Block am Ende des Verlaufs.
+    else if (imBlock) verlaufAnsEnde();
+    // Ticket 321: Das Feld für die Nebenfrage steht in der Karte, ausser die Person hat rechts angedockt.
+    else if (!rechtsAngedockt) karteOeffnen();
     else nebenOeffnen();
     if (zitate[ziel].length >= ZITATE_HOECHSTENS) {
       setZitatMeldung(t("zitat.voll", { n: String(ZITATE_HOECHSTENS) }));
       return;
     }
     setZitate((alt) => ({ ...alt, [ziel]: [...alt[ziel], zitat] }));
-    setZitatMeldung(t(`zitat.liegt.${ziel}`));
+    setZitatMeldung(t(`zitat.liegt.${imBlock && ziel === "nebenfrage" ? "block" : ziel}`));
   }
 
-  /** Ticket 137: "Neu gruppieren". Gibt die Änderungen zurück, ihre Zahl steht in der Meldung. */
-  async function mitschriftGruppieren(): Promise<string[] | null> {
-    const ergebnis = await mitschriftNeuGruppieren(props.sessionId);
+  /** Ticket 201: "Neu ordnen". Bei einem Fehler der Schlüssel der Meldung, sie steht in der Leiste. */
+  async function mitschriftOrdnen(wahl: MitschriftOrdnen): Promise<NeuGeordnet | Schluessel> {
+    const ergebnis = await mitschriftNeuOrdnen(props.sessionId, wahl);
     if (ergebnis.ok) {
       setMitschrift(ergebnis.wert.mitschrift);
-      return ergebnis.wert.aenderungIds;
+      return ergebnis.wert;
     }
-    setFehler(true);
-    return null;
+    if (ergebnis.code !== "mitschrift_geaendert") return "mitschrift.ordnen.fehler";
+    const neu = await mitschriftLaden(props.sessionId);
+    if (neu.ok) setMitschrift(neu.wert);
+    return "mitschrift.ordnen.veraltet";
   }
 
   // Ticket 263: Die Meldung nach "Zitieren" geht von selbst.
@@ -565,6 +601,7 @@ export function Schrittgespraech(props: {
     })();
   }, [zusammenhangFaellig, props.sessionId]);
 
+  const gespraechDa = gespraech !== null;
   const abschliessenNr = props.abschliessen ?? 0;
   useEffect(() => {
     if (abschliessenNr === 0) return;
@@ -572,6 +609,39 @@ export function Schrittgespraech(props: {
     setLaufend({ eigene: null, turny: "", schritte: [], neben: false });
     void strom((beiEreignis, signal) => sessionAbschliessen(props.sessionId, beiEreignis, signal), false);
   }, [abschliessenNr, props.sessionId]);
+
+  const sprung = props.sprung ?? null;
+  const turnySchreibt = laufend !== null;
+  useEffect(() => {
+    if (sprung === null || turnySchreibt || !gespraechDa) return;
+    props.sprungBegonnen?.();
+    void springen(sprung);
+  }, [sprung, turnySchreibt, gespraechDa]);
+
+  /** Ticket 593: Turny wechselt zum Lernziel. Der Text im Feld bleibt, Option und Sicherheit galten der verlorenen Frage. */
+  async function springen(lernziel: string) {
+    setReiter("antwort");
+    setUeberspringen(false);
+    setFehler(false);
+    setPausiertBis(null);
+    setLaufend({ eigene: null, turny: "", schritte: [], neben: false });
+    await strom(async (beiEreignis, signal) => {
+      const ergebnis = await alsNaechstesLernen(
+        props.sessionId,
+        lernziel,
+        (ereignis) => {
+          beiEreignis(ereignis);
+          if (ereignis.art !== "fertig") return;
+          setStufe(null);
+          setOption(null);
+        },
+        signal,
+      );
+      if (ergebnis === "bereits_erledigt") props.schonAnDerReihe?.();
+    }, false);
+    setFehler((bisher) => (bisher === true ? "sprung_gescheitert" : bisher));
+    await props.planGeaendert?.();
+  }
 
   /**
    * `option`: nur bei Multiple Choice, die gewählte Option oder null. undefined: eine freie Frage. `skizzeId`: Ticket 24,
@@ -587,7 +657,7 @@ export function Schrittgespraech(props: {
     klick: { vermutung: number } | { weiterLernen: true } | null = null,
   ) {
     if (text === "" || laufend !== null) return;
-    // Ticket 222: Im Planmodus und nach einer Abweichung schreibt die Person im Nebenfenster. Zitate und Bilder liegen
+    // Ticket 554: Im Planmodus und nach einer Abweichung schreibt die Person im Block im Verlauf. Zitate und Bilder liegen
     // dort über dem Eingabefeld, im selben Fach wie die der Nebenfrage.
     const imNeben: Neben | null = props.planmodus ? "plan" : klick !== null || abweichungImNeben ? "abweichung" : null;
     const ziel: Zitatziel = imNeben ? "nebenfrage" : "hauptchat";
@@ -619,13 +689,14 @@ export function Schrittgespraech(props: {
     }
     const anhang = alsAnhang(vorgemerkt.length > 0 ? vorgemerkt : ids);
     if (ids.length > 0) setLaufend({ eigene: { ...eigene, ...anhang }, turny: "", schritte: [], neben: imNeben !== null });
-    const { planmodusAn } = await strom((beiEreignis, signal) => schrittAntworten(
+    const machart = machartLesen();
+    const { planwunsch } = await strom((beiEreignis, signal) => schrittAntworten(
           props.sessionId,
-          { text, sicherheit, ...(zitate[ziel].length > 0 ? { zitate: zitate[ziel] } : {}), ...(option === undefined ? {} : { option }), ...anhang, ...(nurEingefuegtMitText(mitBildern, text, t) ? { eingefuegt: true } : {}), ...klick },
+          { text, sicherheit, ...(zitate[ziel].length > 0 ? { zitate: zitate[ziel] } : {}), ...(option === undefined ? {} : { option }), ...anhang, ...(nurEingefuegtMitText(mitBildern, text, t) ? { eingefuegt: true } : {}), ...(machart === "schnell" ? {} : { machart }), ...klick },
           beiEreignis,
           signal,
         ), true, mitBildern, ziel);
-    if (props.planmodus || planmodusAn) await props.planGeaendert?.();
+    if (props.planmodus || planwunsch) await props.planGeaendert?.();
   }
 
   /**
@@ -695,10 +766,11 @@ export function Schrittgespraech(props: {
     start: (beiEreignis: (e: TurnyEreignis) => void, signal: AbortSignal) => Promise<void>,
     leeren: boolean,
     mitBildern: Anhang[] = [],
-    /** Ticket 222: das Eingabefeld, aus dem die Nachricht kam. "nebenfrage" steht für das Feld im Nebenfenster. */
+    /** Ticket 222: das Eingabefeld, aus dem die Nachricht kam. "nebenfrage" steht für das Feld im Nebenfenster oder im Block. */
     ziel: Zitatziel = "hauptchat",
-  ): Promise<{ planmodusAn: boolean }> {
-    let planmodusAn = false;
+  ): Promise<{ planwunsch: boolean }> {
+    let planwunsch = false;
+    let geleert = false;
     // Ticket 263: Was die Person zitiert, während Turny schreibt, bleibt für die nächste Nachricht liegen.
     const gesendet = zitate[ziel];
     const eingabeLeeren = () => {
@@ -727,7 +799,9 @@ export function Schrittgespraech(props: {
           break;
         case "fertig":
         case "grobfrage":
-          if (leeren) {
+          // Ticket 557: Folgt noch die Planänderung, ist das Feld seit Turnys erster Antwort leer.
+          if (leeren && !geleert) {
+            geleert = true;
             eingabeLeeren();
             if (ziel === "hauptchat") {
               setStufe(null);
@@ -742,13 +816,19 @@ export function Schrittgespraech(props: {
         case "pausiert":
           setPausiertBis(ereignis.bis);
           break;
-        case "planmodus":
-          // Ticket 121: Der Wunsch zum Plan steht als erste Eingabe im Planmodus, Turny antwortet darauf.
+        case "planwunsch":
+          // Ticket 554: Der Wunsch zum Plan und Turnys Antwort stehen als Block im Verlauf. Die Sicherheit galt der Lernfrage.
           if (leeren) eingabeLeeren();
-          // Ticket 222: Der Wunsch und Turnys Antwort stehen im Nebenfenster.
-          setLaufend((bisher) => bisher && { ...bisher, neben: true, eigene: bisher.eigene && { ...bisher.eigene, neben: "plan" } });
-          planmodusAn = true;
-          void props.planmodusGeoeffnet?.();
+          setLaufend((bisher) => bisher && { ...bisher, neben: true, eigene: bisher.eigene && { ...bisher.eigene, sicherheit: null, neben: "plan" } });
+          planwunsch = true;
+          break;
+        case "planwunsch_danach":
+          // Ticket 557: Turnys Reaktion auf die Antwort ist gespeichert, jetzt schreibt er zum Plan, im Block darunter.
+          teil = "";
+          // Der Wunsch steht schon im geladenen Block.
+          setLaufend({ eigene: null, turny: "", schritte: [], neben: true });
+          void laden();
+          planwunsch = true;
           break;
         case "websuche":
           // Ticket 303: Die Bitte um eine Websuche öffnet "Externe Evidenz suchen" mit ihrem Text. Turny sucht nicht selbst.
@@ -771,7 +851,7 @@ export function Schrittgespraech(props: {
               nebenfrage: { ...alt.nebenfrage, bilder: [...alt.nebenfrage.bilder, ...mitBildern] },
             }));
           }
-          turnyFragen(ereignis.weg, ereignis.text);
+          turnyFragen(ereignis.weg, ereignis.text, ereignis.zeichnen);
           break;
       }
     }, abbruch.signal).catch(() => {
@@ -783,7 +863,7 @@ export function Schrittgespraech(props: {
       await ladenNachAbbruch(teil);
     } else await laden();
     setLaufend(null);
-    return { planmodusAn };
+    return { planwunsch };
   }
 
   /**
@@ -802,25 +882,26 @@ export function Schrittgespraech(props: {
   const eingabeText = eingabe.trim() || anhangText(hauptbild.bilder, t);
   const nebenText = nebenEingabe.trim() || anhangText(nebenbild.bilder, t);
 
-  // Ticket 222: Wartet im Nebenfenster eine neue Frage, öffnet es sich von selbst.
-  const wartetNeben = wartetImNebenfenster(gespraech, props.planmodus === true, zwischen.wartet);
-  // Ticket 321: Planmodus und Turnys Rückfrage zur Nebenfrage öffnen stattdessen die Karte unter der Nachricht.
-  useEffect(() => {
-    if (wartetNeben === null || wartetNeben === "plan") return;
-    if (wartetNeben.startsWith("neben-")) {
-      if (!rechtsAngedockt && !nebenGeschlossen.current) karteOeffnen("nebenfrage");
-      return;
-    }
-    setNeben((bisher) => (bisher === "zu" ? "normal" : bisher));
-  }, [wartetNeben]);
-  // Ticket 321: "Plan ändern" öffnet die Karte, "Weiter lernen" schliesst sie. Nach dem Neuladen erst, wenn das Gespräch da ist.
-  const gespraechDa = gespraech !== null;
+  const wartetNeben = wartetNebenbei(gespraech, props.planmodus === true, zwischen.wartet);
+  // Ticket 475: Rückfrage und Zwischenfrage gibt die Person frei, indem sie Karte oder Nebenfenster schliesst.
+  const schliessenGibtFrei = wartetNeben === "zwischen" || wartetNeben?.startsWith("neben-") === true;
+  /** Ticket 554: Turny wartet im grauen Block im Verlauf, im Planmodus oder nach einer Abweichung. */
+  const imBlock = wartetNeben !== null && !schliessenGibtFrei;
+  // Wartet neben dem Lerngespräch etwas Neues, zeigt es sich von selbst: der Block am Ende des Verlaufs, Turnys Rückfrage
+  // zur Nebenfrage in der Karte (Ticket 321), die Zwischenfrage im Nebenfenster. Beim ersten Laden gilt der Platz im Verlauf.
+  const verlaufAnsEnde = verlauf.ansEnde;
+  const schonDa = useRef(false);
   useEffect(() => {
     if (!gespraechDa) return;
-    if (props.planmodus) {
-      if (!rechtsAngedockt) karteOeffnen("plan");
-    } else setKarte((alt) => (alt?.art === "plan" ? null : alt));
-  }, [props.planmodus, gespraechDa]);
+    const ersteLadung = !schonDa.current;
+    schonDa.current = true;
+    if (wartetNeben === null) return;
+    if (imBlock) {
+      setGeklappt({});
+      if (!ersteLadung) verlaufAnsEnde();
+    } else if (wartetNeben === "zwischen") setNeben((bisher) => (bisher === "zu" ? "normal" : bisher));
+    else if (!rechtsAngedockt && !nebenGeschlossen.current) karteOeffnen();
+  }, [wartetNeben, gespraechDa]);
   // Beim Öffnen steht das Jüngste da, wie im Verlauf.
   const nebenAnsEnde = nebenVerlauf.ansEnde;
   useEffect(() => {
@@ -869,10 +950,10 @@ export function Schrittgespraech(props: {
     setTurnyWeg(null);
     setFehler(false);
     setPausiertBis(null);
-    const worueber = d.worueber || props.schritt || "";
-    const text = t("diagramm.bitte", { art: t(`diagramm.art.${d.art}`), worueber });
+    const text = diagrammBitte(t, d, props.schritt ?? "");
     const eigene = { id: crypto.randomUUID(), rolle: "person", text, sicherheit: null, zeitpunkt: new Date().toISOString() } as const;
-    setLaufend({ eigene, turny: "", schritte: [], neben: false });
+    setLaufend({ eigene, turny: "", schritte: [], neben: false, zeichnet: true });
+    letztesDiagramm.current = d;
     await strom((beiEreignis, signal) => diagrammAnfordern(props.sessionId, d, beiEreignis, signal), false);
   }
 
@@ -891,11 +972,10 @@ export function Schrittgespraech(props: {
   }
 
   /** Ticket 321: öffnet die Karte unter der Nachricht, an der die Frage entsteht, und umrandet diese Nachricht. */
-  function karteOeffnen(art: "nebenfrage" | "plan") {
+  function karteOeffnen() {
     nebenGeschlossen.current = false;
     const anker = gespraech ? (ankerNachricht(gespraech)?.id ?? null) : null;
-    const ort = art === "plan" ? (props.planOrt ?? null) : null;
-    setKarte((alt) => (alt?.art === art && (alt.anker !== null || alt.ort !== null) ? alt : { art, anker, ort }));
+    setKarte((alt) => (alt && alt.anker !== null ? alt : { anker }));
     if (anker !== null) setMarke(anker);
   }
 
@@ -906,13 +986,13 @@ export function Schrittgespraech(props: {
     nebenSetzen("normal");
   }
 
-  function turnyFragen(weg: TurnyFragenWeg, text = "") {
+  function turnyFragen(weg: TurnyFragenWeg, text = "", zeichnen?: DiagrammWahl) {
     // Ticket 321: Die Nebenfrage steht in der Karte unter der Nachricht, ausser die Person hat rechts angedockt.
     if (weg === "nebenfrage") {
       if (rechtsAngedockt) nebenOeffnen();
-      else karteOeffnen("nebenfrage");
+      else karteOeffnen();
     }
-    setTurnyWeg((bisher) => ({ weg, text, nr: (bisher?.nr ?? 0) + 1 }));
+    setTurnyWeg((bisher) => ({ weg, text, zeichnen, nr: (bisher?.nr ?? 0) + 1 }));
   }
 
   function belegOeffnen(dokument: BelegDokument, beleg: Beleg, bereich?: Zeichenbereich) {
@@ -935,7 +1015,7 @@ export function Schrittgespraech(props: {
     bereit: gespraech !== null && props.stillePause !== undefined && !props.ruht && !props.pomodoroPause && laufend === null,
     turnyAntwortet: laufend !== null,
     nachfrageAn: nachfrageBeiStille && gespraech?.offen != null && wartetNeben === null && !gespraech.abschluss,
-    // Ticket 222: Auch wer im Nebenfenster tippt, ist nicht still.
+    // Ticket 222: Auch wer im Nebenfenster oder im Block tippt, ist nicht still.
     eingabe: eingabe + nebenEingabe,
     nachfragen,
     pausieren: () => props.stillePause?.(),
@@ -988,12 +1068,11 @@ export function Schrittgespraech(props: {
   }
   const frage = gespraech.offen;
   const nachrichten = laufend?.eigene ? [...gespraech.nachrichten, laufend.eigene] : gespraech.nachrichten;
-  // Ticket 222: Im Verlauf steht nur das Lerngespräch.
+  // Ticket 554: Die Randleiste führt nur durchs Lerngespräch, der Nebenkontext steht im Verlauf als Block.
   const hauptnachrichten = nachrichten.filter((n) => !n.neben);
   // Ticket 475, entschieden am 24.12.2026 vom Gründer: Turnys Rückfrage zur Nebenfrage und die Zwischenfrage sperren nur,
   // solange sie offen dastehen. Schliesst die Person sie, geht es sofort mit der Lernfrage weiter.
-  const schliessenGibtFrei = wartetNeben === "zwischen" || wartetNeben?.startsWith("neben-") === true;
-  const nebenOffen = neben !== "zu" || (karte !== null && !gespraech.grobfragen.some((g) => g.laeuft));
+  const nebenOffen = neben !== "zu" || karte !== null;
   const gesperrt = wartetNeben !== null && (nebenOffen || !schliessenGibtFrei);
   // Ticket 110: Im Gespräch zur Abweichung wartet die offene Frage. Die Feinfrage beantwortet die Person an ihrer Karte.
   const abweichungLaeuft = gespraech.grobfragen.some((g) => g.laeuft);
@@ -1007,14 +1086,16 @@ export function Schrittgespraech(props: {
   // Ticket 263: Der Hauptchat nimmt ein Zitat, solange er ein Eingabefeld hat. Die Nebenfrage gibt es nur an einer Frage.
   const nebenfrageMoeglich =
     frage !== null && !props.planmodus && !props.frei && !abweichungLaeuft && !feinfrageOffen && grobfrageWartet(gespraech) === undefined;
-  // Ticket 222: Das Ziel "Nebenfenster" ist das Feld, das dort gerade steht: Wunsch zum Plan, Antwort an Turny oder Nebenfrage.
+  // Das zweite Ziel ist das Feld neben dem Lerngespräch: im Block der Wunsch zum Plan oder die Antwort an Turny, sonst die Nebenfrage.
   const anstreichen: Anstreichaktionen = {
     ziele: {
       hauptchat: !gesperrt && (props.frei === true || frage !== null),
       nebenfrage: props.planmodus === true || abweichungLaeuft || nebenfrageMoeglich,
     },
+    imBlock,
     zitieren,
     inMitschrift: mitschrift ? angestrichenInMitschrift : null,
+    neuOrdnen: mitschrift && !mitschrift.gesperrt && !mitschrift.schreibt ? () => ordnenOeffnen.current?.() : null,
   };
   const zitatkarten = (
     <>
@@ -1043,7 +1124,19 @@ export function Schrittgespraech(props: {
   /** Steht gerade ein Feld zum Schreiben da? Sonst bekommt "Session anpassen" eine eigene Zeile (Ticket 253). */
   const eingabefeld = laufend === null && !gesperrt && (props.frei === true || frage !== null);
 
-  /** Eine Nachricht mit ihren Knöpfen, im Verlauf oder im Nebenfenster. */
+  /** Ticket 554: "Rückgängig" unter "Plan geändert". */
+  async function planaenderungZurueck(nachrichtId: string) {
+    const ergebnis = await planaenderungZuruecknehmen(props.sessionId, nachrichtId);
+    if (!ergebnis.ok) window.alert(t(ergebnis.code === "bereits_erledigt" ? "planaenderung.fest" : "fehler.allgemein"));
+    await laden();
+    await props.planGeaendert?.();
+  }
+  const planaenderungszeile = (n: SessionNachricht) =>
+    n.planGeaendert && (
+      <Planaenderungszeile stand={n.planGeaendert} gesperrt={laufend !== null} zuruecknehmen={() => planaenderungZurueck(n.id)} />
+    );
+
+  /** Eine Nachricht mit ihren Knöpfen, im Verlauf oder in einem Block. */
   const zeigen = (n: SessionNachricht) => (
     <Fragment key={n.id}>
       <span id={`nachricht-${n.id}`} />
@@ -1067,6 +1160,7 @@ export function Schrittgespraech(props: {
             : null
         }
       />
+      {planaenderungszeile(n)}
       {gespraech.bewertungen
         .filter((b) => b.nachrichtId === n.id)
         .map((karte) => (
@@ -1113,32 +1207,8 @@ export function Schrittgespraech(props: {
     <Turnytext text={text} kategorie={null} fundstellen={[]} dokumente={gespraech.dokumente} oeffnen={belegOeffnen} />
   );
 
-  // Ticket 222: der Inhalt des Nebenfensters in der Reihenfolge, in der es geschah. Die Grobfrage steht an der Zeit
-  // der Eingabe, die sie auslöste. Was gerade abgeht, hängt am Ende, die Uhr des Browsers zählt dafür nicht.
+  // Ticket 222: der Inhalt des Nebenfensters in der Reihenfolge, in der es geschah.
   const nebeneintraege: { zeit: string; art: Nebenart; schluessel: string; inhalt: ReactNode }[] = [
-    ...gespraech.grobfragen.map((g) => {
-      const anlass = gespraech.nachrichten.find((n) => n.id === g.nachrichtId);
-      return {
-        zeit: anlass?.zeitpunkt ?? "",
-        art: "abweichung" as const,
-        schluessel: `grob-${g.nachrichtId}`,
-        inhalt: (
-          <>
-            {anlass && <p className="nebenfenster-anlass">{t("neben.anlass", { text: anlass.text })}</p>}
-            <Grobfragekarte
-              sessionId={props.sessionId}
-              grobfrage={g}
-              gesperrt={laufend !== null}
-              weiter={laden}
-              schliessen={() => void grobfrageSchliessen(g.nachrichtId)}
-              antworten={(text, vermutung) => void antworten(text, null, undefined, [], vermutung === null ? null : { vermutung })}
-            />
-          </>
-        ),
-      };
-    }),
-    // Nach den Grobfragen: Bei gleicher Zeit steht die Grobfrage vor dem Gespräch, das auf sie folgt.
-    ...gespraech.nachrichten.flatMap((n) => (n.neben ? [{ zeit: n.zeitpunkt, art: n.neben, schluessel: n.id, inhalt: zeigen(n) }] : [])),
     ...(gespraech.nebenfragen ?? []).map((n) => ({
       zeit: n.zeitpunkt ?? "",
       art: "nebenfrage" as const,
@@ -1157,15 +1227,13 @@ export function Schrittgespraech(props: {
     .map((e, i) => ({ ...e, i }))
     .sort((a, b) => (a.zeit < b.zeit ? -1 : a.zeit > b.zeit ? 1 : a.i - b.i));
   const letzteNebenart = nebeneintraege.at(-1)?.art ?? null;
-  const nebenSchreibt = laufend?.neben === true;
-  const nebenLeer = nebeneintraege.length === 0 && !nebenSchreibt && nebenLaufend === null && !zwischen.da;
+  const nebenLeer = nebeneintraege.length === 0 && nebenLaufend === null && !zwischen.da;
 
   /**
-   * Das Feld für den Wunsch zum Plan und für das Gespräch nach einer Abweichung, unten im Nebenfenster. Ticket 321: In
-   * der Karte steht statt des Hinweises Turnys Frage darüber, und der Knopf heisst "Plan ändern". Ticket 346: In der
-   * Karte steht der Hinweis als Platzhalter im Feld. Im Planmodus beendet "Weiter lernen" daneben den Planmodus.
+   * Das Feld für den Wunsch zum Plan und für das Gespräch nach einer Abweichung, unten im Block (Ticket 554). Der Hinweis
+   * steht als Platzhalter im Feld (Ticket 346). Im Planmodus beendet "Weiter lernen" daneben den Planmodus.
    */
-  const nebenform = (art: "planmodus" | "abweichung", inKarte = false) => (
+  const nebenform = (art: "planmodus" | "abweichung") => (
     <form
       className="zug-form"
       onSubmit={(e) => {
@@ -1173,7 +1241,6 @@ export function Schrittgespraech(props: {
         void antworten(nebenText, null);
       }}
     >
-      {!inKarte && <p className="klein leise">{t(`${art}.text`)}</p>}
       <Zitatkarten
         zitate={zitate.nebenfrage}
         entfernen={(stelle) => {
@@ -1191,7 +1258,7 @@ export function Schrittgespraech(props: {
       />
       <textarea
         aria-label={t(`${art}.eingabe`)}
-        placeholder={t(inKarte ? `${art}.text` : `${art}.eingabe`)}
+        placeholder={t(`${art}.text`)}
         rows={2}
         onPaste={(e) => {
           bildEinfuegen(e, gespraech.ohneBilder === true, (neu) => {
@@ -1217,7 +1284,7 @@ export function Schrittgespraech(props: {
           </button>
         )}
         <button type="submit" className="haupt">
-          {t(inKarte ? "planmodus.knopf" : "planmodus.senden")}
+          {t(art === "planmodus" ? "planmodus.knopf" : "planmodus.senden")}
         </button>
       </div>
     </form>
@@ -1243,19 +1310,13 @@ export function Schrittgespraech(props: {
       abgebrochen={ladenNachAbbruch}
     />
   ) : null;
-  // Ticket 321: Was in der Karte steht, steht nicht zugleich im Nebenfenster. Die Abweichung bleibt im Nebenfenster.
-  const karteNeben = karte !== null && !abweichungLaeuft;
-  const laufendInKarte = karte?.art === "plan" && laufend?.eigene?.neben === "plan";
-  const nebenfuss = karteNeben ? null : props.planmodus ? (
-    laufend ? null : nebenform("planmodus")
-  ) : abweichungLaeuft ? (
-    laufend ? null : nebenform("abweichung")
-  ) : nebenfrageform;
   // Ticket 321: der Inhalt der Karte. Sie zeigt, was seit der Nachricht an dieser Stelle geschah.
   const seit = gespraech.nachrichten.find((n) => n.id === karte?.anker)?.zeitpunkt ?? "";
   const turnyLaeuft = laufend && (
     <div aria-live="polite">
-      {(laufend.schritte.length > 0 || !sichtbarerTeil(laufend.turny)) && (
+      {/* Ticket 77: "Turny schreibt …" klappt die Arbeitsschritte auf, solange Turny antwortet, auch neben seinem Text. */}
+      {laufend.zeichnet && !sichtbarerTeil(laufend.turny) && <Zeichnetkarte />}
+      {(laufend.schritte.length > 0 || (!laufend.zeichnet && !sichtbarerTeil(laufend.turny))) && (
         <Arbeitsschritte schritte={laufend.schritte} laufend dokumente={gespraech.dokumente} />
       )}
       {sichtbarerTeil(laufend.turny) && (
@@ -1263,14 +1324,77 @@ export function Schrittgespraech(props: {
       )}
     </div>
   );
-  const karteninhalt =
-    karte?.art === "plan" ? (
-      <>
-        <p className="nebenkarte-frage">{t("planmodus.frage")}</p>
-        {gespraech.nachrichten.filter((n) => n.neben === "plan" && n.zeitpunkt > seit).map(zeigen)}
-        {laufendInKarte && laufend.eigene && zeigen(laufend.eigene)}
-        {laufendInKarte && turnyLaeuft}
-        {laufendInKarte && (
+  const karteninhalt = (
+    <>
+      {(gespraech.nebenfragen ?? [])
+        .filter((n) => (n.zeitpunkt ?? "") > seit)
+        .map((n) => (
+          <Nebenfrageblock key={n.id} nebenfrage={n} turnytext={nebenTurnytext} />
+        ))}
+      {nebenLaufend && (
+        <>
+          <Nebenzeile wer="du" text={nebenLaufend.eigene} zitate={nebenLaufend.zitate} bilder={nebenLaufend.bilder} />
+          <Nebenzeile wer="turny" text={sichtbarerTeil(nebenLaufend.turny) ? nebenTurnytext(nebenLaufend.turny) : t(nebenLaufend.zeichnet ? "diagramm.zeichnet_gerade" : "schritt.schreibt")} laeuft />
+        </>
+      )}
+      {nebenfrageform}
+    </>
+  );
+
+  // Ticket 554, entschieden am 27.12.2026 vom Gründer: Planwünsche und Gespräche über die Motivation stehen im Verlauf an
+  // ihrer Stelle, als grauer Block, den Turny beim Lernen nicht liest. Was aufeinander folgt, ist ein Block.
+  type Block = { neben: Neben; nachrichten: SessionNachricht[] };
+  const abschnitte: (Block | { neben: null; nachricht: SessionNachricht })[] = [];
+  const blockAmEnde = (art: Neben): Block => {
+    const letzter = abschnitte.at(-1);
+    if (letzter?.neben === art) return letzter;
+    const neu: Block = { neben: art, nachrichten: [] };
+    abschnitte.push(neu);
+    return neu;
+  };
+  for (const n of nachrichten) {
+    if (n.neben) blockAmEnde(n.neben).nachrichten.push(n);
+    else abschnitte.push({ neben: null, nachricht: n });
+  }
+  // Das Eingabefeld steht im letzten Block. Gibt es dort noch keinen, etwa nach "Plan ändern", entsteht er leer.
+  const feldArt = props.planmodus ? "plan" : abweichungLaeuft ? "abweichung" : null;
+  if (feldArt && !gespraech.abschluss) blockAmEnde(feldArt);
+  const juengsterBlock = abschnitte.filter((a) => a.neben !== null).at(-1);
+  const nebenblock = (block: Block, amEnde: boolean) => {
+    const schluessel = block.nachrichten[0]?.id ?? "neu";
+    const schreibt = amEnde && laufend?.neben === true;
+    return (
+      <Nebenblock
+        key={schluessel}
+        art={block.neben}
+        offen={schreibt || (geklappt[schluessel] ?? block === juengsterBlock)}
+        klappen={(offen) => {
+          setGeklappt((alt) => ({ ...alt, [schluessel]: offen }));
+        }}
+        zugeklappt={block.nachrichten.filter((n) => n.planGeaendert).slice(-1).map((n) => <Fragment key={n.id}>{planaenderungszeile(n)}</Fragment>)}
+      >
+        {block.nachrichten.length === 0 && block.neben === "plan" && <p className="nebenblock-frage">{t("planmodus.frage")}</p>}
+        {block.nachrichten.map((n) => {
+          const grobfrage = gespraech.grobfragen.find((g) => g.nachrichtId === n.id);
+          return (
+            <Fragment key={n.id}>
+              {zeigen(n)}
+              {grobfrage && (
+                <Grobfragekarte
+                  sessionId={props.sessionId}
+                  grobfrage={grobfrage}
+                  gesperrt={laufend !== null}
+                  weiter={laden}
+                  schliessen={() => void grobfrageSchliessen(n.id)}
+                  antworten={(text, vermutung) => void antworten(text, null, undefined, [], vermutung === null ? null : { vermutung })}
+                />
+              )}
+            </Fragment>
+          );
+        })}
+        {schreibt && turnyLaeuft}
+        {/* Ist "Frage" gesperrt, fehlt dort das Viereck zum Abbrechen. */}
+        {schreibt && gesperrt && (
           <div className="zug-knoepfe">
             <span className="wachsen" />
             <button
@@ -1284,24 +1408,10 @@ export function Schrittgespraech(props: {
             </button>
           </div>
         )}
-        {props.planmodus && !laufend && nebenform("planmodus", true)}
-      </>
-    ) : (
-      <>
-        {(gespraech.nebenfragen ?? [])
-          .filter((n) => (n.zeitpunkt ?? "") > seit)
-          .map((n) => (
-            <Nebenfrageblock key={n.id} nebenfrage={n} turnytext={nebenTurnytext} />
-          ))}
-        {nebenLaufend && (
-          <>
-            <Nebenzeile wer="du" text={nebenLaufend.eigene} zitate={nebenLaufend.zitate} bilder={nebenLaufend.bilder} />
-            <Nebenzeile wer="turny" text={sichtbarerTeil(nebenLaufend.turny) ? nebenTurnytext(nebenLaufend.turny) : t("schritt.schreibt")} laeuft />
-          </>
-        )}
-        {nebenfrageform}
-      </>
+        {amEnde && !laufend && feldArt === block.neben && nebenform(feldArt === "plan" ? "planmodus" : "abweichung")}
+      </Nebenblock>
     );
+  };
   return (
     <EvidenzKontext value={evidenzOeffnen}>
     <AnstreichKontext value={anstreichen}>
@@ -1312,14 +1422,16 @@ export function Schrittgespraech(props: {
         <div className="schritt-gespraech">
           <Randleiste nachrichten={hauptnachrichten} />
           <section ref={verlauf.rahmen} className="schritt-verlauf" aria-label={t("schritt.gespraech")}>
-            {/* Ticket 321: Die Nachricht, an der Nebenfrage oder "Plan ändern" entstand, ist grün umrandet. */}
-            {hauptnachrichten.map((n) =>
-              n.id === marke ? (
-                <div key={n.id} ref={setMarkeElement} className="nachricht-marke">
-                  {zeigen(n)}
+            {/* Ticket 321: Die Nachricht, an der die Nebenfrage entstand, ist grün umrandet. */}
+            {abschnitte.map((a) =>
+              a.neben ? (
+                nebenblock(a, a === abschnitte.at(-1))
+              ) : a.nachricht.id === marke ? (
+                <div key={a.nachricht.id} ref={setMarkeElement} className="nachricht-marke">
+                  {zeigen(a.nachricht)}
                 </div>
               ) : (
-                zeigen(n)
+                zeigen(a.nachricht)
               ),
             )}
             {gespraech.abschluss && (
@@ -1328,21 +1440,10 @@ export function Schrittgespraech(props: {
             {gespraech.abschluss?.rueckmeldung && (
               <Rueckmeldungskarte rueckmeldung={gespraech.abschluss.rueckmeldung} />
             )}
-            {laufend && !laufend.neben && (
-              <div aria-live="polite">
-                {/* Ticket 77: "Turny schreibt …" klappt die Arbeitsschritte auf, solange Turny antwortet, auch neben seinem Text. */}
-                {(laufend.schritte.length > 0 || !sichtbarerTeil(laufend.turny)) && (
-                  <Arbeitsschritte schritte={laufend.schritte} laufend dokumente={gespraech.dokumente} />
-                )}
-                {sichtbarerTeil(laufend.turny) && (
-                  <Turnytext text={laufend.turny} kategorie={null} fundstellen={[]} dokumente={gespraech.dokumente} oeffnen={belegOeffnen} />
-                )}
-              </div>
-            )}
+            {laufend && !laufend.neben && turnyLaeuft}
             {karte && (
               <Nebenkarte
-                titel={t(karte.art === "plan" ? "planmodus.knopf" : "nebenfrage.titel")}
-                ort={karte.ort}
+                titel={t("nebenfrage.titel")}
                 anker={karte.anker !== null && karte.anker === marke ? markeElement : null}
                 schliessen={karteSchliessen}
                 beiEscape={karteEscape}
@@ -1359,7 +1460,7 @@ export function Schrittgespraech(props: {
       <aside ref={seite} className={`schritt-seite${neben === "gross" ? " neben-gross" : ""}`}>
         <Breitengriff />
         <div className="schritt-reiter" role="tablist" aria-label={t("schritt.reiter")}>
-          {(["antwort", "viewer"] as const).map((r) => (
+          {(["antwort", "viewer", "plan"] as const).map((r) => (
             <button
               key={r}
               type="button"
@@ -1388,14 +1489,14 @@ export function Schrittgespraech(props: {
           groesse={neben}
           setzen={nebenSetzen}
           // Ticket 321: Wartet Turny in der Karte, öffnet der Hinweis die Karte wieder.
-          wartet={wartetNeben !== null && !karteNeben}
+          wartet={schliessenGibtFrei && karte === null}
           oeffnen={() => {
-            if (wartetNeben === "plan") karteOeffnen("plan");
-            else if (wartetNeben?.startsWith("neben-")) karteOeffnen("nebenfrage");
+            if (wartetNeben?.startsWith("neben-")) karteOeffnen();
             else nebenSetzen("normal");
           }}
           rahmen={nebenVerlauf.rahmen}
-          fuss={nebenfuss}
+          // Ticket 321: Was in der Karte steht, steht nicht zugleich im Nebenfenster.
+          fuss={karte ? null : nebenfrageform}
         >
           {nebenLeer && <p className="klein leise">{t("neben.leer")}</p>}
           {nebeneintraege.map((e, i) => (
@@ -1404,27 +1505,11 @@ export function Schrittgespraech(props: {
               {e.inhalt}
             </Fragment>
           ))}
-          {laufend?.neben && laufend.eigene && !laufendInKarte && (
-            <>
-              {laufend.eigene.neben && laufend.eigene.neben !== letzteNebenart && <Nebenmarke art={laufend.eigene.neben} />}
-              {zeigen(laufend.eigene)}
-            </>
-          )}
-          {nebenSchreibt && !laufendInKarte && (
-            <div aria-live="polite">
-              {(laufend.schritte.length > 0 || !sichtbarerTeil(laufend.turny)) && (
-                <Arbeitsschritte schritte={laufend.schritte} laufend dokumente={gespraech.dokumente} />
-              )}
-              {sichtbarerTeil(laufend.turny) && (
-                <Turnytext text={laufend.turny} kategorie={null} fundstellen={[]} dokumente={gespraech.dokumente} oeffnen={belegOeffnen} />
-              )}
-            </div>
-          )}
-          {nebenLaufend && karte?.art !== "nebenfrage" && (
+          {nebenLaufend && !karte && (
             <>
               {letzteNebenart !== "nebenfrage" && <Nebenmarke art="nebenfrage" />}
               <Nebenzeile wer="du" text={nebenLaufend.eigene} zitate={nebenLaufend.zitate} bilder={nebenLaufend.bilder} />
-              <Nebenzeile wer="turny" text={sichtbarerTeil(nebenLaufend.turny) ? nebenTurnytext(nebenLaufend.turny) : t("schritt.schreibt")} laeuft />
+              <Nebenzeile wer="turny" text={sichtbarerTeil(nebenLaufend.turny) ? nebenTurnytext(nebenLaufend.turny) : t(nebenLaufend.zeichnet ? "diagramm.zeichnet_gerade" : "schritt.schreibt")} laeuft />
             </>
           )}
           <Zwischenfragekarte sessionId={props.sessionId} wartet={laufend !== null} melden={setZwischen} />
@@ -1676,7 +1761,9 @@ export function Schrittgespraech(props: {
                 {turnyWeg?.weg === "diagramm" && !gesperrt && (
                   <Visualisierungsauswahl
                     key={turnyWeg.nr}
+                    sessionId={props.sessionId}
                     text={turnyWeg.text}
+                    sofort={turnyWeg.zeichnen}
                     schritt={props.schritt ?? null}
                     erzeugen={(d) => void diagrammErzeugen(d)}
                     schliessen={() => {
@@ -1686,7 +1773,7 @@ export function Schrittgespraech(props: {
                 )}
               </>
             )}
-            {gesperrt && (neben !== "zu" || karteNeben) && (
+            {gesperrt && (
               <div className="neben-sperre" role="status">
                 {t(schliessenGibtFrei ? "neben.sperre_schliessbar" : "neben.sperre")}
               </div>
@@ -1702,11 +1789,25 @@ export function Schrittgespraech(props: {
             {fehler && (
               <Fehlermeldung
                 text={t(fehler === true ? "turny.fehler" : `turny.${fehler}`)}
-                meldbar={fehler === true}
+                meldbar={fehler === true || fehler === "sprung_gescheitert"}
                 {...(fehler === "kein_schluessel" ? { klasse: "turny-gesperrt" } : {})}
-              />
+              >
+                {fehler === "diagramm_unbrauchbar" && (
+                  <NochmalZeichnen
+                    klick={() => {
+                      if (letztesDiagramm.current) void diagrammErzeugen(letztesDiagramm.current);
+                      else {
+                        setFehler(false);
+                        turnyFragen("diagramm");
+                      }
+                    }}
+                  />
+                )}
+              </Fehlermeldung>
             )}
           </div>
+        ) : reiter === "plan" ? (
+          props.plan
         ) : (
           <Viewer
             sessionId={props.sessionId}
@@ -1719,7 +1820,7 @@ export function Schrittgespraech(props: {
               aendern: mitschriftSpeichern,
               setzen: setMitschrift,
               zurueck: () => void mitschriftEinenZurueck(),
-              gruppieren: { starten: mitschriftGruppieren },
+              ordnen: { starten: mitschriftOrdnen, oeffnen: ordnenOeffnen },
               ...(kontext
                 ? {
                     lesen: { an: kontext.mitschriftAn, setzen: mitschriftLesenSetzen },
@@ -1765,15 +1866,16 @@ export type Oeffnen = (dokument: BelegDokument, beleg: Beleg, bereich?: Zeichenb
 const REITER_NAME = {
   antwort: "schritt.reiter.antwort",
   viewer: "schritt.reiter.viewer",
+  plan: "schritt.reiter.plan",
 } as const;
 
-/** Ticket 243: Sprechblase und Auge vor den Reitern, vom Nutzer gewünscht. */
-const REITER_ICON = { antwort: "chat_bubble", viewer: "visibility" } as const;
+/** Ticket 243: Sprechblase und Auge vor den Reitern, vom Nutzer gewünscht. Der Plan trägt sein Symbol der Themenseite. */
+const REITER_ICON = { antwort: "chat_bubble", viewer: "visibility", plan: "account_tree" } as const;
 
 /** Ob Turnys Text schon etwas fürs Gespräch enthält: eine Aussage oder einen Hinweis. */
 function sichtbarerTeil(text: string): boolean {
   const z = antwortZerlegen(text);
-  return z.abschnitte.length > 0 || z.hinweis !== undefined || z.diagramme !== undefined;
+  return z.abschnitte.length > 0 || z.hinweis !== undefined || z.diagramme !== undefined || z.zeichnet === true || z.fachzeichen !== undefined;
 }
 
 /**
@@ -1931,7 +2033,7 @@ function Nachricht(props: {
   }
   // Ticket 77: Turnys Arbeitsschritte hinter einer eingeklappten Zeile an der Antwort.
   const schritte = <Arbeitsschritte schritte={n.arbeitsschritte ?? []} laufend={false} dokumente={props.dokumente} />;
-  // Die Frage selbst steht im Bereich "Deine Antwort". Eine Nachricht nur mit Frage zeigt das Gespräch darum nicht,
+  // Die Frage selbst steht im Bereich "Frage". Eine Nachricht nur mit Frage zeigt das Gespräch darum nicht,
   // nur ihre Arbeitsschritte.
   if (!sichtbarerTeil(n.text)) return schritte;
   const m = props.mitschrift;
@@ -2452,6 +2554,8 @@ function Turnytext(props: {
         <Widerspruchskarte widerspruch={zerlegt.widerspruch} urteile={urteile} dokumente={props.dokumente} oeffnen={props.oeffnen} />
       )}
       {zerlegt.diagramme?.map((quelltext, i) => <Diagramm key={i} quelltext={quelltext} />)}
+      {zerlegt.zeichnet && <Zeichnetkarte />}
+      {zerlegt.fachzeichen?.map((f, i) => <Fachzeichenbild key={i} art={f.art} quelltext={f.quelltext} />)}
       {hinweis && hinweis.abschnitte.length > 0 && (
         <div className="hinweiskarte" role="note" aria-label={t("schritt.hinweis.karte")}>
           <span className="hinweiskarte-titel">

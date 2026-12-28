@@ -8,7 +8,7 @@ async function textOeffnen(page: Page, name: string, text: string) {
   await themaVorbereiten(page, "Kardiologie");
   const nav = await leisteOeffnen(page);
   await nav.getByRole("button", { name: "Kardiologie", exact: true }).click();
-  await page.getByRole("region", { name: de["dokumente.titel"] }).getByRole("button", { name: de["dokumente.hochladen"] }).click();
+  await page.getByRole("region", { name: de["dokumente.titel"] }).getByRole("button", { name: de["start.erstellen.dokument"] }).click();
   const dialog = page.getByRole("dialog", { name: de["upload.titel"] });
   await dialog.getByLabel(de["upload.datei_waehlen"]).setInputFiles({ name, mimeType: "text/plain", buffer: Buffer.from(text) });
   await dialog.getByRole("checkbox", { name: de["zustimmung.nicht_vertraulich.text"] }).check();

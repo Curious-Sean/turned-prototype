@@ -27,8 +27,11 @@ import {
   type LernzielAendern,
   type SicherheitZahl,
   diagrammSchema,
+  schaltplanSchema,
+  type Schaltplan,
   type Diagramm,
   type KontoLoeschen,
+  type TurnedZuruecksetzen,
   type BefindenEingabe,
   type ZwischenfrageAntwortEingabe,
   type ZwischenfrageAntwort,
@@ -50,6 +53,17 @@ import {
   type WebsucheAnfrage,
   type WebsucheVorschlag,
   inhaltEintragSchema,
+  planungSchema,
+  type Planung,
+  type PlanungLerntermin,
+  type PlanungTeilAendern,
+  type PlanungZeitAendern,
+  zielGenauerSchema,
+  type ZielGenauer,
+  tagebuchBlattSchema,
+  type TagebuchAendern,
+  type TagebuchArt,
+  type TagebuchBlatt,
   tagesTodosSchema,
   schritteVorschlagSchema,
   type SchritteVorschlag,
@@ -62,6 +76,8 @@ import {
   type SkizzeSzene,
   type Attrappe,
   type DiagrammEingabe,
+  turnysZeichnungSchema,
+  type TurnysZeichnung,
   type NebenfrageEingabe,
   dokumentHochgeladenSchema,
   type DokumentHochgeladen,
@@ -141,6 +157,7 @@ import {
   type Lernzeitziel,
   type Profil,
   ordnerSchema,
+  terminErledigtSchema,
   terminSchema,
   externeKalenderSchema,
   themaSchema,
@@ -156,6 +173,7 @@ import {
   type ExterneKalender,
   type TerminAendern,
   type TerminAnlegen,
+  type TerminErledigt,
   type TodoAendern,
   type TodoAnlegen,
   type Thema,
@@ -174,6 +192,7 @@ import {
   type Lernziel,
   type LernzieleSpeichern,
   type LernzielVorschlag,
+  type VorschlagImThema,
   type VorschlagOhneThema,
   exaktVorschlagSchema,
   type ExaktVorschlag,
@@ -190,11 +209,15 @@ import {
   type SessionKurz,
   type SessionStarten,
   modellseiteSchema,
+  chatgptAdresseSchema,
   modellzugangSchema,
   dienstschluesselSchema,
   type Dienst,
   type DienstschluesselStand,
+  type ChatGptModelle,
   type ClaudeCodeSpeichern,
+  type ClaudeCodeVorgang,
+  claudeCodeVorgangSchema,
   type Modellzugang,
   type ModellzugangSpeichern,
   type ModelleSpeichern,
@@ -220,14 +243,15 @@ import {
   type Karteikarte,
   type KartenErstellen,
   mitschriftSchema,
-  neuGruppiertSchema,
+  neuGeordnetSchema,
   kontextSchema,
   type Kontext,
   type KontextAendern,
   type InDieMitschrift,
   type Mitschrift,
   type MitschriftAendern,
-  type NeuGruppiert,
+  type MitschriftOrdnen,
+  type NeuGeordnet,
   kartenFrageSchema,
   kartenthemaSchema,
   wiederholenAuswahlSchema,
@@ -437,6 +461,11 @@ export async function kontoLoeschen(passwort: string): Promise<Ergebnis<null>> {
   );
 }
 
+/** "Turned zurücksetzen" (Ticket 623): löscht alle Inhalte sofort und endgültig, auf Wunsch auch die Einstellungen. Das Konto bleibt. */
+export async function turnedZuruecksetzen(eingabe: TurnedZuruecksetzen): Promise<Ergebnis<null>> {
+  return ohneInhalt(await senden("/api/konto/zuruecksetzen", eingabe));
+}
+
 /** Adresse von "Meine Daten herunterladen" (Ticket 40). Ein Link darauf lädt das ZIP herunter. */
 export const DATEN_EXPORT = "/api/export";
 
@@ -571,6 +600,51 @@ export async function claudeCodeAusschalten(): Promise<Ergebnis<Modellzugang>> {
   return lesen(await abrufen("/api/modellzugang/claude-code", { method: "DELETE", credentials: "same-origin" }), modellzugangSchema);
 }
 
+/** Ticket 618, nur in der Desktop-App: Stand beim Holen und Anmelden von Claude Code. */
+export async function claudeCodeVorgangLaden(): Promise<Ergebnis<ClaudeCodeVorgang>> {
+  return lesen(await holen("/api/modellzugang/claude-code/vorgang"), claudeCodeVorgangSchema);
+}
+
+/** Ticket 618: holt Claude Code von Anthropic und beginnt danach die Anmeldung. */
+export async function claudeCodeHolen(): Promise<Ergebnis<ClaudeCodeVorgang>> {
+  return lesen(await senden("/api/modellzugang/claude-code/holen", {}), claudeCodeVorgangSchema);
+}
+
+/** Ticket 618: Claude Code öffnet seine Anmeldung im Browser. `konsole`: mit einem API-Konto statt mit dem Claude-Abo. */
+export async function claudeCodeAnmelden(konsole: boolean): Promise<Ergebnis<ClaudeCodeVorgang>> {
+  return lesen(await senden("/api/modellzugang/claude-code/anmelden", { konsole }), claudeCodeVorgangSchema);
+}
+
+/** Ticket 622: Der Browser blieb zu, die Anmeldung beginnt neu in einem Fenster von Claude Code. */
+export async function claudeCodeImFenster(): Promise<Ergebnis<ClaudeCodeVorgang>> {
+  return lesen(await senden("/api/modellzugang/claude-code/fenster", {}), claudeCodeVorgangSchema);
+}
+
+/** Ticket 618: bricht das Holen oder Anmelden ab. */
+export async function claudeCodeAbbrechen(): Promise<Ergebnis<ClaudeCodeVorgang>> {
+  return lesen(await senden("/api/modellzugang/claude-code/abbrechen", {}), claudeCodeVorgangSchema);
+}
+
+/** Ticket 584: beginnt die Anmeldung mit ChatGPT und liefert die Seite von OpenAI. `neu`: ein anderes ChatGPT-Konto. */
+export async function chatgptAnmelden(neu: boolean): Promise<Ergebnis<{ adresse: string }>> {
+  return lesen(await senden("/api/modellzugang/chatgpt/anmelden", { neu }), chatgptAdresseSchema);
+}
+
+/** Ticket 584: speichert die Modelle und startet den Selbsttest. */
+export async function chatgptModelleSpeichern(wahl: ChatGptModelle): Promise<Ergebnis<Modellzugang>> {
+  return lesen(await senden("/api/modellzugang/chatgpt/modelle", wahl, "PUT"), modellzugangSchema);
+}
+
+/** Ticket 584: lädt die Modellliste neu und startet den Selbsttest. */
+export async function chatgptPruefen(): Promise<Ergebnis<Modellzugang>> {
+  return lesen(await senden("/api/modellzugang/chatgpt/pruefen", {}), modellzugangSchema);
+}
+
+/** Ticket 584: meldet ChatGPT ab und widerruft die Anmeldung bei OpenAI. */
+export async function chatgptAbmelden(): Promise<Ergebnis<Modellzugang>> {
+  return lesen(await abrufen("/api/modellzugang/chatgpt", { method: "DELETE", credentials: "same-origin" }), modellzugangSchema);
+}
+
 /** Ticket 202: die eigenen Schlüssel der Person für Dienste neben den Sprachmodellen, heute Jev. */
 export async function dienstschluesselLaden(): Promise<Ergebnis<DienstschluesselStand>> {
   return lesen(await holen("/api/dienstschluessel"), dienstschluesselSchema);
@@ -633,6 +707,11 @@ export async function themaAnlegen(eingabe: ThemaAnlegen): Promise<Ergebnis<Them
 /** Verschiebt ein Thema oder ändert Felder seines Rahmens. */
 export async function themaAendern(id: string, aenderung: ThemaAendern): Promise<Ergebnis<Thema>> {
   return lesen(await senden(`/api/themen/${encodeURIComponent(id)}`, aenderung, "PATCH"), themaSchema);
+}
+
+/** Ticket 560: Der Server zeichnet einen Schaltplan aus CircuiTikZ. */
+export async function schaltplanZeichnen(quelltext: string): Promise<Ergebnis<Schaltplan>> {
+  return lesen(await senden("/api/schaltplan", { quelltext }), schaltplanSchema);
 }
 
 /** Ticket 420: Turny sucht zur Umschreibung unter Exakt-Werte die Zahlen im Material. Gibt das Thema mit der Liste zurück. */
@@ -827,6 +906,16 @@ export async function inhalteLaden(art: InhaltArt): Promise<Ergebnis<InhaltEintr
   return lesen(await holen(`/api/inhalte/${art}`), z.array(inhaltEintragSchema));
 }
 
+/** Ticket 582: Rückblick auf einen Tag oder eine Woche, mit dem gerechneten Überblick. */
+export async function tagebuchLaden(art: TagebuchArt, datum: string): Promise<Ergebnis<TagebuchBlatt>> {
+  return lesen(await holen(`/api/tagebuch/${art}/${datum}`), tagebuchBlattSchema);
+}
+
+/** Ticket 582: speichert die geänderten Antworten. `verlassen`: Die Person verlässt gerade das Formular oder die Seite. */
+export async function tagebuchSpeichern(art: TagebuchArt, datum: string, aenderung: TagebuchAendern, verlassen = false): Promise<Ergebnis<null>> {
+  return ohneInhalt(await senden(`/api/tagebuch/${art}/${datum}`, aenderung, "PATCH", undefined, verlassen));
+}
+
 /** Ticket 152: "Speichern" unter einer Antwort mit Diagramm legt jedes Diagramm darin unter Diagramme ab. */
 export async function antwortDiagrammeSpeichern(nachrichtId: string): Promise<Ergebnis<Diagramm[]>> {
   return lesen(await senden("/api/diagramme/aus-antwort", { nachrichtId }), z.array(diagrammSchema));
@@ -863,8 +952,14 @@ export function skizzeBildAdresse(id: string): string {
   return `/api/skizzen/${encodeURIComponent(id)}/bild${fassung === undefined ? "" : `?v=${String(fassung)}`}`;
 }
 
-export async function ordnerAnlegen(name: string, oberordnerId: string | null = null): Promise<Ergebnis<Ordner>> {
-  return lesen(await senden("/api/ordner", { name, oberordnerId } satisfies OrdnerAnlegen), ordnerSchema);
+/** Ticket 577: legt die Skizze einer Seite in einen Ordner ihres Themas, mit null direkt ins Thema. */
+export async function skizzeEinordnen(id: string, ordnerId: string | null): Promise<{ ok: boolean }> {
+  return ohneInhalt(await senden(`/api/skizzen/${encodeURIComponent(id)}/ordner`, { ordnerId }, "PATCH"));
+}
+
+/** Mit `themaId` entsteht der Ordner innerhalb dieses Themas (Ticket 577). */
+export async function ordnerAnlegen(name: string, oberordnerId: string | null = null, themaId: string | null = null): Promise<Ergebnis<Ordner>> {
+  return lesen(await senden("/api/ordner", { name, oberordnerId, themaId } satisfies OrdnerAnlegen), ordnerSchema);
 }
 
 /** Benennt einen Ordner um, verschiebt ihn oder beides (Ticket 98). `oberordnerId` null: auf die oberste Ebene. */
@@ -916,6 +1011,11 @@ export async function terminLoeschen(id: string): Promise<Ergebnis<null>> {
   );
 }
 
+/** Ticket 595: "Erledigt" löscht den Termin und sagt, ob damit die Planung seines Themas endet. */
+export async function terminErledigen(id: string): Promise<Ergebnis<TerminErledigt>> {
+  return lesen(await senden(`/api/termine/${encodeURIComponent(id)}/erledigt`, {}), terminErledigtSchema);
+}
+
 /** Ticket 393: die externen Kalender der Person, ohne Link, und ihre Termine. */
 export async function externeKalenderLaden(): Promise<Ergebnis<ExterneKalender>> {
   return lesen(await holen("/api/kalender-extern"), externeKalenderSchema);
@@ -952,6 +1052,44 @@ export async function tagesTodosLaden(): Promise<Ergebnis<TagesTodos>> {
   return lesen(await holen("/api/tages-todos"), tagesTodosSchema);
 }
 
+/** Ticket 583: der Plan der Person. */
+export async function planungLaden(): Promise<Ergebnis<Planung>> {
+  return lesen(await holen("/api/planung"), planungSchema);
+}
+
+export async function planungZeitSpeichern(aenderung: PlanungZeitAendern, verlassen = false): Promise<Ergebnis<null>> {
+  return ohneInhalt(await senden("/api/planung/zeit", aenderung, "PATCH", undefined, verlassen));
+}
+
+/** Ticket 583: nimmt ein Thema in den Plan. Antwort: der ganze Plan. */
+export async function planungThemaWaehlen(themaId: string): Promise<Ergebnis<Planung>> {
+  return lesen(await senden("/api/planung/themen", { themaId }), planungSchema);
+}
+
+export async function planungTeilSpeichern(id: string, aenderung: PlanungTeilAendern, verlassen = false): Promise<Ergebnis<null>> {
+  return ohneInhalt(await senden(`/api/planung/themen/${encodeURIComponent(id)}`, aenderung, "PATCH", undefined, verlassen));
+}
+
+/** Ticket 583: nimmt ein Thema aus dem Plan, seine Angaben kommen in den Papierkorb. */
+export async function planungTeilEntfernen(id: string): Promise<Ergebnis<null>> {
+  return ohneInhalt(await entfernen(`/api/planung/themen/${encodeURIComponent(id)}`));
+}
+
+/** Ticket 583: "Ziel genauer machen", schickt die Antwort an den KI-Anbieter. */
+export async function zielGenauer(id: string, antwort: string): Promise<Ergebnis<ZielGenauer>> {
+  return lesen(await senden(`/api/planung/themen/${encodeURIComponent(id)}/ziel-genauer`, { antwort }), zielGenauerSchema);
+}
+
+/** Ticket 600: legt die Planung aller Themen mit ihren künftigen Lernterminen in den Papierkorb. */
+export async function planungAbbrechen(): Promise<Ergebnis<null>> {
+  return ohneInhalt(await entfernen("/api/planung"));
+}
+
+/** Ticket 583: trägt die bestätigten Lerntermine ein, anstelle der künftigen aus der Planung. */
+export async function lerntermineBestaetigen(lerntermine: PlanungLerntermin[]): Promise<Ergebnis<null>> {
+  return ohneInhalt(await senden("/api/planung/lerntermine", { lerntermine }, "PUT"));
+}
+
 /** Ticket 359: "Zurückholen" mit einer ID, "Alle zurückholen" mit allen grauen. */
 export async function tagesTodosZurueckholen(ids: string[]): Promise<Ergebnis<TagesTodos>> {
   return lesen(await senden("/api/tages-todos/zurueckholen", { ids }), tagesTodosSchema);
@@ -977,8 +1115,8 @@ function entfernen(pfad: string): Promise<Response> {
 }
 
 /** Ticket 99: "Löschen" an einer Notiz, Skizze, einem Diagramm oder Todo legt den Eintrag in den Papierkorb. */
-export async function inPapierkorbLegen(art: "notiz" | "skizze" | "diagramm" | "todo", id: string): Promise<Ergebnis<null>> {
-  const pfad = { notiz: "notizen", skizze: "skizzen", diagramm: "diagramme", todo: "todos" }[art];
+export async function inPapierkorbLegen(art: "notiz" | "skizze" | "diagramm" | "todo" | "tagebuch", id: string): Promise<Ergebnis<null>> {
+  const pfad = { notiz: "notizen", skizze: "skizzen", diagramm: "diagramme", todo: "todos", tagebuch: "tagebuch" }[art];
   return ohneInhalt(await entfernen(`/api/${pfad}/${encodeURIComponent(id)}`));
 }
 
@@ -1151,9 +1289,9 @@ export async function dokumentHochladen(
 }
 
 /** Turny schlägt Lernziele vor, aus dem Material des Themas oder ohne Material aus dem Namen. Speichert nichts. */
-export async function lernzielVorschlagHolen(themaId: string): Promise<Ergebnis<LernzielVorschlag[]>> {
+export async function lernzielVorschlagHolen(themaId: string, eingabe: VorschlagImThema = {}): Promise<Ergebnis<LernzielVorschlag[]>> {
   return lesen(
-    await senden(`/api/themen/${encodeURIComponent(themaId)}/lernziele/vorschlag`, {}),
+    await senden(`/api/themen/${encodeURIComponent(themaId)}/lernziele/vorschlag`, eingabe),
     lernzielVorschlagListeSchema,
   );
 }
@@ -1211,6 +1349,22 @@ export async function sessionPfeileSpeichern(sessionId: string, pfeile: Lernziel
  */
 export async function pfadSetzen(sessionId: string, eingabe: PfadSetzen): Promise<Ergebnis<Session>> {
   return lesen(await senden(`/api/sessions/${encodeURIComponent(sessionId)}/pfad`, eingabe, "PUT"), sessionSchema);
+}
+
+/**
+ * Tickets 553 und 593: "Als Nächstes lernen". Turny wechselt sofort zum Lernziel, als Stream. `bereits_erledigt`: Das
+ * Lernziel ist schon an der Reihe oder abgeschlossen, es kommt nichts.
+ */
+export async function alsNaechstesLernen(
+  sessionId: string,
+  lernziel: string,
+  beiEreignis: (e: TurnyEreignis) => void,
+  signal?: AbortSignal,
+): Promise<"bereits_erledigt" | "gelesen"> {
+  const antwort = await senden(`/api/sessions/${encodeURIComponent(sessionId)}/als-naechstes`, { lernziel }, "POST", signal);
+  if (antwort.status === 409) return "bereits_erledigt";
+  await ereignisseLesen(antwort, beiEreignis);
+  return "gelesen";
 }
 
 /** Ticket 218: "Vorschlag von Turny", zurück zu Turnys letztem eigenen Vorschlag. */
@@ -1303,6 +1457,11 @@ export async function planmodusSchalten(id: string, an: boolean): Promise<Ergebn
   return lesen(await senden(`/api/sessions/${encodeURIComponent(id)}/planmodus`, { an }), sessionSchema);
 }
 
+/** Ticket 554: "Rückgängig" unter "Plan geändert" stellt den Plan vor Turnys Änderung her. */
+export async function planaenderungZuruecknehmen(id: string, nachrichtId: string): Promise<Ergebnis<Session>> {
+  return lesen(await senden(`/api/sessions/${encodeURIComponent(id)}/planaenderungen/${encodeURIComponent(nachrichtId)}/rueckgaengig`, {}), sessionSchema);
+}
+
 /** Turny schneidet den Plan der Session. Hat sie schon einen, bleibt er. */
 export async function planErstellen(id: string): Promise<Ergebnis<Session>> {
   return lesen(await senden(`/api/sessions/${encodeURIComponent(id)}/plan`, {}), sessionSchema);
@@ -1338,9 +1497,10 @@ export function sessionVerlassen(sessionId: string): void {
 let verlassen: Promise<void> = Promise.resolve();
 
 /** Ticket 258: die Sessions und Kartendecks, die zur Eingabe auf der Übersicht passen, das Passendste zuerst. */
-export async function lernsucheLaden(anfrage: string): Promise<Ergebnis<Lernsuche>> {
+/** `themaId`: nur Sessions und Karten dieses Themas (Ticket 570). */
+export async function lernsucheLaden(anfrage: string, themaId?: string): Promise<Ergebnis<Lernsuche>> {
   await verlassen;
-  return lesen(await holen(`/api/lernsuche?q=${encodeURIComponent(anfrage)}`), lernsucheSchema);
+  return lesen(await holen(`/api/lernsuche?${new URLSearchParams({ q: anfrage, ...(themaId === undefined ? {} : { thema: themaId }) }).toString()}`), lernsucheSchema);
 }
 
 /** Ticket 241: die Themenkarten der Übersicht mit den Ständen der Lernziele je Thema. */
@@ -1482,6 +1642,11 @@ export async function diagrammAnfordern(
   signal?: AbortSignal,
 ): Promise<void> {
   await ereignisseLesen(await senden(`/api/sessions/${encodeURIComponent(sessionId)}/diagramm`, eingabe, "POST", signal), beiEreignis);
+}
+
+/** Ticket 556: Turnys Zeichnung in der Machart "nachbearbeitbar", geprüft vom Server. Speichert nichts. */
+export async function zeichnungAnfordern(sessionId: string, eingabe: Omit<DiagrammEingabe, "machart">): Promise<Ergebnis<TurnysZeichnung>> {
+  return lesen(await senden(`/api/sessions/${encodeURIComponent(sessionId)}/zeichnung`, eingabe), turnysZeichnungSchema);
 }
 
 /**
@@ -1777,9 +1942,9 @@ export async function mitschriftAendern(sessionId: string, aenderung: Mitschrift
   return lesen(await senden(`/api/sessions/${encodeURIComponent(sessionId)}/mitschrift`, aenderung, "PATCH", undefined, verlassen), mitschriftSchema);
 }
 
-/** "Neu gruppieren" (Ticket 137). Wartet auf das günstige Modell. 409 mit "mitschrift_gesperrt": Die Mitschrift ist gesperrt. */
-export async function mitschriftNeuGruppieren(sessionId: string): Promise<Ergebnis<NeuGruppiert>> {
-  return lesen(await senden(`/api/sessions/${encodeURIComponent(sessionId)}/mitschrift/neu-gruppieren`, {}), neuGruppiertSchema);
+/** "Neu ordnen" (Ticket 201). Wartet auf das günstige Modell. 409: Die Mitschrift ist gesperrt oder steht inzwischen anders. */
+export async function mitschriftNeuOrdnen(sessionId: string, wahl: MitschriftOrdnen): Promise<Ergebnis<NeuGeordnet>> {
+  return lesen(await senden(`/api/sessions/${encodeURIComponent(sessionId)}/mitschrift/neu-ordnen`, wahl), neuGeordnetSchema);
 }
 
 /** Ticket 263: der Zurück-Knopf der Mitschrift, nimmt die jüngste Änderung zurück. 409: Der Stand passt nicht mehr zu ihr. */

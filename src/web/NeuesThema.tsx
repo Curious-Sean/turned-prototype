@@ -1,22 +1,29 @@
 import { useEffect, useRef, useState } from "react";
-import { rahmenSchema, zweckSchema, type DokumentHochgeladen, type Ordner, type Rahmen, type Zweck, type Thema } from "../shared/schemas";
+import { LEISTENNAME_MAX, LERNZIELE_MAX, rahmenSchema, zweckSchema, type Dokument, type DokumentHochgeladen, type Ordner, type Rahmen, type Zweck, type Thema } from "../shared/schemas";
+import { einlesestand } from "../shared/einlesestand";
 import type { Schluessel } from "../shared/woerterbuch";
 import {
+  dokumenteLaden,
   dokumentHochladen,
   kurzbeschreibungSchreiben,
   lernzielVorschlagHolen,
+  themaAendern,
+  themaLaden,
   lernzieleSpeichern,
+  ordnerAnlegen,
   probePdfsHinzufuegen,
   themaAnlegen,
   type Ergebnis,
 } from "./api";
 import { DeinHintergrund } from "./DeinHintergrund";
-import { DateiWahl, hochgeladen, hochladenMeldungen, NichtVertraulich } from "./Dokumente";
+import { DateiWahl, dokumentIcon, hochgeladen, HochladenDialog, hochladenMeldungen, META, NichtVertraulich } from "./Dokumente";
+import { DokumentLoeschen } from "./DokumentLoeschen";
 import type { Auswahl } from "./hochladeauswahl";
 import { ProbePdfWahl } from "./ProbePdfs";
 import { demoLaeuft } from "./Demo";
-import { LernzielWahl, zumSpeichern, type ZielEntwurf } from "./LernzielWahl";
+import { LernzielWahl, mitVorschlag, zumSpeichern, type ZielEntwurf } from "./LernzielWahl";
 import { Info, Rahmenfelder } from "./Rahmenfelder";
+import { FachzeichenWahl } from "./FachzeichenWahl";
 import { ExaktVorschlaege } from "./ExaktVorschlaege";
 import { useT } from "./sprache";
 import { abstandText, heuteIso, tageBis } from "../shared/termine";
@@ -24,6 +31,7 @@ import { useTermine } from "./Termine";
 import { Fehlermeldung } from "./Meldefenster";
 import { Icon } from "./Icon";
 import { DialogHintergrund } from "./DialogHintergrund";
+import { Zeichengrenze } from "./Zeichengrenze";
 
 /** Schritte des Dialogs wie im Mockup: Thema, Rahmen, Material, Lernziele. */
 const SCHRITTE: Schluessel[] = [
@@ -34,13 +42,15 @@ const SCHRITTE: Schluessel[] = [
 ];
 const MATERIAL = 2;
 const LERNZIELE = 3;
+/** Eintrag "Neuer Ordner …" im Dropdown. Kein Ordner heisst so, Ordner tragen eine UUID. */
+const NEUER_ORDNER = "neu";
 
 /** So lange fragt der Dialog nach dem Vorschlag, während der Server das Material noch einliest. */
 const WARTEN_MS = 2000;
 const VERSUCHE = 150;
 
-/** Zustand des Vorschlags: Turny arbeitet, ist fertig oder meldet einen Fehler. */
-type Vorschlag = { art: "ruht" } | { art: "laedt" } | { art: "fehler"; text: Schluessel };
+/** Zustand des Vorschlags: Turny arbeitet, ist fertig, fand nichts Neues oder meldet einen Fehler. */
+type Vorschlag = { art: "ruht" } | { art: "laedt" } | { art: "nichts_neues" } | { art: "fehler"; text: Schluessel };
 
 /** Texte der drei Zwecke, auch auf der Themenseite (Ticket 236). */
 export const ZWECK: Record<Zweck, Schluessel> = {
@@ -56,7 +66,8 @@ export const ZWECK: Record<Zweck, Schluessel> = {
  * speichert der Dialog sofort, nicht erst mit dem Thema.
  *
  * Turny braucht für den Vorschlag das Thema und sein Material. Deshalb legt "Weiter" nach dem Material das Thema an,
- * mit Termin und Dokument. Ab dann gibt es kein Zurück mehr, und Schliessen behält das Thema ohne Lernziele.
+ * mit Termin und Dokument. Ab dann behält Schliessen das Thema ohne Lernziele. Ticket 561, entschieden am 27.12.2026 vom
+ * Gründer: "Zurück" geht in jedem Schritt. Steht das Thema schon, ändert "Weiter" dieses Thema und legt kein zweites an.
  * Ticket 515, entschieden am 26.12.2026 vom Gründer: Die Probe-PDFs zum Brotbacken, in der Oberfläche "Beispiel-PDFs",
  * gibt es nur während der Demo. Dann stehen sie in Schritt 3 vorgewählt, ein eigenes PDF geht auch. Ohne Demo fehlen sie.
  * "Thema anlegen" speichert die gewählten Lernziele, Turny schreibt danach die Kurzbeschreibung. `angelegt` bekommt
@@ -66,6 +77,8 @@ export function NeuesThema(props: {
   ordner: Ordner[];
   /** Ticket 309: vorgewählter Ordner, etwa vom Plus an einem Thema der Seitenleiste. */
   ordnerId?: string | null;
+  /** Ticket 590: Im Dialog ist ein Ordner entstanden, die Seitenleiste lädt neu. */
+  ordnerAngelegt: () => void;
   hintergrund: string;
   hintergrundSpeichern: (neu: string) => Promise<boolean>;
   schliessen: () => void;
@@ -75,9 +88,14 @@ export function NeuesThema(props: {
   const [schritt, setSchritt] = useState(0);
   const [name, setName] = useState("");
   const [ordnerId, setOrdnerId] = useState<string | null>(props.ordnerId ?? null);
+  /** Ticket 590: Name des Ordners, der im Dropdown gerade entsteht. Null: keiner. */
+  const [neuerOrdner, setNeuerOrdner] = useState<string | null>(null);
+  /** Hier angelegte Ordner, bis die neu geladene Liste sie enthält. */
+  const [eigeneOrdner, setEigeneOrdner] = useState<Ordner[]>([]);
+  const ordner = [...props.ordner, ...eigeneOrdner.filter((o) => !props.ordner.some((p) => p.id === o.id))];
   /** Datum der Prüfung oder Deadline als JJJJ-MM-TT, leer heisst keine. */
   const [datum, setDatum] = useState("");
-  const { anlegen: terminAnlegen } = useTermine();
+  const { termine, anlegen: terminAnlegen, aendern: terminAendern, loeschen: terminLoeschen } = useTermine();
   // Im Mockup ist "Beides" vorgewählt.
   const [zweck, setZweck] = useState<Zweck>("beides");
   const [rahmen, setRahmen] = useState<Rahmen>(() => rahmenSchema.parse({}));
@@ -90,13 +108,20 @@ export function NeuesThema(props: {
   /** Ticket 515: Die Probe-PDFs gibt es nur in der Demo, dort sind sie vorgewählt. */
   const [demo] = useState(demoLaeuft);
   const [probe, setProbe] = useState(demo);
-  /** Das angelegte Thema, ab Schritt 4. */
+  /** Das angelegte Thema, seit dem ersten "Weiter" nach dem Material. */
   const [thema, setThema] = useState<Thema | null>(null);
-  /** Meldungen zu Termin und Upload, gesammelt beim Anlegen. */
-  const [hinweis, setHinweis] = useState("");
-  /** Namen der hochgeladenen Dateien. Null ohne Material oder wenn der Upload scheiterte. */
-  const [material, setMaterial] = useState<string | null>(null);
+  /** Name, Ordner, Zweck und Rahmen, wie der Server sie zuletzt bekam. */
+  const gesendet = useRef("");
+  /** Meldungen zu Termin und Upload, vom letzten "Weiter" nach dem Material. */
+  const [hinweise, setHinweise] = useState({ termin: "", upload: "" });
+  const hinweis = [hinweise.termin, hinweise.upload].filter((h) => h !== "").join(" ");
+  /** Die Dokumente des Themas, in der Reihenfolge des Hochladens. */
+  const [dokumente, setDokumente] = useState<Dokument[]>([]);
+  const [probeIds, setProbeIds] = useState<string[]>([]);
+  const [hochladenOffen, setHochladenOffen] = useState(false);
   const [ziele, setZiele] = useState<ZielEntwurf[]>([]);
+  const zieleJetzt = useRef(ziele);
+  zieleJetzt.current = ziele;
   const [eigenes, setEigenes] = useState("");
   const [vorschlag, setVorschlag] = useState<Vorschlag>({ art: "ruht" });
   const letzter = schritt === SCHRITTE.length - 1;
@@ -111,14 +136,40 @@ export function NeuesThema(props: {
   }, []);
   // Als Funktion, damit die Prüfung nach jedem await den aktuellen Wert liest.
   const geschlossen = () => !offen.current;
+  /** Zählt die Vorschläge. Kommt Material dazu oder weg, gilt nur noch der neuste. */
+  const lauf = useRef(0);
 
-  function weiter() {
+  /** Legt den Ordner aus dem Dropdown an und wählt ihn. Ohne Namen bricht es ab. Falsch, wenn das Speichern scheitert. */
+  async function ordnerFertig(): Promise<boolean> {
+    if (neuerOrdner === null || neuerOrdner.trim() === "") {
+      setNeuerOrdner(null);
+      return true;
+    }
+    setSendet(true);
+    const ergebnis = await ordnerAnlegen(neuerOrdner.trim());
+    setSendet(false);
+    if (!ergebnis.ok) {
+      setMeldung("fehler.allgemein");
+      return false;
+    }
+    setMeldung(null);
+    setEigeneOrdner((alt) => [...alt, ergebnis.wert]);
+    setOrdnerId(ergebnis.wert.id);
+    setNeuerOrdner(null);
+    props.ordnerAngelegt();
+    return true;
+  }
+
+  async function weiter() {
+    if (sendet) return;
     if (schritt === 0 && name.trim() === "") {
       setMeldung("neues_thema.name_fehlt");
       return;
     }
+    // Ein getippter, noch nicht bestätigter Ordner ginge sonst still verloren.
+    if (schritt === 0 && !(await ordnerFertig())) return;
     if (schritt === MATERIAL) {
-      void themaErstellen();
+      void themaSpeichern();
       return;
     }
     setMeldung(null);
@@ -126,18 +177,40 @@ export function NeuesThema(props: {
   }
 
   /**
-   * Holt den Vorschlag. Liest der Server das Material noch ein, fragt der Dialog alle zwei Sekunden erneut.
-   * Eigene Lernziele, die die Person inzwischen geschrieben hat, bleiben unter dem Vorschlag stehen.
+   * Holt den Vorschlag, mit `material` aus dem Material. Liest der Server es noch ein, fragt der Dialog alle zwei
+   * Sekunden erneut. Was schon in der Liste steht, bleibt stehen, Turny ergänzt nur.
    */
-  async function vorschlagHolen(themaId: string) {
+  async function vorschlagHolen(themaId: string, material: Dokument[] = dokumente) {
+    const dieser = ++lauf.current;
+    const veraltet = () => geschlossen() || lauf.current !== dieser;
     setVorschlag({ art: "laedt" });
+    let gelesen = material;
     for (let versuch = 0; versuch < VERSUCHE; versuch++) {
-      const ergebnis = await lernzielVorschlagHolen(themaId);
-      if (geschlossen()) return;
+      if (material.length > 0) {
+        const liste = await dokumenteLaden(themaId);
+        if (veraltet()) return;
+        const stand = new Map(liste.ok ? liste.wert.map((d) => [d.id, d]) : []);
+        setDokumente((alt) => alt.map((d) => stand.get(d.id) ?? d));
+        gelesen = material.map((d) => stand.get(d.id) ?? d).filter((d) => einlesestand(d.status) !== "gescheitert");
+        // Ohne lesbaren Text schlüge der Server aus Name, Zweck und Rahmen vor, und hier stünde "aus dem Dokument".
+        if (gelesen.length === 0) {
+          setVorschlag({ art: "fehler", text: "lernziele.dokument_ohne_text" });
+          return;
+        }
+      }
+      const ergebnis = await lernzielVorschlagHolen(themaId, { entwuerfe: zieleJetzt.current.map((z) => z.wortlaut) });
+      if (veraltet()) return;
       if (ergebnis.ok) {
-        const neu = ergebnis.wert.map((v) => ({ ...v, an: true, eigen: false }));
-        setZiele((alt) => [...neu, ...alt.filter((z) => z.eigen)]);
-        setVorschlag({ art: "ruht" });
+        const neu = ergebnis.wert.map((v) => {
+          const dokumentId = v.dokument === undefined && gelesen.length > 1 ? undefined : gelesen[v.dokument ?? 0]?.id;
+          return dokumentId === undefined ? v : { ...v, dokumentId };
+        });
+        setZiele((alt) => mitVorschlag(alt, neu));
+        // Ticket 555: Mit den Lernzielen schlug Turned Fachzeichen vor, sie stehen im Thema.
+        const frisch = await themaLaden(themaId);
+        if (veraltet()) return;
+        if (frisch.ok) setThema((alt) => (alt ? { ...alt, fachzeichen: frisch.wert.fachzeichen } : alt));
+        setVorschlag({ art: neu.length === 0 ? "nichts_neues" : "ruht" });
         return;
       }
       if (ergebnis.code !== "material_wird_eingelesen") {
@@ -151,56 +224,87 @@ export function NeuesThema(props: {
         return;
       }
       await new Promise((fertig) => setTimeout(fertig, WARTEN_MS));
-      if (geschlossen()) return;
+      if (veraltet()) return;
     }
     setVorschlag({ art: "fehler", text: "lernziele.vorschlag_fehler" });
   }
 
-  /** Legt Thema, ersten Termin und Dokument an und geht zu den Lernzielen. Mit Dokument holt es gleich den Vorschlag. */
-  async function themaErstellen() {
+  /** Bringt den Termin "Prüfung <Name>" auf den Stand von Schritt 1. Falsch, wenn das Speichern scheitert. */
+  async function terminSpeichern(fuer: Thema): Promise<boolean> {
+    const bisher = termine.find((x) => x.themaId === fuer.id && x.art === "pruefung");
+    if (datum === "") return bisher ? terminLoeschen(bisher.id) : true;
+    const termin = { themaId: fuer.id, name: t("neues_thema.termin_name", { name: fuer.name }), art: "pruefung" as const, datum };
+    if (!bisher) return terminAnlegen(termin);
+    return (bisher.datum === datum && bisher.name === termin.name) || terminAendern(bisher.id, termin);
+  }
+
+  /**
+   * "Weiter" nach dem Material: legt das Thema an oder ändert das schon angelegte, dazu Termin und neue Dokumente, und
+   * geht zu den Lernzielen. Mit neuen Dokumenten holt es gleich den Vorschlag.
+   */
+  async function themaSpeichern() {
     // Mit Datei geht es nur mit Häkchen, wie im Dialog "Dokument hinzufügen".
     if (datei && !nichtVertraulich) {
       setMeldung("neues_thema.nicht_vertraulich_fehlt");
       return;
     }
     setSendet(true);
-    const ergebnis = await themaAnlegen({ name, ordnerId, zweck, rahmen });
-    if (!ergebnis.ok) {
-      setSendet(false);
-      setMeldung("fehler.allgemein");
-      return;
+    const eingabe = { name, ordnerId, zweck, rahmen };
+    let jetzt = thema;
+    if (!jetzt || gesendet.current !== JSON.stringify(eingabe)) {
+      const ergebnis = await (jetzt ? themaAendern(jetzt.id, eingabe) : themaAnlegen(eingabe));
+      if (!ergebnis.ok) {
+        setSendet(false);
+        setMeldung("fehler.allgemein");
+        return;
+      }
+      jetzt = ergebnis.wert;
+      // Sofort, damit ein Abbruch beim Hochladen kein zweites Thema nach sich zieht.
+      setThema(jetzt);
+      gesendet.current = JSON.stringify(eingabe);
     }
-    // Scheitert nur der Termin, steht das Thema trotzdem. Die Meldung sagt es, den Termin legt die Person dann im
-    // Kalender an.
-    const terminOk =
-      datum === "" ||
-      (await terminAnlegen({
-        themaId: ergebnis.wert.id,
-        name: t("neues_thema.termin_name", { name: ergebnis.wert.name }),
-        art: "pruefung",
-        datum,
-      }));
+    // Scheitert nur der Termin, steht das Thema trotzdem. Die Meldung sagt es.
+    const terminOk = await terminSpeichern(jetzt);
     const uploads: Ergebnis<DokumentHochgeladen>[] = [];
     if (probe) {
-      const probePdfs = await probePdfsHinzufuegen(ergebnis.wert.id);
-      if (probePdfs.ok) uploads.push(...probePdfs.wert.map((wert) => ({ ok: true as const, wert })));
-      else uploads.push(probePdfs);
+      const probePdfs = await probePdfsHinzufuegen(jetzt.id);
+      if (probePdfs.ok) {
+        uploads.push(...probePdfs.wert.map((wert) => ({ ok: true as const, wert })));
+        setProbeIds(probePdfs.wert.map((d) => d.id));
+        setProbe(false);
+      } else uploads.push(probePdfs);
     }
-    for (const { datei: d } of auswahl?.dateien ?? []) uploads.push(await dokumentHochladen(ergebnis.wert.id, d, true));
+    for (const { datei: d } of auswahl?.dateien ?? []) uploads.push(await dokumentHochladen(jetzt.id, d, true));
     setSendet(false);
-    const meldungen = [terminOk ? null : t("neues_thema.termin_fehler"), uploads.length > 0 ? hochladenMeldungen(uploads, t).text : null];
-    setHinweis(meldungen.filter((m) => m !== null).join(" "));
-    setThema(ergebnis.wert);
+    // Was hochgeladen ist, steht jetzt in der Liste. Das Häkchen gilt für den nächsten Upload neu.
+    setAuswahl(null);
+    setNichtVertraulich(false);
+    setHinweise({ termin: terminOk ? "" : t("neues_thema.termin_fehler"), upload: uploads.length > 0 ? hochladenMeldungen(uploads, t).text : "" });
     setMeldung(null);
     setSchritt(LERNZIELE);
-    const namen = hochgeladen(uploads).map((d) => d.dateiname);
-    if (namen.length > 0) {
-      setMaterial(namen.join(", "));
-      void vorschlagHolen(ergebnis.wert.id);
-    }
+    materialDazu(jetzt.id, hochgeladen(uploads));
   }
 
-  /** Schliesst den Dialog. Ab Schritt 4 steht das Thema schon, dann gilt es als angelegt. */
+  function materialDazu(themaId: string, neu: Dokument[]) {
+    if (neu.length === 0) return;
+    const alle = [...dokumente, ...neu];
+    setDokumente(alle);
+    void vorschlagHolen(themaId, alle);
+  }
+
+  /** Nach dem Entfernen eines Dokuments. Lernziele daraus bleiben, ein laufender Vorschlag beginnt ohne es neu. */
+  function materialWeg(themaId: string, id: string) {
+    const uebrig = dokumente.filter((d) => d.id !== id);
+    setDokumente(uebrig);
+    if (uebrig.length > 0) {
+      if (vorschlag.art === "laedt") void vorschlagHolen(themaId, uebrig);
+      return;
+    }
+    lauf.current++;
+    setVorschlag({ art: "ruht" });
+  }
+
+  /** Schliesst den Dialog. Steht das Thema schon, gilt es als angelegt. */
   function fertig(angelegt: Thema) {
     props.angelegt(angelegt, hinweis === "" ? undefined : hinweis);
   }
@@ -209,6 +313,10 @@ export function NeuesThema(props: {
   async function anlegen() {
     if (!thema) return;
     const liste = zumSpeichern(ziele, eigenes);
+    if (liste.length > LERNZIELE_MAX) {
+      setMeldung("neues_thema.zu_viele_lernziele");
+      return;
+    }
     if (liste.length > 0) {
       setSendet(true);
       const ergebnis = await lernzieleSpeichern(thema.id, { lernziele: liste });
@@ -261,34 +369,63 @@ export function NeuesThema(props: {
               <span className="feldname">{t("neues_thema.name")}</span>
               <input
                 value={name}
+                maxLength={LEISTENNAME_MAX}
                 placeholder={t("neues_thema.name_beispiel")}
                 autoFocus
                 onChange={(e) => {
                   setName(e.target.value);
                 }}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter") weiter();
+                  if (e.key === "Enter") void weiter();
                 }}
               />
+              <Zeichengrenze wert={name} max={LEISTENNAME_MAX} />
             </label>
-            {props.ordner.length > 0 && (
+            <div className="feld">
               <label className="feld">
                 <span className="feldname">{t("neues_thema.ordner")}</span>
                 <select
-                  value={ordnerId ?? ""}
+                  value={neuerOrdner === null ? (ordnerId ?? "") : NEUER_ORDNER}
                   onChange={(e) => {
-                    setOrdnerId(e.target.value === "" ? null : e.target.value);
+                    const wahl = e.target.value;
+                    setNeuerOrdner(wahl === NEUER_ORDNER ? "" : null);
+                    if (wahl !== NEUER_ORDNER) setOrdnerId(wahl === "" ? null : wahl);
                   }}
                 >
                   <option value="">{t("leiste.ohne_ordner")}</option>
-                  {props.ordner.map((o) => (
+                  {ordner.map((o) => (
                     <option key={o.id} value={o.id}>
                       {o.name}
                     </option>
                   ))}
+                  <option value={NEUER_ORDNER}>{t("neues_thema.neuer_ordner")}</option>
                 </select>
               </label>
-            )}
+              {neuerOrdner !== null && (
+                <>
+                  <div className="ordner-form">
+                    <input
+                      autoFocus
+                      value={neuerOrdner}
+                      maxLength={LEISTENNAME_MAX}
+                      placeholder={t("leiste.ordnername")}
+                      aria-label={t("leiste.ordnername")}
+                      onChange={(e) => {
+                        setNeuerOrdner(e.target.value);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") void ordnerFertig();
+                        if (e.key === "Escape") setNeuerOrdner(null);
+                      }}
+                    />
+                    <button type="button" className="neben" disabled={sendet} onClick={() => void ordnerFertig()}>
+                      {t("leiste.ordner_anlegen")}
+                    </button>
+                  </div>
+                  <Zeichengrenze wert={neuerOrdner} max={LEISTENNAME_MAX} />
+                </>
+              )}
+            </div>
             <div className="feld">
               <span className="feldname">{t("neues_thema.termin")}</span>
               <div className="termin-wahl">
@@ -357,7 +494,32 @@ export function NeuesThema(props: {
             <span className="feldname">
               {t("neues_thema.schritt.material")} <Info text={t("neues_thema.material_hilfe")} />
             </span>
-            {demo && (
+            {thema && dokumente.length > 0 && (
+              <ul className="dokumente" aria-label={t("neues_thema.hochgeladen")}>
+                {dokumente.map((d) => (
+                  <li key={d.id}>
+                    <div className="dokument-zeile">
+                      <Icon name={dokumentIcon(d)} groesse={17} className="dokument-art" />
+                      <span className="dokument-name">{d.dateiname}</span>
+                      <DokumentLoeschen
+                        id={d.id}
+                        dateiname={d.dateiname}
+                        geloescht={(ok) => {
+                          setMeldung(ok ? null : "fehler.allgemein");
+                          if (ok) materialWeg(thema.id, d.id);
+                        }}
+                      />
+                    </div>
+                    <span className="dokument-meta">
+                      {t(META[d.art], { n: String(d.seitenzahl) })}
+                      {d.status === "fehlgeschlagen" && ` · ${t("dokumente.status.fehlgeschlagen")}`}
+                    </span>
+                    {d.status === "ohne_textschicht" && <Fehlermeldung text={t("dokumente.status.ohne_textschicht")} meldbar={false} />}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {demo && !dokumente.some((d) => probeIds.includes(d.id)) && (
               <>
                 <ProbePdfWahl an={probe} aendern={setProbe} />
                 <span className="feldname">{t("probe.oder_eigenes")}</span>
@@ -366,21 +528,25 @@ export function NeuesThema(props: {
             <span className="erklaerung">{t("upload.erklaerung")}</span>
             <DateiWahl auswahl={auswahl} waehlen={setAuswahl} text={t("neues_thema.material_datei")} />
             {/* Die Probe-PDFs kommen von Turned. Das Häkchen braucht es nur für eine eigene Datei. */}
-            {(datei || !probe) && <NichtVertraulich an={nichtVertraulich} aendern={setNichtVertraulich} />}
+            {(datei || (!probe && dokumente.length === 0)) && <NichtVertraulich an={nichtVertraulich} aendern={setNichtVertraulich} />}
           </>
         )}
 
         {schritt === LERNZIELE && thema && (
           <LernzielWahl
-            material={material}
+            dokumente={dokumente}
             hinweis={hinweis}
             laedt={vorschlag.art === "laedt"}
+            nichtsNeues={vorschlag.art === "nichts_neues"}
             fehler={vorschlag.art === "fehler" ? vorschlag.text : null}
             ziele={ziele}
             setZiele={setZiele}
             eigenes={eigenes}
             setEigenes={setEigenes}
-            allgemeinHolen={() => void vorschlagHolen(thema.id)}
+            hochladen={() => {
+              setHochladenOffen(true);
+            }}
+            vorschlagHolen={() => void vorschlagHolen(thema.id)}
           />
         )}
         {/* Ticket 420: Erst hier gibt es Material, darum sucht Turny die Zahlen zur Umschreibung in diesem Schritt. */}
@@ -390,18 +556,21 @@ export function NeuesThema(props: {
             <ExaktVorschlaege thema={thema} umschreibung={thema.rahmen.exaktWerte} vorher={() => Promise.resolve()} geaendert={setThema} />
           </section>
         )}
+        {/* Ticket 555: Der Vorschlag kommt mit den Lernzielen, darum steht die Wahl erst hier. */}
+        {schritt === LERNZIELE && thema && vorschlag.art !== "laedt" && <FachzeichenWahl thema={thema} geaendert={setThema} />}
 
         {meldung && (
-          <Fehlermeldung text={t(meldung)} meldbar={meldung === "fehler.allgemein"} />
+          <Fehlermeldung text={t(meldung, { n: String(LERNZIELE_MAX) })} meldbar={meldung === "fehler.allgemein"} />
         )}
         <div className="dialog-fuss">
           <span className="leise klein">
             {t("neues_thema.schritt_von", { nr: String(schritt + 1), von: String(SCHRITTE.length) })}
           </span>
-          {schritt > 0 && schritt < LERNZIELE && (
+          {schritt > 0 && (
             <button
               type="button"
               className="neben"
+              disabled={sendet}
               onClick={() => {
                 setMeldung(null);
                 setSchritt(schritt - 1);
@@ -415,12 +584,25 @@ export function NeuesThema(props: {
               {t("neues_thema.anlegen")}
             </button>
           ) : (
-            <button type="button" className="haupt" disabled={sendet} onClick={weiter}>
+            <button type="button" className="haupt" disabled={sendet} onClick={() => void weiter()}>
               {t("neues_thema.weiter")}
             </button>
           )}
         </div>
       </div>
+      {hochladenOffen && thema && (
+        <HochladenDialog
+          themaId={thema.id}
+          schliessen={() => {
+            setHochladenOffen(false);
+          }}
+          fertig={(ergebnisse) => {
+            setHochladenOffen(false);
+            setHinweise((alt) => ({ ...alt, upload: hochladenMeldungen(ergebnisse, t).text }));
+            materialDazu(thema.id, hochgeladen(ergebnisse));
+          }}
+        />
+      )}
     </DialogHintergrund>
   );
 }

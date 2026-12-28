@@ -10,9 +10,11 @@ import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import { einwilligung, lernziel, person, thema, zugang } from "./db/schema";
 import { FormFehler, KeineBilder, type Gateway, type Wochenkosten } from "./gateway";
 import { BeispielseiteFehlt, beispieldokumenteLesen, bildkriteriumVorschlagen } from "./dokumente/bildkriterium";
+import { planungRouten } from "./planung";
 import { termineRouten } from "./termine";
 import { kalenderExternRouten } from "./kalender-extern";
 import { kalenderAbrufen } from "./kalender-abruf";
+import { tagebuchRouten } from "./tagebuch";
 import { todosRouten } from "./todos";
 import { aktivitaetRouten } from "./aktivitaet";
 import { profilRouten } from "./profil";
@@ -24,8 +26,9 @@ import { eLearningRouten } from "./e-learning";
 import { markierungRouten } from "./markierungen";
 import { papierkorbRouten, themaInPapierkorbLegen, themaUmfang } from "./papierkorb";
 import { notizRouten } from "./notizen";
-import { ordnerLesen, ordnerRouten } from "./ordner";
+import { ordnerLesen, ordnerRouten, themenOrdnerLesen } from "./ordner";
 import { diagrammeRouten } from "./diagramme";
+import { schaltplanRouten } from "./schaltplan";
 import { inhalteRouten } from "./inhalte";
 import { mitGroessengrenze } from "./groessengrenze";
 import { skizzenRouten } from "./skizzen";
@@ -35,6 +38,7 @@ import { themaAusZeile } from "./thema";
 import {
   ersterLoginSchema,
   kontoLoeschenSchema,
+  turnedZuruecksetzenSchema,
   ichAendernSchema,
   bildkriteriumAnfrageSchema,
   type BildkriteriumVorschlag,
@@ -58,7 +62,7 @@ import { zustimmungenSpeichern } from "./einwilligung";
 import { idAusPfad, istFremdschluesselFehler, type Angemeldet, eingabeLesen, idPflicht } from "./http";
 import type { Ablage } from "./dokumente/ablage";
 import { kontenRouten } from "./konten";
-import { kontoLoeschen } from "./konto";
+import { kontoLoeschen, turnedZuruecksetzen } from "./konto";
 import type { Betreiber, BetreiberAntwort } from "../shared/betreiber";
 import { exportRouten } from "./datenexport";
 import { linkRouten } from "./notiz-links";
@@ -94,7 +98,8 @@ import type { EinbettenNachholen } from "./einbetten-nachholen";
 import { meldungenRouten } from "./meldungen";
 import type { Modellwahl } from "./modellwahl";
 import type { EigenerSchluessel } from "./eigener-schluessel";
-import { modellzugangRouten } from "./modellzugang";
+import { chatgptRueckkehrRoute, modellzugangRouten } from "./modellzugang";
+import type { ChatGptZugang } from "./chatgpt-zugang";
 import { dienstschluesselRouten, type Dienstschluessel } from "./dienstschluessel";
 import { umschriftRouten } from "./umschrift";
 import { anweisungenRouten } from "./anweisungen-routen";
@@ -152,6 +157,7 @@ async function ichLesen(tx: AppDb, personId: string): Promise<Ich | null> {
     uebersichtAusgeblendet: uebersichtAusgeblendetLesen(p.uebersichtAusgeblendet),
     leitlinienWebsites: p.leitlinienWebsites,
     bildkriterium: p.bildkriterium,
+    mistralOcr: p.mistralOcr,
     tagEndetUm: p.tagEndetUm.slice(0, 5),
     zeitfaktor: p.zeitfaktor,
     ressourcen: p.ressourcen,
@@ -200,6 +206,7 @@ export function appErstellen({
   modellwahl,
   eigenerSchluessel,
   claudeCode,
+  chatgpt,
   dienstschluessel,
   diensteVonTurned,
   umschreiber = deepgramErstellen({ schluessel: null }),
@@ -209,8 +216,9 @@ export function appErstellen({
   einbettenNachholen = null,
   jev = null,
   kostenlimit = null,
-  vorschreiber = vorschreiberErstellen({ db, gateway, entscheider, bedeutung }),
+  vorschreiber = vorschreiberErstellen({ db, gateway, entscheider, fundstellen, bedeutung }),
   handyweg = () => Promise.resolve({ adresse: null, ueberCloudflare: false }),
+  vertrauterVermittler,
   betreiber = null,
   zeitzone = "Europe/Zurich",
   wochenkosten,
@@ -231,6 +239,8 @@ export function appErstellen({
   eigenerSchluessel?: EigenerSchluessel;
   /** Ticket 466: Claude Code als Modellzugang für Administratoren. Ohne gibt es ihn nicht. */
   claudeCode?: ClaudeCodeZugang;
+  /** Ticket 584: "Sign in with ChatGPT" als Modellzugang. Ohne gibt es ihn nicht. */
+  chatgpt?: ChatGptZugang;
   /** Tickets 202 und 203: die eigenen Schlüssel der Person für Jev und Deepgram. Ohne sie gibt es /api/dienstschluessel nicht. */
   dienstschluessel?: Dienstschluessel;
   /** Ticket 261: die Schlüssel von turned für Cohere, Jev und Deepgram auf der Seite "Modelle". Ohne Angabe nur aus keiner Umgebung. */
@@ -258,6 +268,8 @@ export function appErstellen({
   handyfotos?: Handyfotos;
   /** Ticket 505: wie das Handy den Server erreicht, für den QR-Code von "Foto vom Handy". */
   handyweg?: Handyweg;
+  /** Ticket 541: Name oder Adresse des Vermittlers, dessen `x-forwarded-for` die Login-Bremse glaubt. Ohne Angabe keinem. */
+  vertrauterVermittler?: string;
   /** Ticket 542: wer die Instanz betreibt, für das Impressum. */
   betreiber?: Betreiber | null;
   /** Ticket 38: Zeitzone der Tage im Profil, dieselbe wie die Woche des Kostenlimits (KOSTENLIMIT_ZEITZONE). */
@@ -294,6 +306,10 @@ export function appErstellen({
   // fremde Seite kann also nichts im Namen der Person schicken. Es zählt nur das Token im Kopf der Anfrage.
   app.route("/", handyfotoRouten(handyfotos));
 
+  // Ticket 584: der Rücksprung von OpenAI, ohne Anmeldung. Er kommt auf 127.0.0.1 an, dort gilt das Cookie von localhost
+  // nicht. Es zählt nur der einmalige `state` in der Adresse.
+  if (chatgpt) app.route("/", chatgptRueckkehrRoute(chatgpt));
+
   app.use("/api/*", mitGroessengrenze);
 
   // Schreibende Anfragen an die eigenen Wege nur von vertrauter Herkunft, wie Better Auth es für seine Wege prüft.
@@ -325,7 +341,7 @@ export function appErstellen({
     if (!ERLAUBTE_AUTH_WEGE.has(`${c.req.method} ${c.req.path}`)) {
       return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
     }
-    if (c.req.path === "/api/auth/sign-in/username") return gebremstAnmelden(c, auth, loginbremse);
+    if (c.req.path === "/api/auth/sign-in/username") return gebremstAnmelden(c, auth, loginbremse, vertrauterVermittler);
     if (c.req.path === "/api/auth/sign-out") {
       const sitzung = await auth.api.getSession({ headers: c.req.raw.headers });
       if (sitzung) handyfotos.alleSchliessen(sitzung.user.id);
@@ -385,9 +401,24 @@ export function appErstellen({
   // "Konto löschen" in den Einstellungen (Ticket 40), nur mit dem Passwort der Person (Ticket 165).
   geschuetzt.delete("/konto", async (c) => {
     const eingabe = await eingabeLesen(c, kontoLoeschenSchema);
+    const chatgptWiderrufen = await chatgpt?.widerrufVorbereiten(c.var.personId);
     const ergebnis = await kontoLoeschen(auth, dokumente, c.var.personId, eingabe.passwort);
     if (ergebnis === "falsches_passwort") return c.json<Fehler>({ code: ergebnis }, 403);
+    // Das Konto ist weg. Die Person wartet nicht darauf, dass OpenAI den Widerruf bestätigt.
+    void chatgptWiderrufen?.();
     handyfotos.alleSchliessen(c.var.personId);
+    return c.body(null, 204);
+  });
+
+  // "Turned zurücksetzen" in den Einstellungen (Ticket 623), mit demselben Ablauf. Das Konto bleibt angemeldet.
+  geschuetzt.post("/konto/zuruecksetzen", async (c) => {
+    const { personId } = c.var;
+    const eingabe = await eingabeLesen(c, turnedZuruecksetzenSchema);
+    const chatgptWiderrufen = eingabe.einstellungen ? await chatgpt?.widerrufVorbereiten(personId) : undefined;
+    const ergebnis = await turnedZuruecksetzen(auth, { ...dokumente, db }, personId, eingabe);
+    if (ergebnis === "falsches_passwort") return c.json<Fehler>({ code: ergebnis }, 403);
+    void chatgptWiderrufen?.();
+    handyfotos.alleSchliessen(personId);
     return c.body(null, 204);
   });
 
@@ -490,7 +521,7 @@ export function appErstellen({
         .select({ id: thema.id, name: thema.name, ordnerId: thema.ordnerId })
         .from(thema)
         .orderBy(asc(thema.angelegtAm), asc(thema.id));
-      return { ordner: alleOrdner, themen };
+      return { ordner: alleOrdner, themenOrdner: await themenOrdnerLesen(tx), themen };
     });
     return c.json<ThemenUebersicht>(uebersicht);
   });
@@ -518,8 +549,8 @@ export function appErstellen({
     const id = idPflicht(c);
     const eingabe = await eingabeLesen(c, themaAendernSchema);
     // Drizzle lässt Felder mit undefined beim Ändern weg. So ändert sich nur, was die Anfrage nennt.
-    const { name, zweck, ordnerId, rahmenAn, lernzeitFaktor, rahmen } = eingabe;
-    const aenderung = { name, zweck, ordnerId, rahmenAn, lernzeitFaktor, ...rahmen };
+    const { name, zweck, ordnerId, rahmenAn, lernzeitFaktor, fachzeichen, rahmen } = eingabe;
+    const aenderung = { name, zweck, ordnerId, rahmenAn, lernzeitFaktor, fachzeichen, ...rahmen };
     const geaendert = await mitOrdnerPruefung(() =>
       alsPerson(db, c.var.personId, async (tx) => {
         const [zeile] =
@@ -558,8 +589,10 @@ export function appErstellen({
     return c.json<Thema>(gefunden);
   });
 
-  geschuetzt.route("/", termineRouten(db));
+  geschuetzt.route("/", termineRouten(db, tagesuhr));
+  geschuetzt.route("/", planungRouten({ db, guenstig, ...tagesuhr }));
   geschuetzt.route("/", kalenderExternRouten({ db, abrufen: kalenderAbruf, zeitzone, jetzt }));
+  geschuetzt.route("/", tagebuchRouten({ db, zeitzone, jetzt }));
   geschuetzt.route("/", todosRouten(db, tagesuhr, guenstig));
   geschuetzt.route("/", dokumentRouten({ db, ...dokumente }));
   geschuetzt.route("/", probePdfRouten({ db, ablage: dokumente.ablage, bedeutung }));
@@ -591,6 +624,7 @@ export function appErstellen({
   geschuetzt.route("/", handykanalRouten({ db, fotos: handyfotos, weg: handyweg }));
   geschuetzt.route("/", inhalteRouten(db, tagesuhr));
   geschuetzt.route("/", diagrammeRouten(db));
+  geschuetzt.route("/", schaltplanRouten());
   geschuetzt.route("/", papierkorbRouten({ db, ablage: dokumente.ablage }));
   geschuetzt.route("/", sessionRouten({ db }));
   geschuetzt.route("/", planRouten({ db, gateway }));
@@ -621,7 +655,7 @@ export function appErstellen({
       }),
     );
   }
-  if (eigenerSchluessel) geschuetzt.route("/", modellzugangRouten(eigenerSchluessel, modellwahl, claudeCode));
+  if (eigenerSchluessel) geschuetzt.route("/", modellzugangRouten(eigenerSchluessel, modellwahl, claudeCode, chatgpt));
   if (dienstschluessel) geschuetzt.route("/", dienstschluesselRouten(dienstschluessel));
 
   app.route("/api", geschuetzt);

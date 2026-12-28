@@ -1,5 +1,7 @@
 import { randomBytes } from "node:crypto";
-import { benutzernameSchema, passwortSchema } from "../shared/schemas";
+import { sql } from "drizzle-orm";
+import { benutzernameSchema, passwortSchema, type TurnedZuruecksetzen } from "../shared/schemas";
+import { alsPerson, type Datenbank } from "./db/client";
 import type { Ablage } from "./dokumente/ablage";
 import type { Warteschlange } from "./dokumente/warteschlange";
 import type { Auth } from "./auth";
@@ -108,19 +110,25 @@ export async function passwortZuruecksetzen(
   return { name, startpasswort };
 }
 
+/** Was "Konto löschen" und "Turned zurücksetzen" ausser der Datenbank brauchen. */
+interface Loeschdienste {
+  ablage: Ablage;
+  warteschlange: Warteschlange;
+}
+
 /**
- * "Konto löschen" (Ticket 40, 05-transparenz-datenschutz.md, "Löschung"): sofort und endgültig, ohne Papierkorb
- * (02-datenmodell.md, "Papierkorb"). Nur mit dem richtigen Passwort der Person (Ticket 165, 04-oberflaeche.md,
- * "Einstellungen"); Better Auth prüft es gegen den gespeicherten Hash, wie beim Anmelden. Better Auth löscht die Zeile in
- * `person` als turned_auth; jede Tabelle mit Daten der Person hängt mit "on delete cascade" daran, auch Sitzungen und
- * Zugang, so ist die Person überall abgemeldet. Erst danach fallen die Dateien: Bricht das ab, bleiben Dateien ohne Konto
- * zurück, aber kein Konto ohne seine Dateien.
+ * Der gemeinsame Ablauf von "Konto löschen" (Ticket 40) und "Turned zurücksetzen" (Ticket 623): sofort und endgültig, ohne
+ * Papierkorb (02-datenmodell.md, "Papierkorb"). Nur mit dem richtigen Passwort der Person (Ticket 165, 04-oberflaeche.md,
+ * "Einstellungen"); Better Auth prüft es gegen den gespeicherten Hash, wie beim Anmelden. `zeilenLoeschen` leert die
+ * Datenbank. Erst danach fallen die Dateien: Bricht das ab, bleiben Dateien ohne Zeile zurück, aber keine Zeile ohne ihre
+ * Datei.
  */
-export async function kontoLoeschen(
+async function mitPasswortLoeschen(
   auth: Auth,
-  { ablage, warteschlange }: { ablage: Ablage; warteschlange: Warteschlange },
+  { ablage, warteschlange }: Loeschdienste,
   personId: string,
   passwort: string,
+  zeilenLoeschen: () => Promise<void>,
 ): Promise<"geloescht" | "falsches_passwort"> {
   const ctx = await auth.$context;
   const zugang = await ctx.internalAdapter.findCredentialAccount(personId);
@@ -128,12 +136,38 @@ export async function kontoLoeschen(
     return "falsches_passwort";
   }
   // Erst die Aufträge der Warteschlange (Ticket 166): Ein wartender startet so nicht mehr. Ein laufender rechnet zu Ende,
-  // aber jede Zeile, die er danach schreibt, scheitert am Fremdschlüssel auf person. Nach dem Löschen nochmals, für
-  // einen Auftrag, den ein Upload in einem zweiten Tab inzwischen eingereiht hat. Reiht er erst danach ein, räumt die
-  // Upload-Route selbst auf (dokumente/routen.ts).
+  // aber jede Zeile, die er danach schreibt, scheitert am Fremdschlüssel auf Person oder Dokument. Nach dem Löschen
+  // nochmals, für einen Auftrag, den ein Upload in einem zweiten Tab inzwischen eingereiht hat. Reiht er erst danach ein,
+  // räumt die Upload-Route selbst auf (dokumente/routen.ts).
   await warteschlange.personEntfernen(personId);
-  await ctx.internalAdapter.deleteUser(personId);
+  await zeilenLoeschen();
   await warteschlange.personEntfernen(personId);
   await ablage.allesLoeschen(personId);
   return "geloescht";
+}
+
+/**
+ * "Konto löschen" (Ticket 40, 05-transparenz-datenschutz.md, "Löschung"). Better Auth löscht die Zeile in `person` als
+ * turned_auth; jede Tabelle mit Daten der Person hängt mit "on delete cascade" daran, auch Sitzungen und Zugang, so ist die
+ * Person überall abgemeldet.
+ */
+export async function kontoLoeschen(auth: Auth, dienste: Loeschdienste, personId: string, passwort: string): Promise<"geloescht" | "falsches_passwort"> {
+  const ctx = await auth.$context;
+  return mitPasswortLoeschen(auth, dienste, personId, passwort, () => ctx.internalAdapter.deleteUser(personId));
+}
+
+/**
+ * "Turned zurücksetzen" (Ticket 623, entschieden am 28.12.2026 vom Gründer): Die Inhalte gehen immer, die Einstellungen samt
+ * eigenen Schlüsseln und Verbindungen nur mit `einstellungen`. Benutzername, Passwort und Rolle bleiben. Was bleibt, legt
+ * die Funktion `person_zuruecksetzen` in der Migration dieses Tickets fest.
+ */
+export async function turnedZuruecksetzen(
+  auth: Auth,
+  dienste: Loeschdienste & { db: Datenbank },
+  personId: string,
+  { passwort, einstellungen }: TurnedZuruecksetzen,
+): Promise<"geloescht" | "falsches_passwort"> {
+  return mitPasswortLoeschen(auth, dienste, personId, passwort, async () => {
+    await alsPerson(dienste.db, personId, (tx) => tx.execute(sql`SELECT person_zuruecksetzen(${einstellungen})`));
+  });
 }

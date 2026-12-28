@@ -20,10 +20,14 @@ export const SOFTWARE = [
   { paket: "@noble/ciphers", lizenz: "MIT" },
   { paket: "@openrouter/ai-sdk-provider", lizenz: "Apache-2.0" },
   { paket: "@resvg/resvg-wasm", lizenz: "MPL-2.0" },
+  { paket: "abcjs", lizenz: "MIT" },
   { paket: "ai", lizenz: "Apache-2.0" },
   { paket: "better-auth", lizenz: "MIT" },
   { paket: "drizzle-orm", lizenz: "Apache-2.0" },
   { paket: "hono", lizenz: "MIT" },
+  { paket: "jose", lizenz: "MIT" },
+  { paket: "katex", lizenz: "MIT" },
+  { paket: "node-tikzjax", lizenz: "LPPL-1.3c" },
   { paket: "pdfjs-dist", lizenz: "Apache-2.0" },
   { paket: "pele", lizenz: "MIT" },
   { paket: "pg", lizenz: "MIT" },
@@ -31,11 +35,15 @@ export const SOFTWARE = [
   { paket: "qrcode-generator", lizenz: "MIT" },
   { paket: "react", lizenz: "MIT" },
   { paket: "react-dom", lizenz: "MIT" },
+  { paket: "smiles-drawer", lizenz: "MIT" },
   { paket: "ts-fsrs", lizenz: "MIT" },
   { paket: "zod", lizenz: "MIT" },
 ] as const satisfies readonly { paket: string; lizenz: Lizenz }[];
 
-export type Lizenz = "MIT" | "Apache-2.0" | "MPL-2.0";
+/** Ticket 602: was turned mitliefert, ohne dass es ein Paket ist. `diagram-design`: die Zeichenregeln in diagramm-anleitung.ts. */
+export const VORLAGEN = [{ paket: "diagram-design", lizenz: "MIT" }] as const satisfies readonly { paket: string; lizenz: Lizenz }[];
+
+export type Lizenz = "MIT" | "Apache-2.0" | "MPL-2.0" | "LPPL-1.3c";
 
 /** Reihenfolge der Lizenzen im Impressum, wie im Mockup zuerst MIT, dann Apache. */
-export const LIZENZEN = ["MIT", "Apache-2.0", "MPL-2.0"] as const satisfies readonly Lizenz[];
+export const LIZENZEN = ["MIT", "Apache-2.0", "MPL-2.0", "LPPL-1.3c"] as const satisfies readonly Lizenz[];

@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
+import { useEscape } from "./escape";
 import type { Zeile } from "../shared/wiederhol-filter";
 import { EintraegeGruppe, FokusGruppe, FolgeGruppe, Lernphasenliste, MarkiertGruppe, TiefeGruppe, ZeitGruppe, ZurueckZurLernphase, type Filterstand } from "./Filterwahl";
 import { Icon, type IconName } from "./Icon";
@@ -30,6 +31,8 @@ export function Listenkopf(props: {
   markiert?: { an: boolean; umschalten: () => void };
   /** Ticket 494: Hier erscheint der Hinweis zum Filter. */
   mitHinweis?: boolean;
+  /** Ticket 569: das Plus am gewählten Reiter. Ohne fehlt es, etwa wenn nichts offen ist. */
+  neu?: Neu;
 }) {
   const t = useT();
   const { filter, markiert } = props;
@@ -69,10 +72,13 @@ export function Listenkopf(props: {
         <div className="liste-reiter">
           <div role="group" aria-label={t("start.liste.reiter")}>
             {(["alles", "sessions", "karten"] as const).map((r) => (
-              <button key={r} type="button" className={r === props.reiter ? "an" : undefined} aria-pressed={r === props.reiter} onClick={() => { props.reiterWaehlen(r); }}>
-                {r === "alles" ? t("start.liste.alles") : t(`wiederholen.art.${r}`)}
-                <small>{props.anzahl(r)}</small>
-              </button>
+              <Fragment key={r}>
+                <button type="button" className={r === props.reiter ? "an" : undefined} aria-pressed={r === props.reiter} onClick={() => { props.reiterWaehlen(r); }}>
+                  {r === "alles" ? t("start.liste.alles") : t(`wiederholen.art.${r}`)}
+                  <small>{props.anzahl(r)}</small>
+                </button>
+                {props.neu && r === props.reiter && <ReiterPlus neu={props.neu} reiter={r} />}
+              </Fragment>
             ))}
           </div>
           {knoepfe}
@@ -80,6 +86,7 @@ export function Listenkopf(props: {
       ) : (
         <div className="liste-kopf">
           <h3>{props.titel}</h3>
+          {props.neu && <ReiterPlus neu={props.neu} reiter="alles" />}
           {knoepfe}
         </div>
       )}
@@ -101,6 +108,71 @@ export function Listenkopf(props: {
           )}
           {auf !== "phase" && <ZurueckZurLernphase stand={filter} />}
         </div>
+      )}
+    </>
+  );
+}
+
+/** Ticket 569: Was das Plus am Reiter öffnet. */
+export interface Neu {
+  session: () => void;
+  karten: () => void;
+}
+
+/**
+ * Ticket 569, entschieden am 27.12.2026 vom Gründer: ein kleines Plus nur am gewählten Reiter. Am Reiter Sessions öffnet
+ * es "Neue Session", am Reiter Karten "Karten erstellen". Am Reiter Alles und neben einem Titel statt der Reiter öffnet es
+ * ein Menü mit beidem (Vorschlag von Claude).
+ */
+function ReiterPlus(props: { neu: Neu; reiter: Reiter }) {
+  const t = useT();
+  const [menue, setMenue] = useState<{ links: number; oben: number } | null>(null);
+  useEscape(menue !== null, () => {
+    setMenue(null);
+  });
+  const einzeln = props.reiter === "sessions" ? props.neu.session : props.reiter === "karten" ? props.neu.karten : null;
+  const name = t(props.reiter === "sessions" ? "kopf.neu.session" : props.reiter === "karten" ? "karten.erstellen" : "start.liste.neu");
+  const eintrag = (text: string, tun: () => void) => (
+    <button
+      type="button"
+      role="menuitem"
+      onClick={() => {
+        setMenue(null);
+        tun();
+      }}
+    >
+      {text}
+    </button>
+  );
+  return (
+    <>
+      <button
+        type="button"
+        className="reiter-plus"
+        title={name}
+        aria-label={name}
+        aria-haspopup={einzeln ? undefined : "menu"}
+        aria-expanded={einzeln ? undefined : menue !== null}
+        onClick={(e) => {
+          if (einzeln) {
+            einzeln();
+            return;
+          }
+          // Unter dem Plus, im Fenster, wie das Menü "Erstellen" der Übersicht.
+          const r = e.currentTarget.getBoundingClientRect();
+          setMenue(menue ? null : { links: Math.max(8, Math.min(window.innerWidth - 210, r.left)), oben: r.bottom + 4 });
+        }}
+      >
+        <Icon name="add" groesse={18} />
+      </button>
+      {menue && (
+        <>
+          <div className="menue-hintergrund" onClick={() => { setMenue(null); }} />
+          <div className="menue" role="menu" aria-label={name} style={{ left: menue.links, top: menue.oben }}>
+            {eintrag(t("kopf.neu.session"), props.neu.session)}
+            {eintrag(t("karten.erstellen"), props.neu.karten)}
+          </div>
+        </>
       )}
     </>
   );

@@ -7,6 +7,8 @@ import type { MitschriftAbschnitt, Sprache } from "./schemas";
  */
 export const ABSCHNITT_BLOCK = "mitschriftAbschnitt";
 export const DIAGRAMM_BLOCK = "diagramm";
+/** Ticket 555: Formel, Strukturformel oder Noten, mit `art` und `quelltext`. Steht auch in eigenen Notizen aus "Speichern". */
+export const FACHZEICHEN_BLOCK = "fachzeichen";
 
 /** Der Abschnitt, für den ein Block steht, oder null, wenn er keiner der drei ist. */
 export function abschnittVon(block: { type: string; props: Record<string, unknown> }): MitschriftAbschnitt | null {

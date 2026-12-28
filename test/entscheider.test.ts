@@ -195,14 +195,14 @@ describe("Weiterleiten", () => {
   test("nennt die Bitte die Art, zeichnet Turny gleich diese Art, die Bitte steht im Wortlaut im Gespräch", async () => {
     const text = "Zeig mir das als Zeitstrahl.";
     u = await umgebungErstellen(["plan.sse", "schritt-diagramm.sse"], undefined, {
-      entscheider: entscheiderNach({ [text]: { weiterleitung: "visualisierung", diagrammArt: "zeitstrahl", lernhandlung: "ki_denkt", art: "material_erstellen_lassen" } }),
+      entscheider: entscheiderNach({ [text]: { weiterleitung: "visualisierung", diagrammArt: "zeit", lernhandlung: "ki_denkt", art: "material_erstellen_lassen" } }),
     });
     const cookie = await personAnmelden(u, "lena");
     const id = await sessionMitPlan(u, cookie);
 
-    await eingeben(u, cookie, id, { text, sicherheit: null });
+    await eingeben(u, cookie, id, { text, sicherheit: null, machart: "hochwertig" });
 
-    expect(sitzungVon(u, 1)).toContain("Vorgabe: Eingabe neben der Frage: die Bitte um ein Diagramm der Art Zeitstrahl, Mermaid timeline.");
+    expect(sitzungVon(u, 1)).toContain("Vorgabe: Eingabe neben der Frage: die Bitte um ein Diagramm der Art Zeit und Zustände (");
     const danach = await gespraech(u, cookie, id);
     expect(danach.nachrichten.map((n) => [n.rolle, n.rolle === "person" ? n.text : ""])).toEqual([
       ["turny", ""],
@@ -210,6 +210,21 @@ describe("Weiterleiten", () => {
       ["turny", ""],
     ]);
     expect(danach.offen).toEqual({ art: "einschaetzung", text: EINSCHAETZUNG });
+  });
+
+  // Ticket 604: Die Zeichnung zum Nachbearbeiten holt der Browser. Eine eigene Art steht nur im Text der Bitte.
+  test.each([
+    ["zeit", "zeit"],
+    ["eigene", "automatisch"],
+  ] as const)("in der Machart „Nachbearbeitbar“ öffnet eine Bitte mit der Art %s die Auswahl, die sofort zeichnet", async (diagrammArt, zeichnen) => {
+    const text = "Zeig mir das als Zeitstrahl.";
+    u = await umgebungErstellen(["plan.sse"], undefined, {
+      entscheider: entscheiderNach({ [text]: { weiterleitung: "visualisierung", diagrammArt, lernhandlung: "ki_denkt", art: "material_erstellen_lassen" } }),
+    });
+    const cookie = await personAnmelden(u, "lena");
+    const id = await sessionMitPlan(u, cookie);
+
+    expect(await eingeben(u, cookie, id, { text, sicherheit: null, machart: "nachbearbeitbar" })).toEqual([{ art: "turny_fragen", weg: "diagramm", text, zeichnen }]);
   });
 
   test("auf einen Gruss antwortet Turny kurz ohne Bewertung, die offene Frage bleibt", async () => {
@@ -330,9 +345,9 @@ describe("Lehrmodell: Versuch und Art des Diagramms", () => {
       art: "erklaerung_verlangen",
       konfidenz: null,
     });
-    expect(await einordnenMit({ weiterleitung: "visualisierung", versuch: "nein", diagrammart: "mindmap", lernhandlung: "ki_denkt", art: "material_erstellen_lassen" })).toMatchObject({
+    expect(await einordnenMit({ weiterleitung: "visualisierung", versuch: "nein", diagrammart: "begriffe", lernhandlung: "ki_denkt", art: "material_erstellen_lassen" })).toMatchObject({
       weiterleitung: "visualisierung",
-      diagrammArt: "mindmap",
+      diagrammArt: "begriffe",
     });
   });
 
@@ -429,7 +444,7 @@ describe("Weiterleitung erkennt der Entscheider", () => {
     [
       "entscheider-visualisierung-zeitstrahl.sse",
       "Mach mir dazu einen Zeitstrahl.",
-      { weiterleitung: "visualisierung", eigenerVersuch: false, diagrammArt: "zeitstrahl" },
+      { weiterleitung: "visualisierung", eigenerVersuch: false, diagrammArt: "zeit" },
       "visualisierung",
     ],
     [
@@ -438,7 +453,7 @@ describe("Weiterleitung erkennt der Entscheider", () => {
       { weiterleitung: "frage_unklar", eigenerVersuch: false, diagrammArt: null },
       "frage_unklar",
     ],
-    ["entscheider-plan.sse", "Lieber zuerst Betablocker.", { weiterleitung: "plan", eigenerVersuch: false, diagrammArt: null }, "planmodus"],
+    ["entscheider-plan.sse", "Lieber zuerst Betablocker.", { weiterleitung: "plan", eigenerVersuch: false, diagrammArt: null }, "planwunsch"],
     ["entscheider-pause.sse", "Ich mach jetzt erst mal Schluss für heute.", { weiterleitung: "pause", eigenerVersuch: false, diagrammArt: null }, "pause"],
     ["entscheider-abweichung-witz.sse", "Erzähl einen Witz.", { weiterleitung: "abweichung", eigenerVersuch: false, diagrammArt: null }, "grobfrage"],
     ["entscheider-sonstiges.sse", "Hallo Turny!", { weiterleitung: "sonstiges", eigenerVersuch: false, diagrammArt: null }, "sonstiges"],

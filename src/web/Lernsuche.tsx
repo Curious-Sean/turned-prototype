@@ -2,7 +2,8 @@ import { useId, useRef, useState, type SyntheticEvent } from "react";
 import type { Lernsuche as Ergebnis, Lerntreffer } from "../shared/schemas";
 import { lernsucheLaden } from "./api";
 import { Icon } from "./Icon";
-import { SuchHinweis } from "./Leistensuche";
+import { SESSION_SYMBOL } from "./inhalt-symbole";
+import { Info } from "./Rahmenfelder";
 import { Fehlermeldung } from "./Meldefenster";
 import { useT } from "./sprache";
 
@@ -15,11 +16,15 @@ import { useT } from "./sprache";
 export function Lernsuche(props: {
   /** Ticket 258: öffnet einen Treffer, eine Session oder ein Kartendeck. */
   oeffnen: (treffer: Lerntreffer) => void;
-  neuesThema: () => void;
+  /** Fehlt auf der Themenseite. */
+  neuesThema?: () => void;
   /** Ticket 267: öffnet die Suche im Vollbild mit dieser Anfrage. */
   inAllemSuchen: (anfrage: string) => void;
+  /** Ticket 570: Auf der Themenseite findet die Suche nur Sessions und Karten dieses Themas. */
+  themaId?: string;
 }) {
   const t = useT();
+  const feld = t(props.themaId === undefined ? "lernsuche.feld" : "lernsuche.feld_thema");
   const hinweisId = useId();
   const [eingabe, setEingabe] = useState("");
   /** Zählt jedes Abschicken. Nur die Antwort auf das letzte gilt. */
@@ -36,7 +41,7 @@ export function Lernsuche(props: {
     const nr = ++laufend.current;
     setSucht(true);
     setFehler(false);
-    const antwort = await lernsucheLaden(anfrage);
+    const antwort = await lernsucheLaden(anfrage, props.themaId);
     if (nr !== laufend.current) return;
     setSucht(false);
     if (antwort.ok) setStand({ anfrage, ergebnis: antwort.wert });
@@ -59,15 +64,15 @@ export function Lernsuche(props: {
       <form role="search" className="lernfeld-zeile" onSubmit={(e) => void absenden(e)} aria-busy={sucht}>
         <input
           type="search"
-          aria-label={t("lernsuche.feld")}
-          placeholder={t("lernsuche.feld")}
+          aria-label={feld}
+          placeholder={feld}
           aria-describedby={hinweisId}
           value={eingabe}
           onChange={(e) => {
             setEingabe(e.target.value);
           }}
         />
-        <SuchHinweis id={hinweisId} text="lernsuche.hinweis" />
+        <Info id={hinweisId} text={t(props.themaId === undefined ? "lernsuche.hinweis" : "lernsuche.hinweis_thema")} />
         {(eingabe !== "" || stand !== null || fehler) && (
           <button type="button" className="lernfeld-leeren" onClick={leeren} title={t("lernsuche.leeren")} aria-label={t("lernsuche.leeren")}>
             <Icon name="close" groesse={18} />
@@ -92,7 +97,7 @@ export function Lernsuche(props: {
 function Treffer(props: {
   stand: { anfrage: string; ergebnis: Ergebnis };
   oeffnen: (treffer: Lerntreffer) => void;
-  neuesThema: () => void;
+  neuesThema: (() => void) | undefined;
   inAllemSuchen: (anfrage: string) => void;
 }) {
   const t = useT();
@@ -103,10 +108,12 @@ function Treffer(props: {
       <span className="lernsuche-titel">{t("lernsuche.titel")}</span>
       {treffer.length === 0 && (
         <span className="leise klein" role="status">
-          {t("lernsuche.nichts")}{" "}
-          <button type="button" className="link" onClick={props.neuesThema}>
-            {t("kopf.neu.thema")}
-          </button>
+          {t(props.neuesThema ? "lernsuche.nichts" : "lernsuche.nichts_thema")}{" "}
+          {props.neuesThema && (
+            <button type="button" className="link" onClick={props.neuesThema}>
+              {t("kopf.neu.thema")}
+            </button>
+          )}
         </span>
       )}
       {treffer.length > 0 && (
@@ -122,7 +129,7 @@ function Treffer(props: {
               >
                 {i === 0 && <span className="lerntreffer-marke">{t("lernsuche.empfohlen")}</span>}
                 <span className="lerntreffer-zeile">
-                  <Icon name={x.art === "deck" ? "style" : "forum"} groesse={18} className="gruen-symbol" />
+                  <Icon name={x.art === "deck" ? "style" : SESSION_SYMBOL} groesse={18} className="gruen-symbol" />
                   <span className="lerntreffer-name" title={x.name}>{x.name}</span>
                   {x.thema && <span className="lerntreffer-thema">{x.thema}</span>}
                   <span className="lerntreffer-art">

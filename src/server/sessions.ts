@@ -7,7 +7,6 @@ import {
   lernziel,
   dokument,
   nacherzaehlung,
-  ordner,
   schritt,
   schrittLernziel,
   session,
@@ -18,6 +17,7 @@ import {
 import { sessionHerausziehen, sessionInsThema, sessionUmziehen, umzugLesen } from "./session-umzug";
 import { insThemaUebergeben, materialGeben, waehlbareDokumente } from "./dokumente/besitz";
 import { idAusPfad, type Angemeldet, eingabeLesen, idPflicht } from "./http";
+import { ordnerPasst } from "./ordner";
 import { sessionInPapierkorbLegen, sessionUmfang } from "./papierkorb";
 import { startlage } from "../shared/einlesestand";
 import {
@@ -103,6 +103,7 @@ export async function sessionLesen(tx: AppDb, sessionId: string): Promise<Sessio
       .orderBy(asc(sessionDokument.nr))
   ).map((d) => d.dateiname);
   const lernzielIds = ziele.map((z) => z.id);
+  const plan = await planLesen(tx, sessionId, new Set(lernzielIds));
   return {
     id: s.id,
     themaId: s.themaId,
@@ -119,7 +120,7 @@ export async function sessionLesen(tx: AppDb, sessionId: string): Promise<Sessio
     materialtreue: s.materialtreue,
     regler: s.regler,
     status: s.status,
-    plan: await planLesen(tx, sessionId, new Set(lernzielIds)),
+    plan,
     planmodus: s.planmodus,
     planStand: s.planStand,
     planAn: s.planAn,
@@ -315,31 +316,27 @@ export function sessionRouten({ db }: { db: Datenbank }) {
       const [s] = await tx.select().from(session).where(eq(session.id, sessionId)).for("update");
       // Ticket 268: `themaId` null zieht die Session auf die oberste Ebene, ihre Lernziele gehören danach ihr.
       // Ticket 340: mit `ordnerId` in diesen Ordner. Eine Session mit Thema verlässt es dabei, nur nach Bestätigung.
-      if (themaId === null) {
-        if (!s) return { code: "nicht_gefunden" };
-        if (s.themaId === null) {
-          if (s.ordnerId === ordnerId) return { code: "bereits_erledigt" };
-          if (ordnerId !== null && (await tx.select({ id: ordner.id }).from(ordner).where(eq(ordner.id, ordnerId))).length === 0)
-            return { code: "nicht_gefunden" };
-          await tx.update(session).set({ ordnerId }).where(eq(session.id, sessionId));
-          return (await sessionLesen(tx, sessionId)) ?? { code: "nicht_gefunden" };
-        }
-        if (!bestaetigt) return { code: "bereits_erledigt" };
-        if (ordnerId !== null && (await tx.select({ id: ordner.id }).from(ordner).where(eq(ordner.id, ordnerId))).length === 0)
-          return { code: "nicht_gefunden" };
-        await sessionHerausziehen(tx, c.var.personId, { id: s.id, themaId: s.themaId });
+      // Ticket 577: Mit `themaId` ist es ein Ordner dieses Themas, sonst ein gewöhnlicher.
+      if (!s || (ordnerId !== null && !(await ordnerPasst(tx, ordnerId, themaId)))) return { code: "nicht_gefunden" };
+      if (s.themaId === themaId) {
+        if (s.ordnerId === ordnerId) return { code: "bereits_erledigt" };
         await tx.update(session).set({ ordnerId }).where(eq(session.id, sessionId));
         return (await sessionLesen(tx, sessionId)) ?? { code: "nicht_gefunden" };
       }
-      if (s?.themaId && s.themaId !== themaId && bestaetigt) {
-        if (!(await sessionUmziehen(tx, c.var.personId, { id: s.id, themaId: s.themaId }, themaId))) return { code: "nicht_gefunden" };
+      if (s.themaId !== null) {
+        if (!bestaetigt) return { code: "bereits_erledigt" };
+        const mitThema = { id: s.id, themaId: s.themaId };
+        if (themaId === null) await sessionHerausziehen(tx, c.var.personId, mitThema);
+        else if (!(await sessionUmziehen(tx, c.var.personId, mitThema, themaId))) return { code: "nicht_gefunden" };
+        await tx.update(session).set({ ordnerId }).where(eq(session.id, sessionId));
         return (await sessionLesen(tx, sessionId)) ?? { code: "nicht_gefunden" };
       }
+      // Hier hat die Session kein Thema, und `themaId` nennt eines: Gleiche Werte hat der Zweig oben behandelt.
+      if (themaId === null) return { code: "bereits_erledigt" };
       const [t] = await tx.select().from(thema).where(eq(thema.id, themaId)).for("update");
-      if (!s || !t) return { code: "nicht_gefunden" };
-      if (s.themaId !== null) return { code: "bereits_erledigt" };
-      // Ticket 340: In ein Thema verlässt die Session ihren Ordner.
-      await tx.update(session).set({ themaId, ordnerId: null }).where(eq(session.id, sessionId));
+      if (!t) return { code: "nicht_gefunden" };
+      // Ticket 340: In ein Thema verlässt die Session ihren gewöhnlichen Ordner.
+      await tx.update(session).set({ themaId, ordnerId }).where(eq(session.id, sessionId));
       // Ticket 87: Werte mit Häkchen gehen ans Thema, aber nur in Felder, für die es noch keinen Wert hat.
       const leer = { weglassen: t.weglassen === "", tiefenfilter: t.tiefenfilter === "", materialtreue: t.materialtreue === null };
       await startwerteSetzen(tx, themaId, s, {

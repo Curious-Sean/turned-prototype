@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { fragePruefen, punktSchema, type GepruefterPunkt, type Mangel, type Pruefgrundlage } from "./fragepruefung";
+import { fragePruefen, punktSchema, type FremdePunkte, type GepruefterPunkt, type Mangel, type Pruefgrundlage } from "./fragepruefung";
 import { STAND_RANG, type FrageArt, type Sprache, type Stand } from "../shared/schemas";
 import type { NeuerPunkt } from "./versuch";
 
@@ -58,6 +58,8 @@ export interface AufgabePruefung {
   /** Leer heisst bestanden. Mängel einer Etappe tragen ihre Nummer. */
   maengel: Mangel[];
   etappen: GepruefteEtappe[];
+  /** Ticket 507: Punkte aller Etappen, deren Fundstelle eine andere Sprache hat, die Mängel mit Nummer der Etappe. */
+  fremd: FremdePunkte;
 }
 
 /** Mängel, die die ganze Aufgabe betreffen. Sie stehen einmal da, ohne Nummer der Etappe. */
@@ -69,19 +71,21 @@ const MAENGEL_DER_AUFGABE: readonly Mangel["art"][] = ["lernziel_unbekannt", "le
  * "Untergrenzen pro Session"), darum verlangt die Prüfung keine.
  */
 export function aufgabePruefen(daten: AufgabeDaten | null, grundlage: Pruefgrundlage): AufgabePruefung {
-  if (!daten) return { maengel: [{ art: "aufgabe_fehlt" }], etappen: [] };
+  if (!daten) return { maengel: [{ art: "aufgabe_fehlt" }], etappen: [], fremd: [] };
   const maengel: Mangel[] = [];
   const zahl = daten.etappen.length;
   if (zahl < ETAPPEN_MINDESTENS || zahl > ETAPPEN_HOECHSTENS) maengel.push({ art: "etappen_zahl", zahl });
+  const fremd: FremdePunkte = [];
   const etappen = daten.etappen.map((e, i): GepruefteEtappe => {
     const p = fragePruefen({ lernziel: daten.lernziel, eigenschaften: [], punkte: e.punkte }, { ...grundlage, verlangt: [] });
     for (const m of p.maengel) {
       if (!MAENGEL_DER_AUFGABE.includes(m.art)) maengel.push({ ...m, etappe: i + 1 });
       else if (i === 0) maengel.push(m);
     }
+    fremd.push(...p.fremd.map((f) => ({ ...f, mangel: { ...f.mangel, etappe: i + 1 } })));
     return { information: e.information, frage: e.frage, musterantwort: e.musterantwort, punkte: p.punkte };
   });
-  return { maengel, etappen };
+  return { maengel, etappen, fremd };
 }
 
 /** Was der Code vor die nächste Etappe setzt. */

@@ -53,10 +53,9 @@ test("E-Learning mit Passwort erstellen, Link Ã¶ffnen gibt ein eigenes Thema, LÃ
   await expect(dialog.getByText(de["e_learning.falsches_passwort"])).toBeVisible();
   await dialog.getByRole("textbox", { name: de["e_learning.passwort"] }).fill(passwort);
   await dialog.getByRole("button", { name: de["e_learning.oeffnen"] }).click();
-  await expect(b.page.getByText("Kreislauf beschreiben")).toBeVisible();
+  await expect(b.page.getByRole("button", { name: "Kreislauf beschreiben" })).toBeVisible();
   // Ticket 487: Die lernende Person entscheidet selbst, ob sie mit Turny lernt.
   await expect(b.page.getByRole("main").getByRole("button", { name: de["neue_session.titel"] })).toBeVisible();
-  await expect(b.page.getByRole("group", { name: de["thema.umschalter"] })).toBeVisible();
 
   await a.page.getByRole("button", { name: de["e_learning.fertig"] }).click();
   const karte = a.page.getByRole("region", { name: de["e_learning.titel"] });

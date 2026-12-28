@@ -1,3 +1,4 @@
+import { fachzeichenVorschlagSpeichern } from "./fachzeichen";
 import { Hono } from "hono";
 import { and, asc, count, eq, inArray, isNotNull, max, sql } from "drizzle-orm";
 import { gefestigtNachfuehren } from "./gefestigt";
@@ -24,6 +25,7 @@ import {
   denkstufeSchema,
   lernzielAendernSchema,
   lernzieleSpeichernSchema,
+  vorschlagImThemaSchema,
   vorschlagOhneThemaSchema,
   type Fehler,
   sicherheitSchema,
@@ -45,11 +47,16 @@ const VORHANDENE_LERNZIELE = `
 
 Das Thema hat schon Lernziele, sie stehen im Tag <vorhandene_lernziele>. Die Person ergänzt ihr Thema und braucht von dir nur, was dort fehlt: Schlage die Lernziele vor, deren Zusammenhang kein vorhandenes Lernziel abdeckt. Ein Zusammenhang gilt als abgedeckt, auch wenn das vorhandene Lernziel ihn anders formuliert. Fehlt weniger, dürfen es weniger als 3 sein, und fehlt nichts, bleibt "lernziele" leer. Grundlagen zählen nur in deiner Liste.`;
 
+/** Ticket 555: Nur ein Thema hat Fachzeichen, eine Session ohne Thema nicht. */
+const FACHZEICHEN = `
+
+Neben "lernziele" nennt "fachzeichen", womit Turny dieses Thema zeichnen soll: "strukturformeln", wenn die Person den Bau von Molekülen verstehen muss, "noten", wenn sie notierte Musik lesen muss, "schaltplaene", wenn sie elektrische Schaltungen lesen oder entwerfen muss. Trifft nichts davon zu, bleibt die Liste leer.`;
+
 /**
  * Regeln für den Vorschlag. Stehen mit den Regeln für alle im ersten Block, gleich für alle Personen im selben Fall.
  * Erklären darum auch die Felder des Rahmens, die im zweiten Block nur mit Namen stehen.
  */
-const lernzielRegeln = (grossesMaterial: boolean, ergaenzen: boolean, anweisungen: Anweisungen) => `Auftrag: Lernziele vorschlagen.
+const lernzielRegeln = (grossesMaterial: boolean, ergaenzen: boolean, ohneThema: boolean, anweisungen: Anweisungen) => `Auftrag: Lernziele vorschlagen.
 Wozu: Die Person wählt aus deinem Vorschlag die Lernziele ihres Themas, ohne Thema die ihrer Session. Danach plant Turny die Sessions, stellt zu jedem Lernziel Fragen auf seiner Denkstufe und ordnet die Lernzielgruppen nach den Grundlagen. Jedes Lernziel muss darum prüfbar sein.
 
 Ein Lernziel ist eine Fähigkeit: was die Person am Ende mit dem Stoff tun kann. Seine Felder:
@@ -73,12 +80,13 @@ Das Material steht im Tag <material>, jedes Dokument mit Kürzel wie D1, jede Se
 
 ${anweisung(anweisungen, "lernziele")}
 
-Eine Grundlage rückt vor das Lernziel, das sie voraussetzt, denn der Code behält nur Grundlagen, die weiter oben stehen.${ergaenzen ? VORHANDENE_LERNZIELE : ""}
+Eine Grundlage rückt vor das Lernziel, das sie voraussetzt, denn der Code behält nur Grundlagen, die weiter oben stehen.${ohneThema ? "" : FACHZEICHEN}${ergaenzen ? VORHANDENE_LERNZIELE : ""}
 
 Fertig ist der Vorschlag, wenn ${grossesMaterial ? "du jeden Abschnitt des Inhaltsverzeichnisses gelesen hast, " : ""}jedes Lernziel alle sechs Felder hat und jede Grundlage weiter oben steht.`;
 
 /** Die Form der Antwort als Beispiel, für Modelle ohne Schema (Ticket 530). */
 const LERNZIEL_FORM = `{"lernziele":[{"wortlaut":"...","denkstufe":"understand","erkennbarAn":"...","fundstelle":"D1 S. 3","grundlagen":[1],"gruppe":"..."}]}`;
+const LERNZIEL_FORM_IM_THEMA = `${LERNZIEL_FORM.slice(0, -1)},"fachzeichen":[]}`;
 
 /** Regeln für die Kurzbeschreibung. Ein Satz, die Themenseite zeigt ihn unter dem Namen. */
 const KURZBESCHREIBUNG_REGELN = `Auftrag: Kurzbeschreibung des Themas.
@@ -100,9 +108,11 @@ const vorschlagZielSchema = z.object({
   // ohne Gruppe, bis Turny die nächste Session plant.
   gruppe: z.string().trim().min(1).max(100).optional(),
 });
-const vorschlagAntwortSchema = z.object({ lernziele: z.array(vorschlagZielSchema).min(1).max(20) });
+// Ticket 555: freiwillig und ohne Werteliste, damit ein falsches Fachzeichen nicht den ganzen Vorschlag kostet.
+const fachzeichenSchema = z.array(z.string()).optional();
+const vorschlagAntwortSchema = z.object({ lernziele: z.array(vorschlagZielSchema).min(1).max(20), fachzeichen: fachzeichenSchema });
 /** Ticket 274: Hat das Thema schon Lernziele, darf der Vorschlag leer sein. Dann fehlt nichts. */
-const weitereAntwortSchema = z.object({ lernziele: z.array(vorschlagZielSchema).max(20) });
+const weitereAntwortSchema = z.object({ lernziele: z.array(vorschlagZielSchema).max(20), fachzeichen: fachzeichenSchema });
 
 /**
  * Was der Vorschlag braucht: den Rahmen als Text und das Material, mit Thema das des Themas, ohne Thema das gewählte der
@@ -155,8 +165,8 @@ function vorschlagAuftrag(
   return {
     personId,
     zweck: "lernziele",
-    regeln: `${REGELN_FUER_ALLE}\n\n${lernzielRegeln(werkzeuge !== null, vorhanden.length > 0, lage.anweisungen)}`,
-    form: LERNZIEL_FORM,
+    regeln: `${REGELN_FUER_ALLE}\n\n${lernzielRegeln(werkzeuge !== null, vorhanden.length > 0, lage.ohneThema, lage.anweisungen)}`,
+    form: lage.ohneThema ? LERNZIEL_FORM : LERNZIEL_FORM_IM_THEMA,
     rahmen: lage.rahmen,
     verlauf,
     ...(werkzeuge ? { werkzeuge } : {}),
@@ -356,7 +366,7 @@ export function lernzielRouten({
     vorlage: Vorlage,
     vorhanden: string[],
     gruppen: string[],
-  ): Promise<{ ok: true; vorschlaege: LernzielVorschlag[] } | { ok: false; fehler: Fehler; status: 409 | 429 | 502 | 503 }> {
+  ): Promise<{ ok: true; vorschlaege: LernzielVorschlag[]; fachzeichen: string[] } | { ok: false; fehler: Fehler; status: 409 | 429 | 502 | 503 }> {
     if (vorlage.liestEin) return { ok: false, fehler: { code: "material_wird_eingelesen" }, status: 409 };
     const gelesen = new Map<string, Set<number>>();
     const werkzeuge = holtSelbst(vorlage.material)
@@ -375,7 +385,7 @@ export function lernzielRouten({
         vorhanden.length === 0 ? vorschlagAntwortSchema : weitereAntwortSchema,
       );
       const vorschlaege = ohneVorhandene(alsVorschlaege(antwort, vorlage.material), vorhanden);
-      return { ok: true, vorschlaege: werkzeuge ? nurGelesene(vorschlaege, gelesen) : vorschlaege.map(ohneKurz) };
+      return { ok: true, fachzeichen: antwort.fachzeichen ?? [], vorschlaege: werkzeuge ? nurGelesene(vorschlaege, gelesen) : vorschlaege.map(ohneKurz) };
     } catch (fehler) {
       const { code, status, grund } = modellFehler(fehler);
       return { ok: false, fehler: { code, grund }, status };
@@ -385,6 +395,7 @@ export function lernzielRouten({
   routen.post("/themen/:id/lernziele/vorschlag", async (c) => {
     const { personId } = c.var;
     const themaId = idPflicht(c);
+    const { entwuerfe } = await eingabeLesen(c, vorschlagImThemaSchema);
     const gelesenes = await alsPerson(db, personId, async (tx) => {
       const l = await lageLesen(tx, personId, themaId);
       if (!l) return null;
@@ -397,14 +408,15 @@ export function lernzielRouten({
       // Ticket 493: Hat das Thema nur Probe-PDFs und noch keine Lernziele, liegen sie fertig bei. "Weitere Lernziele
       // vorschlagen" bleibt bei Turny.
       const mitgeliefert = ziele.length === 0 ? await probeLernziele(await auszuegeIm(tx, themaId), l.sprache) : null;
-      return { lage: l, vorhanden: ziele.map((z) => z.wortlaut), gruppen: plan.gruppen.map((g) => g.name), mitgeliefert };
+      return { lage: l, vorhanden: [...ziele.map((z) => z.wortlaut), ...entwuerfe], gruppen: plan.gruppen.map((g) => g.name), mitgeliefert };
     });
     if (!gelesenes) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
     const { lage, vorhanden, gruppen, mitgeliefert } = gelesenes;
-    if (mitgeliefert) return c.json<LernzielVorschlag[]>(mitgeliefert);
+    if (mitgeliefert) return c.json<LernzielVorschlag[]>(ohneVorhandene(mitgeliefert, entwuerfe));
     const rahmen = rahmenZumThema(lage.sprache, lage.hintergrundPerson, lage.art, lage.thema);
     const e = await vorschlagen(personId, { rahmen, anweisungen: lage.anweisungen, ohneThema: false, material: lage.material, liestEin: lage.liestEin }, vorhanden, gruppen);
     if (!e.ok) return c.json<Fehler>(e.fehler, e.status);
+    if (e.fachzeichen.length > 0) await alsPerson(db, personId, (tx) => fachzeichenVorschlagSpeichern(tx, themaId, e.fachzeichen));
     return c.json<LernzielVorschlag[]>(e.vorschlaege);
   });
 

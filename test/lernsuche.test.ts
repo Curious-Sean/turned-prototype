@@ -53,8 +53,8 @@ async function sessionAnlegen(umgebung: Umgebung, cookie: string, name: string, 
   return sessionSchema.parse(await antwort.json()).id;
 }
 
-async function suchen(umgebung: Umgebung, cookie: string, q: string) {
-  const antwort = await umgebung.anfrage(`/api/lernsuche?q=${encodeURIComponent(q)}`, { cookie });
+async function suchen(umgebung: Umgebung, cookie: string, q: string, themaId?: string) {
+  const antwort = await umgebung.anfrage(`/api/lernsuche?q=${encodeURIComponent(q)}${themaId ? `&thema=${themaId}` : ""}`, { cookie });
   expect(antwort.status).toBe(200);
   return lernsucheSchema.parse(await antwort.json());
 }
@@ -83,7 +83,7 @@ async function lenaMitSessions(umgebung: Umgebung) {
     [lernzielId, herz, faellig, JSON.stringify(fsrs)],
   );
   await sql(umgebung, "UPDATE lernziel SET stand = 'hinted' WHERE id = $1", [lernzielId]);
-  return { lena, herz, ekg, niere };
+  return { lena, herz, ekg, niere, themaId };
 }
 
 test("Jevs Reihenfolge gilt: was besser passt, steht zuoberst, was nicht passt, fehlt; Jev sieht Namen und Lernstand", async () => {
@@ -150,6 +150,16 @@ test("fällt Jev aus, ordnet die Stichwortsuche", async () => {
   });
   expect(jev.anfragen).toHaveLength(1);
   expect(await suchen(u, lena, "Herzschwäche")).toEqual({ geordnetVon: "stichwort", treffer: [] });
+});
+
+// Ticket 570: Auf der Themenseite sucht das Feld nur in diesem Thema.
+test("mit Thema findet die Suche nur dessen Sessions, und nur sie gehen an Jev", async () => {
+  const jev = jevAttrappe({ Herzinsuffizienz: 0.9, EKG: 0.9 });
+  u = await umgebungErstellen([], undefined, { jev: jev.fetch });
+  const { lena, herz, themaId } = await lenaMitSessions(u);
+
+  expect((await suchen(u, lena, "Herz", themaId)).treffer.map((t) => t.id)).toEqual([herz, herz]);
+  expect(Object.keys(jev.anfragen[0]?.body.questions ?? {})).toHaveLength(1);
 });
 
 test("ist das Kostenlimit erreicht, fragt die Suche Jev nicht und ordnet nach Stichwort", async () => {

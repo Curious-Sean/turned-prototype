@@ -126,7 +126,8 @@ test("Feinfrage mit Vermutungen, Zurück, Klick mit dem Ablauf der Gruppe, eigen
   ]);
   // Ticket 222: Feinfrage, Antwort und Turnys Reaktion gehören ins Nebenfenster, die auslösende Eingabe bleibt im Verlauf.
   expect(nachKlick.nachrichten.slice(-3).map((n) => n.neben)).toEqual(["abweichung", "abweichung", "abweichung"]);
-  expect(nachKlick.nachrichten.find((n) => n.id === nachrichtId)?.neben).toBeUndefined();
+  // Ticket 554: Die Eingabe, die die Grobfrage auslöste, gehört mit zum Block.
+  expect(nachKlick.nachrichten.find((n) => n.id === nachrichtId)?.neben).toBe("abweichung");
   expect(nachKlick.grobfragen).toEqual([{ nachrichtId, gewaehlt: "angst", feinfrage: null, laeuft: true }]);
   expect(nachKlick.offen).toEqual({ art: "einschaetzung", text: EINSCHAETZUNG });
   expect(nachKlick.bewertungen).toEqual([]);
@@ -139,7 +140,7 @@ test("Feinfrage mit Vermutungen, Zurück, Klick mit dem Ablauf der Gruppe, eigen
   expect(anfrage(u, 4)).not.toContain("angeklickt. Folge");
   const ende = await gespraech(u, cookie, id);
   expect(ende.nachrichten.at(-1)).toMatchObject({ rolle: "turny", text: `Atmen ist ein guter Anker. Dann zurück zur Frage von vorhin.\n\n<frage>${EINSCHAETZUNG}</frage>` });
-  // Ticket 222: Auch Turnys Rückkehr zur offenen Frage steht im Nebenfenster, die Frage selbst in "Deine Antwort".
+  // Ticket 222: Auch Turnys Rückkehr zur offenen Frage steht im Nebenfenster, die Frage selbst in "Frage".
   expect(ende.nachrichten.at(-1)?.neben).toBe("abweichung");
   expect(ende.grobfragen).toEqual([{ nachrichtId, gewaehlt: "angst", feinfrage: null, laeuft: false }]);
   expect(ende.offen).toEqual({ art: "einschaetzung", text: EINSCHAETZUNG });
@@ -197,6 +198,35 @@ test("eine leichtere Frage ersetzt die offene Lernzielfrage und wird bewertet, d
   ]);
   expect(await ueberspringenLesen(u, personId, id)).toEqual([]);
   expect((await gespraech(u, cookie, id)).bewertungen).toHaveLength(1);
+});
+
+test("Ticket 612: Müde stellt Turny ohne Grobfrage eine leichtere Frage, die Eingabe zählt nicht als Versuch, und die nächste Antwort wird zur leichteren Frage bewertet", async () => {
+  const MUEDE = "Ich bin müde, kannst du nicht einfachere Fragen stellen?";
+  u = await umgebungErstellen(
+    ["plan.sse", "schritt-vermutung.sse", "schritt-erklaerung.sse", "schritt-frage.sse", "abweichung-leichter.sse", "bewertung-richtig.sse", "schritt-nach-frage.sse"],
+    undefined,
+    { entscheider: () => ({ einordnen: (e) => Promise.resolve(e.text === MUEDE ? { ...MOTIVATIONAL, weiterleitung: "sonstiges" } : ANTWORT_MIT_BEGRUENDUNG) }) },
+  );
+  const cookie = await personAnmelden(u, "lena");
+  const id = await sessionMitPlan(u, cookie);
+  await eingeben(u, cookie, id, { text: "Weiss nicht", sicherheit: null });
+  await eingeben(u, cookie, id, { text: "Weil es weniger drücken muss?", sicherheit: 30 });
+  await eingeben(u, cookie, id, { text: "Das Herz pumpt gegen weniger Druck.", sicherheit: 70 });
+
+  const ereignisse = await eingeben(u, cookie, id, { text: MUEDE, sicherheit: null });
+  expect(ereignisse.at(-1)).toMatchObject({ art: "fertig" });
+  expect(anfrage(u, 4)).toContain("Leichtere Frage: mit <fragedaten> zu L1.");
+  const ersetzt = await gespraech(u, cookie, id);
+  expect(ersetzt.offen).toEqual({ art: "lernzielfrage", text: "Was senken ACE-Hemmer?", eigenschaften: [] });
+  expect(ersetzt.grobfragen).toEqual([]);
+
+  await eingeben(u, cookie, id, { text: "Die Nachlast, das Herz pumpt gegen weniger Druck.", sicherheit: 70 });
+  const sitzung = await u.auth.api.getSession({ headers: new Headers({ cookie }) });
+  const versuche = await versucheLesen(u.db, sitzung?.user.id ?? "", id);
+  expect(versuche.map((v) => [v.art, v.frage, v.ergebnis])).toEqual([
+    ["vermutung", expect.any(String), null],
+    ["lernzielfrage", "Was senken ACE-Hemmer?", "richtig"],
+  ]);
 });
 
 test("das Kreuz an der Grobfrage verwirft sie, und die auslösende Eingabe wird als Antwort auf die offene Frage bewertet (Ticket 297)", async () => {

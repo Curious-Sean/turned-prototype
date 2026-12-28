@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { bloeckeAusMarkdown } from "./notiz-aus-antwort";
 import { markdownAusBloecken } from "./notiz-markdown";
 import { ABSCHNITT_BLOCK, ABSCHNITT_NAMEN, abschnittVon, DIAGRAMM_BLOCK } from "../shared/mitschrift-inhalt";
+import { istSvgDiagramm, SVG_BLOCK, svgBereinigen } from "../shared/svg-diagramm";
 import { mitschriftAbschnittSchema, type MitschriftAbschnitt, type NotizBlock } from "../shared/schemas";
 
 // Ticket 204, ADR 0009: Die Mitschrift ist eine Notiz. Ihr Inhalt ist BlockNote-JSON wie bei einer eigenen Notiz, mit
@@ -52,13 +53,13 @@ export function abschnitteSichern(inhalt: NotizBlock[]): NotizBlock[] {
 }
 
 /** Ein Block ohne Text und ohne Kinder, etwa die leere Zeile, die BlockNote am Ende hält. Bilder, Tabellen und Linien zählen. */
-function istLeer(b: NotizBlock): boolean {
+export function istLeer(b: NotizBlock): boolean {
   if (b.children.length > 0) return false;
   if (!["paragraph", "heading", "bulletListItem", "numberedListItem", "checkListItem", "toggleListItem"].includes(b.type)) return false;
   return !Array.isArray(b.content) || b.content.length === 0;
 }
 
-function istUeberschrift(b: NotizBlock): boolean {
+export function istUeberschrift(b: NotizBlock): boolean {
   const stufe = b.props.level;
   return b.type === "heading" && (stufe === undefined || (typeof stufe === "number" && stufe <= 3));
 }
@@ -100,7 +101,8 @@ export function alsMarkdown(liste: Eintrag[], namen: Record<MitschriftAbschnitt,
 }
 
 /**
- * Markdown von Turny als Blöcke. Ein Mermaid-Codeblock wird ein Block `diagramm`, alles andere wie bei "Speichern"
+ * Markdown von Turny als Blöcke. Ein Codeblock mit Mermaid oder SVG wird ein Block `diagramm`, ein
+ * unlesbares SVG fällt weg, alles andere wie bei "Speichern"
  * (`bloeckeAusMarkdown`). Jeder Block bekommt eine neue ID.
  */
 export function ausMarkdown(markdown: string): NotizBlock[] {
@@ -113,12 +115,14 @@ export function ausMarkdown(markdown: string): NotizBlock[] {
   };
   for (let i = 0; i < zeilen.length; i++) {
     const zeile = zeilen[i] ?? "";
-    if (/^\s*```mermaid\s*$/.test(zeile)) {
+    const art = /^\s*```(mermaid|svg)\s*$/.exec(zeile)?.[1];
+    if (art !== undefined) {
       const code: string[] = [];
       while (i + 1 < zeilen.length && !(zeilen[i + 1] ?? "").trimStart().startsWith("```")) code.push(zeilen[++i] ?? "");
       i++;
       textFertig();
-      ergebnis.push({ id: randomUUID(), type: DIAGRAMM_BLOCK, props: { mermaid: code.join("\n") }, children: [] });
+      const svg = art === "svg" ? svgBereinigen(code.join("\n")) : null;
+      if (svg?.ok !== false) ergebnis.push(diagrammBlock(svg?.svg ?? code.join("\n")));
       continue;
     }
     text.push(zeile);
@@ -189,10 +193,39 @@ const PLATZHALTER: Record<string, string> = {
   mitschriftEinbettung: "Einbettung",
   diagrammEinbettung: "Einbettung",
 };
-const PLATZHALTER_ZEILE = /^\[(?:Bild|Skizze|Einbettung) \d+\]$/;
+const PLATZHALTER_NAME = String.raw`\[(?:Bild|Skizze|Einbettung|Diagramm|Neues Diagramm) \d+\]`;
+const PLATZHALTER_ZEILE = new RegExp(`^${PLATZHALTER_NAME}$`);
+
+const diagrammBlock = (quelltext: string): NotizBlock => ({ id: randomUUID(), type: DIAGRAMM_BLOCK, props: { mermaid: quelltext }, children: [] });
+
+/** Ticket 602: Ein SVG liest Turny nie, es bleibt wie ein Bild. Mermaid ist kurz und steht im Wortlaut. */
+const platzhalterArt = (b: NotizBlock): string | undefined =>
+  b.type === DIAGRAMM_BLOCK && typeof b.props.mermaid === "string" && istSvgDiagramm(b.props.mermaid) ? "Diagramm" : PLATZHALTER[b.type];
 
 /**
- * Ticket 204, ADR 0009: Blöcke, wie Turny sie zum Umschreiben bekommt. Bilder, Skizzen und Einbettungen werden Absätze
+ * Ticket 602: Text, den Turny in die Mitschrift einarbeitet, mit "[Neues Diagramm 1]" statt jedem SVG. `platzhalter`
+ * hält die Blöcke dazu.
+ */
+export function svgHerausnehmen(text: string): { text: string; platzhalter: Map<string, NotizBlock> } {
+  const platzhalter = new Map<string, NotizBlock>();
+  const ohne = text.replace(SVG_BLOCK, (_ganz, roh: string) => {
+    const svg = svgBereinigen(roh);
+    if (!svg.ok) return "";
+    const name = `[Neues Diagramm ${String(platzhalter.size + 1)}]`;
+    platzhalter.set(name, diagrammBlock(svg.svg));
+    return name;
+  });
+  return { text: ohne, platzhalter };
+}
+
+/** Die Platzhalter, die in keinem der Texte allein auf einer Zeile stehen. */
+export function fehlendePlatzhalter(namen: Iterable<string>, texte: string[]): string[] {
+  const zeilen = new Set(texte.flatMap((t) => t.split("\n").map((z) => z.trim())));
+  return [...namen].filter((n) => !zeilen.has(n));
+}
+
+/**
+ * Ticket 204, ADR 0009: Blöcke, wie Turny sie zum Umschreiben bekommt. Bilder, Skizzen, Einbettungen und SVG-Diagramme werden Absätze
  * mit einem Platzhalter wie "[Bild 1]", `platzhalter` hält die Blöcke dazu. Formatierung im Text fällt weg: Der neu
  * geschriebene Text steht danach in normaler Schrift und Farbe.
  */
@@ -200,7 +233,7 @@ export function mitPlatzhaltern(bloecke: NotizBlock[]): { bloecke: NotizBlock[];
   const platzhalter = new Map<string, NotizBlock>();
   const zaehler = new Map<string, number>();
   const ersetzen = (b: NotizBlock): NotizBlock => {
-    const art = PLATZHALTER[b.type];
+    const art = platzhalterArt(b);
     if (art !== undefined) {
       const n = (zaehler.get(art) ?? 0) + 1;
       zaehler.set(art, n);
@@ -214,7 +247,7 @@ export function mitPlatzhaltern(bloecke: NotizBlock[]): { bloecke: NotizBlock[];
 }
 
 /** Inline-Inhalt ohne Auszeichnung. Links auf Notizen und Ziele bleiben, sie sind kein Stil. */
-function ohneStile(content: unknown): unknown {
+export function ohneStile(content: unknown): unknown {
   if (Array.isArray(content)) {
     return content.map((teil: unknown) => {
       if (typeof teil !== "object" || teil === null) return teil;
@@ -247,23 +280,29 @@ function textVon(b: NotizBlock): string {
 
 /**
  * Setzt die Blöcke hinter den Platzhaltern wieder ein, unverändert mit ihrer ID. Ein Block, dessen ganzer Text ein
- * Platzhalter ist, wird zum Block dahinter. Ein unbekannter oder doppelter Platzhalter fällt weg. Was Turny ausliess,
- * kommt ans Ende: Turny ändert Bilder und Skizzen nicht und löscht sie auch nicht.
+ * Platzhalter ist, wird zum Block dahinter. Ein unbekannter oder doppelter Platzhalter fällt weg. `benutzt` sammelt die
+ * Namen der eingesetzten.
+ */
+export function platzhalterErsetzen(neu: NotizBlock[], platzhalter: ReadonlyMap<string, NotizBlock>, benutzt: Set<string>): NotizBlock[] {
+  return neu.flatMap((b) => {
+    const name = textVon(b).trim();
+    if (PLATZHALTER_ZEILE.test(name)) {
+      const alt = platzhalter.get(name);
+      if (!alt || benutzt.has(name)) return [];
+      benutzt.add(name);
+      return [alt];
+    }
+    return [{ ...b, children: platzhalterErsetzen(b.children, platzhalter, benutzt) }];
+  });
+}
+
+/**
+ * Wie `platzhalterErsetzen`. Was Turny ausliess, kommt ans Ende: Turny ändert Bilder und Skizzen nicht und löscht sie
+ * auch nicht.
  */
 export function platzhalterEinsetzen(neu: NotizBlock[], platzhalter: ReadonlyMap<string, NotizBlock>): NotizBlock[] {
   const benutzt = new Set<string>();
-  const einsetzen = (liste: NotizBlock[]): NotizBlock[] =>
-    liste.flatMap((b) => {
-      const name = textVon(b).trim();
-      if (PLATZHALTER_ZEILE.test(name)) {
-        const alt = platzhalter.get(name);
-        if (!alt || benutzt.has(name)) return [];
-        benutzt.add(name);
-        return [alt];
-      }
-      return [{ ...b, children: einsetzen(b.children) }];
-    });
-  const ergebnis = einsetzen(neu);
+  const ergebnis = platzhalterErsetzen(neu, platzhalter, benutzt);
   for (const [name, b] of platzhalter) if (!benutzt.has(name)) ergebnis.push(b);
   return ergebnis;
 }
@@ -273,7 +312,7 @@ export function platzhalterEinsetzen(neu: NotizBlock[], platzhalter: ReadonlyMap
  * Turny ihn direkt unter eine Zeile Text schreibt.
  */
 export function platzhalterFreistellen(markdown: string): string {
-  return markdown.replace(/^[ \t]*(\[(?:Bild|Skizze|Einbettung) \d+\])[ \t]*$/gm, "\n$1\n");
+  return markdown.replace(new RegExp(`^[ \\t]*(${PLATZHALTER_NAME})[ \\t]*$`, "gm"), "\n$1\n");
 }
 
 /**

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { abbrechen, lernblockAus, lernzeitMoeglich, losgehen, sekundeWeiter, sekundenSeit, standVon, UHR_START, umschalten, type Uhr } from "../src/web/pomodorouhr";
+import { abbrechen, lernblockAus, lernzeitMoeglich, losgehen, sekundeWeiter, sekundenSeit, sessionVerlassen, standVon, UHR_START, umschalten, type Uhr } from "../src/web/pomodorouhr";
 
 const plan = { lernzeit: 30, lernblock: 10, pause: 5 };
 
@@ -19,6 +19,15 @@ test("die Lernzeit wechselt zwischen Lernblock und Pause und hält am Ende an", 
   expect(standVon(ende, plan)).toMatchObject({ rest: 0, um: true });
   expect(ende.laeuft).toBe(false);
   expect(umschalten(ende, plan)).toMatchObject({ vergangen: 0, laeuft: true });
+});
+
+test("ausserhalb der Session läuft die Pause zu Ende, danach steht die Uhr (Ticket 547)", () => {
+  expect(sessionVerlassen(laufen(los, 60), plan).laeuft).toBe(false);
+  let u = sessionVerlassen(laufen(los, 600), plan);
+  expect(u).toMatchObject({ laeuft: true, pausenVorbei: 0 });
+  for (let i = 0; i < 300; i++) u = sekundeWeiter(u, plan, false, false);
+  expect(u).toMatchObject({ laeuft: false, pausenVorbei: 1 });
+  expect(standVon(u, plan)).toMatchObject({ phase: "lernen", rest: 600 });
 });
 
 test("das Strickstück ist mit dem Lernblock fertig, ohne Stricken zählt keines", () => {

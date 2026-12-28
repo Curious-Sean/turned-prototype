@@ -8,8 +8,29 @@ import type { Lernziel, Lernzielplan } from "../shared/schemas";
 /** Masse eines Kastens und Abstände in Pixeln, aus dem Prototyp. */
 export const NETZ = { breite: 142, hoehe: 62, quer: 20, ebene: 58, rand: 30 } as const;
 
-/** Farben der Lernzielgruppen, aus dem Prototyp. Ab der siebten Gruppe beginnt die Liste von vorn. */
-export const GRUPPEN_FARBEN = ["#2F6DB5", "#8A4FB8", "#C27A00", "#0E8A96", "#C0396F", "#7A5A35"] as const;
+/**
+ * Ticket 586: je Lernzielgruppe ein heller Ton für die Fläche und ein kräftiger für die gewählte Gruppe. Berechnet auf
+ * grössten Abstand, auch bei Farbsehschwäche. Kontrast: `--tinte` auf hell mindestens 7:1, Weiss auf kräftig 5:1.
+ * Die Reihenfolge stellt die am besten unterscheidbaren Farben nach vorn. Ab der 17. Gruppe kommen Streifen dazu.
+ */
+export const GRUPPEN_FARBEN = [
+  ["#8ea6f2", "#233184"],
+  ["#f9e287", "#725f01"],
+  ["#e29678", "#6a2400"],
+  ["#bef3f7", "#0f7178"],
+  ["#5fd3bc", "#045448"],
+  ["#e4bbf9", "#6e3587"],
+  ["#adae97", "#40410d"],
+  ["#acbada", "#35456e"],
+  ["#dad5ed", "#5d527d"],
+  ["#f6c57e", "#704b03"],
+  ["#8ef7d5", "#0a6f57"],
+  ["#4fbeb7", "#044643"],
+  ["#daf3b5", "#527009"],
+  ["#96deb4", "#06613b"],
+  ["#fcab80", "#783504"],
+  ["#cfad5a", "#523e02"],
+] as const;
 
 export type Richtung = "unten" | "rechts";
 

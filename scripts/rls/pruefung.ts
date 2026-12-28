@@ -6,7 +6,7 @@ import { appErstellen } from "../../src/server/app";
 import { authErstellen } from "../../src/server/auth";
 import { entscheiderFest } from "../../src/server/entscheider";
 import { alsPerson, datenbankVerbinden } from "../../src/server/db/client";
-import { attrappeKlick, mitschrift, mitschriftBlock } from "../../src/server/db/schema";
+import { attrappeKlick, mitschrift, mitschriftBlock, nachricht, planaenderung } from "../../src/server/db/schema";
 import { eq } from "drizzle-orm";
 import { ablageImOrdner } from "../../src/server/dokumente/ablage";
 import { einleserErstellen } from "../../src/server/dokumente/einleser";
@@ -62,6 +62,11 @@ export async function rlsPruefen(adminUrl: string, verbindungen: Verbindungen): 
     const [a, b] = await testdatenAnlegen(verbindungen);
     // Ticket 466: Schreiben darf hier nur ein Administrator, die zwei Personen sind keine. Darum legt der Verwalter die Zeilen an.
     await admin.query("INSERT INTO claude_code_zugang (person_id, modell_gut, modell_guenstig) VALUES ($1, 'opus', 'haiku'), ($2, 'opus', 'haiku')", [a, b]);
+    // Ticket 584: Die Zeile entsteht sonst nur nach einer Anmeldung bei OpenAI.
+    await admin.query(
+      "INSERT INTO chatgpt_zugang (person_id, stand, client_id, geheimnis, modelle, ergebnisse) VALUES ($1, 'abgemeldet', 'a', '', '[]', '[]'), ($2, 'abgemeldet', 'b', '', '[]', '[]')",
+      [a, b],
+    );
     await verhaltenPruefen(admin, verbindungen.app, tabellen, a, b, probleme);
     await administratorPruefen(admin, verbindungen.app, a, probleme);
     await meldungPruefen(admin, verbindungen.app, a, probleme);
@@ -456,6 +461,12 @@ async function testdatenAnlegen(verbindungen: Verbindungen): Promise<[string, st
         body: JSON.stringify({ text: "Was ist die Nachlast?" }),
       });
       if (!(await neben.text()).includes("event: fertig")) throw new Error(`Testdaten: Nebenfrage gab ${String(neben.status)}`);
+      // Ticket 554: eine festgehaltene Planänderung. Ohne Änderung am Plan, damit die Aufträge danach gleich bleiben.
+      await alsPerson(db, personId, async (tx) => {
+        const [n] = await tx.select({ id: nachricht.id }).from(nachricht).where(eq(nachricht.sessionId, sessionId)).limit(1);
+        const stand = { schritte: [], sessionPfeile: [], thema: null };
+        await tx.insert(planaenderung).values({ personId, sessionId, nachrichtId: n?.id ?? "", vorher: stand, nachher: stand, einschaetzungen: {}, neueLernziele: [] });
+      });
       // Die Person beantwortet die Energiefrage der Zwischenfrage: füllt befinden (Ticket 26).
       const befinden = await app.request(`${ursprung}/api/sessions/${sessionId}/befinden`, {
         method: "POST",
@@ -630,6 +641,26 @@ async function testdatenAnlegen(verbindungen: Verbindungen): Promise<[string, st
         body: JSON.stringify({ titel: "Todo", faellig: "2099-12-31", uhrzeit: "09:00" }),
       });
       if (todo.status !== 201) throw new Error(`Testdaten: Todo anlegen gab ${String(todo.status)}`);
+      // Ticket 582: ein Rückblick auf einen Tag.
+      const tagebuch = await app.request(`${ursprung}/api/tagebuch/tag/2026-01-05`, {
+        method: "PATCH",
+        headers: { ...kopf, cookie },
+        body: JSON.stringify({ satz: "Rückblick" }),
+      });
+      if (tagebuch.status !== 204) throw new Error(`Testdaten: Tagebuch eintragen gab ${String(tagebuch.status)}`);
+      // Ticket 583: der Plan mit seinen Zeiten und einem Thema.
+      const planzeit = await app.request(`${ursprung}/api/planung/zeit`, {
+        method: "PATCH",
+        headers: { ...kopf, cookie },
+        body: JSON.stringify({ maxStunden: 3 }),
+      });
+      if (planzeit.status !== 204) throw new Error(`Testdaten: Planung der Zeit gab ${String(planzeit.status)}`);
+      const planthema = await app.request(`${ursprung}/api/planung/themen`, {
+        method: "POST",
+        headers: { ...kopf, cookie },
+        body: JSON.stringify({ themaId }),
+      });
+      if (planthema.status !== 200) throw new Error(`Testdaten: Thema planen gab ${String(planthema.status)}`);
       const platz = await app.request(`${ursprung}/api/leiste/reihenfolge`, {
         method: "PUT",
         headers: { cookie, origin: ursprung, "content-type": "application/json" },

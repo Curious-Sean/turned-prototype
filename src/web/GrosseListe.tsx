@@ -332,6 +332,7 @@ export function GrosseListe(
           gross
           groesseWechseln={props.verkleinern}
           markiert={{ an: markiert, umschalten: () => { setMarkiert(!markiert); } }}
+          neu={{ session: props.neueSession, karten: props.neueKarte }}
         />
         {kartenDerWahl.length > 0 && (
           <div className="auswahlleiste">
@@ -352,16 +353,6 @@ export function GrosseListe(
             {mitAusgeblendeten ? t("start.weniger") : t("start.liste.ausgeblendet", { anzahl: String(ausgeblendet.length) })}
           </button>
         )}
-      </div>
-      <div className="start-unten">
-        <button type="button" className="link start-neue-karte" onClick={props.neueKarte}>
-          <Icon name="add" groesse={18} />
-          {t("wiederholen.neue_karte")}
-        </button>
-        <button type="button" className="link start-neue-session" onClick={props.neueSession}>
-          <Icon name="add" groesse={18} />
-          {t("kopf.neu.session")}
-        </button>
       </div>
     </>,
   );

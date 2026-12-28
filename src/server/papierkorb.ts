@@ -14,14 +14,17 @@ import {
   nacherzaehlung,
   nachricht,
   nebenfrage,
+  planaenderung,
   notiz,
   notizBild,
   ordner,
+  planungThema,
   reibung,
   schritt,
   session,
   sessionLernziel,
   skizze,
+  tagebuch,
   termin,
   thema,
   todo,
@@ -33,11 +36,14 @@ import { ohneSession, ohneThema, vonBesitzer } from "./dokumente/besitz";
 import { fehlerZahl } from "./fehler";
 import { BILD_ADRESSE, bilderIn } from "./notiz-markdown";
 import { markdownDerVerlinkendenErneuern, markdownLesen, markdownMitSkizzeErneuern, markdownZumDokumentErneuern } from "./notizen";
+import { svgBloeckeKuerzen, svgSuchtext } from "../shared/svg-diagramm";
 import { alleEintraegeLesen } from "./mitschrift";
 import { idAusPfad, type Angemeldet } from "./http";
 import {
   PAPIERKORB_ARTEN,
   PAPIERKORB_EINTRAG_ARTEN,
+  PLANUNG_UMSETZUNGSFRAGEN,
+  PLANUNG_ZIELFRAGEN,
   type Fehler,
   type NotizBlock,
   type PapierkorbArt,
@@ -52,6 +58,16 @@ import {
 /** Wie lange ein Eintrag im Papierkorb liegt, bevor das Aufräumen ihn endgültig löscht (02-datenmodell.md, "Papierkorb"). */
 export const PAPIERKORB_TAGE = 30;
 
+/** Ticket 582: die Antworten eines Tagebucheintrags für die Wortsuche unter Inhalte und im Papierkorb. */
+export const tagebuchText = sql<string>`concat_ws(E'\n', nullif(${tagebuch.satz}, ''), nullif(${tagebuch.prioritaeten}, ''), nullif(${tagebuch.fokus}, ''),
+  nullif(${tagebuch.gelungen}, ''), nullif(${tagebuch.hindernis}, ''), nullif(${tagebuch.vorhaben}, ''))`;
+
+/** Ticket 583: die Antworten zu einem Thema der Planung für die Wortsuche im Papierkorb. */
+const planungText = sql<string>`concat_ws(E'\n', ${sql.join(
+  [...PLANUNG_ZIELFRAGEN, ...PLANUNG_UMSETZUNGSFRAGEN].map((f) => sql`nullif(${planungThema[f]}, '')`),
+  sql`, `,
+)})`;
+
 /** Ticket 361: Nur diese Arten haben einen Text neben dem Titel, den die Suche im Papierkorb mitliest. */
 const TABELLEN = {
   notiz: { tabelle: notiz, titel: notiz.titel, text: notiz.markdown },
@@ -59,6 +75,14 @@ const TABELLEN = {
   diagramm: { tabelle: diagramm, titel: diagramm.titel },
   karteikarte: { tabelle: karteikarte, titel: karteikarte.frage, text: karteikarte.antwort },
   todo: { tabelle: todo, titel: todo.titel },
+  tagebuch: {
+    tabelle: tagebuch,
+    // Ohne Worte, damit der Titel in jeder Sprache stimmt: der Tag oder die Spanne der Woche.
+    titel: sql`CASE WHEN ${tagebuch.art} = 'tag' THEN to_char(${tagebuch.datum}, 'FMDD.FMMM.YYYY')
+      ELSE to_char(${tagebuch.datum}, 'FMDD.FMMM.') || '–' || to_char(${tagebuch.datum} + 6, 'FMDD.FMMM.YYYY') END`,
+    text: tagebuchText,
+  },
+  planung: { tabelle: planungThema, titel: sql`(SELECT name FROM thema WHERE thema.id = ${planungThema.themaId})`, text: planungText },
   dokument: { tabelle: dokument, titel: dokument.dateiname },
   thema: { tabelle: thema, titel: thema.name },
   ordner: { tabelle: ordner, titel: ordner.name },
@@ -77,6 +101,8 @@ type Mitnehmbar = (typeof MITNEHMBAR)[number];
 function selbstGeloescht(art: PapierkorbArt): SQL | undefined {
   // Ticket 198: Eine Session, die das Aufräumen bis auf ihre Zeile geleert hat, liegt nicht mehr im Papierkorb.
   if (art === "session") return and(isNull(session.geloeschtMit), isNull(session.geleertAm));
+  // Ticket 583: Liegt auch das Thema im Papierkorb, kommt zuerst dieses zurück. Ohne es wäre der Teil der Planung unsichtbar.
+  if (art === "planung") return sql`EXISTS (SELECT 1 FROM ${thema} WHERE ${thema.id} = ${planungThema.themaId} AND ${thema.geloeschtAm} IS NULL)`;
   const { tabelle } = TABELLEN[art];
   return "geloeschtMit" in tabelle ? isNull(tabelle.geloeschtMit) : undefined;
 }
@@ -158,7 +184,7 @@ export async function papierkorbLesen(tx: AppDb): Promise<PapierkorbEintrag[]> {
         .where(and(isNotNull(tabelle.geloeschtAm), selbstGeloescht(art)))
         .orderBy(desc(tabelle.geloeschtAm));
       for (const z of zeilen) {
-        if (z.geloeschtAm) eintraege.push({ art, id: z.id, titel: z.titel, text: z.text, geloeschtAm: z.geloeschtAm.toISOString() });
+        if (z.geloeschtAm) eintraege.push({ art, id: z.id, titel: z.titel, text: svgBloeckeKuerzen(z.text, svgSuchtext), geloeschtAm: z.geloeschtAm.toISOString() });
       }
     }
     // Ticket 192: Bilder, die die Person aus dem Text einer Notiz gelöscht hat. Liegt die Notiz selbst im Papierkorb,
@@ -177,12 +203,14 @@ export async function papierkorbLesen(tx: AppDb): Promise<PapierkorbEintrag[]> {
 
 /**
  * Holt die Zeile aus dem Papierkorb zurück, einen Ordner oder ein Thema samt allem, was mit ihm ging. Liegt ihr Ordner
- * oder ihr Thema inzwischen im Papierkorb, kommt sie unter "Nicht zugeordnet", ein Ordner auf die oberste Ebene
- * (Ticket 190). Falsch, wenn sie für die Person nicht selbst im Papierkorb liegt.
+ * oder ihr Thema inzwischen im Papierkorb, kommt sie unter "Nicht zugeordnet", ein Ordner samt Inhalt auf die oberste
+ * Ebene (Tickets 190 und 596). Falsch, wenn sie für die Person nicht selbst im Papierkorb liegt. Ein Teil der Planung braucht dazu seine
+ * Lerntermine und die Uhr, ihn holt `planungsteilWiederherstellen` (planung.ts).
  */
 export async function wiederherstellen(tx: AppDb, art: PapierkorbEintragArt, id: string): Promise<boolean> {
   if (art === "bild") return bildWiederherstellen(tx, id);
   const { tabelle } = TABELLEN[art];
+  if (art === "tagebuch") await neuenTagebucheintragWeglegen(tx, id);
   const zurueck = await mitPapierkorb(tx, async () => {
     const zeilen = await tx
       .update(tabelle)
@@ -209,6 +237,19 @@ export async function wiederherstellen(tx: AppDb, art: PapierkorbEintragArt, id:
   return true;
 }
 
+/**
+ * Ticket 582: Vor dem Wiederherstellen des Tagebucheintrags `id`: Hat der Tag oder die Woche inzwischen einen neuen
+ * Eintrag, kommt der neue in den Papierkorb. So geht keiner der beiden verloren.
+ */
+async function neuenTagebucheintragWeglegen(tx: AppDb, id: string): Promise<void> {
+  await mitPapierkorb(tx, () =>
+    tx.execute(sql`
+      UPDATE tagebuch AS neu SET geloescht_am = now() FROM tagebuch AS alt
+      WHERE alt.id = ${id} AND alt.geloescht_am IS NOT NULL
+        AND neu.person_id = alt.person_id AND neu.art = alt.art AND neu.datum = alt.datum AND neu.geloescht_am IS NULL`),
+  );
+}
+
 /** Bedingung: Die Zeile nennt einen Ordner, den die Person nicht sieht, weil er im Papierkorb liegt. */
 function ordnerFort(spalte: AnyPgColumn): SQL {
   return sql`${spalte} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ${ordner} WHERE ${ordner.id} = ${spalte})`;
@@ -232,7 +273,7 @@ async function ortPruefen(tx: AppDb, art: PapierkorbArt, id: string): Promise<vo
   switch (art) {
     case "notiz":
       await tx.update(notiz).set({ ordnerId: null }).where(and(eq(notiz.id, id), ordnerFort(notiz.ordnerId)));
-      await tx.update(notiz).set({ themaId: null }).where(and(eq(notiz.id, id), themaFort(notiz.themaId)));
+      await tx.update(notiz).set({ themaId: null, ordnerId: null }).where(and(eq(notiz.id, id), themaFort(notiz.themaId)));
       return;
     case "todo":
       await tx.update(todo).set({ ordnerId: null }).where(and(eq(todo.id, id), ordnerFort(todo.ordnerId)));
@@ -249,14 +290,42 @@ async function ortPruefen(tx: AppDb, art: PapierkorbArt, id: string): Promise<vo
       return;
     case "ordner":
       await tx.update(ordner).set({ oberordnerId: null }).where(and(eq(ordner.id, id), ordnerFort(ordner.oberordnerId)));
+      await themaDesOrdnersPruefen(tx, id);
       return;
     case "session":
-      await tx.update(session).set({ themaId: null }).where(and(eq(session.id, id), themaFort(session.themaId)));
+      await tx.update(session).set({ themaId: null, ordnerId: null }).where(and(eq(session.id, id), themaFort(session.themaId)));
       await tx.update(session).set({ ordnerId: null }).where(and(eq(session.id, id), ordnerFort(session.ordnerId)));
       return;
     default:
       return;
   }
+}
+
+/**
+ * Ticket 596: Liegt das Thema des wiederhergestellten Ordners `id` im Papierkorb, wird er mit seinen Unterordnern ein
+ * gewöhnlicher Ordner auf der obersten Ebene, seine Sessions und Notizen stehen darin ohne Thema. Was vom Thema sichtbar
+ * ist, kam gerade mit `id`: Alles andere ging mit dem Thema.
+ */
+async function themaDesOrdnersPruefen(tx: AppDb, id: string): Promise<void> {
+  const [o] = await tx.select({ themaId: ordner.themaId }).from(ordner).where(and(eq(ordner.id, id), themaFort(ordner.themaId)));
+  const themaId = o?.themaId;
+  if (!themaId) return;
+  const baum = await tx.select({ id: ordner.id, oberordnerId: ordner.oberordnerId }).from(ordner).where(eq(ordner.themaId, themaId));
+  const ids = baum.map((z) => z.id);
+  // Einzeln Gelöschtes bleibt beim Thema im Papierkorb. Es verlässt den Ordner, sonst läge es nach dem Wiederherstellen
+  // unsichtbar in einem Ordner ausserhalb seines Themas.
+  await mitPapierkorb(tx, async () => {
+    await tx.update(session).set({ ordnerId: null }).where(and(inArray(session.ordnerId, ids), isNotNull(session.geloeschtAm)));
+    await tx.update(notiz).set({ ordnerId: null }).where(and(inArray(notiz.ordnerId, ids), isNotNull(notiz.geloeschtAm)));
+    await tx.update(ordner).set({ oberordnerId: null }).where(and(inArray(ordner.oberordnerId, ids), isNotNull(ordner.geloeschtAm)));
+  });
+  // Der Trigger `ordner_im_selben_thema` prüft jede Zeile einzeln gegen ihren Oberordner: erst alle lösen, dann einhängen.
+  await tx.update(ordner).set({ themaId: null, oberordnerId: null }).where(inArray(ordner.id, ids));
+  for (const { id: unter, oberordnerId } of baum) {
+    if (oberordnerId) await tx.update(ordner).set({ oberordnerId }).where(eq(ordner.id, unter));
+  }
+  await tx.update(session).set({ themaId: null }).where(eq(session.themaId, themaId));
+  await tx.update(notiz).set({ themaId: null }).where(eq(notiz.themaId, themaId));
 }
 
 /** Legt, was `bedingung` trifft und nicht schon im Papierkorb liegt, mit `wurzel` in den Papierkorb. Gibt die IDs zurück. */
@@ -284,7 +353,7 @@ async function themaInhaltMitnehmen(tx: AppDb, wurzel: string, themaIds: string[
     const sessionen = tx.select({ id: session.id }).from(session).where(imThema(session.themaId));
     await mitnehmen(tx, wurzel, versuch, inArray(versuch.sessionId, sessionen));
     await mitnehmen(tx, wurzel, mitschrift, inArray(mitschrift.sessionId, sessionen));
-  } else await tx.update(session).set({ themaId: null }).where(and(imThema(session.themaId), isNull(session.geloeschtAm)));
+  } else await tx.update(session).set({ themaId: null, ordnerId: null }).where(and(imThema(session.themaId), isNull(session.geloeschtAm)));
   // Ticket 156: Ein Versuch beim Wiederholen hat keine Session. Er geht wie seine Karteikarte immer mit dem Thema.
   const ziele = tx.select({ id: lernziel.id }).from(lernziel).where(imThema(lernziel.themaId));
   await mitnehmen(tx, wurzel, versuch, and(isNull(versuch.sessionId), inArray(versuch.lernzielId, ziele)));
@@ -293,8 +362,10 @@ async function themaInhaltMitnehmen(tx: AppDb, wurzel: string, themaIds: string[
     else await ohneThema(tx, id);
   }
   if (wahl.notizen) await mitnehmen(tx, wurzel, notiz, imThema(notiz.themaId));
-  else await tx.update(notiz).set({ themaId: null }).where(and(imThema(notiz.themaId), isNull(notiz.geloeschtAm)));
+  else await tx.update(notiz).set({ themaId: null, ordnerId: null }).where(and(imThema(notiz.themaId), isNull(notiz.geloeschtAm)));
   await tx.update(todo).set({ themaId: null }).where(and(imThema(todo.themaId), isNull(todo.geloeschtAm)));
+  // Ticket 577: Die Ordner im Thema gehen immer mit. Was bleibt, steht danach ohne Ordner da.
+  await mitnehmen(tx, wurzel, ordner, imThema(ordner.themaId));
 }
 
 /**
@@ -406,8 +477,10 @@ export async function ordnerInPapierkorbLegen(tx: AppDb, id: string): Promise<bo
     await mitnehmen(tx, id, notiz, inArray(notiz.ordnerId, alle));
     await mitnehmen(tx, id, todo, inArray(todo.ordnerId, alle));
     await mitnehmen(tx, id, dokument, inArray(dokument.ordnerId, alle));
-    // Ticket 340: Sessions ohne Thema im Ordner gehen mit, wie Notizen und Dokumente.
-    await mitnehmen(tx, id, session, inArray(session.ordnerId, alle));
+    // Ticket 340: Sessions im Ordner gehen mit, wie Notizen und Dokumente, seit Ticket 596 jede mit Versuchen und Mitschrift.
+    const sessionen = await mitnehmen(tx, id, session, inArray(session.ordnerId, alle));
+    await mitnehmen(tx, id, versuch, inArray(versuch.sessionId, sessionen));
+    await mitnehmen(tx, id, mitschrift, inArray(mitschrift.sessionId, sessionen));
     await themaInhaltMitnehmen(tx, id, themen, { sessions: true, dokumente: true, notizen: true });
     return true;
   });
@@ -533,6 +606,11 @@ export async function endgueltigLoeschen(tx: AppDb, grenze?: Date): Promise<stri
     for (const art of PAPIERKORB_ARTEN) {
       const { tabelle } = TABELLEN[art];
       if (art === "ordner") await ausOrdnernNehmen(tx, faellig(ordner.geloeschtAm));
+      // Ticket 577: Mit einem Thema gehen seine Ordner über den Fremdschlüssel. Vorher verlässt sie, was in ihnen liegt.
+      if (art === "thema") {
+        const themen = tx.select({ id: thema.id }).from(thema).where(faellig(thema.geloeschtAm));
+        await ausOrdnernNehmen(tx, inArray(ordner.themaId, themen));
+      }
       if (art === "session") {
         await sessionsLeeren(tx, faellig(session.geloeschtAm));
         continue;
@@ -570,7 +648,7 @@ async function sessionsLeeren(tx: AppDb, faellig: SQL): Promise<void> {
   await tx.delete(mitschrift).where(and(inArray(mitschrift.sessionId, leer), isNotNull(mitschrift.geloeschtAm)));
   await tx.delete(nachricht).where(inArray(nachricht.sessionId, leer));
   await tx.delete(schritt).where(inArray(schritt.sessionId, leer));
-  for (const t of [nebenfrage, nacherzaehlung, befinden, reibung, lernhandlung, ueberspringen, sessionLernziel]) {
+  for (const t of [nebenfrage, nacherzaehlung, befinden, reibung, lernhandlung, ueberspringen, sessionLernziel, planaenderung]) {
     await tx.delete(t).where(inArray(t.sessionId, leer));
   }
   await tx.update(session).set({ geleertAm: sql`now()`, kompaktiertDurch: [], kompaktiertBis: null, abrufAntwort: null }).where(inArray(session.id, leer));
@@ -585,6 +663,7 @@ async function ausOrdnernNehmen(tx: AppDb, faellig: SQL): Promise<void> {
   const ids = (await tx.select({ id: ordner.id }).from(ordner).where(faellig)).map((o) => o.id);
   if (ids.length === 0) return;
   await tx.update(notiz).set({ ordnerId: null }).where(inArray(notiz.ordnerId, ids));
+  await tx.update(skizze).set({ ordnerId: null }).where(inArray(skizze.ordnerId, ids));
   await tx.update(todo).set({ ordnerId: null }).where(inArray(todo.ordnerId, ids));
   await tx.update(dokument).set({ ordnerId: null }).where(inArray(dokument.ordnerId, ids));
   await tx.update(thema).set({ ordnerId: null }).where(inArray(thema.ordnerId, ids));

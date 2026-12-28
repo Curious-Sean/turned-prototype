@@ -26,11 +26,12 @@ function envDatei(): string {
 }
 
 describe("Geheimnis beim ersten Start", () => {
-  test("fehlt BETTER_AUTH_SECRET, erzeugt turned eines mit mindestens 32 Zeichen, das nach einem Neustart gleich bleibt", () => {
+  test.each(["BETTER_AUTH_SECRET", "SCHLUESSEL_GEHEIMNIS"])("fehlt %s, erzeugt turned eines mit mindestens 32 Zeichen, das nach einem Neustart gleich bleibt", (name) => {
     const datei = envDatei();
 
-    const erster = umgebungLaden(datei, {}).BETTER_AUTH_SECRET;
-    const nachNeustart = umgebungLaden(datei, {}).BETTER_AUTH_SECRET;
+    const erster = umgebungLaden(datei, {})[name];
+    // Leer aus der Umgebung, wie eine leere Zeile in der .env neben compose.yaml.
+    const nachNeustart = umgebungLaden(datei, { [name]: "" })[name];
 
     expect(erster?.length).toBeGreaterThanOrEqual(32);
     expect(nachNeustart).toBe(erster);

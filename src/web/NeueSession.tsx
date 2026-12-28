@@ -111,6 +111,8 @@ async function materialLaden(themaId: string | null): Promise<Dokument[] | null>
 export function NeueSession(props: {
   themen: { id: string; name: string }[];
   themaId: string | null;
+  /** Ticket 570: Der Startkasten und das Glücksrad der Themenseite beginnen mit diesem Lernziel, weitere wählt die Person dazu. */
+  lernzielId?: string | undefined;
   neuesThema: () => void;
   schliessen: () => void;
   melden: (text: string, stoerung?: boolean) => void;
@@ -179,7 +181,9 @@ export function NeueSession(props: {
       const dokumente = geladen.dokumente.filter((x) => einlesestand(x.status) !== "gescheitert");
       setDaten({ ...geladen, dokumente });
       setDokumentIds(themaId === null ? [] : dokumente.map((x) => x.id));
-      setLernzielIds(geladen.lernziele.filter((x) => !sitzt(x.stand)).map((x) => x.id));
+      const offene = geladen.lernziele.filter((x) => !sitzt(x.stand)).map((x) => x.id);
+      const vorgewaehlt = offene.filter((id) => id === props.lernzielId);
+      setLernzielIds(vorgewaehlt.length > 0 ? vorgewaehlt : offene);
       if (themaId !== null && demoLaeuft())
         void demoVorwahl(themaId, dokumente).then((wahl) => {
           if (!gilt || !wahl) return;

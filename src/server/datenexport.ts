@@ -162,9 +162,9 @@ const SCHLUESSELTABELLEN = new Set(["eigener_schluessel", "dienstschluessel"]);
 
 /**
  * Ticket 393: Spalten mit einem Geheimnis der Person. Die Zeile kommt in den Export, die Spalte nicht: Der iCal-Link
- * gibt jedem, der ihn hat, Lesezugriff auf den Kalender, wie ein API-Schlüssel (Vorschlag von Fable).
+ * gibt jedem, der ihn hat, Lesezugriff auf den Kalender, wie ein API-Schlüssel (Vorschlag von Fable). Ticket 584: `geheimnis` enthält die Token der Anmeldung mit ChatGPT.
  */
-const GEHEIME_SPALTEN: Partial<Record<string, string[]>> = { externer_kalender: ["link"] };
+const GEHEIME_SPALTEN: Partial<Record<string, string[]>> = { externer_kalender: ["link"], chatgpt_zugang: ["geheimnis"] };
 
 /** Die Zeilen jeder Tabelle mit Daten der Person, siehe `datenExport`. Tabellen in `SCHLUESSELTABELLEN` stehen leer darin. */
 async function tabellenLesen(tx: AppDb, personId: string): Promise<Map<string, unknown[]>> {

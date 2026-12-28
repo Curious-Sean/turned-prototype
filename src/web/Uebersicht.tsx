@@ -9,25 +9,14 @@ import {
 import type { Schluessel } from "../shared/woerterbuch";
 import { abstandAb, heuteIso, kommendeTermine, tageBis } from "../shared/termine";
 import { Icon } from "./Icon";
+import { THEMA_SYMBOL } from "./inhalt-symbole";
 import { useT } from "./sprache";
+import { Standbalken } from "./Standbalken";
 import { useEinstellungen } from "./Einstellungen";
 import { useTermine } from "./Termine";
 import { angepassteMinuten, minutenBisAllesSitzt, minutenText } from "./themenstand";
 
 // Ticket 241: die Karten der Übersicht wie im Mockup, `vorlage.html` "Übersicht".
-
-/** Reihenfolge und Farben des Balkens wie `topicCard` und `TL.STAND` im Mockup. "Ohne Hilfe sofort" fehlt dort. */
-const BALKEN: [Stand, string][] = [
-  // Ticket 271: fehlt im Mockup, eine Stufe dunkler als "ohne Hilfe später".
-  ["retained", "var(--gruen)"],
-  ["unaided", "var(--gruen-hell)"],
-  ["selbst", "var(--gruen-rand)"],
-  ["unaided_now", "var(--blaugruen)"],
-  ["hinted", "var(--warnung-hell)"],
-  ["told", "var(--schiefer)"],
-  ["wrong", "var(--fehler)"],
-  ["open", "var(--kante)"],
-];
 
 /**
  * Ticket 241: der Kasten "Themen" mit einer Karte je Thema wie im Mockup: Name, nächste Prüfung in Tagen, Balken der
@@ -58,7 +47,7 @@ export function Themenkarten(props: { karten: Themenkarte[] | null; oeffnen: (id
       {karten && karten.length > 0 && (
         <div className="themenkarten-raster">
           {karten.map((k) => {
-            const ziele = BALKEN.flatMap(([stand]) => Array.from({ length: k.staende[stand] ?? 0 }, () => ({ stand })));
+            const ziele = (Object.entries(k.staende) as [Stand, number][]).flatMap(([stand, n]) => Array.from({ length: n }, () => ({ stand })));
             const sicher = ziele.filter((z) => sitzt(z.stand)).length;
             // Ticket 341: mit der Anpassung der Person auf der Themenseite.
             const minuten = angepassteMinuten(minutenBisAllesSitzt(ziele), k.lernzeitFaktor, zeitfaktor);
@@ -73,7 +62,7 @@ export function Themenkarten(props: { karten: Themenkarte[] | null; oeffnen: (id
                 }}
               >
                 <span className="themenkarte-kopf">
-                  <span className="themenkarte-punkt" />
+                  <Icon name={THEMA_SYMBOL} groesse={17} className="leise-symbol" />
                   <span className="themenkarte-name">{k.name}</span>
                   {pruefung && (
                     <span className="themenkarte-pruefung" title={pruefung.name}>
@@ -82,12 +71,7 @@ export function Themenkarten(props: { karten: Themenkarte[] | null; oeffnen: (id
                     </span>
                   )}
                 </span>
-                <span className="themenkarte-balken" aria-hidden="true">
-                  {BALKEN.map(([stand, farbe]) =>
-                    k.staende[stand] ? <span key={stand} style={{ flex: k.staende[stand], background: farbe }} /> : null,
-                  )}
-                  {ziele.length === 0 && <span className="leer" />}
-                </span>
+                <Standbalken staende={k.staende} stumm />
                 <span className="themenkarte-fuss">
                   <span className="wachsen">
                     {ziele.length > 0 ? t("start.lernziele_sicher", { sicher: String(sicher), alle: String(ziele.length) }) : t("lernziele.keine")}

@@ -21,8 +21,10 @@ import { asc } from "drizzle-orm";
 import { z } from "zod";
 import { alsPerson, type Datenbank } from "../db/client";
 import { tokenverbrauch } from "../db/schema";
+import { svgBloeckeKuerzen } from "../../shared/svg-diagramm";
 import type { Arbeitsschritt, Modus, ZweckDesAufrufs, Rolle, VerbrauchAnbieter } from "../../shared/schemas";
 import { sprachmodell, type Anbieter, type ModellZugang } from "./anbieter";
+import { chatgptKatalog } from "./chatgpt";
 import { CLAUDE_CODE_KATALOG } from "./claude-code";
 import type { Kostenlimit } from "./kostenlimit";
 import { kostenBerechnen, type Grenzen, type Modellkatalog, type Preis } from "./katalog";
@@ -117,6 +119,8 @@ export interface Auftrag {
    * bekommt es, am Ende der Regeln. Den übrigen gibt der Anbieter das Schema (Ticket 530).
    */
   form?: string;
+  /** Ticket 602: Das Modell soll wenig denken, etwa beim Zeichnen nach festem Raster. Wirkt nur bei Claude Code. */
+  denktiefe?: "niedrig";
   /** Die Session, für die der Aufruf ist. Steht in `tokenverbrauch`. */
   sessionId?: string;
   /**
@@ -238,7 +242,7 @@ export interface Verbrauch {
   ausgabeTokens: number | null;
   /** Dauer der Tonaufnahme in Sekunden, nur bei Deepgram (Ticket 203). Fehlt oder null bei allen übrigen Aufrufen. */
   tonSekunden?: number | null;
-  /** null: Der Modellkatalog nennt keinen Preis, nur im Modus "eigenerSchluessel" (Ticket 51), der Aufruf lief über Claude Code (Ticket 466) oder Jev meldet keine Tokens (Ticket 133). */
+  /** null: Der Modellkatalog nennt keinen Preis, nur im Modus "eigenerSchluessel" (Ticket 51), der Aufruf lief über Claude Code (Ticket 466) oder ChatGPT (Ticket 584), oder Jev meldet keine Tokens (Ticket 133). */
   kostenDollar: number | null;
   /** Wer den Aufruf bezahlt, ADR 0007. Das Kostenlimit zählt nur "turned". */
   modus: Modus;
@@ -258,6 +262,7 @@ export type GatewayEinstellungen = ModellZugang & {
    * Wer zahlt, ADR 0007, Ticket 51. Ohne Angabe "turned": Das Gateway prüft das Kostenlimit und braucht den Preis.
    * "eigenerSchluessel": kein Kostenlimit, und ein Modell ohne Preis im Katalog antwortet mit leeren Kosten.
    * "claudeCode" (Ticket 466): kein Kostenlimit, Kosten immer leer, Fähigkeiten aus `CLAUDE_CODE_KATALOG`.
+   * "chatgpt" (Ticket 584): ebenso, Fähigkeiten aus dem Selbsttest (`chatgptKatalog`).
    */
   modus?: Modus;
   /**
@@ -480,7 +485,7 @@ export function gatewayErstellen({
   ...zugang
 }: GatewayEinstellungen): Gateway {
   const modell = sprachmodell(zugang);
-  const katalog = modus === "claudeCode" ? CLAUDE_CODE_KATALOG : modellkatalog;
+  const katalog = modus === "claudeCode" ? CLAUDE_CODE_KATALOG : zugang.chatgpt ? chatgptKatalog(zugang.chatgpt.faehigkeiten) : modellkatalog;
   const bilder = () => katalog.bilder(zugang.anbieter, zugang.modell);
 
   /**
@@ -531,6 +536,7 @@ export function gatewayErstellen({
       prepareStep: ({ stepNumber }) => (stepNumber === MAX_RUNDEN ? letzteRunde(form) : undefined),
       ...(form?.weg === "strukturiert" ? { output: Output.object({ schema: form.schema }) } : {}),
       ...(auftrag.abbruch ? { abortSignal: auftrag.abbruch } : {}),
+      ...(auftrag.denktiefe ? { providerOptions: { "claude-code": { denktiefe: auftrag.denktiefe } } } : {}),
       ...werkzeugeDerAnfrage(auftrag.werkzeuge, form, beiSchritt),
     });
     let text = "";
@@ -676,6 +682,8 @@ export function gatewayErstellen({
       return await lauf();
     } catch (fehler) {
       const roh = RetryError.isInstance(fehler) ? fehler.lastError : fehler;
+      // Ticket 584: Das Abmelden von ChatGPT bricht laufende Aufrufe mit diesem Fehler ab, das AI SDK verpackt ihn.
+      if (roh instanceof Error && roh.cause instanceof AnbieterFehler) throw roh.cause;
       const vomAnbieterGemeldet = APICallError.isInstance(roh) || (fehler instanceof Error && vomAnbieter.has(fehler));
       if (!vomAnbieterGemeldet) throw fehler;
       const status = APICallError.isInstance(roh) ? roh.statusCode : undefined;
@@ -975,7 +983,8 @@ function nachrichten({ verlauf, wechselnd = {}, auswahl = (e) => e }: Auftrag, m
   for (const n of verlauf.map(auswahl)) {
     if (n === null) continue;
     const role = n.rolle === "turny" ? "assistant" : "user";
-    const text = n.rolle === "person" || n.rolle === "turny" ? n.text : markiert(n.rolle, n.text);
+    // Ticket 602: Von einem gezeichneten Diagramm liest Turny später nur, was es zeigt, nicht das SVG.
+    const text = n.rolle === "person" ? n.text : n.rolle === "turny" ? svgBloeckeKuerzen(n.text) : markiert(n.rolle, n.text);
     const stuecke: (TextPart | FilePart)[] = [{ type: "text", text }];
     if (n.rolle === "person") {
       const bilder = [...(n.bild ? [n.bild] : []), ...(n.weitereBilder ?? [])];
@@ -995,7 +1004,7 @@ function nachrichten({ verlauf, wechselnd = {}, auswahl = (e) => e }: Auftrag, m
 
   const angehaengt = WECHSELND_REIHENFOLGE.flatMap((art): TextPart[] => {
     const text = wechselnd[art];
-    return text === undefined || text === "" ? [] : [{ type: "text", text: markiert(art, text) }];
+    return text === undefined || text === "" ? [] : [{ type: "text", text: markiert(art, svgBloeckeKuerzen(text)) }];
   });
   if (angehaengt.length > 0) {
     const letzte = liste.at(-1);

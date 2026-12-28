@@ -1,9 +1,11 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { GLUECKSRAD_FELDER_MAX, GLUECKSRAD_FELDER_MIN } from "../shared/schemas";
 import type { Schluessel } from "../shared/woerterbuch";
-import { gluecksradDrehen, sessionUnterbrechen, themenkartenLaden, weitermachenLaden, wiederholenLaden, wiederholSessionsLaden } from "./api";
+import { gluecksradDrehen, lernzieleLaden, lernzielplanLaden, sessionUnterbrechen, themenkartenLaden, weitermachenLaden, wiederholenLaden, wiederholSessionsLaden } from "./api";
 import { Icon } from "./Icon";
+import { SESSION_SYMBOL, THEMA_SYMBOL } from "./inhalt-symbole";
 import { ICON_PFADE, type IconName } from "./icon-pfade";
+import { lernbareZiele } from "./naechsterSchritt";
 import { useT } from "./sprache";
 import { SockenSymbol } from "./TurnyFigur";
 import { gemerkteKartenwahl } from "./Filterwahl";
@@ -17,26 +19,30 @@ import { DialogHintergrund } from "./DialogHintergrund";
  * Symbol, Rad, Turny und Ablauf der Animation wie `work/prototyp-gluecksrad.html`, Variante 2 des Symbols, ohne Zahl.
  */
 
-type RadArt = "thema" | "session" | "karten";
+type RadArt = "thema" | "session" | "karten" | "lernziel";
 
 /** Ein Eintrag des Überblicks, der aufs Rad kann. `oeffnen` öffnet ihn wie ein Klick in der Ansicht. */
-interface RadEintrag {
+export interface RadEintrag {
   schluessel: string;
   art: RadArt;
   name: string;
+  /** Woraus der Kurzname auf dem Feld entsteht. Ohne gilt `name`. */
+  kurz?: string;
   oeffnen: () => void;
 }
 
-/** Symbol und Name je Art: Ordner, Sprechblasen, Kartenstapel. */
+/** Symbol und Name je Art: Thema und Session wie überall (Ticket 552), Kartenstapel. */
 const ART_SYMBOL: Record<RadArt, IconName> = {
-  thema: "folder",
-  session: "forum",
+  thema: THEMA_SYMBOL,
+  session: SESSION_SYMBOL,
   karten: "style",
+  lernziel: "target",
 };
 const ART_NAME: Record<RadArt, Schluessel> = {
   thema: "gluecksrad.art.thema",
   session: "gluecksrad.art.session",
   karten: "gluecksrad.art.karten",
+  lernziel: "gluecksrad.art.lernziel",
 };
 
 /** Fläche und kräftiger Ton je Feld, aus stil.css, wie im Prototyp. */
@@ -139,6 +145,22 @@ export async function heuteEintraegeLaden(vorlagen: readonly GespeicherteVorlage
   return eintraege;
 }
 
+/** Ticket 570: Die Felder auf der Themenseite, nur Lernziele, deren Grundlagen sitzen. "Öffnen" beginnt eine Session damit. */
+export async function themaEintraegeLaden(themaId: string, beginnen: (lernzielId: string) => void): Promise<RadEintrag[]> {
+  const [ziele, plan] = await Promise.all([lernzieleLaden(themaId), lernzielplanLaden(themaId)]);
+  if (!ziele.ok) return [];
+  return lernbareZiele(ziele.wert, plan.ok ? plan.wert : null).map((z) => ({
+    schluessel: `lernziel:${z.id}`,
+    art: "lernziel" as const,
+    name: z.wortlaut,
+    // "die Symptome der …" heisst auf dem Feld "Symptome": ab dem ersten Wort mit grossem Buchstaben.
+    kurz: z.wortlaut.slice(Math.max(0, z.wortlaut.search(/(?<!\S)\S*\p{Lu}/u))),
+    oeffnen: () => {
+      beginnen(z.id);
+    },
+  }));
+}
+
 /** Das Tortenrad, 24er-Raster, Strich wie Material Symbols Outlined. Das Feld unter dem Zeiger ist in Wollfarbe gefüllt. */
 function RadSymbol() {
   return (
@@ -234,7 +256,7 @@ function FeldKeil(props: { feld: Feld; i: number; w: number; r: number; handy: b
         <path d={ICON_PFADE[ART_SYMBOL[feld.eintrag.art]]} fill={kraeftig} />
       </svg>
       <text x={r - 20 - sym} y="0" textAnchor="end" dominantBaseline="central" fontSize={gross}>
-        {kurzname(feld.eintrag.name)}
+        {kurzname(feld.eintrag.kurz ?? feld.eintrag.name)}
       </text>
       <path className="siegerrand" d={keil} fill="none" stroke="#0f2e27" strokeWidth="2.5" strokeLinejoin="round" />
       <svg className="x" x={r * 0.6 - 17} y="-17" width="34" height="34" viewBox="0 -960 960 960">
@@ -295,6 +317,8 @@ function RadTurny(props: { breite: number; froh: boolean; links: number; oben: n
  * Socke ab, danach läuft das Rad dorthin aus. Mit "weniger Bewegung" steht es sofort.
  */
 export function Gluecksrad(props: {
+  /** Wo das Rad steht. */
+  ansicht: "heute" | "thema";
   laden: () => Promise<RadEintrag[]>;
   besitz: number;
   besitzGeaendert: (n: number) => void;
@@ -353,20 +377,26 @@ export function Gluecksrad(props: {
     }
     setHinweis(null);
     if (!f.kreuz) {
-      if (felder.filter((x) => !x.kreuz).length <= GLUECKSRAD_FELDER_MIN) {
+      if (felder.length <= GLUECKSRAD_FELDER_MIN) {
         setHinweis("gluecksrad.mindestens_zwei");
         return;
       }
-      setFelder(felder.map((x) => (x === f ? { ...x, kreuz: true } : x)));
+      setFelder(felder.map((x) => ({ ...x, kreuz: x === f })));
     } else setFelder(felder.filter((x) => x !== f));
+  }
+
+  const mitKreuz = felder?.some((f) => f.kreuz) ?? false;
+  function kreuzAufheben() {
+    if (mitKreuz) setFelder((alt) => alt && alt.map((f) => ({ ...f, kreuz: false })));
   }
 
   async function drehen() {
     if (phase === "dreht" || !felder || props.besitz < 1) return;
-    const bleiben = felder.filter((f) => !f.kreuz);
+    // "Drehen" ist auch ein Klick neben das Feld: Ein Feld mit Kreuz dreht mit.
+    const bleiben = felder.map((f) => ({ ...f, kreuz: false }));
     if (bleiben.length < GLUECKSRAD_FELDER_MIN) return;
     setHinweis(null);
-    const antwort = await gluecksradDrehen({ ansicht: "heute", felder: bleiben.map((f) => kurzname(f.eintrag.name)) });
+    const antwort = await gluecksradDrehen({ ansicht: props.ansicht, felder: bleiben.map((f) => kurzname(f.eintrag.kurz ?? f.eintrag.name)) });
     if (!antwort.ok) {
       if (antwort.code === "keine_socke") props.besitzGeaendert(0);
       setHinweis(antwort.code === "keine_socke" ? "gluecksrad.keine_socke" : "fehler.allgemein");
@@ -553,13 +583,23 @@ export function Gluecksrad(props: {
     <DialogHintergrund
       className="rad-hintergrund"
       beiEscape={() => {
-        if (phaseRef.current !== "dreht") props.schliessen();
+        if (mitKreuz) kreuzAufheben();
+        else if (phaseRef.current !== "dreht") props.schliessen();
       }}
       onClick={(e) => {
         if (e.target === e.currentTarget && phase !== "dreht") props.schliessen();
       }}
     >
-      <div className={handy ? "radkarte handy" : "radkarte"} role="dialog" aria-modal="true" aria-label={t("gluecksrad.titel")}>
+      <div
+        className={handy ? "radkarte handy" : "radkarte"}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("gluecksrad.titel")}
+        onClick={(e) => {
+          // Ein Klick neben die Felder hebt das Kreuz auf.
+          if (!(e.target as Element).closest(".feld")) kreuzAufheben();
+        }}
+      >
         <div className="radkopf">
           <h2>{t("gluecksrad.titel")}</h2>
           <span className="besitz" title={t("gluecksrad.besitz")}>

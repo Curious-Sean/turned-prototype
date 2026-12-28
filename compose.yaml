@@ -32,9 +32,12 @@ services:
       DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@datenbank:5432/postgres
       HOST: 0.0.0.0
       PORT: 3000
+      # Ticket 539: Ohne eigenes BASE_URL in .env gilt der Port aus TURNED_PORT. Anmelden geht mit localhost und 127.0.0.1.
+      BASE_URL: ${BASE_URL:-http://localhost:${TURNED_PORT:-3000}}
+      VERTRAUTE_URSPRUENGE: ${VERTRAUTE_URSPRUENGE:-http://localhost:${TURNED_PORT:-3000},http://127.0.0.1:${TURNED_PORT:-3000}}
       ENV_DATEI: /daten/.env
       ABLAGE_ORDNER: /daten/ablage
-    # Nur von diesem Rechner aus erreichbar. Für den Betrieb im Internet gehört ein Dienst mit HTTPS davor.
+    # Nur von diesem Rechner aus erreichbar. Für den Betrieb auf einem Server gibt es compose.server.yaml.
     ports:
       - "127.0.0.1:${TURNED_PORT:-3000}:3000"
     networks:
@@ -42,6 +45,13 @@ services:
       - intern
     volumes:
       - turned-daten:/daten
+    # Damit `docker compose up --wait` erst endet, wenn die Anmeldeseite antwortet (Ticket 539).
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 120s
     # Der Server braucht keine Sonderrechte und kann sich keine holen.
     cap_drop: [ALL]
     security_opt:

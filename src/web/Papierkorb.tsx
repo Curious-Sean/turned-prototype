@@ -4,6 +4,7 @@ import { papierkorbFiltern } from "../shared/inhalte-suche";
 import { Icon } from "./Icon";
 import { papierkorbLaden, papierkorbLeeren, wiederherstellen } from "./api";
 import { useSprache, useT } from "./sprache";
+import { useTermine } from "./Termine";
 
 /**
  * Ticket 99: der Papierkorb, geöffnet aus der Seitenleiste. Das Mockup hat keinen, darum aufgebaut wie die Seiten unter
@@ -14,6 +15,7 @@ import { useSprache, useT } from "./sprache";
 export function Papierkorb(props: { melden: (text: string, stoerung?: boolean) => void }) {
   const t = useT();
   const { sprache } = useSprache();
+  const { neuLaden: termineNeuLaden } = useTermine();
   const [eintraege, setEintraege] = useState<PapierkorbEintrag[] | null>(null);
   const [rueckfrage, setRueckfrage] = useState(false);
   const [anfrage, setAnfrage] = useState("");
@@ -36,6 +38,8 @@ export function Papierkorb(props: { melden: (text: string, stoerung?: boolean) =
       return;
     }
     props.melden(t("papierkorb.wiederhergestellt"));
+    // Ticket 583: Mit einer Planung kommen ihre Lerntermine zurück.
+    if (e.art === "planung") void termineNeuLaden();
     setEintraege((alt) => alt?.filter((x) => x.id !== e.id) ?? null);
   }
 
@@ -120,7 +124,7 @@ export function Papierkorb(props: { melden: (text: string, stoerung?: boolean) =
               {/* Ticket 192: Bei einem Bild aus einer Notiz steht dort deren Titel. Die Vorschau zeigt, welches Bild es ist. */}
               {e.art === "bild" && <img className="papierkorb-bild" src={`/api/notiz-bilder/${e.id}`} alt="" />}
               <div className="papierkorb-eintrag">
-                <span className="inhalte-liste-titel">{e.titel || t("papierkorb.ohne_titel")}</span>
+                <span className="inhalte-liste-titel">{e.art === "planung" ? t("planung.papierkorb_titel", { thema: e.titel }) : e.titel || t("papierkorb.ohne_titel")}</span>
                 <span className="inhalte-liste-ort">
                   {t(`papierkorb.art.${e.art}`)} · {t("papierkorb.geloescht_am", { datum: tag.format(new Date(e.geloeschtAm)) })}
                 </span>

@@ -22,9 +22,16 @@ const anpassungen: Plugin = {
     if (id.endsWith("pdf.worker.min.mjs?url")) return "\0kein-arbeiter";
     // Die Skizze sieht nur Turny, und Turny antwortet hier aus der Aufnahme.
     if (id === "./Zeichenflaeche" && von?.endsWith("Skizzeneditor.tsx")) return resolve(QUELLE, "KeineSkizze.tsx");
+    // Ticket 563: Den Erklärfilm gibt es vorerst nur in der App.
+    if (id === "./Erklaerfilm") return resolve(QUELLE, "KeinErklaerfilm.tsx");
+    // Ticket 580: Auch die Abläufe gibt es nur in der App.
+    if (id === "./Ablaeufe") return resolve(QUELLE, "KeineAblaeufe.tsx");
+    // Ticket 556: "Zum Nachbearbeiten" braucht einen Server und würde Excalidraw ins Bündel holen.
+    if (id === "./zeichnungAlsSkizze") return "\0keine-zeichnung";
     return null;
   },
   load(id) {
+    if (id === "\0keine-zeichnung") return 'export const alsSkizze = () => Promise.reject(new Error("Nicht im Schaufenster"));';
     return id === "\0kein-arbeiter" ? 'export default "";' : null;
   },
   transform(code, id) {

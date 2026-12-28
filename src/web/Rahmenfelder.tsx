@@ -1,11 +1,15 @@
-import { RAHMEN_FELDER_IM_THEMA, type RahmenImThema } from "../shared/schemas";
+import { FREITEXT_MAX, RAHMEN_FELDER_IM_THEMA, type RahmenImThema } from "../shared/schemas";
 import { useT } from "./sprache";
 import { Icon } from "./Icon";
+import { Zeichengrenze } from "./Zeichengrenze";
 
-/** Ein "i", das beim Zeigen mit der Maus die Hilfe nennt. */
-export function Info({ text }: { text: string }) {
+/**
+ * Das "i" für jeden Hinweis der App, der beim Zeigen mit der Maus erscheint (Ticket 566). Mit `id` beschreibt es ein Feld
+ * über `aria-describedby`; dann erreicht es auch die Tastatur, und der Fokus zeigt den Text (Ticket 425).
+ */
+export function Info({ text, id }: { text: string; id?: string }) {
   return (
-    <span className="info" title={text} aria-label={text} role="img">
+    <span id={id} className={id === undefined ? "info" : "info am-feld"} title={text} aria-label={text} role="img" tabIndex={id === undefined ? undefined : 0}>
       <Icon name="info" groesse={15} />
     </span>
   );
@@ -35,12 +39,14 @@ export function Rahmenfelder(props: {
             rows={2}
             className={props.ungespeichert?.has(feld) ? "ungespeichert" : ""}
             value={props.rahmen[feld]}
+            maxLength={FREITEXT_MAX}
             placeholder={t(`rahmen.${feld}_beispiel`)}
             onChange={(e) => {
               props.aendern({ [feld]: e.target.value });
             }}
             onBlur={(e) => props.fertig?.({ [feld]: e.target.value })}
           />
+          <Zeichengrenze wert={props.rahmen[feld]} max={FREITEXT_MAX} />
           {props.ungespeichert?.has(feld) && <span className="klein warnung">{t("rahmen.nicht_gespeichert")}</span>}
         </label>
       ))}

@@ -10,18 +10,16 @@ import type { Versuch } from "./versuch";
 import type { PlanSchritt } from "../shared/schemas";
 
 // Planmodus, Ticket 83. Siehe 03-lernablauf.md, "Einstellungen der Session": Im Planmodus bespricht die Person den Plan
-// mit Turny. Turny schreibt den geänderten Plan in den Tag <plan>, der Code prüft und speichert ihn. Nur im Planmodus
-// nimmt der Code eine Planänderung an, das setzt `planAendern` durch, nicht der Prompt (ADR 0002). Erledigte und
+// mit Turny. Turny schreibt den geänderten Plan in den Tag <plan>, der Code prüft und speichert ihn. Nur im Planmodus und
+// auf einen Wunsch, den Jev im Hauptchat erkannt hat (Ticket 554), nimmt der Code eine Planänderung an, das setzt
+// `planAendern` durch, nicht der Prompt (ADR 0002). Erledigte und
 // ausgelassene Schritte bleiben, wie sie sind. Vorbild ist der Modus "Outline" im Mastery Path von DeepTutor.
 
-/**
- * Die Regeln für den Planmodus. Stehen mit der Vorgabe in <sitzung>, damit Werkzeuge, `tool_choice` und der Anfang der
- * Anfrage im Planmodus gleich bleiben und der Cache gilt (01-architektur.md, "Caching"). Der Tag <plan> ist gesperrt,
- * das Verhalten im Gespräch ersetzt ein eigener Text (Ticket 531).
- */
-export const planmodusRegeln = (anweisungen: Anweisungen) => `Die Person bespricht ihren Plan mit dir, etwa "zuerst X, Y weglassen, Z genauer". Die offene Frage ruht, bis sie mit "Weiter lernen" zurückkehrt.
-${anweisung(anweisungen, "planmodus")}
-Änderst du den Plan, schreib den ganzen neuen Plan ans Ende deiner Antwort in den Tag <plan>. Die Person sieht ihn sofort oben als Graph. Fragst du nach, fehlt der Tag.
+/** Woher eine Planänderung kommt: aus dem Planmodus oder aus einem Wunsch, den Jev im Hauptchat erkannt hat (Ticket 554). */
+export type PlanAnlass = "planmodus" | "planwunsch";
+
+/** Der Tag <plan>, gleich für jeden Anlass. */
+const PLAN_REGELN = `Änderst du den Plan, schreib den ganzen neuen Plan ans Ende deiner Antwort in den Tag <plan>. Die Person sieht ihn sofort oben als Graph. Änderst du nichts, fehlt der Tag.
 Die Vorgabe nennt die Reihenfolge im Plan des Themas, den die Person mit dir teilt. Deine neue Reihenfolge gilt danach auch dort.
 Ein Pfeil zwischen Lernzielen zeigt, was worauf aufbaut: Ein Pfeil von L3 zu L5 heisst, L5 baut auf L3 auf. Die Vorgabe nennt die bisherigen Pfeile. Bittet die Person um eine Verbindung, etwa "Verbinde L3 mit L5", setzt du den Pfeil unter "pfeileSetzen". Soll eine Verbindung weg, nennst du sie unter "pfeileEntfernen". Ohne Lernziele bleiben beide Felder leer.
 Im Tag <plan> steht JSON ohne Codeblock, in dieser Form:
@@ -34,13 +32,35 @@ Im Tag <plan> steht JSON ohne Codeblock, in dieser Form:
 - "voraussetzungen": die Nummern früherer Lernzielgruppen im neuen Plan, auf denen die Lernzielgruppe aufbaut. Die Vorgabe nennt, ab welcher Nummer deine Lernzielgruppen zählen.
 Ende: deine Antwort zum Plan, nach einer Änderung mit dem Tag <plan>, ohne Tag <frage>.`;
 
+/**
+ * Die Regeln für den Planmodus. Stehen mit der Vorgabe in <sitzung>, damit Werkzeuge, `tool_choice` und der Anfang der
+ * Anfrage im Planmodus gleich bleiben und der Cache gilt (01-architektur.md, "Caching"). Der Tag <plan> ist gesperrt,
+ * das Verhalten im Gespräch ersetzt ein eigener Text (Ticket 531).
+ */
+export const planmodusRegeln = (anweisungen: Anweisungen) => `Die Person bespricht ihren Plan mit dir, etwa "zuerst X, Y weglassen, Z genauer". Die offene Frage ruht, bis sie mit "Weiter lernen" zurückkehrt.
+${anweisung(anweisungen, "planmodus")}
+${PLAN_REGELN}`;
+
+/**
+ * Ticket 554: die Regeln für einen Wunsch aus dem Hauptchat. Turny setzt ihn um, ohne nachzufragen, denn "Rückgängig"
+ * steht darunter. Ein eigener Text zum Planmodus gilt auch hier, ausser für das Nachfragen.
+ */
+export const planwunschRegeln = (anweisungen: Anweisungen) => `Die Person hat im Lerngespräch gesagt, was an ihrem Plan anders sein soll. Der Code speichert deine Änderung sofort und zeigt darunter "Plan geändert" mit dem Knopf "Rückgängig".
+${anweisungen.planmodus === undefined ? "" : `${anweisungen.planmodus}\n`}Setz den Wunsch in seiner naheliegendsten Lesart um: Lernzielgruppen, Reihenfolge, Grundlagen und Pfeile zwischen Lernzielen. Was der Wunsch nicht berührt, bleibt, auch die Reihenfolge im Plan des Themas. Sag in ein bis zwei Aussagesätzen, was sich ändert.
+Lässt er sich im Plan nicht umsetzen, sag in einem Satz, warum.
+${PLAN_REGELN}`;
+
+/** Ticket 557: Zeilen der Vorgabe, wenn die Eingabe eine Antwort und einen Wunsch zum Plan enthält. */
+export const PLANWUNSCH_FOLGT = "Die Eingabe enthält neben der Antwort einen Wunsch zum Plan. Der Code ändert den Plan gleich nach deiner Nachricht. Reagier nur auf die Antwort und fahr fort, wie die Vorgabe sagt.";
+export const ANTWORT_SCHON_BEWERTET = "Die Eingabe enthält neben dem Wunsch eine Antwort auf deine Frage. Auf sie hast du schon reagiert, hier geht es nur um den Plan.";
+
 /** Der Tag mit Turnys geändertem Plan. */
 const PLAN_TAG = /<plan>([\s\S]*?)<\/plan>/;
 
-/** Die Vorgabe in <sitzung> im Planmodus. Die Schritte von Turnys Liste zählen hinter den erledigten. */
-export function planmodusVorgabe(lage: Lage): string {
+/** Die Vorgabe in <sitzung> für eine Planänderung. Die Schritte von Turnys Liste zählen hinter den erledigten. */
+export function planmodusVorgabe(lage: Lage, anlass: PlanAnlass): string {
   const erledigt = (lage.session.plan ?? []).filter((p) => p.status === "erledigt").length;
-  const zeilen = [`Vorgabe: Planmodus. Deine Lernzielgruppen im Tag <plan> zählen ab Nummer ${String(erledigt + 1)}.`];
+  const zeilen = [`Vorgabe: ${anlass === "planmodus" ? "Planmodus" : "Planwunsch"}. Deine Lernzielgruppen im Tag <plan> zählen ab Nummer ${String(erledigt + 1)}.`];
   // Ticket 218: Was die Person seit dem Start der Session im Plan des Themas geändert hat, gilt, sobald sie hier den Plan ändert.
   if (lage.themenplan) zeilen.push(reihenfolgeZeile(lage), pfeileZeile(lage));
   else if (mitLernzielen(lage)) zeilen.push(pfeileZeile(lage));
@@ -137,26 +157,27 @@ function ohneSchritt(p: PlanSchritt, imPlan: Set<string>, versuche: Versuch[]): 
 }
 
 /**
- * Speichert Turnys geänderten Plan, aber nur im Planmodus. Ausserhalb weist es die Änderung ab und ändert nichts.
+ * Speichert Turnys geänderten Plan, aber nur im Planmodus oder auf einen erkannten Wunsch, solange die Session läuft.
+ * Sonst weist es die Änderung ab und ändert nichts.
  * Die neue Reihenfolge: erledigte Schritte, Turnys Liste, ausgelassene Schritte. Ein weggefallener Schritt mit offenen
  * Lernzielen gilt als ausgelassen, wie beim Abschliessen (03-lernablauf.md). Läuft danach kein Schritt mehr, läuft der
  * erste von Turnys Liste. Prüft den Plan an der Lage in `tx`, nicht an der vor Turnys Antwort.
  */
 export async function planAendern(
   tx: AppDb,
-  ort: { personId: string; sessionId: string; stand: number },
+  ort: { personId: string; sessionId: string; stand: number; anlass: PlanAnlass },
   antwort: string,
   lageLesen: () => Promise<Lage | null>,
   versuche: Versuch[],
-): Promise<"geaendert" | "nicht_im_planmodus" | "ungueltig" | "veraltet"> {
+): Promise<"geaendert" | "nicht_erlaubt" | "ungueltig" | "veraltet"> {
   const { personId, sessionId } = ort;
   // Sperrt die Session: "Weiter lernen" wartet, bis die Änderung gespeichert ist, oder die Änderung kommt zu spät.
   const [s] = await tx
-    .select({ planmodus: session.planmodus, planStand: session.planStand })
+    .select({ planmodus: session.planmodus, planStand: session.planStand, status: session.status, abschliessenAm: session.abschliessenAm })
     .from(session)
     .where(eq(session.id, sessionId))
     .for("update");
-  if (!s?.planmodus) return "nicht_im_planmodus";
+  if (!s || (ort.anlass === "planmodus" ? !s.planmodus : s.status !== "laeuft" || s.abschliessenAm !== null)) return "nicht_erlaubt";
   // Ticket 223: Hat die Person den Plan von Hand geändert, während Turny schrieb, gilt ihre Änderung.
   if (s.planStand !== ort.stand) return "veraltet";
   const lage = await lageLesen();

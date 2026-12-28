@@ -38,9 +38,11 @@ export class AnbieterFehler extends Error {
 /**
  * Zeichenfolgen, die wie ein API-Schlüssel aussehen: mit bekannter Vorsilbe wie `sk-`, `tvly-` oder `AIza`, nach
  * "Bearer", oder 32 und mehr Buchstaben und Ziffern am Stück, wie bei Deepgram, Cohere und Mistral. UUIDs bleiben, ihre
- * Bindestriche trennen sie in kürzere Stücke.
+ * Bindestriche trennen sie in kürzere Stücke. Dazu JSON Web Tokens, wie OpenAI sie bei der Anmeldung mit ChatGPT
+ * ausstellt (Ticket 584).
  */
 const SCHLUESSELARTIG = [
+  /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*/g,
   /\b(?:sk|pk|rk|tvly|gsk|xai|sk-ant|sk-or)-[A-Za-z0-9_-]{12,}/g,
   /\bAIza[A-Za-z0-9_-]{20,}/g,
   /\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi,

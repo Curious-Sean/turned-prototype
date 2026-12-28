@@ -4,6 +4,7 @@ import { cpSync, createReadStream, existsSync, statSync } from "node:fs";
 import { extname, join, normalize, resolve } from "node:path";
 import { build, defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
+import paket from "./package.json" with { type: "json" };
 import { sicherheitskoepfe } from "./src/server/sicherheitskopf";
 
 /**
@@ -78,7 +79,10 @@ const nonce = randomBytes(16).toString("base64");
 export default defineConfig(({ command }) => ({
   root: "src/web",
   ...(command === "serve" ? { html: { cspNonce: nonce } } : {}),
-  define: { "import.meta.env.VITE_APP_FASSUNG": JSON.stringify(appFassung()) },
+  define: {
+    "import.meta.env.VITE_APP_FASSUNG": JSON.stringify(appFassung()),
+    "import.meta.env.VITE_APP_VERSION": JSON.stringify(paket.version),
+  },
   plugins: [
     react(),
     handyseite(),

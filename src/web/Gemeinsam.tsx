@@ -18,6 +18,7 @@ import { ELearningKarte } from "./ELearning";
 import { Info } from "./Rahmenfelder";
 import { useSprache, useT } from "./sprache";
 import { Icon } from "./Icon";
+import { Zurueck } from "./Zurueck";
 
 // Ticket 39: die Ansicht "Gemeinsam lernen" mit der Karte "Challenge" wie im Mockup, als XP-Challenge: Balken und
 // "XP/Ziel XP" statt "6/8" Lernziele (04-oberflaeche.md, "Challenge"; 00-ueberblick.md, "Challenge"). Die Karte
@@ -64,10 +65,8 @@ export function Gemeinsam(props: {
 
   return (
     <main className="gemeinsam-seite">
+      <Zurueck ziel="profil.zurueck" zurueck={props.zurueck} />
       <div className="streak-kopf">
-        <button type="button" className="symbol zurueck-kasten" onClick={props.zurueck} title={t("profil.zurueck")} aria-label={t("profil.zurueck")}>
-          <Icon name="arrow_back" groesse={20} />
-        </button>
         <Icon name="groups-fill" groesse={38} className="gruppen-symbol" />
         <h1>{t("gemeinsam.titel")}</h1>
       </div>

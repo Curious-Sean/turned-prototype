@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { asc, eq, sql } from "drizzle-orm";
+import { asc, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import { ordner, person } from "./db/schema";
 import type { Ablage } from "./dokumente/ablage";
@@ -8,18 +8,36 @@ import { dateiname, notizenAlsBaum } from "./notiz-export";
 import { ordnerInPapierkorbLegen } from "./papierkorb";
 import { zipPacken } from "./zip";
 import { uebersetzen } from "../shared/woerterbuch";
-import { ordnerAendernSchema, ordnerAnlegenSchema, ordnerReihenfolgeSchema, type Fehler, type Ordner } from "../shared/schemas";
+import { ordnerAendernSchema, ordnerAnlegenSchema, ordnerReihenfolgeSchema, type Fehler, type Ordner, type ThemenOrdner } from "../shared/schemas";
 
 const SPALTEN = { id: ordner.id, name: ordner.name, oberordnerId: ordner.oberordnerId };
 
-/** Alle Ordner der Person in ihrer Reihenfolge. Row-Level Security lässt nur ihre eigenen durch. */
+const REIHENFOLGE = [asc(ordner.reihenfolge), asc(ordner.angelegtAm), asc(ordner.id)];
+
+/** Alle gewöhnlichen Ordner der Person in ihrer Reihenfolge. Row-Level Security lässt nur ihre eigenen durch. */
 export function ordnerLesen(tx: AppDb): Promise<Ordner[]> {
-  return tx.select(SPALTEN).from(ordner).orderBy(asc(ordner.reihenfolge), asc(ordner.angelegtAm), asc(ordner.id));
+  return tx.select(SPALTEN).from(ordner).where(isNull(ordner.themaId)).orderBy(...REIHENFOLGE);
+}
+
+/** Ticket 577: die Ordner innerhalb der Themen der Person, in ihrer Reihenfolge. */
+export async function themenOrdnerLesen(tx: AppDb): Promise<ThemenOrdner[]> {
+  const zeilen = await tx.select({ ...SPALTEN, themaId: ordner.themaId }).from(ordner).where(isNotNull(ordner.themaId)).orderBy(...REIHENFOLGE);
+  return zeilen.flatMap(({ themaId, ...o }) => (themaId === null ? [] : [{ ...o, themaId }]));
+}
+
+/**
+ * Ticket 577: ob die Person diesen Ordner hat und er in diesem Thema liegt, bei `themaId` null in keinem. Dieselbe Regel
+ * hält die Datenbank mit dem Trigger `ordner_im_selben_thema`.
+ */
+export async function ordnerPasst(tx: AppDb, ordnerId: string, themaId: string | null): Promise<boolean> {
+  const [o] = await tx.select({ themaId: ordner.themaId }).from(ordner).where(eq(ordner.id, ordnerId));
+  return o !== undefined && o.themaId === themaId;
 }
 
 /**
  * Ordner der Person (02-datenmodell.md, "Ordnung"): anlegen, umbenennen, verschieben und ordnen. Seit Ticket 98 beliebig
  * tief verschachtelt. Ein Oberordner, den es für die Person nicht gibt, gibt 404: Der Fremdschlüssel nennt person_id mit.
+ * Ticket 577: ebenso ein Oberordner in einem anderen Thema, den weist der Trigger `ordner_im_selben_thema` ab.
  */
 export function ordnerRouten({ db, ablage }: { db: Datenbank; ablage: Ablage }) {
   const routen = new Hono<Angemeldet>();
@@ -38,6 +56,7 @@ export function ordnerRouten({ db, ablage }: { db: Datenbank; ablage: Ablage }) 
             personId,
             name: eingabe.name,
             oberordnerId: eingabe.oberordnerId,
+            themaId: eingabe.themaId,
             reihenfolge: sql`(SELECT coalesce(max(${ordner.reihenfolge}), 0) + 1 FROM ${ordner})`,
           })
           .returning(SPALTEN);
@@ -49,7 +68,8 @@ export function ordnerRouten({ db, ablage }: { db: Datenbank; ablage: Ablage }) 
     return c.json<Ordner>(neu, 201);
   });
 
-  // Setzt die Reihenfolge aller Ordner der Person in einem Schritt. Die Liste nennt genau ihre Ordner, jeden einmal.
+  // Setzt die Reihenfolge aller gewöhnlichen Ordner der Person oder aller Ordner eines Themas (Ticket 577) in einem
+  // Schritt. Die Liste nennt genau diese Ordner, jeden einmal.
   // Ein Ordner, den es für die Person nicht gibt, gibt 404 wie beim Umbenennen. Fehlt einer, ändert sich nichts.
   // "Als MD und PNG herunterladen" (Ticket 98, Text aus Ticket 195): der Ordner als ZIP mit seinen Unterordnern, Themen und eigenen Notizen,
   // jede Notiz wie "Als MD und PNG". Das ZIP heisst wie der Ordner, darin liegt sein Inhalt.
@@ -74,9 +94,11 @@ export function ordnerRouten({ db, ablage }: { db: Datenbank; ablage: Ablage }) 
     const { ids } = await eingabeLesen(c, ordnerReihenfolgeSchema);
     const ergebnis = await alsPerson(db, c.var.personId, async (tx) => {
       // Row-Level Security lässt nur die eigenen Ordner durch. FOR UPDATE hält gleichzeitiges Umsortieren an.
-      const eigene = new Set((await tx.select({ id: ordner.id }).from(ordner).for("update")).map((o) => o.id));
-      if (ids.some((id) => !eigene.has(id))) return "nicht_gefunden" as const;
-      if (ids.length !== eigene.size) return "ungueltige_eingabe" as const;
+      const themaVon = new Map((await tx.select({ id: ordner.id, themaId: ordner.themaId }).from(ordner).for("update")).map((o) => [o.id, o.themaId]));
+      if (ids.some((id) => !themaVon.has(id))) return "nicht_gefunden" as const;
+      const thema = themaVon.get(ids[0] ?? "") ?? null;
+      const erwartet = [...themaVon.values()].filter((t) => t === thema).length;
+      if (ids.length !== erwartet || ids.some((id) => themaVon.get(id) !== thema)) return "ungueltige_eingabe" as const;
       for (const [stelle, id] of ids.entries()) {
         await tx.update(ordner).set({ reihenfolge: stelle + 1 }).where(eq(ordner.id, id));
       }

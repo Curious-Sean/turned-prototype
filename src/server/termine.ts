@@ -4,8 +4,10 @@ import { z } from "zod";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import { person, termin, thema } from "./db/schema";
 import { kalenderDatei } from "./ics";
+import { abgelaufeneTeileWeglegen, terminErledigen } from "./planung";
 import { todosLesen } from "./todos";
-import { terminAendernSchema, terminAnlegenSchema, type Fehler, type Termin } from "../shared/schemas";
+import type { Tagesuhr } from "./tages-todos";
+import { terminAendernSchema, terminAnlegenSchema, type Fehler, type Termin, type TerminErledigt } from "../shared/schemas";
 import { eingabeLesen } from "./http";
 
 /** Spalten, aus denen ein Termin der API besteht. */
@@ -68,10 +70,14 @@ async function einTermin(tx: AppDb, id: string): Promise<Termin | null> {
  * Row-Level Security lässt nur Termine und Themen der Person durch, die in `personId` steht.
  * Die Anmeldung prüft der Webserver davor, er hängt diese Wege unter /api ein.
  */
-export function termineRouten(db: Datenbank) {
+export function termineRouten(db: Datenbank, uhr: Tagesuhr) {
   const geschuetzt = new Hono<{ Variables: { personId: string } }>();
   geschuetzt.get("/termine", async (c) => {
-    const liste = await alsPerson(db, c.var.personId, alleTermine);
+    const { personId } = c.var;
+    const liste = await alsPerson(db, personId, async (tx) => {
+      await abgelaufeneTeileWeglegen(tx, uhr);
+      return alleTermine(tx);
+    });
     return c.json<Termin[]>(liste);
   });
 
@@ -80,6 +86,7 @@ export function termineRouten(db: Datenbank) {
   geschuetzt.get("/termine.ics", async (c) => {
     const { personId } = c.var;
     const datei = await alsPerson(db, personId, async (tx) => {
+      await abgelaufeneTeileWeglegen(tx, uhr);
       const [p] = await tx.select({ sprache: person.sprache }).from(person).where(eq(person.id, personId));
       return kalenderDatei(await alleTermine(tx), { jetzt: new Date(), sprache: p?.sprache ?? "de", todos: await todosLesen(tx) });
     });
@@ -112,7 +119,12 @@ export function termineRouten(db: Datenbank) {
       if (!(await themaSichtbar(tx, neueWerte.themaId))) return null;
       const [zeile] = await tx
         .update(termin)
-        .set(neueWerte)
+        .set({
+          ...neueWerte,
+          // Ticket 583: Macht die Person aus einem geplanten Lerntermin etwas anderes, ersetzt die Planung ihn nicht mehr.
+          planungThemaId: sql`CASE WHEN ${neueWerte.art} = 'lerntermin' AND ${termin.themaId} IS NOT DISTINCT FROM ${neueWerte.themaId}::uuid
+            THEN ${termin.planungThemaId} END`,
+        })
         .where(eq(termin.id, id.data))
         .returning({ id: termin.id });
       return zeile ? einTermin(tx, zeile.id) : null;
@@ -120,12 +132,20 @@ export function termineRouten(db: Datenbank) {
     if (!geaendert) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
     return c.json<Termin>(geaendert);
   });
+  // Ticket 595: "Erledigt" löscht wie DELETE und beendet dazu die Planung des Themas.
+  geschuetzt.post("/termine/:id/erledigt", async (c) => {
+    const id = z.uuid().safeParse(c.req.param("id"));
+    if (!id.success) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const erledigt = await alsPerson(db, c.var.personId, (tx) => terminErledigen(tx, id.data, uhr));
+    return erledigt ? c.json<TerminErledigt>(erledigt) : c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+  });
   geschuetzt.delete("/termine/:id", async (c) => {
     const id = z.uuid().safeParse(c.req.param("id"));
     if (!id.success) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
-    const geloescht = await alsPerson(db, c.var.personId, (tx) =>
-      tx.delete(termin).where(eq(termin.id, id.data)).returning({ id: termin.id }),
-    );
+    const geloescht = await alsPerson(db, c.var.personId, async (tx) => {
+      await abgelaufeneTeileWeglegen(tx, uhr);
+      return tx.delete(termin).where(eq(termin.id, id.data)).returning({ id: termin.id });
+    });
     if (geloescht.length === 0) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
     return c.body(null, 204);
   });

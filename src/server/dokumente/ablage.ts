@@ -12,7 +12,7 @@ export interface Ablage {
   lesen(personId: string, dokumentId: string): Promise<Uint8Array<ArrayBuffer>>;
   /** Löscht die Datei des Dokuments. Fehlt sie schon, etwa nach einem gescheiterten Upload, ist das kein Fehler. */
   loeschen(personId: string, dokumentId: string): Promise<void>;
-  /** Löscht alle Dateien der Person, für "Konto löschen" (Ticket 40). Hat sie keine, ist das kein Fehler. */
+  /** Löscht alle Dateien der Person, für "Konto löschen" (Ticket 40) und "Turned zurücksetzen" (Ticket 623). Hat sie keine, ist das kein Fehler. */
   allesLoeschen(personId: string): Promise<void>;
 }
 

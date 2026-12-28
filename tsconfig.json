@@ -18,5 +18,5 @@
     "types": ["node", "vite/client"],
     "noEmit": true
   },
-  "include": ["src", "scripts", "test", "browser", "*.config.ts"]
+  "include": ["src", "scripts", "test", "browser", "desktop/dienst", "*.config.ts"]
 }

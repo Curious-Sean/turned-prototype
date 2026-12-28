@@ -16,30 +16,54 @@ import {
   ausMarkdown,
   eintraege,
   ersetzen,
+  fehlendePlatzhalter,
   leererInhalt,
   markdownLesen,
   mitPlatzhaltern,
   platzhalterEinsetzen,
   platzhalterFreistellen,
   stelleUnveraendert,
+  svgHerausnehmen,
   type Eintrag,
   type Schreiber,
 } from "./mitschrift-inhalt";
+import {
+  eintraegeGewaehlt,
+  fundstellen,
+  gewaehlterText,
+  gruppierAuftrag,
+  gruppierSchema,
+  gruppiert,
+  NEU_GRUPPIEREN_FORM,
+  NEU_SCHREIBEN_FORM,
+  neuGeschrieben,
+  REGELN_NEU_GRUPPIEREN,
+  regelnNeuSchreiben,
+  schreibAuftrag,
+  schreibSchema,
+  stueckText,
+  stuecke,
+} from "./mitschrift-ordnen";
+import { TABELLE_VERKLEBT, tabelleVerklebt } from "./notiz-aus-antwort";
 import { inhaltSpeichern, markdownLesen as notizMarkdownLesen, schreiberLesen } from "./notizen";
 import { dokumenteLesen, type SessionDokument } from "./session-dokumente";
 import { antwortZerlegen, type Abschnitt, type Beleg } from "../shared/antwort";
+import { diagrammMarkdown } from "../shared/svg-diagramm";
+import { fachzeichenMarkdown } from "../shared/fachzeichen";
 import { ABSCHNITT_NAMEN } from "../shared/mitschrift-inhalt";
 import {
   inDieMitschriftSchema,
   mitschriftAbschnittSchema,
   mitschriftAendernSchema,
+  mitschriftOrdnenSchema,
   type Fehler,
   type Mitschrift,
   type MitschriftAbschnitt,
   type MitschriftBlock,
+  type MitschriftOrdnen,
   type MitschriftWeg,
   type ZitatQuelle,
-  type NeuGruppiert,
+  type NeuGeordnet,
   type NotizBlock,
   type Sprache,
   type Stand,
@@ -74,7 +98,8 @@ ${anweisung(anweisungen, "mitschrift")}
 Jeder Block:
 - beginnt mit einer Zeile "### " und dem Namen des Konzepts, der Fähigkeit oder des Themas seiner Fakten.
 - nennt hinter jeder Aussage ihre Fundstelle in Klammern, so wie sie unter "Neu:" steht, etwa (skript.pdf S. 3).
-- behält jeden Platzhalter wie [Bild 1] unverändert auf einer eigenen Zeile, an der Stelle im Text, zu der er gehört. Ein Platzhalter steht für ein Bild, eine Skizze oder eine Einbettung, die die Person in den Block gesetzt hat.
+- behält jeden Platzhalter wie [Bild 1] unverändert auf einer eigenen Zeile, an der Stelle im Text, zu der er gehört. Ein Platzhalter steht für ein Bild, eine Skizze, ein Diagramm oder eine Einbettung. Steht "[Neues Diagramm 1]" unter "Neu:", kommt es auf dieselbe Weise in den Block, dessen Aussagen es zeigt.
+- behält jeden Codeblock wie \`\`\`math, \`\`\`smiles, \`\`\`abc oder \`\`\`circuitikz wörtlich, bei der Aussage, die er zeigt.
 Schreib in der Sprache unter "Neu:" und nur, was dort oder in der Mitschrift steht.
 
 Steht über der Mitschrift "Gesperrt", hat die Person sie so festgehalten. Dann schreibst du nur neue Blöcke.
@@ -86,31 +111,6 @@ Gibt es nichts zu schreiben, bleibt "bloecke" leer.`;
 /** Die Form der Antwort als Beispiel, für Modelle ohne Schema (Ticket 530). */
 const MITSCHRIFT_FORM = `{"bloecke":[{"abschnitt":"konzepte","inhalt":"### ..."},{"ersetzt":"B2","inhalt":"### ..."}]}`;
 
-/**
- * Regeln für "Neu gruppieren", Ticket 137. Das Modell liefert nur eine Reihenfolge der Marken, den Text der Blöcke
- * fasst es nicht an. Darum bleibt eine Änderung von Hand erhalten.
- */
-export const REGELN_NEU_GRUPPIEREN = `Auftrag: die Blöcke einer Mitschrift neu ordnen.
-Wozu: Die Person liest die Mitschrift Wochen später ohne Gespräch, zum Nachlesen und vor der Prüfung. Sie findet sich schneller zurecht, wenn zusammengehörige Blöcke nebeneinander stehen und eine Grundlage vor dem steht, was auf ihr aufbaut.
-
-Unter "Mitschrift bisher:" steht jeder Block hinter seiner Marke wie [B2], nach den Abschnitten "faehigkeiten", "konzepte" und "fakten". Ordne jeden Abschnitt für sich:
-- Blöcke zum selben Thema stehen nebeneinander.
-- Eine Grundlage steht vor dem Block, der auf ihr aufbaut.
-- Fakten zum selben Thema folgen ihrer Fundstelle, die frühere Seite zuerst.
-Jeder Block bleibt in seinem Abschnitt. Der Code verschiebt nur ganze Blöcke, ihr Text bleibt Zeichen für Zeichen gleich.
-
-Fertig bist du, wenn jede Marke genau einmal in der Liste ihres Abschnitts steht.`;
-
-/** Die Form der Antwort als Beispiel, für Modelle ohne Schema (Ticket 530). */
-const NEU_GRUPPIEREN_FORM = `{"faehigkeiten":["B1"],"konzepte":["B3","B2"],"fakten":["B5","B4"]}`;
-
-/** Was das Modell auf "Neu gruppieren" liefert: pro Abschnitt die Marken in der neuen Reihenfolge. */
-const gruppierSchema = z.object({
-  faehigkeiten: z.array(z.string().trim()).max(200).default([]),
-  konzepte: z.array(z.string().trim()).max(200).default([]),
-  fakten: z.array(z.string().trim()).max(200).default([]),
-});
-
 /** Was das Modell liefert. Das Gateway prüft es und fordert bei falscher Form einmal neu an. */
 const antwortSchema = z.object({
   bloecke: z
@@ -118,7 +118,13 @@ const antwortSchema = z.object({
       z.object({
         abschnitt: mitschriftAbschnittSchema.optional(),
         ersetzt: z.string().trim().optional(),
-        inhalt: z.string().trim().min(1).max(20_000),
+        // Ticket 440: Wo die Umbrüche standen, weiss der Code nicht. Darum schreibt das Modell den Block noch einmal.
+        inhalt: z
+          .string()
+          .trim()
+          .min(1)
+          .max(20_000)
+          .refine((t) => !tabelleVerklebt(t), { error: TABELLE_VERKLEBT }),
       }),
     )
     .max(30),
@@ -153,8 +159,8 @@ function antwortAlsText(text: string, dokumente: SessionDokument[]): string {
   const z = antwortZerlegen(text);
   const satz = (a: Abschnitt) => (a.beleg ? `${a.text.trim()} ${fundstelle(a.beleg, dokumente)}` : a.text.trim());
   const teile = [...z.abschnitte, ...(z.hinweis?.abschnitte ?? [])].map(satz).filter((s) => s !== "");
-  const diagramme = (z.diagramme ?? []).map((d) => `\`\`\`mermaid\n${d}\n\`\`\``);
-  return [teile.join(" "), ...diagramme].filter((t) => t !== "").join("\n\n");
+  const diagramme = (z.diagramme ?? []).map(diagrammMarkdown);
+  return [teile.join(" "), ...diagramme, ...(z.fachzeichen ?? []).map(fachzeichenMarkdown)].filter((t) => t !== "").join("\n\n");
 }
 
 /** Was neu in die Mitschrift soll, und woher es kommt. */
@@ -266,6 +272,9 @@ function blockText(liste: Eintrag[], schreiben: Schreiber, gesperrt: boolean): s
   return `${gesperrt ? "Gesperrt\n" : ""}Mitschrift bisher:\n${teile.join("\n\n")}`;
 }
 
+/** Die ganze Mitschrift, wie der Zurück-Knopf sie wieder herstellt. */
+const standDavor = ({ m, inhalt }: MitschriftStand) => ({ inhalt, anfaenge: m.anfaenge, angehaengt: m.angehaengt });
+
 /** Pro Marke wie "B2" die ID des ersten Blocks ihres Eintrags. */
 function marken(liste: Eintrag[]): Map<string, string> {
   return new Map(liste.flatMap((e, i) => (e.bloecke[0] ? [[`B${String(i + 1)}`, e.bloecke[0].id] as const] : [])));
@@ -313,6 +322,8 @@ async function lesenIn(tx: AppDb, personId: string, sessionId: string, schreibt:
   };
 }
 
+type OrdnenGrund = "gesperrt" | "veraltet" | "ungueltig";
+
 /** Schreibt in die Mitschriften. Jede Methode mit Session gibt null, wenn es die Session für die Person nicht gibt. */
 export interface Mitschreiber {
   /** Die Mitschrift der Session. */
@@ -335,10 +346,11 @@ export interface Mitschreiber {
    */
   nachBewertung: (personId: string, sessionId: string, versuchId: string) => void;
   /**
-   * "Neu gruppieren", Ticket 137: Das günstige Modell ordnet die Blöcke jedes Abschnitts neu. Jeder verschobene Block
-   * bekommt eine Änderung. "gesperrt": Die Mitschrift ist gesperrt, kein Modellaufruf. Wirft bei einem Fehler des Modells.
+   * "Neu ordnen", Ticket 201: Das günstige Modell verschiebt die gewählten Einträge oder schreibt den gewählten Text neu.
+   * Der ganze Lauf ist eine Änderung. "gesperrt", "veraltet" (die Fassung stimmt nicht mehr) und "ungueltig" (die Auswahl
+   * trifft keinen Text) ändern nichts. Wirft bei einem Fehler des Modells.
    */
-  neuGruppieren: (personId: string, sessionId: string) => Promise<NeuGruppiert | "gesperrt" | null>;
+  neuOrdnen: (personId: string, sessionId: string, wahl: MitschriftOrdnen) => Promise<NeuGeordnet | OrdnenGrund | null>;
   /** Ob für die Session gerade geschrieben wird. */
   schreibt: (sessionId: string) => boolean;
   /** Wartet, bis alles geschrieben ist, was für diese Session läuft. Für Tests und das Herunterfahren. */
@@ -373,6 +385,8 @@ export function mitschreiberErstellen({ db, guenstig }: { db: Datenbank; guensti
       const liste = eintraege(stand.inhalt, new Set(stand.m.anfaenge));
       return { anweisungen, liste, text: blockText(liste, await schreiberLesen(tx, stand.inhalt), stand.m.gesperrt) };
     });
+    // Ticket 602: Ein SVG setzt der Code ein, das Modell bestimmt nur seine Stelle.
+    const diagramme = svgHerausnehmen(neues.text);
     const antwort = await guenstig.geformt(
       {
         personId,
@@ -381,10 +395,16 @@ export function mitschreiberErstellen({ db, guenstig }: { db: Datenbank; guensti
         regeln: mitschriftRegeln(vorher.anweisungen),
         form: MITSCHRIFT_FORM,
         rahmen: "",
-        verlauf: [{ rolle: "person", text: `${vorher.text}\n\nNeu:\n${neues.text}` }],
+        verlauf: [{ rolle: "person", text: `${vorher.text}\n\nNeu:\n${diagramme.text}` }],
       },
       antwortSchema,
     );
+    const vergessen = fehlendePlatzhalter(diagramme.platzhalter.keys(), antwort.bloecke.map((b) => b.inhalt));
+    if (vergessen.length > 0) {
+      const letzter = antwort.bloecke.at(-1);
+      if (letzter) letzter.inhalt = [letzter.inhalt, ...vergessen].join("\n\n");
+      else antwort.bloecke.push({ abschnitt: "fakten", inhalt: vergessen.join("\n\n") });
+    }
     const marke = marken(vorher.liste);
     await alsPerson(db, personId, async (tx) => {
       const stand = await standLesen(tx, personId, sessionId, { anlegen: true, sperren: true });
@@ -405,6 +425,11 @@ export function mitschreiberErstellen({ db, guenstig }: { db: Datenbank; guensti
         }
         // Ticket 204: Bilder, Skizzen und Einbettungen kommen unverändert zurück, an die Stelle ihres Platzhalters.
         const platzhalter = ersetzt ? mitPlatzhaltern(ersetzt.bloecke).platzhalter : new Map<string, NotizBlock>();
+        for (const [name, d] of diagramme.platzhalter) {
+          if (fehlendePlatzhalter([name], [b.inhalt]).length > 0) continue;
+          platzhalter.set(name, d);
+          diagramme.platzhalter.delete(name);
+        }
         const neu = platzhalterEinsetzen(ausMarkdown(platzhalterFreistellen(b.inhalt)), platzhalter);
         const [erster] = neu;
         if (!erster) continue;
@@ -472,69 +497,77 @@ export function mitschreiberErstellen({ db, guenstig }: { db: Datenbank; guensti
     });
   }
 
-  async function gruppieren(personId: string, sessionId: string): Promise<NeuGruppiert | "gesperrt" | null> {
+  async function ordnen(personId: string, sessionId: string, { art, fassung, auswahl, anweisung: text }: MitschriftOrdnen): Promise<NeuGeordnet | OrdnenGrund | null> {
     const vorher = await alsPerson(db, personId, async (tx) => {
-      const [s] = await tx.select({ id: session.id }).from(session).where(eq(session.id, sessionId));
+      const [s] = await tx.select({ anweisungen: session.anweisungen }).from(session).where(eq(session.id, sessionId));
       if (!s) return null;
-      const stand = await standLesen(tx, personId, sessionId, { anlegen: false, sperren: false });
-      if (!stand) return { gesperrt: false, liste: [], text: "" };
-      const liste = eintraege(stand.inhalt, new Set(stand.m.anfaenge));
-      return { gesperrt: stand.m.gesperrt, liste, text: blockText(liste, await schreiberLesen(tx, stand.inhalt), false) };
+      const stand = await standLesen(tx, personId, sessionId, { anlegen: true, sperren: false });
+      if (!stand) return null;
+      if (stand.m.gesperrt) return "gesperrt" as const;
+      if (stand.m.fassung !== fassung) return "veraltet" as const;
+      return { anweisungen: s.anweisungen, inhalt: stand.inhalt, anfaenge: new Set(stand.m.anfaenge), schreiben: await schreiberLesen(tx, stand.inhalt) };
     });
-    if (!vorher) return null;
-    if (vorher.gesperrt) return "gesperrt";
-    const aenderungIds: string[] = [];
-    // Mit höchstens einem Eintrag pro Abschnitt gibt es nichts zu ordnen.
-    if (ABSCHNITTE.some((a) => vorher.liste.filter((e) => e.abschnitt === a).length > 1)) {
+    if (vorher === null || typeof vorher === "string") return vorher;
+    const { inhalt, anfaenge, schreiben } = vorher;
+    const rahmen = { personId, sessionId, rahmen: "" };
+    let neu: { inhalt: NotizBlock[]; anfaenge: string[]; verschoben: number; erster: string | null } | null = null;
+    if (art === "gruppieren") {
+      const liste = eintraege(inhalt, anfaenge);
+      const gewaehlt = eintraegeGewaehlt(liste, auswahl);
+      // Mit einem einzigen Eintrag gibt es nichts zu ordnen.
+      if (liste.length > 1 && gewaehlt.length > 0) {
+        const marke = marken(liste);
+        const antwort = await guenstig.geformt(
+          {
+            ...rahmen,
+            zweck: "neu_gruppieren",
+            regeln: REGELN_NEU_GRUPPIEREN,
+            form: NEU_GRUPPIEREN_FORM,
+            verlauf: [
+              {
+                rolle: "person",
+                text: gruppierAuftrag(blockText(liste, schreiben, false), gewaehlt.map((e) => `B${String(liste.indexOf(e) + 1)}`), text),
+              },
+            ],
+          },
+          gruppierSchema,
+        );
+        const ids = (namen: string[]) => namen.flatMap((x) => marke.get(ohneKlammern(x)) ?? []);
+        neu = gruppiert(inhalt, anfaenge, new Set(gewaehlt.map((e) => e.bloecke[0]?.id ?? "")), {
+          faehigkeiten: ids(antwort.faehigkeiten),
+          konzepte: ids(antwort.konzepte),
+          fakten: ids(antwort.fakten),
+        });
+      }
+    } else {
+      const liste = stuecke(inhalt, anfaenge, auswahl);
+      if (liste.length === 0) return "ungueltig";
       const antwort = await guenstig.geformt(
         {
-          personId,
-          sessionId,
-          zweck: "neu_gruppieren",
-          regeln: REGELN_NEU_GRUPPIEREN,
-          form: NEU_GRUPPIEREN_FORM,
-          rahmen: "",
-          verlauf: [{ rolle: "person", text: vorher.text }],
+          ...rahmen,
+          zweck: "neu_schreiben",
+          regeln: regelnNeuSchreiben(vorher.anweisungen),
+          form: NEU_SCHREIBEN_FORM,
+          verlauf: [{ rolle: "person", text: schreibAuftrag(stueckText(inhalt, liste, schreiben), text) }],
         },
-        gruppierSchema,
+        schreibSchema(liste, fundstellen(gewaehlterText(inhalt, liste, schreiben))),
       );
-      const marke = marken(vorher.liste);
-      const gesperrt = await alsPerson(db, personId, async (tx) => {
-        const stand = await standLesen(tx, personId, sessionId, { anlegen: false, sperren: true });
-        if (!stand) return false;
-        if (stand.m.gesperrt) return true;
-        const anfaenge = new Set(stand.m.anfaenge);
-        const schreiben = await schreiberLesen(tx, stand.inhalt);
-        const liste = eintraege(stand.inhalt, anfaenge);
-        let inhalt = stand.inhalt;
-        for (const a of ABSCHNITTE) {
-          const alt = liste.filter((e) => e.abschnitt === a);
-          // Was das Modell nennt und in diesem Abschnitt steht, zuerst. Was es auslässt oder was seither dazukam, behält
-          // seine Reihenfolge dahinter. Eine Marke aus einem anderen Abschnitt verschiebt nichts.
-          const genannt = antwort[a].map((x) => marke.get(ohneKlammern(x))).flatMap((id) => alt.filter((e) => e.bloecke[0]?.id === id));
-          const neu = [...new Set([...genannt, ...alt])];
-          inhalt = abschnittOrdnen(inhalt, a, neu.map((e) => e.bloecke[0]?.id ?? ""), anfaenge);
-          const verschoben: { id: string; stelleVorher: number }[] = [];
-          for (const [i, e] of neu.entries()) {
-            const stelleVorher = alt.indexOf(e) + 1;
-            if (stelleVorher === i + 1) continue;
-            const text = schreiben(e.bloecke);
-            const [z] = await tx
-              .insert(aenderung)
-              .values({ personId, mitschriftId: stand.m.id, anker: e.bloecke[0]?.id ?? null, vorher: text, nachher: text, stelleVorher, stelleNachher: i + 1 })
-              .returning({ id: aenderung.id });
-            if (z) verschoben.push({ id: z.id, stelleVorher });
-          }
-          // Nach der Stelle davor: In dieser Reihenfolge zurückgenommen, steht der Abschnitt wieder wie vorher.
-          aenderungIds.push(...verschoben.sort((x, y) => x.stelleVorher - y.stelleVorher).map((x) => x.id));
-        }
-        if (aenderungIds.length > 0) await speichern(tx, stand, inhalt);
-        return false;
-      });
-      if (gesperrt) return "gesperrt";
+      neu = { ...neuGeschrieben(inhalt, anfaenge, liste, antwort), verschoben: 0 };
     }
-    const m = await alsPerson(db, personId, (tx) => lesenIn(tx, personId, sessionId, false));
-    return m ? { mitschrift: m, aenderungIds } : null;
+    const ergebnis = neu;
+    return alsPerson(db, personId, async (tx) => {
+      if (ergebnis && ergebnis.erster !== null) {
+        const stand = await standLesen(tx, personId, sessionId, { anlegen: false, sperren: true });
+        if (!stand) return null;
+        if (stand.m.gesperrt) return "gesperrt" as const;
+        if (stand.m.fassung !== fassung) return "veraltet" as const;
+        // Der Zurück-Knopf stellt die ganze Mitschrift davor wieder her, wie nach einer Änderung von Hand.
+        await tx.insert(aenderung).values({ personId, mitschriftId: stand.m.id, anker: ergebnis.erster, nachher: "", standVorher: standDavor(stand) });
+        await speichern(tx, stand, ergebnis.inhalt, { anfaenge: ergebnis.anfaenge });
+      }
+      const m = await lesenIn(tx, personId, sessionId, false);
+      return m ? { mitschrift: m, verschoben: ergebnis?.verschoben ?? 0 } : null;
+    });
   }
 
   /** Was der Hook nach einer Bewertung einarbeitet: Frage und Bewertungspunkte, nach Konzept. null: nichts. */
@@ -602,7 +635,7 @@ export function mitschreiberErstellen({ db, guenstig }: { db: Datenbank; guensti
         console.error("Mitschrift nach der Bewertung nicht nachgeführt:", fehler);
       });
     },
-    neuGruppieren: (personId, sessionId) => nacheinander(sessionId, () => gruppieren(personId, sessionId)),
+    neuOrdnen: (personId, sessionId, wahl) => nacheinander(sessionId, () => ordnen(personId, sessionId, wahl)),
     schreibt: (sessionId) => laufend.has(sessionId),
     async fertig(sessionId) {
       while (laufend.has(sessionId)) await laufend.get(sessionId);
@@ -623,25 +656,24 @@ const PAUSE_VON_HAND_S = 10;
  * Ticket 263: hält vor dem Speichern fest, wie die Mitschrift vor einer Änderung von Hand stand. Der Editor speichert
  * kurz nach jedem Tastendruck, darum bleibt Schreiben ohne Pause eine einzige Änderung.
  */
-async function vonHandFesthalten(tx: AppDb, { m, inhalt }: MitschriftStand): Promise<void> {
+async function vonHandFesthalten(tx: AppDb, stand: MitschriftStand): Promise<void> {
+  const { m } = stand;
   const [juengste] = await tx
     .select({
       id: aenderung.id,
-      weiter: sql<boolean>`${aenderung.standVorher} IS NOT NULL AND NOT ${aenderung.rueckgaengig} AND ${aenderung.zeitpunkt} > now() - make_interval(secs => ${PAUSE_VON_HAND_S})`,
+      // `anker` trägt nur ein Lauf von "Neu ordnen" (Ticket 201). Was die Person danach schreibt, ist eine eigene Änderung.
+      weiter: sql<boolean>`${aenderung.standVorher} IS NOT NULL AND ${aenderung.anker} IS NULL AND NOT ${aenderung.rueckgaengig} AND ${aenderung.zeitpunkt} > now() - make_interval(secs => ${PAUSE_VON_HAND_S})`,
     })
     .from(aenderung)
     .where(eq(aenderung.mitschriftId, m.id))
     .orderBy(desc(aenderung.zeitpunkt))
     .limit(1);
   if (juengste?.weiter) await tx.update(aenderung).set({ zeitpunkt: sql`now()` }).where(eq(aenderung.id, juengste.id));
-  else
-    await tx
-      .insert(aenderung)
-      .values({ personId: m.personId, mitschriftId: m.id, nachher: "", standVorher: { inhalt, anfaenge: m.anfaenge, angehaengt: m.angehaengt } });
+  else await tx.insert(aenderung).values({ personId: m.personId, mitschriftId: m.id, nachher: "", standVorher: standDavor(stand) });
 }
 
 /**
- * Nimmt eine Änderung zurück und speichert. Nach einer Änderung von Hand steht die ganze Mitschrift wieder wie davor. Ein neuer Eintrag verschwindet, ein geänderter bekommt seine
+ * Nimmt eine Änderung zurück und speichert. Nach einer Änderung von Hand und nach "Neu ordnen" steht die ganze Mitschrift wieder wie davor. Ein neuer Eintrag verschwindet, ein geänderter bekommt seine
  * Fassung davor zurück, ein verschobener seine Stelle. Gibt den Grund zurück, wenn es nicht geht, sonst null.
  */
 async function zuruecknehmen(tx: AppDb, stand: MitschriftStand, a: typeof aenderung.$inferSelect): Promise<"nicht_gefunden" | "geaendert" | null> {
@@ -649,7 +681,7 @@ async function zuruecknehmen(tx: AppDb, stand: MitschriftStand, a: typeof aender
   if (a.standVorher !== null) {
     await speichern(tx, stand, a.standVorher.inhalt, a.standVorher);
   } else if (a.stelleVorher !== null) {
-    // Ticket 137: Der Eintrag kehrt an seine Stelle von vor "Neu gruppieren" zurück, die anderen rücken nach. Sein
+    // Ticket 137, nur noch bei Änderungen von vor Ticket 201: Der Eintrag kehrt an seine Stelle von vor "Neu gruppieren" zurück, die anderen rücken nach. Sein
     // Inhalt zählt hier nicht, eine Änderung von Hand bleibt.
     const liste = eintraege(stand.inhalt, anfaenge);
     const e = liste.find((x) => x.bloecke[0]?.id === a.anker);
@@ -698,14 +730,17 @@ export function mitschriftRouten({ db, mitschreiber }: { db: Datenbank; mitschre
     }
   });
 
-  // "Neu gruppieren", Ticket 137. Wartet auf das günstige Modell. Gesperrt lehnt der Server ab.
-  routen.post("/sessions/:id/mitschrift/neu-gruppieren", async (c) => {
+  // "Neu ordnen", Ticket 201. Wartet auf das günstige Modell. Gesperrt lehnt der Server ab, ebenso auf einer alten Fassung.
+  routen.post("/sessions/:id/mitschrift/neu-ordnen", async (c) => {
     const id = idPflicht(c);
+    const wahl = await eingabeLesen(c, mitschriftOrdnenSchema);
     try {
-      const ergebnis = await mitschreiber.neuGruppieren(c.var.personId, id);
+      const ergebnis = await mitschreiber.neuOrdnen(c.var.personId, id, wahl);
       if (!ergebnis) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
       if (ergebnis === "gesperrt") return c.json<Fehler>({ code: "mitschrift_gesperrt" }, 409);
-      return c.json<NeuGruppiert>(ergebnis);
+      if (ergebnis === "veraltet") return c.json<Fehler>({ code: "mitschrift_geaendert" }, 409);
+      if (ergebnis === "ungueltig") return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
+      return c.json<NeuGeordnet>(ergebnis);
     } catch (fehler) {
       const { code, status, grund } = modellFehler(fehler);
       return c.json<Fehler>({ code, grund }, status);
@@ -753,7 +788,7 @@ export function mitschriftRouten({ db, mitschreiber }: { db: Datenbank; mitschre
   });
 
   // Ticket 263: der Zurück-Knopf der Mitschrift. Er nimmt die jüngste Änderung zurück, die noch gilt: ein Einfügen, ein
-  // Einarbeiten durch das Modell, ein ganzes "Neu gruppieren" oder was die Person von Hand schrieb. Was das System in
+  // Einarbeiten durch das Modell, ein ganzes "Neu ordnen" oder was die Person von Hand schrieb. Was das System in
   // einem Zug schrieb, trägt denselben Zeitpunkt und geht zusammen zurück. Passt der Stand nicht zur Änderung, lehnt der
   // Code ab und ändert nichts. Das gibt es nur, wo die Person vor Ticket 263 von Hand schrieb, das hielt niemand fest.
   routen.post("/sessions/:id/mitschrift/zurueck", async (c) => {

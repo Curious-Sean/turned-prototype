@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Das Logo aus logo.png auf der Fläche, die macOS für Symbole vorsieht. -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#fff" />
+  <path d="M212 312 A200 200 0 0 1 212 712 Z M612 312 A200 200 0 0 0 612 712 Z M812 312 A200 200 0 0 0 812 712 Z" fill="#00A676" />
+</svg>

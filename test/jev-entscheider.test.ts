@@ -10,16 +10,17 @@ import { jevErstellen } from "../src/server/jev";
 type Antworten = Record<string, [wahl: string, wahrscheinlichkeit: number]>;
 
 /** Jev, der jede Frage nach `antworten` beantwortet. `aufrufe` zählt die Anfragen. */
-function jevMit(antworten: Antworten | "ausfall") {
+function jevMit(antworten: Antworten | "ausfall", absichten: Record<string, number> = {}) {
   const zaehler = { aufrufe: 0 };
   const jev = jevErstellen({
     schluessel: "ts-test",
     fetch: (_url, init) => {
       zaehler.aufrufe += 1;
       if (antworten === "ausfall") return Promise.resolve(new Response("Service Unavailable", { status: 503 }));
-      const { questions } = JSON.parse(init?.body as string) as { questions: Record<string, unknown> };
+      const { questions } = JSON.parse(init?.body as string) as { questions: Record<string, { type: string }> };
       const answers = Object.fromEntries(
-        Object.keys(questions).map((id) => {
+        Object.keys(questions).map((id): [string, unknown] => {
+          if (questions[id]?.type === "noul") return [id, { noul: absichten[id] ?? 0 }];
           const [wahl, p] = antworten[id] ?? ["?", 0];
           return [id, { choice: wahl, probabilities: { [wahl]: p }, confidence: p }];
         }),
@@ -45,7 +46,7 @@ const EINGABE = { personId: "p", sessionId: "s", frage: "Was macht ein ACE-Hemme
 const SICHER_MOTIVATIONAL: Antworten = {
   weiterleitung: ["abweichung", 0.96],
   versuch: ["ja", 0.5],
-  diagrammart: ["mindmap", 0.4],
+  diagrammart: ["begriffe", 0.4],
   art: ["organisatorisches", 0.91],
 };
 
@@ -78,6 +79,29 @@ describe("Jev ordnet Eingaben ein", () => {
     expect(await entscheider.einordnen(EINGABE)).toMatchObject({ art: "gruss", konfidenz: 0.62 });
   });
 
+  // Ticket 557: drei Ja-Nein-Fragen neben der Wahl, jede mit ihrer eigenen Schwelle.
+  test.each<[string, Record<string, number>, Pick<Einordnung, "weiterleitung" | "dazu">]>([
+    ["Antwort und Planwunsch", { antwort: 0.9, plan: 0.9 }, { weiterleitung: "antwort", dazu: ["plan", "abweichung"] }],
+    ["ein Planwunsch unter seiner Schwelle ändert den Plan nicht", { antwort: 0.9, plan: 0.69 }, { weiterleitung: "antwort", dazu: ["abweichung"] }],
+    ["ohne ein Ja bleibt die Wahl", { antwort: 0.4, plan: 0.6, motivation: 0.6 }, { weiterleitung: "abweichung" }],
+  ])("%s, die Wahl war Abweichung", async (_name, absichten, erwartet) => {
+    const entscheider = entscheiderMitJev({ jev: jevMit(SICHER_MOTIVATIONAL, absichten).jev, lehrmodell: entscheiderFest(VOM_LEHRMODELL), schwelle: 0.9 });
+    const { weiterleitung, dazu } = await entscheider.einordnen(EINGABE);
+    expect({ weiterleitung, ...(dazu ? { dazu } : {}) }).toEqual(erwartet);
+  });
+
+  test("wer ohne Lust aufhören will, bekommt die Pause", async () => {
+    const wahl: Antworten = { ...SICHER_MOTIVATIONAL, weiterleitung: ["pause", 0.96] };
+    const entscheider = entscheiderMitJev({ jev: jevMit(wahl, { motivation: 0.95 }).jev, lehrmodell: entscheiderFest(VOM_LEHRMODELL), schwelle: 0.9 });
+    expect((await entscheider.einordnen(EINGABE)).weiterleitung).toBe("pause");
+  });
+
+  test("eine reine Antwort bleibt ohne Zusatz", async () => {
+    const wahl: Antworten = { ...SICHER_MOTIVATIONAL, weiterleitung: ["antwort", 0.96], versuch: ["ja", 0.95], art: ["antwort_mit_begruendung", 0.95] };
+    const entscheider = entscheiderMitJev({ jev: jevMit(wahl, { antwort: 0.95 }).jev, lehrmodell: entscheiderFest(VOM_LEHRMODELL), schwelle: 0.9 });
+    expect(await entscheider.einordnen(EINGABE)).not.toHaveProperty("dazu");
+  });
+
   test("Jev kennt die Weiterleitungen aus 03-lernablauf.md und fragt nach Versuch und Art des Diagramms, nicht nach einem Grund der Abweichung", async () => {
     const fragen: Record<string, { criteria: Record<string, string> }>[] = [];
     const jev = jevErstellen({
@@ -102,7 +126,7 @@ describe("Jev ordnet Eingaben ein", () => {
       "sonstiges",
     ]);
     expect(Object.keys(fragen[0]?.versuch?.criteria ?? {})).toEqual(["ja", "nein"]);
-    expect(Object.keys(fragen[0]?.diagrammart?.criteria ?? {})).toEqual(["keine", "ablauf", "mindmap", "sequenz", "einordnen", "zeitstrahl", "zustaende"]);
+    expect(Object.keys(fragen[0]?.diagrammart?.criteria ?? {})).toEqual(["keine", "ueberblick", "ablauf", "begriffe", "ursachen", "vergleich", "zeit", "mengen", "eigene"]);
   });
 
   test("bei einer Antwort zählt Jevs Urteil, ob ein eigener Versuch vorliegt, unter der Schwelle entscheidet das Lehrmodell", async () => {
@@ -126,15 +150,15 @@ describe("Jev ordnet Eingaben ein", () => {
   });
 
   test("bei einer Visualisierung gilt die genannte Art über der Schwelle, darunter gilt keine Art, ohne das Lehrmodell", async () => {
-    const zeitstrahl: Antworten = { weiterleitung: ["visualisierung", 0.97], versuch: ["nein", 0.99], diagrammart: ["zeitstrahl", 0.92], art: ["material_erstellen_lassen", 0.95] };
+    const zeitstrahl: Antworten = { weiterleitung: ["visualisierung", 0.97], versuch: ["nein", 0.99], diagrammart: ["zeit", 0.92], art: ["material_erstellen_lassen", 0.95] };
     const sicher = entscheiderMitJev({ jev: jevMit(zeitstrahl).jev, lehrmodell: entscheiderFest(VOM_LEHRMODELL), schwelle: 0.9 });
     const unsicher = entscheiderMitJev({
-      jev: jevMit({ ...zeitstrahl, diagrammart: ["zeitstrahl", 0.5] }).jev,
+      jev: jevMit({ ...zeitstrahl, diagrammart: ["zeit", 0.5] }).jev,
       lehrmodell: entscheiderFest(VOM_LEHRMODELL),
       schwelle: 0.9,
     });
 
-    expect(await sicher.einordnen(EINGABE)).toMatchObject({ weiterleitung: "visualisierung", diagrammArt: "zeitstrahl", konfidenz: 0.92 });
+    expect(await sicher.einordnen(EINGABE)).toMatchObject({ weiterleitung: "visualisierung", diagrammArt: "zeit", konfidenz: 0.92 });
     expect(await unsicher.einordnen(EINGABE)).toMatchObject({ weiterleitung: "visualisierung", diagrammArt: null, konfidenz: 0.95 });
   });
 
@@ -143,7 +167,8 @@ describe("Jev ordnet Eingaben ein", () => {
     const entscheider = entscheiderMitJev({ jev, lehrmodell: entscheiderFest(VOM_LEHRMODELL), schwelle: 0.9 });
 
     expect(await entscheider.einordnen(EINGABE)).toEqual(VOM_LEHRMODELL);
-    expect(zaehler.aufrufe).toBe(1);
+    // Ticket 557: die Wahl und die drei Ja-Nein-Fragen.
+    expect(zaehler.aufrufe).toBe(2);
   });
 });
 
@@ -355,6 +380,6 @@ describe("Jev am Kostenlimit", () => {
     const { entscheider, zaehler } = amLimit("ts-eigen");
 
     expect(await entscheider.einordnen(EINGABE)).toMatchObject({ weiterleitung: "abweichung" });
-    expect(zaehler).toEqual({ jev: 1, lehrmodell: 0 });
+    expect(zaehler).toEqual({ jev: 2, lehrmodell: 0 });
   });
 });

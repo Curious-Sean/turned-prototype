@@ -150,11 +150,61 @@ async function bilderListe(page: Page, name: string) {
   }
 }
 
+// Ticket 569: Das Plus steht nur am gewählten Reiter und öffnet, was zu ihm passt. Bilder nur, wenn `TURNED_BILDER_569` gesetzt ist.
+const BILDER_569 = process.env.TURNED_BILDER_569;
+test("das Plus wandert mit dem Reiter, am Reiter Alles öffnet es ein Menü, in der grossen Ansicht ersetzt es die Links", async ({ person: { page } }) => {
+  await themaVorbereiten(page, "Kardiologie");
+  await listeFuellen(page, { sessions: MIT_ZWECK, karten: DECKS });
+  const reiter = start(page).getByRole("group", { name: de["start.liste.reiter"] });
+  const plus = start(page).locator(".reiter-plus");
+  const knopf = (name: string) => start(page).getByRole("button", { name, exact: true });
+  const menue = page.getByRole("menu", { name: de["start.liste.neu"] });
+
+  await expect(plus).toHaveCount(1);
+  await expect(start(page).locator(".start-neue-session")).toHaveCount(0);
+  // Am Reiter Alles ein Menü, per Tastatur geöffnet und mit Escape geschlossen.
+  await knopf(de["start.liste.neu"]).focus();
+  await page.keyboard.press("Enter");
+  await expect(menue.getByRole("menuitem")).toHaveText([de["kopf.neu.session"], de["karten.erstellen"]]);
+  if (BILDER_569) await page.screenshot({ path: `${BILDER_569}/menue-1280.png` });
+  await page.keyboard.press("Escape");
+  await expect(menue).toBeHidden();
+
+  await reiter.getByRole("button", { name: new RegExp(`^${de["wiederholen.art.karten"]}\\s*\\d`) }).click();
+  await expect(plus).toHaveCount(1);
+  await knopf(de["karten.erstellen"]).click();
+  const erstellen = page.getByRole("dialog", { name: de["karten.erstellen"] });
+  await erstellen.getByRole("button", { name: "Abbrechen" }).click();
+  await expect(erstellen).toBeHidden();
+
+  await reiter.getByRole("button", { name: new RegExp(`^${de["wiederholen.art.sessions"]}\\s*\\d`) }).click();
+  await expect(plus).toHaveCount(1);
+  await knopf(de["kopf.neu.session"]).click();
+  const session = page.getByRole("dialog", { name: de["neue_session.titel"] });
+  await expect(session).toBeVisible();
+  await session.getByRole("button", { name: de["neue_session.schliessen"] }).click();
+  await expect(session).toBeHidden();
+
+  // Bei 390 px passt die Zeile der Reiter samt Plus ohne seitliches Schieben.
+  await page.setViewportSize({ width: 390, height: 900 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  const zeile = await start(page).locator(".liste-reiter").boundingBox();
+  const kasten = await start(page).boundingBox();
+  expect((zeile?.x ?? 0) + (zeile?.width ?? 999)).toBeLessThanOrEqual((kasten?.x ?? 0) + (kasten?.width ?? 0));
+  if (BILDER_569) await start(page).screenshot({ path: `${BILDER_569}/sessions-390.png` });
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const gross = await listeVergroessern(page);
+  await expect(gross.locator(".reiter-plus")).toHaveCount(1);
+  await expect(gross.locator(".start-neue-session, .start-neue-karte")).toHaveCount(0);
+  if (BILDER_569) await page.screenshot({ path: `${BILDER_569}/gross-1280.png` });
+});
+
 test("Reiter, Filter und Lernphase gelten für die ganze Liste, die Wahl bleibt nach dem Neuladen", async ({ person: { page } }) => {
   await themaVorbereiten(page, "Kardiologie");
   await listeFuellen(page, { sessions: MIT_ZWECK, nacherzaehlungen: [NACHERZAEHLUNG], karten: DECKS });
   const zeilen = start(page).getByRole("listitem");
-  const reiter = start(page).getByRole("group", { name: de["start.liste.reiter"] }).getByRole("button");
+  const reiter = start(page).getByRole("group", { name: de["start.liste.reiter"] }).locator("button[aria-pressed]");
   await expect(start(page).getByRole("heading", { level: 2 })).toHaveText("Herzzeitvolumen");
   // Vorgewählt ist Aktiv: ohne Fokus, am längsten fällig zuerst. Die grosse Session zählt nicht mit.
   await expect(reiter).toHaveText(["Alles8", "Sessions4", "Karten4"]);
@@ -265,7 +315,7 @@ test("Themen auswählen: über das Kartensymbol und über „Mehrere auswählen�
 
   await page.reload();
   await page.setViewportSize({ width: 1280, height: 900 });
-  await start(page).getByRole("button", { name: new RegExp(`^${de["wiederholen.art.karten"]}`) }).click();
+  await start(page).getByRole("button", { name: new RegExp(`^${de["wiederholen.art.karten"]}\\s*\\d`) }).click();
   await expect(wiederholen(de["start.liste.alle_themen"])).toBeVisible();
   await bilderListe(page, "karten");
   await start(page).getByRole("button", { name: de["start.liste.mehrere"] }).click();
@@ -332,7 +382,7 @@ test("ohne angefangene Session stehen die Karten gross, sonst das Thema mit nahe
   });
   expect(termin.ok()).toBe(true);
   await fuellen(page, [{ id: themaId, name: "Kardiologie", staende: { unaided: 5, hinted: 2 }, lernzeitFaktor: null }], [], 185);
-  await expect(start(page).getByRole("heading", { level: 2 })).toHaveText("Kardiologie");
+  await expect(start(page).getByRole("heading", { level: 2 })).toHaveText("Session zu Kardiologie");
   await expect(start(page)).toContainText("2 Lernziele noch nicht sicher");
   await expect(start(page)).toContainText(de["start.nichts_offen"]);
   await bilder(page, "fertig");
@@ -383,7 +433,7 @@ test("die Hinweise der Übersicht erscheinen, wenn die Person die Funktion gebra
   for (const name of ["Hirnnerven", "Herzinsuffizienz"]) await themaVorbereiten(page, name);
   // Zwei Themen, drei Zeilen in der Liste, nichts fällig: nur der erste Hinweis.
   await listeFuellen(page, { sessions: MIT_ZWECK });
-  await hinweisPruefen(page, "thema", start(page).locator(".start-neue-session"));
+  await hinweisPruefen(page, "thema", start(page).locator(".reiter-plus"));
   await page.waitForTimeout(1500);
   await expect(page.locator(".hinweis-karte")).toBeHidden();
 
@@ -484,7 +534,7 @@ test("die Eingabe zeigt passende Sessions und Kartendecks, das Passendste als �
   await expect(feld).toHaveAccessibleDescription(de["lernsuche.hinweis"]);
   // Ticket 425: Der Hinweis ist ein kleines "i" mit Text beim Überfahren, kein Satz unter dem Feld.
   await expect(page.locator("p.such-hinweis")).toHaveCount(0);
-  const info = page.locator(".such-info");
+  const info = page.locator(".lernfeld-zeile .info");
   await expect(info).toHaveAttribute("title", de["lernsuche.hinweis"]);
   await info.focus();
   await expect(info).toBeFocused();
@@ -508,7 +558,7 @@ test("die Eingabe zeigt passende Sessions und Kartendecks, das Passendste als �
   await expect(leiste).toHaveClass("leiste vollbild");
   await expect(leiste.getByLabel(de["leiste.suche"], { exact: true })).toHaveValue("Quantenphysik");
   // Ticket 425: Derselbe Hinweis, wie man sucht, ist ein "i" am Feld der Übersicht und der Suche im Vollbild.
-  await expect(leiste.locator(".such-info")).toHaveAttribute("title", de["suche.hinweis"]);
+  await expect(leiste.locator(".leiste-suche-gross + .info")).toHaveAttribute("title", de["suche.hinweis"]);
   await expect(leiste.locator("p.such-hinweis")).toHaveCount(0);
   await expect(leiste.getByLabel(de["leiste.suche"], { exact: true })).toHaveAccessibleDescription(de["suche.hinweis"]);
   await expect(leiste.getByText(de["leiste.suche.keine"])).toBeVisible();

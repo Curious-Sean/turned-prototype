@@ -9,7 +9,7 @@ export type EinleseAuftrag = z.infer<typeof einleseAuftragSchema>;
 export interface Warteschlange {
   einreihen(auftrag: EinleseAuftrag): Promise<void>;
   /**
-   * Entfernt jeden Auftrag der Person, wartend, laufend, erledigt oder gescheitert, für "Konto löschen" (Ticket 166).
+   * Entfernt jeden Auftrag der Person, wartend, laufend, erledigt oder gescheitert, für "Konto löschen" (Ticket 166) und "Turned zurücksetzen" (Ticket 623).
    * Ein wartender startet danach nicht mehr. Ein laufender rechnet zu Ende, aber sein Ergebnis landet nirgends.
    */
   personEntfernen(personId: string): Promise<void>;

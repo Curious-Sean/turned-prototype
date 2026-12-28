@@ -1,9 +1,14 @@
-import { useLayoutEffect, useRef, useState, type RefObject, type SyntheticEvent } from "react";
-import { diagrammArtSchema, type DiagrammArt, type DiagrammEingabe, type TurnyEreignis, type Zitat } from "../shared/schemas";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject, type SyntheticEvent } from "react";
+import { machartSchema, type DiagrammArt, type DiagrammEingabe, type DiagrammWahl, type Machart, type TurnyEreignis, type Zitat } from "../shared/schemas";
+import { diagrammBitte } from "../shared/diagrammbitte";
+import { istSvgDiagramm, svgBereinigen, svgTexte } from "../shared/svg-diagramm";
 import { Zitatkarten } from "./Anstreichen";
-import { nebenfrageSenden } from "./api";
+import type { Schluessel } from "../shared/woerterbuch";
+import { nebenfrageSenden, skizzeSpeichern, zeichnungAnfordern } from "./api";
 import { alsAnhang, anhangText, bildEinfuegen, Bildkarte, bilderSpeichern, ohneGesendete, OHNE_BILDER, type Bildstand } from "./Bildanhang";
 import { mermaidZeichnen } from "./diagramm";
+import { machartLesen, machartMerken } from "./machart";
+import { GespeicherteSkizze } from "./Skizzeneditor";
 import { useSprache, useT } from "./sprache";
 import { Fehlermeldung } from "./Meldefenster";
 import { Icon, type IconName } from "./Icon";
@@ -96,6 +101,8 @@ export interface NebenfrageLaufend {
   /** Tickets 264 und 278: die eingefügten Bilder der Zeile, abgelegt als Skizzen. */
   bilder: string[];
   turny: string;
+  /** Ticket 602: Turny zeichnet ein Diagramm. */
+  zeichnet?: boolean;
 }
 
 /**
@@ -124,7 +131,9 @@ export function Nebenfrageform(props: {
 }) {
   const t = useT();
   const [eingabe, setEingabe] = useState(props.text);
-  const [fehler, setFehler] = useState<boolean | "kein_schluessel" | "bilder_abgelehnt">(false);
+  const [fehler, setFehler] = useState<boolean | "kein_schluessel" | "bilder_abgelehnt" | "diagramm_unbrauchbar">(false);
+  /** Ticket 602: die letzte Bitte um ein Diagramm, für "Nochmal versuchen". */
+  const [letztesDiagramm, setLetztesDiagramm] = useState<DiagrammEingabe | null>(null);
   /** Ticket 439: Das Kostenlimit ist erreicht, Turny antwortet ab diesem Zeitpunkt wieder. Wie im Hauptchat. */
   const [pausiertBis, setPausiertBis] = useState<string | null>(null);
   const { sprache } = useSprache();
@@ -161,14 +170,15 @@ export function Nebenfrageform(props: {
   async function abschicken(diagramm?: DiagrammEingabe) {
     const { bilder } = diagramm ? OHNE_BILDER : props.bild;
     const text = diagramm
-      ? t("diagramm.bitte", { art: t(`diagramm.art.${diagramm.art}`), worueber: diagramm.worueber })
+      ? diagrammBitte(t, diagramm, "")
       : eingabe.trim() || anhangText(bilder, t);
     if (text === "" || laufend) return;
     setAuswahl(false);
     setFehler(false);
     setPausiertBis(null);
     const zitate = diagramm ? [] : props.zitate;
-    laufendSetzen(() => ({ eigene: text, zitate, bilder: [], turny: "" }));
+    setLetztesDiagramm(diagramm ?? null);
+    laufendSetzen(() => ({ eigene: text, zitate, bilder: [], turny: "", zeichnet: diagramm !== undefined }));
     const ids = await bilderSpeichern(bilder, t("bild.karte"));
     if (!ids) {
       setFehler(true);
@@ -183,6 +193,10 @@ export function Nebenfrageform(props: {
       if (ereignis.art === "stueck") {
         teil += ereignis.text;
         laufendSetzen((l) => l && { ...l, turny: l.turny + ereignis.text });
+      }
+      else if (ereignis.art === "neu") {
+        teil = "";
+        laufendSetzen((l) => l && { ...l, turny: "" });
       }
       else if (ereignis.art === "fertig") {
         if (!diagramm) setEingabe("");
@@ -273,6 +287,7 @@ export function Nebenfrageform(props: {
       </form>
       {auswahl && (
         <Visualisierungsauswahl
+          sessionId={props.sessionId}
           text={eingabe.trim()}
           schritt={null}
           erzeugen={(d) => void abschicken(d)}
@@ -292,35 +307,140 @@ export function Nebenfrageform(props: {
         <Fehlermeldung
           text={t(fehler === true ? "turny.fehler" : `turny.${fehler}`)}
           meldbar={fehler === true}
-        />
+        >
+          {fehler === "diagramm_unbrauchbar" && letztesDiagramm && <NochmalZeichnen klick={() => void abschicken(letztesDiagramm)} />}
+        </Fehlermeldung>
       )}
     </>
   );
 }
 
-/** Das Icon je Art wie im Mockup. */
-const ART_SYMBOL: Record<DiagrammArt, IconName> = {
-  ablauf: "account_tree",
-  mindmap: "hub",
-  sequenz: "swap_horiz",
-  einordnen: "grid_view",
-  zeitstrahl: "timeline",
-  zustaende: "cycle",
+/** Hinter der Meldung, dass Turny das Diagramm nicht gelang. */
+export function NochmalZeichnen(props: { klick: () => void }) {
+  const t = useT();
+  return (
+    <>
+      {" "}
+      <button type="button" className="link" onClick={props.klick}>
+        {t("session.nochmal")}
+      </button>
+    </>
+  );
+}
+
+/** Ticket 602: die erste Frage der Auswahl. "bestimmt" öffnet darunter die Arten. */
+const WAHL_SYMBOL = { automatisch: "lightbulb", ueberblick: "open_in_full", bestimmt: "account_tree" } as const;
+
+type BestimmteArt = Exclude<DiagrammArt, "ueberblick">;
+const ART_SYMBOL: Record<BestimmteArt, IconName> = {
+  ablauf: "route",
+  begriffe: "hub",
+  ursachen: "alt_route",
+  vergleich: "compare_arrows",
+  zeit: "timeline",
+  mengen: "monitoring",
+  eigene: "edit",
 };
 
+/** Kacheln, von denen eine gewählt ist. */
+function Kacheln<A extends keyof typeof WAHL_SYMBOL | BestimmteArt>(props: {
+  name: Schluessel;
+  arten: Record<A, IconName>;
+  gewaehlt: A | null;
+  gesperrt: boolean;
+  waehlen: (art: A) => void;
+}) {
+  const t = useT();
+  return (
+    <div className="visualisieren-arten" role="group" aria-label={t(props.name)}>
+      {(Object.entries(props.arten) as [A, IconName][]).map(([a, symbol]) => (
+        <button
+          key={a}
+          type="button"
+          className="visualisieren-art"
+          aria-pressed={props.gewaehlt === a}
+          disabled={props.gesperrt}
+          aria-label={t(`diagramm.art.${a}`)}
+          onClick={() => {
+            props.waehlen(a);
+          }}
+        >
+          <Icon name={symbol} groesse={18} className="menue-symbol" />
+          <span>
+            <span className="visualisieren-name">{t(`diagramm.art.${a}`)}</span>
+            <span className="klein leise">{t(`diagramm.art.${a}_hilfe`)}</span>
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /**
- * "Visualisieren als …" wie im Mockup: sechs Arten, das Feld "Worüber?" und "Erzeugen". `text`: vorausgefüllt, etwa von
- * aussen. `schritt`: der Name des laufenden Schritts, er gilt, wenn "Worüber?" leer bleibt.
+ * "Visualisieren als …" in zwei Schritten (Ticket 602): Automatisch, Überblicksdiagramm oder ein bestimmtes Diagramm,
+ * dann dessen Art. Darunter das Feld "Worüber?" und "Erzeugen". `text`: vorausgefüllt, etwa von aussen. `schritt`: der
+ * Name des laufenden Schritts, er gilt, wenn "Worüber?" leer bleibt. Die Machart steht als Zeile darunter (Ticket 604).
+ * "Nachbearbeitbar" holt statt einer Antwort im Gespräch eine Zeichnung, legt sie unter Skizzen ab und öffnet sie im
+ * Editor (Ticket 556). `sofort`: Eine getippte Bitte nennt die Art, die Zeichnung beginnt ohne Klick.
  */
 export function Visualisierungsauswahl(props: {
+  sessionId: string;
   text: string;
   schritt: string | null;
+  sofort?: DiagrammWahl | undefined;
   erzeugen: (eingabe: DiagrammEingabe) => void;
   schliessen: () => void;
 }) {
   const t = useT();
-  const [art, setArt] = useState<DiagrammArt>("ablauf");
-  const [worueber, setWorueber] = useState(props.text);
+  const { sofort } = props;
+  const genannt = sofort === undefined || sofort === "automatisch" || sofort === "ueberblick" ? null : sofort;
+  const [wahl, setWahl] = useState<keyof typeof WAHL_SYMBOL>(genannt ? "bestimmt" : sofort === "ueberblick" ? sofort : "automatisch");
+  const [bestimmt, setBestimmt] = useState<BestimmteArt | null>(genannt);
+  const [machart, setMachart] = useState<Machart>(sofort === undefined ? machartLesen : "nachbearbeitbar");
+  const [form, setForm] = useState("");
+  const art = wahl === "bestimmt" ? bestimmt : wahl;
+  const [worueber, setWorueber] = useState(props.text.slice(0, 500));
+  const [zeichnet, setZeichnet] = useState(false);
+  const [skizzeId, setSkizzeId] = useState<string | null>(null);
+  const [fehler, setFehler] = useState<{ text: Schluessel; meldbar: boolean } | null>(null);
+  const platzhalter = t("diagramm.worueber", { schritt: art === "ueberblick" ? t("diagramm.ganze_session") : (props.schritt ?? "") });
+
+  /** Was die Person will. null, solange im zweiten Schritt etwas fehlt. */
+  const eingabe: Omit<DiagrammEingabe, "machart"> | null =
+    art === null || (art === "eigene" && form.trim() === "") ? null : { art, worueber: worueber.trim(), form: art === "eigene" ? form.trim() : "" };
+
+  function erzeugen() {
+    if (!eingabe) return;
+    machartMerken(machart);
+    if (machart === "nachbearbeitbar") void zeichnen();
+    else props.erzeugen({ ...eingabe, machart });
+  }
+
+  const begonnen = useRef(false);
+  useEffect(() => {
+    if (sofort === undefined || begonnen.current) return;
+    begonnen.current = true;
+    void zeichnen();
+  }, []);
+
+  /** Die Skizze liegt schon unter Skizzen, bevor der Editor aufgeht: Schliesst die Person ihn oder die Auswahl, bleibt sie. */
+  async function zeichnen() {
+    if (!eingabe) return;
+    setZeichnet(true);
+    setFehler(null);
+    const zeichnung = await zeichnungAnfordern(props.sessionId, eingabe);
+    if (zeichnung.ok) {
+      const skizze = await import("./zeichnungAlsSkizze").then(({ alsSkizze }) => alsSkizze(zeichnung.wert)).catch(() => null);
+      const titel = t("diagramm.zeichnung_titel", { titel: zeichnung.wert.titel });
+      const gespeichert = skizze && (await skizzeSpeichern({ titel, ...skizze }, { unterSkizzen: true }));
+      if (gespeichert?.ok) setSkizzeId(gespeichert.wert.id);
+      else setFehler({ text: "diagramm.zeichnung_fehler", meldbar: true });
+    } else if (zeichnung.code === "kostenlimit_erreicht") setFehler({ text: "diagramm.zeichnung_kostenlimit", meldbar: false });
+    else if (zeichnung.code === "kein_schluessel") setFehler({ text: "turny.kein_schluessel", meldbar: false });
+    else setFehler({ text: "diagramm.zeichnung_fehler", meldbar: true });
+    setZeichnet(false);
+  }
+
   return (
     <section className="visualisieren" aria-label={t("diagramm.titel")}>
       <div className="nebenfrage-kopf">
@@ -329,23 +449,38 @@ export function Visualisierungsauswahl(props: {
           <Icon name="close" groesse={18} />
         </button>
       </div>
-      <div className="visualisieren-arten">
-        {diagrammArtSchema.options.map((a) => (
+      <Kacheln name="diagramm.titel" arten={WAHL_SYMBOL} gewaehlt={wahl} gesperrt={zeichnet} waehlen={setWahl} />
+      {wahl === "bestimmt" && (
+        <div className="visualisieren-zweiter">
+          <Kacheln name="diagramm.art.bestimmt" arten={ART_SYMBOL} gewaehlt={bestimmt} gesperrt={zeichnet} waehlen={setBestimmt} />
+          {bestimmt === "eigene" && (
+            <input
+              autoFocus
+              aria-label={t("diagramm.eigene_form")}
+              placeholder={t("diagramm.eigene_form")}
+              maxLength={100}
+              value={form}
+              disabled={zeichnet}
+              onChange={(e) => {
+                setForm(e.target.value);
+              }}
+            />
+          )}
+        </div>
+      )}
+      <div className="visualisieren-macharten" role="group" aria-label={t("diagramm.machart")}>
+        {machartSchema.options.map((m) => (
           <button
-            key={a}
+            key={m}
             type="button"
-            className="visualisieren-art"
-            aria-pressed={art === a}
-            aria-label={t(`diagramm.art.${a}`)}
+            className="visualisieren-art visualisieren-name"
+            aria-pressed={machart === m}
+            disabled={zeichnet}
             onClick={() => {
-              setArt(a);
+              setMachart(m);
             }}
           >
-            <Icon name={ART_SYMBOL[a]} groesse={18} className="menue-symbol" />
-            <span>
-              <span className="visualisieren-name">{t(`diagramm.art.${a}`)}</span>
-              <span className="klein leise">{t(`diagramm.art.${a}_hilfe`)}</span>
-            </span>
+            {t(`diagramm.machart.${m}`)}
           </button>
         ))}
       </div>
@@ -353,31 +488,77 @@ export function Visualisierungsauswahl(props: {
         className="nebenfrage-form"
         onSubmit={(e) => {
           e.preventDefault();
-          props.erzeugen({ art, worueber: worueber.trim() });
+          erzeugen();
         }}
       >
         <input
-          aria-label={t("diagramm.worueber", { schritt: props.schritt ?? "" })}
-          placeholder={t("diagramm.worueber", { schritt: props.schritt ?? "" })}
+          aria-label={platzhalter}
+          placeholder={platzhalter}
           value={worueber}
+          disabled={zeichnet}
           onChange={(e) => {
             setWorueber(e.target.value);
           }}
         />
-        <button className="haupt" type="submit">
+        <button className="haupt" type="submit" disabled={zeichnet || !eingabe}>
           {t("diagramm.erzeugen")}
         </button>
       </form>
-      <span className="klein leise">{t("diagramm.hinweis")}</span>
+      <span className="klein leise" role="status">
+        {zeichnet && `${t("diagramm.zeichnet_gerade")} `}
+        {t(machart === "nachbearbeitbar" ? "diagramm.hinweis_skizze" : "diagramm.hinweis")}
+      </span>
+      {fehler && <Fehlermeldung text={t(fehler.text)} meldbar={fehler.meldbar} />}
+      {skizzeId && <GespeicherteSkizze id={skizzeId} schliessen={props.schliessen} />}
     </section>
   );
 }
 
-/** Ein Diagramm von Turny im Gespräch. Rendert Pele nicht, steht der Mermaid-Text da (04-oberflaeche.md). */
+/** Ein Diagramm von Turny. Ein SVG geht auch hier durch die feste Liste (Ticket 602). Rendert Pele nicht, steht der Mermaid-Text da. */
 export function Diagramm(props: { quelltext: string }) {
+  return istSvgDiagramm(props.quelltext) ? <GezeichnetesDiagramm svg={props.quelltext} /> : <Mermaiddiagramm quelltext={props.quelltext} />;
+}
+
+/** Die eigene Breite des SVG. Der Stil macht es höchstens ein Fünftel kleiner, danach rollt es. */
+const diagrammBreite = (svg: string) => ({ "--diagramm-breite": `${/ width="([\d.]+)"/.exec(svg)?.[1] ?? "720"}px` }) as CSSProperties;
+
+function GezeichnetesDiagramm(props: { svg: string }) {
+  const t = useT();
+  // Die Ids im SVG gelten für die ganze Seite, darum trägt jedes Diagramm seine eigene Vorsilbe.
+  const id = useId().replace(/[^\w-]/g, "");
+  const ergebnis = useMemo(() => svgBereinigen(props.svg, `diagramm-${id}-`), [props.svg, id]);
+  if (!ergebnis.ok) return <p className="diagramm leise">{t("diagramm.unlesbar")}</p>;
+  const { titel, beschreibung } = svgTexte(ergebnis.svg);
+  return (
+    <div
+      className="diagramm gezeichnet"
+      role="img"
+      aria-label={[titel, beschreibung].filter((x) => x !== "").join(". ") || t("diagramm.bild")}
+      style={diagrammBreite(ergebnis.svg)}
+      // Den Namen trägt der Rahmen, sonst lesen Screenreader das SVG mit seinem <title> ein zweites Mal.
+      dangerouslySetInnerHTML={{ __html: ergebnis.svg.replace(/^<svg /, `<svg aria-hidden="true" `) }}
+    />
+  );
+}
+
+/** Solange Turny an einem SVG schreibt, steht an seiner Stelle diese Karte. */
+export function Zeichnetkarte() {
+  const t = useT();
+  return <p className="diagramm leise" role="status">{t("diagramm.zeichnet_gerade")}</p>;
+}
+
+function Mermaiddiagramm(props: { quelltext: string }) {
   const t = useT();
   const zeichnung = mermaidZeichnen(props.quelltext);
   if (zeichnung.art === "quelltext") return <pre className="diagramm-quelltext">{zeichnung.quelltext}</pre>;
   // Pele maskiert jeden Text im SVG, das Diagramm enthält also kein HTML aus Turnys Antwort.
-  return <div className="diagramm" role="img" aria-label={t("diagramm.bild")} dangerouslySetInnerHTML={{ __html: zeichnung.svg }} />;
+  return (
+    <div
+      className="diagramm gezeichnet"
+      role="img"
+      aria-label={t("diagramm.bild")}
+      style={diagrammBreite(zeichnung.svg)}
+      dangerouslySetInnerHTML={{ __html: zeichnung.svg }}
+    />
+  );
 }

@@ -2,9 +2,11 @@ import { useCallback, useContext, useEffect, useRef, useState, type RefObject } 
 import { BlockNoteView } from "@blocknote/mantine";
 import "@blocknote/mantine/style.css";
 import {
-  mitschriftAbschnittSchema,
+  type Auswahlstelle,
   type Mitschrift,
   type MitschriftAendern,
+  type MitschriftOrdnen,
+  type NeuGeordnet,
   type NotizBlock,
   type VerlinktVon,
 } from "../shared/schemas";
@@ -21,12 +23,13 @@ import { useLinks } from "./Notizansicht";
 import { Icon } from "./Icon";
 import { Herunterladen } from "./Herunterladen";
 import { useSelbstspeicher } from "./selbstspeicher";
+import { auswahlLesen, auswahlVerbergen, auswahlZeigen, OrdnenLeiste, type Ordnenwahl, type Zug } from "./MitschriftOrdnen";
 
 /**
- * Die Mitschrift der Session im Reiter "Mitschrift", Ticket 28, wie im Mockup: oben Sperren und Neu gruppieren, bei
+ * Die Mitschrift der Session im Reiter "Mitschrift", Ticket 28, wie im Mockup: oben Sperren und Neu ordnen, bei
  * gesperrter Mitschrift der Hinweis darunter, dann der Text. Ticket 204, ADR 0009: Der Text ist eine Notiz im Editor der
  * eigenen Notiz, mit den drei festen Abschnitten, Export und "Verlinkt von". Was nach dem Sperren dazukam, ist grün.
- * Ticket 137: "Neu gruppieren" mit dem Balken darunter. Ticket 263: Ein Zurück-Knopf für die ganze Mitschrift nimmt die
+ * Ticket 137 und 201: "Neu ordnen" mit seiner Leiste und dem Balken danach. Ticket 263: Ein Zurück-Knopf für die ganze Mitschrift nimmt die
  * jüngste Änderung zurück, von Turny oder von Hand, Klick für Klick die davor. Er ersetzt "Rückgängig" am einzelnen Eintrag.
  */
 export function Mitschriftbereich(props: {
@@ -41,17 +44,23 @@ export function Mitschriftbereich(props: {
   zurueck?: () => void;
   /** Ticket 174: ob Turny die Mitschrift liest. Den Schalter zeigt die Zeile der Übersicht (Ticket 372), nicht die geöffnete Mitschrift. */
   lesen?: { an: boolean; setzen: (an: boolean) => void };
-  /** Ticket 137: "Neu gruppieren". `starten` gibt die Änderungen zurück, null bei einem Fehler. */
-  gruppieren?: { starten: () => Promise<string[] | null> };
+  /**
+   * Ticket 201: "Neu ordnen". `starten` gibt zurück, wie viele Blöcke verschoben sind, oder den Schlüssel der
+   * Fehlermeldung. `oeffnen`: Hier legt die Mitschrift ab, womit "Neu ordnen" in der Leiste nach dem Anstreichen sie öffnet.
+   */
+  ordnen?: { starten: (wahl: MitschriftOrdnen) => Promise<NeuGeordnet | Schluessel>; oeffnen: RefObject<(() => void) | null> };
   /** Ticket 198: ohne Bearbeiten, Sperren und Rückgängig, für eine Mitschrift, deren Session im Papierkorb liegt. */
   nurLesen?: boolean;
 }) {
   const t = useT();
   const [verlinkt, setVerlinkt] = useState<VerlinktVon | undefined>(undefined);
-  /** Ticket 137: Das Modell ordnet gerade, oder die Meldung danach mit den Änderungen zum Zurücknehmen. */
-  const [gruppiert, setGruppiert] = useState<"laeuft" | { text: string } | null>(null);
-  /** Ticket 263: speichert, was die Person im Editor gerade offen hat, bevor "Zurück" den Stand des Servers ändert. */
-  const offenesSpeichern = useRef<(() => Promise<void>) | null>(null);
+  /** Ticket 201: Die Leiste "Neu ordnen" ist offen, mit dem, was darin gewählt ist. */
+  const [wahl, setWahl] = useState<Ordnenwahl | null>(null);
+  const [laeuft, setLaeuft] = useState(false);
+  const [ordnenFehler, setOrdnenFehler] = useState<string | null>(null);
+  /** Der Balken nach "Neu ordnen". */
+  const [geordnet, setGeordnet] = useState<string | null>(null);
+  const text = useRef<Textzugriff | null>(null);
   /** Ticket 204: Während des Druckens zeigt der Druckstil nur die Mitschrift. */
   const [druckt, setDruckt] = useState(false);
   useEffect(() => {
@@ -69,6 +78,29 @@ export function Mitschriftbereich(props: {
     setDruckt(false);
   }, [druckt]);
   const m = props.mitschrift;
+  const gesperrt = m?.gesperrt ?? true;
+  const oeffnen = props.ordnen?.oeffnen;
+  const ordnenOeffnen = useCallback((anfang: Ordnenwahl) => {
+    setGeordnet(null);
+    setOrdnenFehler(null);
+    // Erst das Offene speichern: Die Auswahl gilt auf dem Stand, den auch der Server kennt.
+    void (text.current?.speichern() ?? Promise.resolve()).then(() => {
+      setWahl(anfang);
+    });
+  }, []);
+  useEffect(() => {
+    if (!oeffnen) return;
+    oeffnen.current = () => {
+      const auswahl = text.current?.auswahl() ?? null;
+      document.getSelection()?.removeAllRanges();
+      ordnenOeffnen({ art: "gruppieren", auswahl });
+    };
+    return () => {
+      oeffnen.current = null;
+    };
+  }, [oeffnen, ordnenOeffnen]);
+  // Sperrt die Person die Mitschrift, schliesst die Leiste.
+  if (gesperrt && wahl !== null && !laeuft) setWahl(null);
   if (!m) return <p className="leise">{t("mitschrift.laedt")}</p>;
   return (
     <div className={druckt ? "mitschrift druck" : "mitschrift"}>
@@ -85,30 +117,18 @@ export function Mitschriftbereich(props: {
             <Icon name={m.gesperrt ? "lock" : "lock_open"} groesse={16} />
           </button>
         )}
-        {!props.nurLesen && props.gruppieren && (
+        {!props.nurLesen && props.ordnen && (
           <button
             type="button"
-            className="neben klein-knopf"
-            title={t(m.gesperrt ? "mitschrift.gruppieren_gesperrt" : "mitschrift.gruppieren")}
-            aria-label={t("mitschrift.gruppieren")}
-            disabled={m.gesperrt || gruppiert === "laeuft"}
+            className={wahl ? "neben klein-knopf an" : "neben klein-knopf"}
+            title={t(m.gesperrt ? "mitschrift.ordnen.gesperrt" : "mitschrift.ordnen.hilfe")}
+            aria-label={t("mitschrift.ordnen")}
+            aria-expanded={wahl !== null}
+            disabled={m.gesperrt || laeuft}
             onClick={() => {
-              const g = props.gruppieren;
-              if (!g) return;
-              // Wie im Mockup: Mit höchstens einem Eintrag pro Abschnitt gibt es nichts zu ordnen, kein Modellaufruf.
-              const genug = mitschriftAbschnittSchema.options.some((a) => m.bloecke.filter((b) => b.abschnitt === a).length > 1);
-              if (!genug) {
-                setGruppiert({ text: t("mitschrift.gruppieren_zu_wenig") });
-                return;
-              }
-              setGruppiert("laeuft");
-              void g.starten().then((ids) => {
-                if (ids === null) setGruppiert(null);
-                else
-                  setGruppiert({
-                    text: ids.length === 0 ? t("mitschrift.gruppieren_passt") : t("mitschrift.gruppiert", { n: String(ids.length) }),
-                  });
-              });
+              if (wahl) setWahl(null);
+              else if (m.bloecke.length === 0) setGeordnet(t("mitschrift.ordnen.leer"));
+              else ordnenOeffnen({ art: "gruppieren", auswahl: null });
             }}
           >
             <Icon name="autorenew" groesse={16} />
@@ -119,11 +139,12 @@ export function Mitschriftbereich(props: {
             type="button"
             className="neben klein-knopf"
             title={t(m.zurueckMoeglich ? "mitschrift.zurueck_hilfe" : "mitschrift.zurueck_leer")}
-            disabled={!m.zurueckMoeglich || m.schreibt || gruppiert === "laeuft"}
+            disabled={!m.zurueckMoeglich || m.schreibt || laeuft}
             onClick={() => {
-              setGruppiert(null);
+              setGeordnet(null);
+              setWahl(null);
               // Erst das Offene speichern, damit Zurück den Stand des Servers sieht.
-              void (offenesSpeichern.current?.() ?? Promise.resolve()).then(props.zurueck);
+              void (text.current?.speichern() ?? Promise.resolve()).then(props.zurueck);
             }}
           >
             <Icon name="undo" groesse={16} />
@@ -142,31 +163,78 @@ export function Mitschriftbereich(props: {
       {m.gesperrt && <p className="mitschrift-gesperrt klein">
           <Icon name="lock" groesse={14} /> {t("mitschrift.gesperrt")}
         </p>}
-      {gruppiert === "laeuft" && <p className="mitschrift-schreibt klein">{t("mitschrift.gruppiert_gerade")}</p>}
-      {gruppiert !== null && gruppiert !== "laeuft" && (
-        <div className="mitschrift-gruppiert klein">
+      {wahl && props.ordnen && (
+        <OrdnenLeiste
+          wahl={wahl}
+          setzen={(neu) => {
+            setOrdnenFehler(null);
+            setWahl(neu);
+          }}
+          inhalt={m.inhalt}
+          laeuft={laeuft}
+          fehler={ordnenFehler}
+          starten={(anweisung) => {
+            const { art, auswahl } = wahl;
+            // Mit einem einzigen Eintrag gibt es nichts zu verschieben, kein Modellaufruf.
+            if (art === "gruppieren" && m.bloecke.length < 2) {
+              setWahl(null);
+              setGeordnet(t("mitschrift.gruppieren_zu_wenig"));
+              return;
+            }
+            setOrdnenFehler(null);
+            setLaeuft(true);
+            void props.ordnen
+              ?.starten({ art, fassung: text.current?.fassung() ?? m.fassung, ...(auswahl ? { auswahl } : {}), ...(anweisung === "" ? {} : { anweisung }) })
+              .then((ergebnis) => {
+                setLaeuft(false);
+                if (typeof ergebnis === "string") {
+                  setOrdnenFehler(t(ergebnis));
+                  return;
+                }
+                setWahl(null);
+                if (art === "schreiben") setGeordnet(t("mitschrift.ordnen.geschrieben"));
+                else setGeordnet(ergebnis.verschoben === 0 ? t("mitschrift.gruppieren_passt") : t("mitschrift.gruppiert", { n: String(ergebnis.verschoben) }));
+              });
+          }}
+          schliessen={() => {
+            setWahl(null);
+          }}
+        />
+      )}
+      {geordnet !== null && (
+        <div className="mitschrift-gruppiert klein" role="status">
           <Icon name="autorenew" groesse={16} />
-          <span className="wachsen">{gruppiert.text}</span>
+          <span className="wachsen">{geordnet}</span>
           <button
             type="button"
             className="text-knopf"
             aria-label={t("mitschrift.gruppiert_ausblenden")}
             title={t("mitschrift.gruppiert_ausblenden")}
             onClick={() => {
-              setGruppiert(null);
+              setGeordnet(null);
             }}
           >
             <Icon name="close" groesse={18} />
           </button>
         </div>
       )}
-      {m.schreibt && gruppiert !== "laeuft" && <p className="mitschrift-schreibt klein">{t("mitschrift.schreibt")}</p>}
+      {m.schreibt && !laeuft && <p className="mitschrift-schreibt klein">{t("mitschrift.schreibt")}</p>}
       {m.bloecke.length === 0 && !props.nurLesen && <p className="leise klein">{t("mitschrift.leer")}</p>}
       <MitschriftText
         key={m.notizId}
         sessionId={props.sessionId}
         mitschrift={m}
-        offenesSpeichern={offenesSpeichern}
+        zugriff={text}
+        {...(wahl
+          ? {
+              ordnen: {
+                ...wahl,
+                setzen: (auswahl) => {
+                  if (!laeuft) setWahl({ ...wahl, auswahl });
+                },
+              },
+            }
+          : {})}
         {...(props.setzen ? { setzen: props.setzen } : {})}
         {...(props.nurLesen ? { nurLesen: true } : {})}
       />
@@ -229,6 +297,16 @@ function VerloreneEingabe(props: { text: string; schliessen: () => void }) {
   );
 }
 
+/** Was die Knöpfe über dem Text von ihm brauchen. */
+interface Textzugriff {
+  /** Ticket 263: speichert, was die Person im Editor gerade offen hat, bevor "Zurück" oder "Neu ordnen" den Stand des Servers ändert. */
+  speichern: () => Promise<void>;
+  /** Die Fassung, die der Editor zeigt. */
+  fassung: () => number;
+  /** Ticket 201: was die Person gerade angestrichen hat, eingerastet. */
+  auswahl: () => Auswahlstelle[] | null;
+}
+
 /**
  * Ticket 204: der Text der Mitschrift im Editor der eigenen Notiz. Speichert kurz nach jeder Änderung mit der Fassung,
  * auf der die Person schrieb. Schrieb Turny inzwischen, lehnt der Server ab, der Editor lädt Turnys Stand und sagt es.
@@ -237,7 +315,9 @@ function VerloreneEingabe(props: { text: string; schliessen: () => void }) {
 function MitschriftText(props: {
   sessionId: string;
   mitschrift: Mitschrift;
-  offenesSpeichern: RefObject<(() => Promise<void>) | null>;
+  zugriff: RefObject<Textzugriff | null>;
+  /** Ticket 201: "Neu ordnen" ist offen. Der Text nimmt keine Eingabe an, Anstreichen wählt. */
+  ordnen?: Ordnenwahl & { setzen: (auswahl: Auswahlstelle[]) => void };
   setzen?: (mitschrift: Mitschrift) => void;
   nurLesen?: boolean;
 }) {
@@ -295,7 +375,7 @@ function MitschriftText(props: {
     return false;
   });
 
-  // Ein neuer Stand von aussen: Turny schrieb, gruppierte oder eine Änderung wurde zurückgenommen.
+  // Ein neuer Stand von aussen: Turny schrieb, ordnete oder eine Änderung wurde zurückgenommen.
   useEffect(() => {
     if (m.fassung === fassung.current || speicher.istOffen()) return;
     zeigen(m.inhalt, m.fassung);
@@ -305,13 +385,78 @@ function MitschriftText(props: {
   const links = useLinks(notizOeffnen, keinZiel);
   const einbettungen = useRef({ vorfahren: [m.notizId], Lesen: NotizLesen }).current;
 
-  const { offenesSpeichern } = props;
+  const { zugriff, ordnen } = props;
   useEffect(() => {
-    offenesSpeichern.current = speicher.speichern;
+    zugriff.current = { speichern: speicher.speichern, fassung: () => fassung.current, auswahl: () => auswahlLesen(editor) };
     return () => {
-      offenesSpeichern.current = null;
+      zugriff.current = null;
     };
-  }, [offenesSpeichern, speicher]);
+  }, [zugriff, speicher, editor]);
+
+  // Ticket 201: Jedes Anstreichen ersetzt die Auswahl. Am Telefon wählt die Person mit den Griffen des Systems, darum
+  // zählt dort auch jede Änderung der Auswahl, und sie bleibt stehen.
+  const waehlen = useRef(ordnen?.setzen);
+  useEffect(() => {
+    waehlen.current = ordnen?.setzen;
+  });
+  const offen = ordnen !== undefined;
+  useEffect(() => {
+    if (!offen) return;
+    let beruehrt = false;
+    let uhr: number | undefined;
+    let start: Zug["von"] | null = null;
+    const ort = (e: PointerEvent) => ({ x: e.clientX, y: e.clientY, ziel: e.target instanceof Element ? e.target : null });
+    const lesen = (zug?: Zug) => {
+      const auswahl = auswahlLesen(editor, zug);
+      if (!auswahl) return;
+      waehlen.current?.(auswahl);
+      if (!beruehrt) document.getSelection()?.removeAllRanges();
+    };
+    const runter = (e: PointerEvent) => {
+      beruehrt = e.pointerType === "touch";
+      start = ort(e);
+    };
+    const hoch = (e: PointerEvent) => {
+      const von = start;
+      const bis = ort(e);
+      // Ein Knopf der Leiste ist kein Anstreichen, auch wenn am Telefon noch Text gewählt ist.
+      const dom = editor.prosemirrorView.dom;
+      if (!dom.contains(von?.ziel ?? null) && !dom.contains(bis.ziel)) return;
+      // Der Browser setzt die Auswahl erst nach dem Loslassen fertig.
+      requestAnimationFrame(() => {
+        lesen(von ? { von, bis } : undefined);
+      });
+    };
+    const geaendert = () => {
+      if (!beruehrt) return;
+      window.clearTimeout(uhr);
+      uhr = window.setTimeout(() => {
+        lesen();
+      }, 400);
+    };
+    document.addEventListener("pointerdown", runter, true);
+    document.addEventListener("pointerup", hoch, true);
+    document.addEventListener("selectionchange", geaendert);
+    return () => {
+      window.clearTimeout(uhr);
+      document.removeEventListener("pointerdown", runter, true);
+      document.removeEventListener("pointerup", hoch, true);
+      document.removeEventListener("selectionchange", geaendert);
+    };
+  }, [offen, editor]);
+
+  /** Ticket 201: Regeln, die gewählte Blöcke und Zellen färben. Sätze färbt der Browser über eine Hervorhebung. */
+  const [auswahlStil, setAuswahlStil] = useState("");
+  const art = ordnen?.art;
+  const auswahl = ordnen?.auswahl ?? null;
+  useEffect(() => {
+    if (art === undefined || auswahl === null) return;
+    setAuswahlStil(auswahlZeigen(editor, m, art, auswahl));
+    return () => {
+      setAuswahlStil("");
+      auswahlVerbergen();
+    };
+  }, [editor, m, art, auswahl]);
 
   // Was nach dem Sperren dazukam, ist grün, wie im Mockup.
   const gruen = m.bloecke
@@ -336,13 +481,14 @@ function MitschriftText(props: {
           {t(hinweis)}
         </p>
       )}
-      <div className="notiz-text mitschrift-text">
+      <div className={offen ? "notiz-text mitschrift-text mitschrift-waehlt" : "notiz-text mitschrift-text"}>
         {gruenStil !== "" && <style>{gruenStil}</style>}
+        {auswahlStil !== "" && <style>{auswahlStil}</style>}
         <NotizLinkKontext value={links}>
           <EinbettungKontext value={einbettungen}>
             <BlockNoteView
               editor={editor}
-              editable={!props.nurLesen}
+              editable={!props.nurLesen && !offen}
               theme={notizTheme}
               formattingToolbar={false}
               sideMenu={false}
@@ -354,7 +500,7 @@ function MitschriftText(props: {
                 speicher.vormerken({});
               }}
             >
-              {!props.nurLesen && <NotizMenues />}
+              {!props.nurLesen && !offen && <NotizMenues />}
             </BlockNoteView>
           </EinbettungKontext>
         </NotizLinkKontext>

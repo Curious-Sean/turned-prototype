@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useRef, useState, type DragEvent, type HTMLAttributes, type ReactNode } from "react";
 import { einfuegen, nachPlatz, type Nachbar } from "../shared/leiste";
 import { LEISTENNAME_MAX } from "../shared/schemas";
-import type { Dokument, InhaltEintrag, LeisteReihenfolge, NotizKurz, Ordner, SkizzeImBaum, ThemaKurz, ThemenUebersicht } from "../shared/schemas";
+import type { Dokument, InhaltEintrag, LeisteReihenfolge, NotizKurz, Ordner, SkizzeImBaum, ThemaKurz, ThemenOrdner, ThemenUebersicht } from "../shared/schemas";
 import {
   dokumentEinordnen,
   inhalteLaden,
@@ -16,25 +16,29 @@ import {
   ordnerLoeschen,
   ordnerObsidianPfad,
   ordnerOrdnen,
+  skizzeEinordnen,
   skizzenLaden,
   sessionZuordnen,
   themaAendern,
 } from "./api";
 import { Laufname } from "./Laufname";
 import { SessionLoeschenFrage } from "./SessionLoeschen";
+import { ThemaLoeschenFrage } from "./ThemaLoeschen";
 import { SessionUmzugFrage } from "./SessionUmzugFrage";
 import { DokumentZeile, NotizKnopf, SkizzeKnopf } from "./NichtZugeordnet";
 import { VerlinktKontext } from "./Verlinkt";
 import { useLeistenzustand } from "./leistenzustand";
 import { useSprache, useT } from "./sprache";
 import { Icon, type IconName } from "./Icon";
+import { SESSION_SYMBOL, THEMA_SYMBOL } from "./inhalt-symbole";
 import { useSchliessenDaneben } from "./escape";
 
 type Richtung = "hoch" | "runter";
 
 /** Ticket 187: was die Person gerade mit der Maus zieht. */
 interface Gezogen {
-  art: "thema" | "ordner" | "notiz" | "dokument" | "session";
+  /** "skizze": die Skizze einer Seite, nur innerhalb ihres Themas (Ticket 577). */
+  art: "thema" | "ordner" | "notiz" | "dokument" | "session" | "skizze";
   id: string;
 }
 
@@ -43,6 +47,17 @@ interface Gezogen {
  * die Person sie über den Filter der Suche (Ticket 207).
  */
 type Ablageziel = { art: "ordner"; id: string } | { art: "thema"; id: string } | { art: "oben" };
+
+/** Ein Ordner der Leiste. `themaId` null: ein gewöhnlicher, sonst ein Ordner innerhalb dieses Themas (Ticket 577). */
+type OrdnerInLeiste = Ordner & { themaId: ThemenOrdner["themaId"] | null };
+
+/** Der Umzug einer Session, der auf die Bestätigung wartet. `themaId` null heisst ohne Thema (Ticket 268). */
+interface Umzug {
+  id: string;
+  themaId: string | null;
+  ordnerId: string | null;
+  nachbar: Nachbar | null;
+}
 
 const zielSchluessel = (z: Ablageziel) => (z.art === "oben" ? "oben" : `${z.art}:${z.id}`);
 
@@ -77,7 +92,8 @@ interface Ziel {
  * Tickets 187 und 251: Themen, Ordner, eigene Notizen und Dokumente lassen sich auch mit der Maus ziehen: auf einen
  * Ordner, Notizen und Dokumente auch auf ein Thema, auf die freie Fläche für die oberste Ebene, dazu zwischen zwei
  * Einträge gleicher Art. Sessions gehen nach einer Rückfrage in ein anderes Thema (Ticket 221) oder auf die oberste Ebene (Ticket 268). Für Pfeil und Maus gelten dieselben Regeln, siehe
- * `kannNach`. Unter Ordnern und Themen steht der aufklappbare Abschnitt "Verlauf" mit den Sessions der letzten 30 Tage.
+ * `kannNach`. Ticket 577, entschieden am 27.12.2026 vom Gründer: Auch ein Thema hat Ordner, für seine Sessions, eigenen
+ * Notizen und Skizzen. Unter Ordnern und Themen steht der aufklappbare Abschnitt "Verlauf" mit den Sessions der letzten 30 Tage.
  */
 export function Ordnerreiter(props: {
   uebersicht: ThemenUebersicht;
@@ -88,6 +104,8 @@ export function Ordnerreiter(props: {
   sessionUmgezogen: () => void;
   /** Ticket 516: Die Session liegt im Papierkorb. */
   sessionGeloescht: (id: string, name: string) => void;
+  /** Ticket 576: Das Thema liegt im Papierkorb. */
+  themaGeloescht: (id: string, name: string) => void;
   /** Öffnet eine Session, mit `mitschrift` gleich ihre Mitschrift. */
   sessionOeffnen: (id: string, mitschrift: boolean) => void;
   dokumentOeffnen: (d: Dokument) => void;
@@ -102,6 +120,8 @@ export function Ordnerreiter(props: {
   const t = useT();
   const { ordner, themen } = props.uebersicht;
   const { melden, geaendert } = props;
+  /** Ticket 577: die gewöhnlichen Ordner und die innerhalb der Themen. */
+  const alleOrdner: OrdnerInLeiste[] = [...ordner.map((o) => ({ ...o, themaId: null })), ...(props.uebersicht.themenOrdner ?? [])];
   const [notizen, setNotizen] = useState<NotizKurz[]>([]);
   const [inOrdnern, setInOrdnern] = useState<Dokument[]>([]);
   const [sessions, setSessions] = useState<InhaltEintrag[]>([]);
@@ -115,9 +135,13 @@ export function Ordnerreiter(props: {
   const [offeneSessions, setOffeneSessions] = useLeistenzustand<ReadonlySet<string>>("sessions.offen", new Set());
   /**
    * Ticket 309: Wo das Feld für einen neuen Ordner steht und in welchen Oberordner er kommt. `bei` ist der Schlüssel der
-   * Zeile, unter der das Feld erscheint, etwa "ordner:<id>".
+   * Zeile, unter der das Feld erscheint, etwa "ordner:<id>". Mit `imThema` entsteht er in diesem Thema (Ticket 577).
    */
-  const [neuerOrdner, setNeuerOrdner] = useState<{ bei: string; oberordnerId: string | null } | null>(null);
+  const [neuerOrdner, setNeuerOrdner] = useState<{
+    bei: string;
+    oberordnerId: string | null;
+    imThema: string | null;
+  } | null>(null);
   /** Die Zeile, deren Auswahl "Verschieben nach" offen ist, etwa "thema:<id>". */
   const [verschiebenOffenFuer, setVerschiebenOffenFuer] = useState<string | null>(null);
   /** Der Ordner, den die Person zuletzt verschoben hat. Sein Knopf behält den Fokus, damit sie weiterschieben kann. */
@@ -125,15 +149,15 @@ export function Ordnerreiter(props: {
   const [gezogen, setGezogen] = useState<Gezogen | null>(null);
   /** Was unter der Maus markiert ist: "ja", "nein", "vor" oder "nach" und der Schlüssel des Elements, etwa "vor notiz:<id>". */
   const [marke, setMarke] = useState<string | null>(null);
-  /**
-   * Ticket 221: die Session, deren Umzug auf die Bestätigung wartet, und wohin sie soll. `themaId` null heisst oberste
-   * Ebene (Ticket 268).
-   */
-  const [umzug, setUmzug] = useState<{ id: string; themaId: string | null; ordnerId: string | null; nachbar: Nachbar | null } | null>(null);
+  /** Ticket 221: die Session, deren Umzug auf die Bestätigung wartet, und wohin sie soll. */
+  const [umzug, setUmzug] = useState<Umzug | null>(null);
   /** Ticket 407: die Session, deren Name gerade von Hand geändert wird. */
   const [sessionUmbenennenId, setSessionUmbenennenId] = useState<string | null>(null);
   /** Ticket 516: die Session, deren Rückfrage zum Löschen offen ist. */
   const [sessionLoeschenId, setSessionLoeschenId] = useState<string | null>(null);
+  /** Ticket 576: das Thema, dessen Name gerade geändert wird, und das, dessen Rückfrage zum Löschen offen ist. */
+  const [themaUmbenennenId, setThemaUmbenennenId] = useState<string | null>(null);
+  const [themaLoeschenId, setThemaLoeschenId] = useState<string | null>(null);
   /** Ticket 251: die Plätze, die die Person ihren Einträgen gab. */
   const [plaetze, setPlaetze] = useState<LeisteReihenfolge>({});
 
@@ -166,14 +190,22 @@ export function Ordnerreiter(props: {
 
   const geordnet = <T extends { id: string }>(liste: T[]) => nachPlatz(liste, plaetze, "ende");
   const geordneteSessions = nachPlatz(sessions, plaetze, "anfang");
-  const unterordner = (id: string | null) => ordner.filter((o) => o.oberordnerId === id);
+  /** Die Ordner in einem Ordner. Mit `id` null die obersten, ausserhalb der Themen oder im Thema `themaId`. */
+  const unterordner = (id: string | null, themaId: string | null = null) =>
+    alleOrdner.filter((o) => o.oberordnerId === id && (id !== null || o.themaId === themaId));
+
+  /** Ticket 577: das Thema, in dem ein Ort liegt, null ausserhalb der Themen. */
+  function themaVon(ort: Ablageziel): string | null {
+    if (ort.art === "thema") return ort.id;
+    return ort.art === "ordner" ? (alleOrdner.find((o) => o.id === ort.id)?.themaId ?? null) : null;
+  }
 
   /** Der Ordner und alle darunter: Dorthin kann er nicht. */
   function teilbaum(id: string): Set<string> {
     const drin = new Set([id]);
     for (let neu = true; neu; ) {
       neu = false;
-      for (const o of ordner) {
+      for (const o of alleOrdner) {
         if (o.oberordnerId !== null && drin.has(o.oberordnerId) && !drin.has(o.id)) {
           drin.add(o.id);
           neu = true;
@@ -183,13 +215,13 @@ export function Ordnerreiter(props: {
     return drin;
   }
 
-  async function ordnerVerschieben(o: Ordner, richtung: Richtung) {
-    const geschwister = unterordner(o.oberordnerId);
+  async function ordnerVerschieben(o: OrdnerInLeiste, richtung: Richtung) {
+    const geschwister = unterordner(o.oberordnerId, o.themaId);
     const stelle = geschwister.findIndex((g) => g.id === o.id);
     const nachbar = geschwister[richtung === "hoch" ? stelle - 1 : stelle + 1];
     if (!nachbar) return;
-    // Die Reihenfolge gilt für alle Ordner der Person; getauscht werden nur die beiden Geschwister.
-    const ids = ordner.map((x) => x.id);
+    // Die Reihenfolge gilt für alle gewöhnlichen Ordner oder alle des Themas; getauscht werden nur die beiden Geschwister.
+    const ids = alleOrdner.filter((x) => x.themaId === o.themaId).map((x) => x.id);
     const a = ids.indexOf(o.id);
     const b = ids.indexOf(nachbar.id);
     ids[a] = nachbar.id;
@@ -203,15 +235,15 @@ export function Ordnerreiter(props: {
   /** Wo der Eintrag jetzt liegt. Null, wenn es ihn nicht mehr gibt. */
   function ortVon(g: Gezogen): Ablageziel | null {
     const ort = (ordnerId: string | null, themaId: string | null = null): Ablageziel =>
-      themaId !== null ? { art: "thema", id: themaId } : ordnerId !== null ? { art: "ordner", id: ordnerId } : { art: "oben" };
+      ordnerId !== null ? { art: "ordner", id: ordnerId } : themaId !== null ? { art: "thema", id: themaId } : { art: "oben" };
     switch (g.art) {
       case "thema": {
         const th = themen.find((x) => x.id === g.id);
         return th ? ort(th.ordnerId) : null;
       }
       case "ordner": {
-        const o = ordner.find((x) => x.id === g.id);
-        return o ? ort(o.oberordnerId) : null;
+        const o = alleOrdner.find((x) => x.id === g.id);
+        return o ? ort(o.oberordnerId, o.themaId) : null;
       }
       case "notiz": {
         const n = notizen.find((x) => x.id === g.id);
@@ -225,20 +257,25 @@ export function Ordnerreiter(props: {
         const s = sessions.find((x) => x.id === g.id);
         return s ? ort(s.ordnerId ?? null, s.themaId) : null;
       }
+      case "skizze": {
+        const s = skizzen.find((x) => x.id === g.id);
+        return s ? ort(s.ort.ordnerId, s.ort.themaId) : null;
+      }
     }
   }
 
   /** Die Einträge einer Art an einem Ort, in der Reihenfolge der Leiste. */
   function reihe(art: Gezogen["art"], ort: Ablageziel): string[] {
     const ordnerId = ort.art === "ordner" ? ort.id : null;
-    const themaId = ort.art === "thema" ? ort.id : null;
+    const themaId = themaVon(ort);
     const ids = (liste: { id: string }[]) => liste.map((x) => x.id);
-    if (art === "ordner") return ids(unterordner(ordnerId));
+    if (art === "ordner") return ids(unterordner(ordnerId, themaId));
     if (art === "thema") return ids(geordnet(themen).filter((x) => x.ordnerId === ordnerId));
     if (art === "notiz") return ids(geordnet(notizen).filter((x) => x.ordnerId === ordnerId && x.themaId === themaId));
     if (art === "dokument") return ids(geordnet(inOrdnern).filter((x) => x.ordnerId === ordnerId));
-    // Ticket 340: Sessions ohne Thema liegen in einem Ordner oder auf der obersten Ebene.
-    return ids(geordneteSessions.filter((x) => x.themaId === themaId && (themaId !== null || (x.ordnerId ?? null) === ordnerId)));
+    // Skizzen haben keine eigene Reihenfolge.
+    if (art === "skizze") return [];
+    return ids(geordneteSessions.filter((x) => x.themaId === themaId && (x.ordnerId ?? null) === ordnerId));
   }
 
   /**
@@ -249,13 +286,16 @@ export function Ordnerreiter(props: {
     const ort = ortVon(g);
     if (!ort) return "nein";
     if (zielSchluessel(ort) === zielSchluessel(ziel)) return "hier";
+    const bleibtImThema = themaVon(ort) === themaVon(ziel);
+    if (g.art === "thema") return bleibtImThema ? "ja" : "nein";
+    // Ticket 577: Dokumente eines Themas zeigt die Leiste nicht, darum nimmt ein Ordner im Thema keine auf.
+    if (g.art === "dokument") return ziel.art === "ordner" && !bleibtImThema ? "nein" : "ja";
+    // Ein Ordner geht nie in sich selbst oder einen seiner Unterordner und bleibt in seinem Thema (Ticket 577).
+    if (g.art === "ordner") return !bleibtImThema || (ziel.art === "ordner" && teilbaum(g.id).has(ziel.id)) ? "nein" : "ja";
+    // Den Ort einer Skizze bestimmt ihr Dokument. Die Person ordnet sie nur innerhalb des Themas.
+    if (g.art === "skizze") return bleibtImThema && themaVon(ort) !== null ? "ja" : "nein";
     // Eine Session geht in ein Thema, in einen Ordner oder auf die oberste Ebene, ausserhalb eines Themas mit ihren
     // Lernzielen (Tickets 268 und 340).
-    if (g.art === "thema") return ziel.art === "thema" ? "nein" : "ja";
-    if (g.art === "ordner") {
-      // Ein Ordner geht nie in sich selbst oder einen seiner Unterordner.
-      return ziel.art === "thema" || (ziel.art === "ordner" && teilbaum(g.id).has(ziel.id)) ? "nein" : "ja";
-    }
     return "ja";
   }
 
@@ -272,28 +312,35 @@ export function Ordnerreiter(props: {
       case "dokument":
         return dokumentEinordnen(g.id, ort);
       case "session":
-        return ziel.art === "thema" ? sessionZuordnen(g.id, ziel.id, true) : sessionZuordnen(g.id, null, true, ordnerId);
+        return sessionZuordnen(g.id, themaVon(ziel), true, ordnerId);
+      case "skizze":
+        return skizzeEinordnen(g.id, ordnerId);
     }
   }
 
-  /** Speichert die Reihenfolge von Geschwistern. Bei Ordnern gilt sie für alle Ordner der Person, die übrigen bleiben. */
+  /**
+   * Speichert die Reihenfolge von Geschwistern. Bei Ordnern gilt sie für alle gewöhnlichen Ordner oder alle des Themas, die
+   * übrigen bleiben.
+   */
   function reiheSpeichern(art: Gezogen["art"], ids: string[]): Promise<{ ok: boolean }> {
-    if (ids.length === 0) return Promise.resolve({ ok: true });
+    if (ids.length === 0 || art === "skizze") return Promise.resolve({ ok: true });
     if (art !== "ordner") return leisteOrdnen(ids);
-    return ordnerOrdnen([...ordner.map((o) => o.id).filter((id) => !ids.includes(id)), ...ids]);
+    const themaId = alleOrdner.find((o) => o.id === ids[0])?.themaId ?? null;
+    return ordnerOrdnen([...alleOrdner.filter((o) => o.themaId === themaId).map((o) => o.id).filter((id) => !ids.includes(id)), ...ids]);
   }
 
   function nameVon(g: Gezogen): string {
     if (g.art === "thema") return themen.find((x) => x.id === g.id)?.name ?? "";
-    if (g.art === "ordner") return ordner.find((x) => x.id === g.id)?.name ?? "";
+    if (g.art === "ordner") return alleOrdner.find((x) => x.id === g.id)?.name ?? "";
     if (g.art === "dokument") return inOrdnern.find((x) => x.id === g.id)?.dateiname ?? "";
     if (g.art === "session") return sessions.find((x) => x.id === g.id)?.titel ?? "";
+    if (g.art === "skizze") return skizzen.find((x) => x.id === g.id)?.titel ?? "";
     return notizen.find((x) => x.id === g.id)?.titel.trim() || t("notiz.unbenannt");
   }
 
   function abgelegtText(g: Gezogen, ziel: Ablageziel): string {
     const name = nameVon(g);
-    if (ziel.art === "ordner") return t("leiste.abgelegt", { name, ziel: ordner.find((x) => x.id === ziel.id)?.name ?? "" });
+    if (ziel.art === "ordner") return t("leiste.abgelegt", { name, ziel: alleOrdner.find((x) => x.id === ziel.id)?.name ?? "" });
     if (ziel.art === "thema") return t("leiste.abgelegt", { name, ziel: themen.find((x) => x.id === ziel.id)?.name ?? "" });
     if (g.art === "notiz" || g.art === "dokument") return t("leiste.abgelegt", { name, ziel: t("leiste.nicht_zugeordnet") });
     return t("leiste.abgelegt.oben", { name });
@@ -303,10 +350,10 @@ export function Ordnerreiter(props: {
    * Ticket 221: Die Person hat in der Rückfrage "Verschieben" gewählt. Ohne "Rückgängig": Kopierte Lernziele und neue
    * Kurznummern liessen sich nicht sauber zurücknehmen, darum steht vorher, was geschieht. False, wenn es nicht ging.
    */
-  async function sessionUmziehen(u: { id: string; themaId: string | null; ordnerId: string | null; nachbar: Nachbar | null }): Promise<boolean> {
+  async function sessionUmziehen(u: Umzug): Promise<boolean> {
     const g: Gezogen = { art: "session", id: u.id };
     const ziel: Ablageziel =
-      u.themaId !== null ? { art: "thema", id: u.themaId } : u.ordnerId !== null ? { art: "ordner", id: u.ordnerId } : { art: "oben" };
+      u.ordnerId !== null ? { art: "ordner", id: u.ordnerId } : u.themaId !== null ? { art: "thema", id: u.themaId } : { art: "oben" };
     const alle = reihe("session", ziel);
     // Ohne Nachbar steht sie oben, wie die neueste Session.
     const ids = u.nachbar ? einfuegen(alle, u.id, u.nachbar) : [u.id, ...alle];
@@ -332,11 +379,12 @@ export function Ordnerreiter(props: {
     const gleicherOrt = zielSchluessel(vorher) === zielSchluessel(ziel);
     if (gleicherOrt && neueReihe.join() === alteReihe.join()) return;
     // Verlässt eine Session ein Thema oder geht sie in eines, fragt erst die Meldung (Tickets 221, 268 und 340). Zwischen
-    // Ordnern und oberster Ebene ändert sich an den Lernzielen nichts, das geht direkt und mit "Rückgängig".
-    if (g.art === "session" && !gleicherOrt && (vorher.art === "thema" || ziel.art === "thema")) {
+    // Ordnern und oberster Ebene und innerhalb eines Themas (Ticket 577) ändert sich an den Lernzielen nichts, das geht
+    // direkt und mit "Rückgängig".
+    if (g.art === "session" && themaVon(vorher) !== themaVon(ziel)) {
       setUmzug({
         id: g.id,
-        themaId: ziel.art === "thema" ? ziel.id : null,
+        themaId: themaVon(ziel),
         ordnerId: ziel.art === "ordner" ? ziel.id : null,
         nachbar,
       });
@@ -377,7 +425,7 @@ export function Ordnerreiter(props: {
    */
   const ziehbar = (g: Gezogen) => {
     const platz = (e: DragEvent): { ort: Ablageziel; nachbar: Nachbar } | null => {
-      if (gezogen?.art !== g.art || gezogen.id === g.id) return null;
+      if (gezogen?.art !== g.art || gezogen.id === g.id || g.art === "skizze") return null;
       const ort = ortVon(g);
       const stelle = stelleUnterMaus(e, g.art === "ordner");
       return ort && stelle && kannNach(gezogen, ort) !== "nein" ? { ort, nachbar: { id: g.id, stelle } } : null;
@@ -461,7 +509,7 @@ export function Ordnerreiter(props: {
   /** Ticket 309: das Feld für einen neuen Ordner, unter der Zeile `bei`. */
   function neuerOrdnerFeld(bei: string) {
     if (neuerOrdner?.bei !== bei) return null;
-    const ziel = neuerOrdner.oberordnerId;
+    const { oberordnerId: ziel, imThema } = neuerOrdner;
     return (
       <NameFeld
         name=""
@@ -472,12 +520,13 @@ export function Ordnerreiter(props: {
         }}
         fertig={async (name) => {
           setNeuerOrdner(null);
-          const ergebnis = await ordnerAnlegen(name, ziel);
+          const ergebnis = await ordnerAnlegen(name, ziel, imThema);
           if (!ergebnis.ok) {
             melden(t("fehler.allgemein"), true);
             return;
           }
-          melden(t("leiste.ordner_angelegt", { name }));
+          if (imThema !== null) setOffeneThemen((bisher) => new Set([...bisher, imThema]));
+          melden(t(imThema === null ? "leiste.ordner_angelegt" : "leiste.ordner_im_thema_angelegt", { name }));
           if (ziel !== null) setZugeklappteOrdner((bisher) => { const neu = new Set(bisher); neu.delete(ziel); return neu; });
           geaendert();
         }}
@@ -506,11 +555,16 @@ export function Ordnerreiter(props: {
     );
   }
 
-  /** Die Ziele des Pfeils ➜: dieselben Orte wie mit der Maus. `obenName`: wie die oberste Ebene bei dieser Art heisst. */
+  /**
+   * Die Ziele des Pfeils ➜: dieselben Orte wie mit der Maus, von den Ordnern innerhalb der Themen nur die des eigenen
+   * Themas (Ticket 577). `obenName`: wie die oberste Ebene bei dieser Art heisst.
+   */
   function zieleVon(g: Gezogen, obenName: string): Ziel[] {
+    const ort = ortVon(g);
+    const eigenesThema = ort && themaVon(ort);
     const orte: (Omit<Ziel, "waehlen"> & { ziel: Ablageziel })[] = [
-      ...ordner.map((o) => ({ schluessel: o.id, symbol: "folder" as const, name: o.name, ziel: { art: "ordner" as const, id: o.id } })),
-      ...geordnet(themen).map((th) => ({ schluessel: th.id, symbol: "book_2" as const, name: th.name, ziel: { art: "thema" as const, id: th.id } })),
+      ...[...alleOrdner.filter((o) => o.themaId !== null && o.themaId === eigenesThema), ...alleOrdner.filter((o) => o.themaId === null)].map((o) => ({ schluessel: o.id, symbol: "folder" as const, name: o.name, ziel: { art: "ordner" as const, id: o.id } })),
+      ...geordnet(themen).map((th) => ({ schluessel: th.id, symbol: THEMA_SYMBOL, name: th.name, ziel: { art: "thema" as const, id: th.id } })),
       { schluessel: "oben", symbol: "folder_off", name: obenName, ziel: { art: "oben" } },
     ];
     return orte
@@ -532,12 +586,17 @@ export function Ordnerreiter(props: {
     );
   }
 
-  function skizzeZeile(s: { id: string; titel: string }) {
+  /** Ticket 577: Die Skizze einer Seite lässt sich in die Ordner ihres Themas legen. Ohne Thema steht sie beim Dokument. */
+  function skizzeZeile(s: { id: string; titel: string; ort: { themaId: string | null } }) {
+    const schluessel = `skizze:${s.id}`;
+    const ziele = zieleVon({ art: "skizze", id: s.id }, "");
     return (
       <div key={s.id} className="leiste-notiz">
-        <div className="zeile">
+        <div className="zeile" {...(s.ort.themaId === null ? {} : ziehbar({ art: "skizze", id: s.id }))}>
           <SkizzeKnopf skizze={s} oeffnen={skizzeOeffnen} />
+          <ZeilenAktionen name={s.titel} punkte={verschiebenPunkt(schluessel, t("leiste.skizze_verschieben"), ziele)} />
         </div>
+        {verschiebenAuswahl(schluessel, ziele)}
       </div>
     );
   }
@@ -602,9 +661,7 @@ export function Ordnerreiter(props: {
               props.sessionOeffnen(s.id, false);
             }}
           >
-            {ohneThema && (
-              <Icon name="forum" groesse={15} className="leise-symbol" />
-            )}
+            <Icon name={SESSION_SYMBOL} groesse={15} className="leise-symbol" />
             <span className="text"><Laufname>{s.titel}</Laufname></span>
           </button>
           <Pfeil
@@ -624,7 +681,7 @@ export function Ordnerreiter(props: {
                   setSessionUmbenennenId(s.id);
                 },
               },
-              ...verschiebenPunkt(schluessel, t("leiste.session_verschieben"), ziele),
+              ...verschiebenPunkt(schluessel, t("leiste.session_ort"), ziele),
               {
                 name: t("leiste.session_loeschen"),
                 symbol: "delete",
@@ -642,6 +699,7 @@ export function Ordnerreiter(props: {
           />
         </div>
         )}
+        {neuerOrdnerFeld(schluessel)}
         {sessionLoeschenId === s.id && (
           <SessionLoeschenFrage
             id={s.id}
@@ -658,7 +716,7 @@ export function Ordnerreiter(props: {
         {verschiebenAuswahl(schluessel, ziele)}
         {umzug?.id === s.id && (
           <SessionUmzugFrage
-            key={umzug.themaId ?? umzug.ordnerId ?? "oben"}
+            key={umzug.ordnerId ?? umzug.themaId ?? "oben"}
             session={{ id: s.id, name: s.titel }}
             thema={themaName(s.themaId)}
             ziel={
@@ -669,7 +727,7 @@ export function Ordnerreiter(props: {
                   : t("leiste.oberste_ebene")
             }
             nachOben={umzug.themaId === null}
-            inOrdner={umzug.ordnerId !== null}
+            inOrdner={umzug.themaId === null && umzug.ordnerId !== null}
             abbrechen={() => {
               setUmzug(null);
             }}
@@ -694,20 +752,46 @@ export function Ordnerreiter(props: {
     );
   }
 
+  /** Ticket 576: Die offene Themenseite liest den Namen über `sessionUmgezogen` neu. */
+  async function themaUmbenennen(thema: ThemaKurz, eingabe: string) {
+    setThemaUmbenennenId(null);
+    const neu = eingabe.trim();
+    if (neu === "" || neu === thema.name) return;
+    const ergebnis = await themaAendern(thema.id, { name: neu });
+    await nachher(ergebnis);
+    if (ergebnis.ok) props.sessionUmgezogen();
+  }
+
   function themaKnoten(thema: ThemaKurz) {
     const schluessel = `thema:${thema.id}`;
     const offen = offeneThemen.has(thema.id);
     const ziele = zieleVon({ art: "thema", id: thema.id }, t("leiste.ohne_ordner"));
-    const eigeneNotizen = geordnet(notizen).filter((n) => n.themaId === thema.id);
-    const eigeneSessions = geordneteSessions.filter((s) => s.themaId === thema.id);
-    const eigeneSkizzen = skizzen.filter((s) => s.ort.themaId === thema.id);
+    // Ticket 577: zuerst die Ordner des Themas, dann was in keinem davon liegt.
+    const inhalt = [
+      ...unterordner(null, thema.id).map(ordnerKnoten),
+      ...geordneteSessions.filter((s) => s.themaId === thema.id && !s.ordnerId).map((s) => sessionZeilen(s, false)),
+      ...geordnet(notizen).filter((n) => n.themaId === thema.id && n.ordnerId === null).map(notizZeile),
+      ...skizzen.filter((s) => s.ort.themaId === thema.id && s.ort.ordnerId === null).map(skizzeZeile),
+    ];
     return (
       <div key={thema.id} className={mitMarke("leiste-thema", schluessel)} {...ablage({ art: "thema", id: thema.id })}>
+        {themaUmbenennenId === thema.id ? (
+          <NameFeld
+            name={thema.name}
+            label={t("thema.umbenennen")}
+            fertigLabel={t("leiste.ordner_umbenennen_fertig")}
+            abbrechen={() => {
+              setThemaUmbenennenId(null);
+            }}
+            fertig={(neu) => themaUmbenennen(thema, neu)}
+          />
+        ) : (
         <div className="zeile mit-pfeil" {...ziehbar({ art: "thema", id: thema.id })}>
           <button type="button" className="thema-name" onClick={() => { props.oeffnen(thema.id); }}>
-            <Laufname>{thema.name}</Laufname>
+            <Icon name={THEMA_SYMBOL} groesse={15} className="leise-symbol" />
+            <span className="text"><Laufname>{thema.name}</Laufname></span>
           </button>
-          {(eigeneNotizen.length > 0 || eigeneSessions.length > 0 || eigeneSkizzen.length > 0) && (
+          {inhalt.length > 0 && (
             <Pfeil
               offen={offen}
               label={t("leiste.sessions_zeigen")}
@@ -718,7 +802,30 @@ export function Ordnerreiter(props: {
           )}
           <ZeilenAktionen
             name={thema.name}
-            punkte={verschiebenPunkt(schluessel, t("leiste.verschieben"), ziele)}
+            punkte={[
+              {
+                name: t("thema.umbenennen"),
+                symbol: "edit",
+                tun: () => {
+                  setThemaUmbenennenId(thema.id);
+                },
+              },
+              ...verschiebenPunkt(schluessel, t("leiste.verschieben"), ziele),
+              {
+                name: t("leiste.ordner_im_thema"),
+                symbol: "create_new_folder",
+                tun: () => {
+                  setNeuerOrdner({ bei: schluessel, oberordnerId: null, imThema: thema.id });
+                },
+              },
+              {
+                name: t("leiste.thema_loeschen"),
+                symbol: "delete",
+                tun: () => {
+                  setThemaLoeschenId(thema.id);
+                },
+              },
+            ]}
             plus={{
               name: t("leiste.plus_thema"),
               tun: () => {
@@ -727,28 +834,39 @@ export function Ordnerreiter(props: {
             }}
           />
         </div>
+        )}
+        {neuerOrdnerFeld(schluessel)}
+        {themaLoeschenId === thema.id && (
+          <ThemaLoeschenFrage
+            id={thema.id}
+            abbrechen={() => {
+              setThemaLoeschenId(null);
+            }}
+            geloescht={() => {
+              setThemaLoeschenId(null);
+              props.themaGeloescht(thema.id, thema.name);
+              void laden();
+            }}
+          />
+        )}
         {verschiebenAuswahl(schluessel, ziele)}
         {offen && (
-          <div className="ordner-inhalt">
-            {eigeneSessions.map((s) => sessionZeilen(s, false))}
-            {eigeneNotizen.map(notizZeile)}
-            {eigeneSkizzen.map(skizzeZeile)}
-          </div>
+          <div className="ordner-inhalt">{inhalt}</div>
         )}
       </div>
     );
   }
 
-  function ordnerKnoten(o: Ordner): ReactNode {
+  function ordnerKnoten(o: OrdnerInLeiste): ReactNode {
     const schluessel = `ordner:${o.id}`;
     const ziele = zieleVon({ art: "ordner", id: o.id }, t("leiste.oberste_ebene"));
-    const geschwister = unterordner(o.oberordnerId);
+    const geschwister = unterordner(o.oberordnerId, o.themaId);
     const stelle = geschwister.findIndex((g) => g.id === o.id);
     const inhalt = [
       ...unterordner(o.id).map(ordnerKnoten),
       ...geordnet(themen).filter((th) => th.ordnerId === o.id).map(themaKnoten),
-      // Ticket 340: Sessions ohne Thema neben den Themen des Ordners.
-      ...geordneteSessions.filter((s) => s.themaId === null && s.ordnerId === o.id).map((s) => sessionZeilen(s, true)),
+      // Ticket 340: Sessions ohne Thema neben den Themen des Ordners. Ticket 577: im Thema dessen Sessions.
+      ...geordneteSessions.filter((s) => s.ordnerId === o.id).map((s) => sessionZeilen(s, o.themaId === null)),
       ...geordnet(notizen).filter((n) => n.ordnerId === o.id).map(notizZeile),
       ...skizzen.filter((s) => s.ort.ordnerId === o.id).map(skizzeZeile),
       ...geordnet(inOrdnern)
@@ -763,6 +881,7 @@ export function Ordnerreiter(props: {
       <OrdnerZeile
         key={o.id}
         ordner={o}
+        imThema={o.themaId !== null}
         stelle={stelle}
         hoch={stelle > 0 ? () => void ordnerVerschieben(o, "hoch") : null}
         runter={stelle < geschwister.length - 1 ? () => void ordnerVerschieben(o, "runter") : null}
@@ -774,15 +893,18 @@ export function Ordnerreiter(props: {
         verschieben={verschiebenPunkt(schluessel, t("leiste.ordner_verschieben"), ziele)}
         verschiebenAuswahl={verschiebenAuswahl(schluessel, ziele)}
         unterordner={() => {
-          setNeuerOrdner({ bei: `${schluessel} innen`, oberordnerId: o.id });
+          setNeuerOrdner({ bei: `${schluessel} innen`, oberordnerId: o.id, imThema: o.themaId });
         }}
         neuerOrdner={() => {
-          setNeuerOrdner({ bei: schluessel, oberordnerId: o.oberordnerId });
+          setNeuerOrdner({ bei: schluessel, oberordnerId: o.oberordnerId, imThema: o.themaId });
         }}
         neuerOrdnerFeld={neuerOrdnerFeld(schluessel)}
         neuerUnterordnerFeld={neuerOrdnerFeld(`${schluessel} innen`)}
         umbenannt={geaendert}
-        geloescht={geaendert}
+        geloescht={() => {
+          geaendert();
+          void laden();
+        }}
         melden={melden}
         klasse={mitMarke("leiste-ordner", schluessel)}
         ziehen={ziehbar({ art: "ordner", id: o.id })}
@@ -803,7 +925,7 @@ export function Ordnerreiter(props: {
       {themen.length === 0 && ordner.length === 0 && (
         <p className="klein leise leer">
           {t("leiste.leer.anfang")}{" "}
-          <button type="button" className="link leer-link" onClick={() => { setNeuerOrdner({ bei: "leer", oberordnerId: null }); }}>
+          <button type="button" className="link leer-link" onClick={() => { setNeuerOrdner({ bei: "leer", oberordnerId: null, imThema: null }); }}>
             {t("leiste.neu.ordner")}
           </button>{" "}
           {t("leiste.leer.mitte")}{" "}
@@ -816,7 +938,7 @@ export function Ordnerreiter(props: {
       {/* Ticket 494: Das Plus für Ordner steht an einem Ordner. Den ersten legt dieser Link an, auch wenn es schon Themen gibt. */}
       {themen.length > 0 && ordner.length === 0 && (
         <p className="klein leise leer">
-          <button type="button" className="link leer-link" onClick={() => { setNeuerOrdner({ bei: "leer", oberordnerId: null }); }}>
+          <button type="button" className="link leer-link" onClick={() => { setNeuerOrdner({ bei: "leer", oberordnerId: null, imThema: null }); }}>
             {t("leiste.erster_ordner")}
           </button>
         </p>
@@ -869,7 +991,10 @@ function Verlauf(props: { sessions: InhaltEintrag[]; oeffnen: (id: string) => vo
                   props.oeffnen(s.id);
                 }}
               >
-                <span className="text"><Laufname>{s.titel}</Laufname></span>
+                <span className="verlauf-name">
+                  <Icon name={SESSION_SYMBOL} groesse={15} className="leise-symbol" />
+                  <span className="text"><Laufname>{s.titel}</Laufname></span>
+                </span>
                 <span className="klein leise">{[s.ort, tag.format(new Date(s.datum))].filter((x) => x !== "").join(" · ")}</span>
               </button>
             </li>
@@ -887,6 +1012,8 @@ function Verlauf(props: { sessions: InhaltEintrag[]; oeffnen: (id: string) => vo
  */
 function OrdnerZeile(props: {
   ordner: Ordner;
+  /** Ticket 577: ein Ordner innerhalb eines Themas. Er enthält Sessions, Notizen und Skizzen, keine Themen. */
+  imThema: boolean;
   stelle: number;
   /** Rückt den Ordner eine Stelle nach oben. Null beim ersten Ordner. */
   hoch: (() => void) | null;
@@ -996,7 +1123,7 @@ function OrdnerZeile(props: {
       )}
       {loeschenOffen && (
         <div className="rueckfrage" role="alertdialog" aria-label={t("leiste.ordner_loeschen")}>
-          <span className="klein">{t("leiste.ordner_loeschen_frage", { name: props.ordner.name })}</span>
+          <span className="klein">{t(props.imThema ? "leiste.ordner_im_thema_loeschen_frage" : "leiste.ordner_loeschen_frage", { name: props.ordner.name })}</span>
           <div className="rueckfrage-knoepfe">
             <button
               type="button"
@@ -1017,7 +1144,7 @@ function OrdnerZeile(props: {
       {props.offen && (
         <div className="ordner-inhalt">
           {props.neuerUnterordnerFeld}
-          {props.children.length === 0 ? <span className="klein leise">{t("leiste.ordner_leer")}</span> : props.children}
+          {props.children.length === 0 ? <span className="klein leise">{t(props.imThema ? "leiste.ordner_im_thema_leer" : "leiste.ordner_leer")}</span> : props.children}
         </div>
       )}
       {props.neuerOrdnerFeld}

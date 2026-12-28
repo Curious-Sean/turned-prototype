@@ -3,6 +3,7 @@ import type { Abschluss, Ergebnis, KarteAendern, WiederholenAuswahl, WiederholKa
 import { Nacherzaehlung, Rueckmeldungskarte } from "./Abschluss";
 import { kartenFrageLaden, karteAendern, wiederholungSenden } from "./api";
 import { Icon } from "./Icon";
+import { SESSION_SYMBOL } from "./inhalt-symbole";
 import { KarteBearbeiten } from "./Karteikarten";
 import { Sicherheitsregler, sicherheitAus } from "./Sicherheitsregler";
 import { Skizzeneditor } from "./Skizzeneditor";
@@ -56,7 +57,7 @@ export function ArtWahl(props: { art: Art; setArt: (a: Art) => void; name?: stri
             props.setArt(a);
           }}
         >
-          <Icon name={a === "karten" ? "style" : "forum"} groesse={15} />
+          <Icon name={a === "karten" ? "style" : SESSION_SYMBOL} groesse={15} />
           {t(`wiederholen.art.${a}`)}
         </button>
       ))}

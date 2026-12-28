@@ -11,7 +11,7 @@ test("PDF hochladen: erst mit Datei und Häkchen, danach in der Liste", async ({
   await nav.getByRole("button", { name: "Kardiologie", exact: true }).click();
   const dokumente = page.getByRole("region", { name: de["dokumente.titel"] });
 
-  await dokumente.getByRole("button", { name: de["dokumente.hochladen"] }).click();
+  await dokumente.getByRole("button", { name: de["start.erstellen.dokument"] }).click();
   const dialog = page.getByRole("dialog", { name: de["upload.titel"] });
   const hochladen = dialog.getByRole("button", { name: de["upload.hochladen"] });
   await expect(hochladen).toBeDisabled();
@@ -34,7 +34,7 @@ test("ein gescanntes PDF ohne Textschicht zeigt eine Meldung", async ({ person: 
   await nav.getByRole("button", { name: "Radiologie", exact: true }).click();
   const dokumente = page.getByRole("region", { name: de["dokumente.titel"] });
 
-  await dokumente.getByRole("button", { name: de["dokumente.hochladen"] }).click();
+  await dokumente.getByRole("button", { name: de["start.erstellen.dokument"] }).click();
   const dialog = page.getByRole("dialog", { name: de["upload.titel"] });
   const scan = Buffer.from(pdfBauen([{ bild: true }]));
   await dialog.getByLabel(de["upload.datei_waehlen"]).setInputFiles({ name: "scan.pdf", mimeType: "application/pdf", buffer: scan });

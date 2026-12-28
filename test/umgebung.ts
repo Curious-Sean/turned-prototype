@@ -31,7 +31,9 @@ import { entscheiderFest, entscheiderMitLehrmodell, type Entscheider, type Einor
 import type { FundstellenEntscheider } from "../src/server/quellenpruefung";
 import { katalogAus, kopieLesen } from "../src/server/gateway/katalog";
 import { modellwahlErstellen, type Modellwahl } from "../src/server/modellwahl";
-import { mistralLeserErstellen } from "../src/server/dokumente/mistral-ocr";
+import { mistralEingeschaltet, mistralLeserErstellen } from "../src/server/dokumente/mistral-ocr";
+import { chatgptZugangErstellen, lokalerRuecksprung } from "../src/server/chatgpt-zugang";
+import type { ClaudeCodeDesktop } from "../src/server/claude-code-desktop";
 import { claudeCodeZugangErstellen } from "../src/server/claude-code-zugang";
 import type { GefundeneCli } from "../src/server/gateway/claude-code-cli";
 import { eigenerSchluesselErstellen, pruefaufrufUeberApi, zugangNachModus, type EigenerSchluessel } from "../src/server/eigener-schluessel";
@@ -167,6 +169,8 @@ export interface LimitWahl {
   /** Ticket 508: die offenen QR-Codes und der Weg des Handys zum Server. */
   handyfotos?: Handyfotos;
   handyweg?: Handyweg;
+  /** Ticket 541: Name oder Adresse des Vermittlers, dessen `x-forwarded-for` zählt. Ohne Angabe keiner. */
+  vertrauterVermittler?: string;
   /** Ticket 393: Attrappe für den Abruf eines iCal-Links. Ohne Angabe ist kein Link erreichbar. */
   kalenderAbruf?: (link: string) => Promise<string>;
   /**
@@ -201,6 +205,10 @@ export interface LimitWahl {
   ohneSchluesselGeheimnis?: boolean;
   /** Ticket 466: nachgestellte Claude Code CLI. Ohne Angabe ist keine installiert. */
   claudeCode?: () => Promise<GefundeneCli>;
+  /** Ticket 618: wie in der Desktop-App. */
+  claudeCodeDesktop?: ClaudeCodeDesktop | null;
+  /** Ticket 584: nachgestellter Server von OpenAI, dazu BASE_URL und die Uhr. Ohne Angabe scheitert jeder Aufruf dorthin. */
+  chatgpt?: { fetch: typeof globalThis.fetch; baseUrl?: string; jetzt?: () => number };
   /** Ticket 202: Attrappe der API von Jev für `jev` und den Prüfaufruf eines Jev-Schlüssels. Ohne Angabe scheitert jeder Aufruf. */
   jev?: typeof globalThis.fetch;
   /**
@@ -341,10 +349,19 @@ function umgebungAuf(
   // Ticket 466: ohne `claudeCode` gibt es keine CLI, auch wenn auf diesem Rechner eine installiert ist.
   const claudeCode = claudeCodeZugangErstellen({
     db,
-    suchen: limit.claudeCode ?? (() => Promise.resolve({ stand: { stand: "fehlt", version: null, mindestens: "2.1.259" }, programm: null })),
+    desktop: limit.claudeCodeDesktop ?? null,
+    suchen: limit.claudeCode ?? limit.claudeCodeDesktop?.suchen ?? (() => Promise.resolve({ stand: { stand: "fehlt", version: null, mindestens: "2.1.259", desktop: null }, programm: null })),
+  });
+  const chatgpt = chatgptZugangErstellen({
+    db,
+    geheimnis: AUTH_GEHEIMNIS,
+    ruecksprung: lokalerRuecksprung(limit.chatgpt?.baseUrl ?? URSPRUNG, []),
+    fetch: limit.chatgpt?.fetch ?? (() => Promise.reject(new Error("Tests rufen OpenAI nicht auf"))),
+    ...(limit.chatgpt?.jetzt ? { jetzt: limit.chatgpt.jetzt } : {}),
+    pausen: [1, 1],
   });
   const gateway = gatewayMitWahl({
-    zugang: zugangNachModus(eigenerSchluessel, "gut", turned, claudeCode),
+    zugang: zugangNachModus(eigenerSchluessel, "gut", turned, claudeCode, chatgpt),
     fetch: api.fetch,
     katalog: {
       preis: () => TESTPREIS,
@@ -400,6 +417,7 @@ function umgebungAuf(
       jev,
       kostenlimit,
       mistral: mistralLeserErstellen({
+        eingeschaltet: mistralEingeschaltet(db),
         schluessel: mistralVonTurned,
         eigenerSchluessel: (personId) => dienstschluessel.schluessel(personId, "mistral"),
         fetch: mistralFetch,
@@ -426,11 +444,13 @@ function umgebungAuf(
     vorschreiber,
     db,
     auth: anmeldung.auth,
+    vertrauterVermittler: limit.vertrauterVermittler,
     gateway,
     dokumente: { ablage, warteschlange },
     modellwahl,
     eigenerSchluessel,
     claudeCode,
+    chatgpt,
     dienstschluessel,
     diensteVonTurned: dienste,
     umschreiber,

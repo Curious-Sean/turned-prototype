@@ -7,7 +7,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { APICallError, type LanguageModel } from "ai";
 import { z } from "zod";
-import { cliUmgebung } from "./claude-code-cli";
+import { programmUmgebung } from "./claude-code-cli";
 import type { Modellkatalog } from "./katalog";
 
 // Claude Code als Sprachmodell hinter dem Gateway (Ticket 466, ADR 0012). Jeder Aufruf startet das unveränderte Programm
@@ -183,14 +183,14 @@ async function werkzeugServer(liste: Funktion[], token: string): Promise<{ serve
   return { server, url: `http://127.0.0.1:${String(adresse.port)}/` };
 }
 
-/** Die Optionen der CLI. `ordner` enthält Systemprompt und MCP-Angaben. */
-function argumente(modell: string, ordner: string, liste: Funktion[]): string[] {
+/** Die Optionen der CLI. `ordner` enthält Systemprompt und MCP-Angaben. `wenigDenken`: Ticket 602, aus dem Auftrag. */
+function argumente(modell: string, ordner: string, liste: Funktion[], wenigDenken: boolean): string[] {
   return [
     "-p",
     ...["--input-format", "stream-json"],
     ...["--output-format", "stream-json", "--verbose", "--include-partial-messages"],
     ...["--model", modell],
-    ...["--effort", "medium"],
+    ...["--effort", wenigDenken ? "low" : "medium"],
     ...["--system-prompt-file", path.join(ordner, "system.txt")],
     // Keine eingebauten Werkzeuge: kein Zugriff auf Dateien, Kommandozeile oder Netz.
     ...["--tools", ""],
@@ -376,7 +376,7 @@ export function claudeCodeModell(programm: string, modell: string): LanguageMode
     supportedUrls: {},
     // Das Gateway und der Prüfaufruf lesen nur Streams.
     doGenerate: () => Promise.reject(new Error("Claude Code antwortet nur als Stream")),
-    doStream: async ({ prompt, tools, toolChoice, abortSignal }) => {
+    doStream: async ({ prompt, tools, toolChoice, abortSignal, providerOptions }) => {
       abortSignal?.throwIfAborted();
       const { system, inhalt } = anfrageFuerCli(prompt);
       const { liste, zwang } = werkzeugeFuerCli({ ...(tools ? { tools } : {}), ...(toolChoice ? { toolChoice } : {}) });
@@ -400,12 +400,12 @@ export function claudeCodeModell(programm: string, modell: string): LanguageMode
         const server = mcp ? { [MCP_NAME]: { type: "http", url: mcp.url, headers: { Authorization: `Bearer ${token}` } } } : {};
         await writeFile(path.join(ordner, "mcp.json"), JSON.stringify({ mcpServers: server }), nurFuerMich);
 
-        const prozess = spawn(programm, argumente(modell, ordner, liste), {
+        const prozess = spawn(programm, argumente(modell, ordner, liste, providerOptions?.["claude-code"]?.denktiefe === "niedrig"), {
           cwd: arbeitsordner,
           stdio: "pipe",
           windowsHide: true,
           // ENABLE_TOOL_SEARCH aus: Das Modell sieht die Werkzeuge sofort, statt sie erst zu suchen.
-          env: { ...cliUmgebung(), CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1", ENABLE_TOOL_SEARCH: "false" },
+          env: { ...programmUmgebung(programm), CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1", ENABLE_TOOL_SEARCH: "false" },
         });
         const beenden = () => {
           prozess.kill();

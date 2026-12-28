@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FUER_THEMA_ALLE, LEISTENNAME_MAX, type Abschluss, type Lernziel, type Lernzielplan, type Materialtreue, type Session, type SessionPfeile, type Themenplan } from "../shared/schemas";
+import { FUER_THEMA_ALLE, LEISTENNAME_MAX, sitzt, type Abschluss, type Lernziel, type Lernzielplan, type Materialtreue, type PlanSchritt, type Session, type SessionPfeile, type Themenplan } from "../shared/schemas";
 import type { Schluessel } from "../shared/woerterbuch";
 import {
   abrufLaden,
@@ -26,18 +26,21 @@ import { planZeichnen } from "./plandiagramm";
 import { planStand, pfeilUmschalten } from "./lernzielplan";
 import { Netz } from "./Netz";
 import { sessionNetz } from "./sessionnetz";
+import { Planpfad } from "./Planpfad";
 import { Kontextschalter } from "./Kontextschalter";
 import { Schrittgespraech } from "./Schrittgespraech";
 import { SessionAnpassen } from "./SessionAnpassen";
 import { SessionLoeschen } from "./SessionLoeschen";
 import { SessionZuordnen, ZuordnenKontext, type Zielthema } from "./SessionZuordnen";
+import { useEscape } from "./escape";
 import { useRueckgaengig } from "./rueckgaengig";
 import { useSprache, useT } from "./sprache";
 import { Fehlermeldung } from "./Meldefenster";
 import { Icon } from "./Icon";
-import type { Ort } from "./Nebenkarte";
+import { SESSION_SYMBOL } from "./inhalt-symbole";
 import { abruffrageText } from "../shared/abruf";
 import { Planabruf, type Abrufantwort } from "./Planabruf";
+import { Randgriff } from "./Uebersichtsgriffe";
 
 type Zustand =
   | { art: "laedt" }
@@ -46,15 +49,15 @@ type Zustand =
   | { art: "fehler"; session: Session | null; text: Schluessel };
 
 /**
- * Eine laufende Session. Oben der Name, über dem Gespräch der Kopf des Schritts mit dem Link "Plan", der den Plan als
- * Diagramm auf- und zuklappt, wie im Mockup (Ticket 243). Hat die Session noch keinen Plan, bittet die Ansicht Turny darum. Darunter das Gespräch im
+ * Eine laufende Session. Oben der Name, über dem Gespräch der Kopf des Schritts (Ticket 243), der Plan im Reiter "Plan"
+ * neben dem Viewer (Ticket 550). Hat die Session noch keinen Plan, bittet die Ansicht Turny darum. Darunter das Gespräch im
  * laufenden Schritt (Ticket 13). Der Knopf "Anpassen" öffnet "Session anpassen" (Ticket 18).
  * Eine Session ohne Thema zeigt unter dem Namen die Auswahl "Thema" wie in "Neue Session", mit "Keine" gewählt. Wählt
  * die Person ein Thema, liegt die Session samt Material danach dort, und die Auswahl verschwindet (Ticket 68).
  * Ticket 27 und 252: Pause und "Abschliessen" stehen im Pomodoro (`Sessionsteuerung`). Unterbrochen steht ein Hinweis
  * mit "Fortsetzen" über dem Gespräch. Nach "Abschliessen" führt das Gespräch durch Nacherzählung und Reibungsfrage.
  * Verlässt die Person die Session dabei, ist sie unterbrochen (Entscheid vom 14.12.2026), ebenso beim Schliessen der Seite.
- * Ticket 83: "Plan ändern" im aufgeklappten Plan schaltet den Planmodus. Nach jeder Antwort von Turny im Planmodus lädt
+ * Ticket 83: "Plan ändern" im Reiter "Plan" schaltet den Planmodus. Nach jeder Antwort von Turny im Planmodus lädt
  * die Ansicht den Plan neu. Ticket 346: "Weiter lernen" steht in der Karte "Plan ändern", nicht mehr über dem Gespräch.
  */
 /**
@@ -111,8 +114,6 @@ export function SessionAnsicht(props: {
 }) {
   const t = useT();
   const [zustand, setZustand] = useState<Zustand>({ art: "laedt" });
-  /** Ticket 195: Der Plan startet eingeklappt, auch direkt nach dem Erstellen, damit Turnys erste Frage im Blick steht. */
-  const [planOffen, setPlanOffen] = useState(false);
   const [anpassen, setAnpassen] = useState(false);
   /** Ticket 407: der Name im Feld, solange die Person ihn ändert, sonst null. */
   const [neuerName, setNeuerName] = useState<string | null>(null);
@@ -259,16 +260,12 @@ export function SessionAnsicht(props: {
     });
   }, [props.id, planen]);
 
-  // Ticket 376: Wo die Person "Plan ändern" gedrückt hat, dort öffnet die Karte.
-  const [planOrt, setPlanOrt] = useState<Ort | null>(null);
-
   async function planmodus(an: boolean) {
     const ergebnis = await planmodusSchalten(props.id, an);
     if (!ergebnis.ok) {
       props.melden(t("fehler.allgemein"), true);
       return;
     }
-    if (an) setPlanOffen(true);
     setZustand({ art: "da", session: ergebnis.wert });
   }
 
@@ -283,6 +280,8 @@ export function SessionAnsicht(props: {
     setZustand({ art: "da", session: { ...zustand.session, planAn: ergebnis.wert.planAn } });
   }
 
+  /** Ticket 593: das Lernziel, zu dem die Person springt, bis das Gespräch den Sprung übernimmt. */
+  const [sprung, setSprung] = useState<string | null>(null);
   const planNeuLaden = useCallback(async () => {
     const ergebnis = await sessionLaden(props.id);
     if (ergebnis.ok)
@@ -371,10 +370,14 @@ export function SessionAnsicht(props: {
   const session = zustand.session;
   return (
     <main className="seite session-seite">
+      <div className="session-rand">
+        <Randgriff ort="session" />
+      </div>
       <div className="seiten-kopf session-kopf">
         <div className="seiten-titel">
           {session && neuerName === null && (
             <h1 className="session-name-kurz" title={session.name}>
+              <Icon name={SESSION_SYMBOL} className="titel-symbol" />
               {session.name}
               <button
                 type="button"
@@ -482,22 +485,20 @@ export function SessionAnsicht(props: {
           vorgemerktGesendet={() => {
             setAbruf(null);
           }}
-          kopf={
-            <Schrittkopf
+          kopf={<Schrittkopf plan={zustand.session.plan ?? []} />}
+          plan={
+            <Planreiter
               session={zustand.session}
-              offen={planOffen}
-              umschalten={() => {
-                setPlanOffen(!planOffen);
-              }}
               planSetzen={(an) => void planUmschalten(an)}
               neuLaden={() => void planNeuLaden()}
               melden={(text) => {
                 props.melden(text, true);
               }}
+              sprung={sprung}
+              springen={setSprung}
               planmodusSetzen={
                 zustand.session.status === "laeuft" && abschluss === null && abschliessen === 0
-                  ? (an, ort) => {
-                      setPlanOrt(an ? ort : null);
+                  ? (an) => {
                       void planmodus(an);
                     }
                   : null
@@ -517,7 +518,6 @@ export function SessionAnsicht(props: {
           schritte={(zustand.session.plan ?? []).map((p) => p.name)}
           abschlussMelden={abschlussMelden}
           planmodus={zustand.session.planmodus}
-          planOrt={planOrt}
           ruht={zustand.session.status !== "laeuft" || abschluss?.phase === "fertig"}
           pomodoroPause={props.pomodoroPause ?? false}
           stillePause={() => {
@@ -525,13 +525,16 @@ export function SessionAnsicht(props: {
           }}
           frei={!zustand.session.planAn}
           planGeaendert={planNeuLaden}
+          sprung={sprung}
+          sprungBegonnen={() => {
+            setSprung(null);
+          }}
+          schonAnDerReihe={() => {
+            props.melden(t("netz.schon_an_der_reihe"), true);
+          }}
           planAnpassen={() => void planmodus(true)}
           planBeenden={() => void planmodus(false)}
           {...(props.einstellungenOeffnen ? { einstellungenOeffnen: props.einstellungenOeffnen } : {})}
-          planmodusGeoeffnet={async () => {
-            setPlanOffen(true);
-            await planNeuLaden();
-          }}
           {...(props.nachrichtId ? { nachrichtId: props.nachrichtId } : {})}
           {...(props.mitschriftZeigen ? { mitschriftZeigen: true } : {})}
           {...(props.zurUebersicht
@@ -577,24 +580,10 @@ export function SessionAnsicht(props: {
 }
 
 /**
- * Der Kopf des laufenden Schritts über dem Gespräch, wie im Mockup (Ticket 243): ein Strich je Schritt, der Name des
- * Schritts und der Link "Plan". Der aufgeklappte Plan steht darunter in einer Karte, auf ihrer Leiste der Schalter "Nach Plan"
- * und "Plan ändern" (Ticket 347). Ist der Plan aus, zeigt die Karte statt des Netzes, dass die Person frei lernt.
- * `planmodusSetzen` ist null, solange die Person den Plan nicht ändern kann, etwa in einer unterbrochenen Session.
+ * Der Kopf des laufenden Schritts über dem Gespräch, wie im Mockup (Ticket 243): ein Strich je Schritt und der Name des
+ * Schritts. Der Plan steht seit Ticket 550 im Reiter "Plan" neben dem Viewer.
  */
-function Schrittkopf(props: {
-  session: Session;
-  offen: boolean;
-  umschalten: () => void;
-  planSetzen: (an: boolean) => void;
-  planmodusSetzen: ((an: boolean, ort: Ort) => void) | null;
-  /** Lädt die Session neu, etwa nach einem neuen Namen eines Lernziels. */
-  neuLaden: () => void;
-  melden: (text: string) => void;
-}) {
-  const t = useT();
-  const { session, planmodusSetzen } = props;
-  const plan = session.plan ?? [];
+function Schrittkopf({ plan }: { plan: PlanSchritt[] }) {
   return (
     <div className="schritt-kopf">
       <div className="schritt-kopf-zeile">
@@ -604,76 +593,121 @@ function Schrittkopf(props: {
           ))}
         </span>
         <span className="schritt-kopf-name">{plan.find((p) => p.status === "laeuft")?.name}</span>
-        <button
-          type="button"
-          className="plan-link"
-          title={t("session.plan")}
-          aria-label={t("session.plan")}
-          aria-expanded={props.offen}
-          onClick={props.umschalten}
-        >
-          <Icon name={props.offen ? "close" : "account_tree"} groesse={17} />
-          {!props.offen && t("session.plan")}
-        </button>
       </div>
-      {props.offen && session.plan && (
-        // Ticket 347, entschieden am 21.12.2026 vom Gründer (Variante C, `work/prototyp-plankopf.html`): der Plan in einer
-        // Karte, oben eine Werkzeugleiste wie die des Netzes, links der Schalter, rechts "Plan ändern" als Symbolknopf.
-        <div className="plan-karte">
-          <div className="plan-karte-leiste">
-            <Kontextschalter
-              an={session.planAn}
-              name={t("session.diese_session")}
-              setzen={props.planSetzen}
-              grund={t("session.diese_session_warnung_grund")}
-            />
-            <span title={t("session.diese_session_hilfe")}>{t("session.diese_session")}</span>
-            <span className="wachsen" />
-            {planmodusSetzen && (
-              <button
-                type="button"
-                className={`plan-knopf netz-symbol${session.planmodus ? " an" : ""}`}
-                title={t("planmodus.knopf_hilfe")}
-                aria-label={t("planmodus.knopf_hilfe")}
-                aria-pressed={session.planmodus}
-                onClick={(e) => {
-                  const r = e.currentTarget.getBoundingClientRect();
-                  planmodusSetzen(!session.planmodus, { links: r.left, oben: r.top, unten: r.bottom });
-                }}
-              >
-                <Icon name="alt_route" />
-              </button>
-            )}
-          </div>
-          <div className="plan-karte-inhalt">
-            {session.planAn ? (
-              <Sessionplan session={session} neuLaden={props.neuLaden} melden={props.melden} />
-            ) : (
-              <p className="leise klein">{t("session.plan_aus")}</p>
-            )}
-          </div>
-        </div>
+    </div>
+  );
+}
+
+/**
+ * Ticket 550, entschieden am 27.12.2026 vom Gründer (Variante D, `work/prototyp-plan-ort.html`): der Reiter "Plan" zeigt den
+ * Lernpfad vereinfacht, eine Zeile je Schritt. "Plan vergrössern" oder ein Klick auf einen Schritt öffnet das Netz. Auf der
+ * Leiste stehen der Schalter "Nach Plan" und "Plan ändern" (Ticket 347). Ist der Plan aus, steht statt des Pfads, dass die
+ * Person frei lernt. `planmodusSetzen` ist null, solange die Person den Plan nicht ändern kann, etwa in einer unterbrochenen Session.
+ */
+function Planreiter(props: {
+  session: Session;
+  planSetzen: (an: boolean) => void;
+  planmodusSetzen: ((an: boolean) => void) | null;
+  /** Lädt die Session neu, etwa nach einem neuen Namen eines Lernziels. */
+  neuLaden: () => void;
+  melden: (text: string) => void;
+  /** Ticket 593: siehe `Planpfad`. */
+  sprung: string | null;
+  springen: (lernziel: string | null) => void;
+}) {
+  const t = useT();
+  const { session, planmodusSetzen } = props;
+  const plan = session.plan ?? [];
+  /** Das vergrösserte Netz und das Lernziel, das darin zuerst gewählt ist. */
+  const [gross, setGross] = useState<{ lernziel: string | null } | null>(null);
+  const ausloeser = useRef<HTMLElement | null>(null);
+  // Ticket 591: Farben der Gruppen und fehlende Grundlagen. Nach dem Schliessen des Netzes und nach jedem Schritt neu, weil
+  // sich Pfeile und Stände geändert haben können. Lädt es nicht, bleibt der Reiter ohne Farben und Sprung benutzbar.
+  const { netz } = useSessionnetz(session, () => undefined, `${String(gross === null)}:${plan.map((p) => p.status).join()}`);
+  return (
+    <div className="plan-reiter" role="tabpanel" aria-label={t("schritt.reiter.plan")}>
+      <div className="plan-reiter-leiste">
+        <Kontextschalter
+          an={session.planAn}
+          name={t("session.diese_session")}
+          setzen={props.planSetzen}
+          grund={t("session.diese_session_warnung_grund")}
+        />
+        <span title={t("session.diese_session_hilfe")}>{t("session.diese_session")}</span>
+        <span className="wachsen" />
+        {planmodusSetzen && (
+          <button
+            type="button"
+            className={`plan-knopf netz-symbol${session.planmodus ? " an" : ""}`}
+            title={t("planmodus.knopf_hilfe")}
+            aria-label={t("planmodus.knopf_hilfe")}
+            aria-pressed={session.planmodus}
+            onClick={() => {
+              planmodusSetzen(!session.planmodus);
+            }}
+          >
+            <Icon name="alt_route" />
+          </button>
+        )}
+        {session.planAn && (
+          <button
+            type="button"
+            className="plan-knopf netz-symbol"
+            title={t("session.plan_vergroessern")}
+            aria-label={t("session.plan_vergroessern")}
+            onClick={(e) => {
+              ausloeser.current = e.currentTarget;
+              setGross({ lernziel: null });
+            }}
+          >
+            <Icon name="open_in_full" />
+          </button>
+        )}
+      </div>
+      {session.planAn ? (
+        <Planpfad
+          session={session}
+          netz={netz}
+          oeffnen={(element, lernziel) => {
+            ausloeser.current = element;
+            setGross({ lernziel });
+          }}
+          neuLaden={props.neuLaden}
+          melden={props.melden}
+          sprung={props.sprung}
+          springen={props.springen}
+        />
+      ) : (
+        <p className="leise klein">{t("session.plan_aus")}</p>
+      )}
+      {gross && session.planAn && (
+        <Sessionplan
+          session={session}
+          neuLaden={props.neuLaden}
+          melden={props.melden}
+          zuerstGewaehlt={gross.lernziel}
+          sprung={props.sprung}
+          springen={props.springen}
+          schliessen={() => {
+            setGross(null);
+            ausloeser.current?.focus();
+          }}
+        />
       )}
     </div>
   );
 }
 
 /**
- * Ticket 302: der aufgeklappte Plan als Netz wie auf der Themenseite, siehe `sessionnetz.ts`. Pfeil und Name eines
- * Lernziels ändert die Geste im Plan des Themas, ohne Thema in der Session, siehe `eigen`.
- * Ticket 223: Pfad und Gruppen ändert die Person hier auch, der Server schneidet die Session ab dem laufenden Stück neu
- * und ordnet das Thema mit, siehe `src/server/pfad-von-hand.ts`. Lernziele erledigter und ausgelassener Stücke sind fest.
- * Ohne Lernziele im Plan bleibt das Diagramm von Pele.
- * Ticket 377: Pfeile und Namen ändert die Person auch ohne Thema. Die Pfeile gehören dann der Session (`eigen`).
+ * Plan und Lernziele hinter der Session, dazu das Netz daraus. `netz`: undefined, solange es lädt, null ohne Lernziele im
+ * Plan. Ein anderer Wert in `neu` lädt noch einmal.
  */
-function Sessionplan(props: { session: Session; neuLaden: () => void; melden: (text: string) => void }) {
-  const t = useT();
-  const { session } = props;
+function useSessionnetz(session: Session, fehler: () => void, neu = "") {
+  const ladefehler = useRef(() => {});
+  ladefehler.current = fehler;
   const themaId = session.themaId;
   const [thema, setThema] = useState<{ plan: Themenplan; ziele: Lernziel[] } | null>(null);
-  // Die Stände vor den letzten Änderungen an den Pfeilen, für den Pfeil zurück. Nur solange der Plan offen ist.
   const [eigen, setEigen] = useState<SessionPfeile | null>(null);
-  const { aendern, zurueck } = useRueckgaengig<Lernzielplan>();
   const lernziele = (session.plan ?? []).flatMap((p) => p.lernziele.map((l) => `${l.id}:${l.wortlaut}`)).join(",");
 
   useEffect(() => {
@@ -681,12 +715,14 @@ function Sessionplan(props: { session: Session; neuLaden: () => void; melden: (t
     let aktuell = true;
     // Mit dem Stand des Plans ändern sich die Pfeile, die Turny im Planmodus setzt (Ticket 381).
     void sessionPfeileLaden(session.id).then((e) => {
-      if (aktuell && e.ok) setEigen(e.wert);
+      if (!aktuell) return;
+      if (e.ok) setEigen(e.wert);
+      else ladefehler.current();
     });
     return () => {
       aktuell = false;
     };
-  }, [themaId, session.id, lernziele, session.planStand]);
+  }, [themaId, session.id, lernziele, session.planStand, neu]);
 
   useEffect(() => {
     if (!themaId) return;
@@ -694,19 +730,50 @@ function Sessionplan(props: { session: Session; neuLaden: () => void; melden: (t
     // Mit den Lernzielen der Session ändern sich auch die des Themas, etwa durch eine neue Grundlage. Mit dem Stand des
     // Plans ändern sich die Pfeile, die Turny im Planmodus setzt (Ticket 378).
     void Promise.all([lernzielplanLaden(themaId), lernzieleLaden(themaId)]).then(([plan, ziele]) => {
-      if (aktuell && plan.ok && ziele.ok) setThema({ plan: plan.wert, ziele: ziele.wert });
+      if (!aktuell) return;
+      if (plan.ok && ziele.ok) setThema({ plan: plan.wert, ziele: ziele.wert });
+      else ladefehler.current();
     });
     return () => {
       aktuell = false;
     };
-  }, [themaId, lernziele, session.planStand]);
+  }, [themaId, lernziele, session.planStand, neu]);
 
   const netz = useMemo(() => {
     if (themaId ? !thema : !eigen) return undefined;
     return sessionNetz(session.plan ?? [], thema, eigen?.pfeile);
   }, [session.plan, themaId, thema, eigen]);
+  return { thema, setThema, eigen, setEigen, netz };
+}
+
+/**
+ * Ticket 302: der vergrösserte Plan als Netz wie auf der Themenseite, siehe `sessionnetz.ts`. Pfeil und Name eines
+ * Lernziels ändert die Geste im Plan des Themas, ohne Thema in der Session, siehe `eigen`.
+ * Ticket 223: Pfad und Gruppen ändert die Person hier auch, der Server schneidet die Session ab dem laufenden Stück neu
+ * und ordnet das Thema mit, siehe `src/server/pfad-von-hand.ts`. Lernziele erledigter und ausgelassener Stücke sind fest.
+ * Ohne Lernziele im Plan bleibt das Diagramm von Pele.
+ * Ticket 377: Pfeile und Namen ändert die Person auch ohne Thema. Die Pfeile gehören dann der Session (`eigen`).
+ */
+function Sessionplan(props: {
+  session: Session;
+  neuLaden: () => void;
+  melden: (text: string) => void;
+  schliessen: () => void;
+  zuerstGewaehlt: string | null;
+  sprung: string | null;
+  springen: (lernziel: string | null) => void;
+}) {
+  const t = useT();
+  const { session } = props;
+  const { thema, setThema, eigen, setEigen, netz } = useSessionnetz(session, () => {
+    props.melden(t("fehler.allgemein"));
+    props.schliessen();
+  });
+  const themaId = session.themaId;
+  // Die Stände vor den letzten Änderungen an den Pfeilen, für den Pfeil zurück. Nur solange der Plan offen ist.
+  const { aendern, zurueck } = useRueckgaengig<Lernzielplan>();
   if (netz === undefined) return null;
-  if (netz === null) return <Plandiagramm session={session} />;
+  if (netz === null) return <Plandiagramm session={session} schliessen={props.schliessen} />;
 
   // Ticket 223: die offenen Lernziele in neuer Reihenfolge an den Server. Ohne laufendes Stück ist nichts mehr zu ändern.
   const veraenderbar = (session.plan ?? []).some((p) => p.status === "laeuft") && session.status === "laeuft";
@@ -756,13 +823,27 @@ function Sessionplan(props: { session: Session; neuLaden: () => void; melden: (t
   }
 
   return (
-    <section className="flaeche plan">
       <Netz
+        schliessen={props.schliessen}
+        zuerstGewaehlt={props.zuerstGewaehlt}
         ziele={netz.ziele}
         plan={netz.plan}
         aktuell={netz.aktuell}
         status={netz.status}
         farbstellen={netz.farbstellen}
+        alsNaechstes={
+          veraenderbar
+            ? {
+                lernziel: props.sprung,
+                // Ticket 593: Turny beginnt sofort. Das Netz schliesst, damit die Person ihn im Gespräch sieht.
+                setzen: (id) => {
+                  props.springen(id);
+                  if (id !== null) props.schliessen();
+                },
+                sitzt: (id) => (thema?.ziele ?? eigen?.ziele ?? []).some((z) => z.id === id && sitzt(z.stand)),
+              }
+            : undefined
+        }
         onPfad={
           veraenderbar
             ? (folge) => {
@@ -822,7 +903,6 @@ function Sessionplan(props: { session: Session; neuLaden: () => void; melden: (t
         }
         onZurueck={zurueck && (() => void zurueck(pfeilSpeichern))}
       />
-    </section>
   );
 }
 
@@ -835,15 +915,28 @@ function sortiertNachPfad(schritte: Record<string, number | null>): string[] {
 }
 
 /** Der Plan als Diagramm mit Legende. Zeichnet Pele ihn nicht, steht der Mermaid-Text da (04-oberflaeche.md). */
-function Plandiagramm({ session }: { session: Session }) {
+function Plandiagramm({ session, schliessen }: { session: Session; schliessen: () => void }) {
   const t = useT();
+  useEscape(true, schliessen);
   const { sprache } = useSprache();
   const zeichnung = useMemo(
     () => planZeichnen(session.plan ?? [], sprache),
     [session.plan, sprache],
   );
   return (
-    <section className="flaeche plan">
+    <section className="netz gross plan-diagramm-gross">
+      <div className="netz-leiste">
+        <button
+          type="button"
+          className="plan-knopf netz-symbol netz-gross-knopf"
+          title={t("netz.verkleinern")}
+          aria-label={t("netz.verkleinern")}
+          autoFocus
+          onClick={schliessen}
+        >
+          <Icon name="close_fullscreen" />
+        </button>
+      </div>
       {zeichnung.art === "svg" ? (
         // Pele schreibt jeden Text des Plans maskiert ins SVG, das Diagramm enthält also kein HTML der Person.
         <div

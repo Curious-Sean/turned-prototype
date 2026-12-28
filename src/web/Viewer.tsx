@@ -29,6 +29,7 @@ import type {
 import type { ZielLink } from "../shared/notiz-links";
 import { Icon } from "./Icon";
 import { useEscape } from "./escape";
+import { ZurueckPfeil } from "./Zurueck";
 
 /** Die drei Abschnitte der Übersicht. */
 type Abschnittname = "mitschriften" | "quellen" | "notizen";
@@ -278,18 +279,13 @@ export function Viewer(props: {
       aria-label={t("schritt.reiter.viewer")}
     >
       <div className="viewer-kopf">
-        <button
-          type="button"
-          className="viewer-zurueck"
-          title={t("viewer.zur_uebersicht")}
-          aria-label={t("viewer.zur_uebersicht")}
-          onClick={() => {
+        <ZurueckPfeil
+          ziel="viewer.zur_uebersicht"
+          zurueck={() => {
             setHinweis(null);
             zurUebersicht();
           }}
-        >
-          <Icon name="arrow_back" groesse={20} />
-        </button>
+        />
         <h3 className="viewer-titel">{name(offen)}</h3>
         {ausgeschaltet && offen.art !== "mitschrift" && (
           <Entfernen
@@ -343,7 +339,7 @@ export function Viewer(props: {
         )}
         <button
           type="button"
-          className="viewer-zurueck"
+          className="symbol symbol-kasten"
           title={t(vollbild ? "viewer.vollbild_verlassen" : "viewer.vollbild")}
           aria-label={t(
             vollbild ? "viewer.vollbild_verlassen" : "viewer.vollbild",

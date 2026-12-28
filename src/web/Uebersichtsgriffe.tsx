@@ -78,11 +78,14 @@ const BREITE_SCHRITT = 20;
 /** Die Mitte des Griffs liegt so weit rechts neben den Kästen, siehe `.randgriff`. */
 const NEBEN_DEN_KAESTEN = 10;
 
-/** Am rechten Rand der Übersicht. Der Wert ist die Breite beider Spalten in Pixeln, sie bleiben in der Mitte. */
-export function Randgriff() {
+/**
+ * Am rechten Rand der Übersicht und der Session (Ticket 603). Der Wert ist die Breite des Elternteils in Pixeln, es bleibt
+ * in der Mitte. Jede der beiden Ansichten merkt sich ihre eigene Breite.
+ */
+export function Randgriff({ ort }: { ort: "uebersicht" | "session" }) {
   const t = useT();
   const huelle = useRef<HTMLDivElement>(null);
-  const [gewaehlt, setGewaehlt] = useBreite("turned.uebersicht.breite", BREITE_MIN, Infinity);
+  const [gewaehlt, setGewaehlt] = useBreite(`turned.${ort}.breite`, BREITE_MIN, Infinity);
   /** Im schmaleren Fenster kleiner als die gewählte Breite. */
   const [sichtbar, setSichtbar] = useState(BREITE_STANDARD);
 
@@ -134,7 +137,7 @@ export function Randgriff() {
 
   return (
     <div ref={huelle} className="randgriff" onDoubleClick={() => { setGewaehlt(null); }}>
-      <Trennlinie name={t("start.breite")} wert={sichtbar} min={BREITE_MIN} ziehen={ziehen} taste={taste} />
+      <Trennlinie name={t(ort === "session" ? "session.breite" : "start.breite")} wert={sichtbar} min={BREITE_MIN} ziehen={ziehen} taste={taste} />
     </div>
   );
 }

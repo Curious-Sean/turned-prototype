@@ -11,6 +11,7 @@ import {
   type Materialtreue,
   type Pruefergebnis,
 } from "../shared/schemas";
+import { andereSprache } from "./textsprache";
 
 // Prüfung einer Frage vor der Anzeige, Ticket 15. Siehe 01-architektur.md, "Prüfung einer Frage vor der Anzeige":
 // Turny liefert mit jeder Lernzielfrage im Tag <fragedaten> einen Datensatz mit Lernziel, Eigenschaften und
@@ -68,6 +69,10 @@ export interface Pruefgrundlage {
   materialtreue: Materialtreue;
   /** Der Text an der Fundstelle: die Seite, bei Transkripten die Seite mit der Zeitmarke. null, wenn es sie nicht gibt. */
   stelleLesen: (beleg: Beleg) => string | null;
+  /** Ticket 507: der Text des ganzen Dokuments, für die Sprache einer Seite mit wenig Text. */
+  dokumentLesen?: (beleg: Beleg) => string;
+  /** Ticket 507: Turnys ganze Antwort, für die Sprache eines kurzen Bewertungspunkts. */
+  antwort?: string;
   /** Eine harte Vorgabe der Steuerung (Ticket 18): Die Frage trägt mindestens eine dieser Eigenschaften. Leer: keine. */
   verlangt?: FrageEigenschaft[];
   /** Kurznummer des anstehenden Lernziels, das die Vorgabe nennt (Ticket 92). Fehlt sie, gilt jedes Lernziel des Themas. */
@@ -111,10 +116,17 @@ export interface GepruefterPunkt {
   pruefergebnis: Pruefergebnis;
 }
 
+/**
+ * Ticket 507: Bewertungspunkte, deren Fundstelle eine andere Sprache hat, mit dem Text der Stelle. Der Code kann sie nicht
+ * vergleichen und lässt sie gelten, bis der Entscheider urteilt, siehe `fremdePunktePruefen`.
+ */
+export type FremdePunkte = { punkt: GepruefterPunkt; stelle: string; mangel: Mangel }[];
+
 export interface Pruefung {
   /** Leer heisst bestanden. */
   maengel: Mangel[];
   punkte: GepruefterPunkt[];
+  fremd: FremdePunkte;
   /** Genau ein Format. Ist es unklar, gilt Free Recall. */
   format: Format;
 }
@@ -139,7 +151,7 @@ function formatLesen(daten: FrageDaten): Format | null {
  * `nurZahlenAllein` (Ticket 437).
  */
 export function fragePruefen(daten: FrageDaten | null, grundlage: Pruefgrundlage): Pruefung {
-  if (!daten) return { maengel: [{ art: "datensatz_fehlt" }], punkte: [], format: { art: "free_recall" } };
+  if (!daten) return { maengel: [{ art: "datensatz_fehlt" }], punkte: [], fremd: [], format: { art: "free_recall" } };
   const maengel: Mangel[] = [];
   const format = formatLesen(daten);
   if (!format) maengel.push({ art: "format_unklar" });
@@ -155,6 +167,7 @@ export function fragePruefen(daten: FrageDaten | null, grundlage: Pruefgrundlage
     maengel.push({ art: "eigenschaft_fehlt", verlangt });
   }
 
+  const fremd: FremdePunkte = [];
   const punkte = daten.punkte.map((p, i): GepruefterPunkt => {
     const nr = i + 1;
     const konzept = p.konzept ?? null;
@@ -172,13 +185,21 @@ export function fragePruefen(daten: FrageDaten | null, grundlage: Pruefgrundlage
       maengel.push({ art: "fundstelle_unbekannt", punkt: nr, fundstelle: p.fundstelle });
       return { wortlaut: p.wortlaut, konzept, beleg, belege, pruefergebnis: "nicht_gestuetzt" };
     }
-    if (!kernwoerterStehenIn(p.wortlaut, stellen.join("\n"))) {
-      maengel.push({ art: "kernwoerter_fehlen", punkt: nr, fundstelle: p.fundstelle });
+    const stelle = stellen.join("\n");
+    const mangel: Mangel = { art: "kernwoerter_fehlen", punkt: nr, fundstelle: p.fundstelle };
+    const umfeld = { antwort: grundlage.antwort ?? "", dokument: beleg ? (grundlage.dokumentLesen?.(beleg) ?? "") : "" };
+    if (andereSprache({ text: p.wortlaut, umfeld: umfeld.antwort }, { text: stelle, umfeld: umfeld.dokument })) {
+      const punkt: GepruefterPunkt = { wortlaut: p.wortlaut, konzept, beleg, belege, pruefergebnis: "gestuetzt" };
+      fremd.push({ punkt, stelle, mangel });
+      return punkt;
+    }
+    if (!kernwoerterStehenIn(p.wortlaut, stelle)) {
+      maengel.push(mangel);
       return { wortlaut: p.wortlaut, konzept, beleg, belege, pruefergebnis: "nicht_gestuetzt" };
     }
     return { wortlaut: p.wortlaut, konzept, beleg, belege, pruefergebnis: "gestuetzt" };
   });
-  return { maengel, punkte, format: format ?? { art: "free_recall" } };
+  return { maengel, punkte, fremd, format: format ?? { art: "free_recall" } };
 }
 
 /** Die Prüfung als Zeilen für Turny, wenn der Code eine neue Frage anfordert. */

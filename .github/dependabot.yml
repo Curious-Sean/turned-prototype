@@ -15,6 +15,13 @@ updates:
       # Der PDF-Viewer Lector verlangt PDF.js 5.
       - dependency-name: pdfjs-dist
         update-types: ["version-update:semver-major"]
+  # Electron bringt Chromium mit, neue Fassungen schliessen dessen Lücken (Ticket 585).
+  - package-ecosystem: npm
+    directory: /desktop
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
   - package-ecosystem: github-actions
     directory: /
     schedule:

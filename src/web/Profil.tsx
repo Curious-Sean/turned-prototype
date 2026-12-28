@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { LERNZEITZIEL_GRENZEN, type Freund, type Lernzeitziel, type OffeneEinladung, type Profil, type ThemaKurz } from "../shared/schemas";
 import type { Schluessel } from "../shared/woerterbuch";
 import { blockieren, einladungAnlegen, einladungenLaden, einladungWiderrufen, freundeLaden, lernzeitzielAendern } from "./api";
@@ -9,7 +9,10 @@ import { Vorbilder } from "./Vorbilder";
 import { Icon } from "./Icon";
 import { gedaechtnisLesen, gedaechtnisSchreiben, passendeSaetze, satzWaehlen, type Satz } from "./turny-satz";
 import { SockenSymbol } from "./TurnyFigur";
+import { eintragZu, montagVon, RueckblickKasten, stufeText, useTagebuch, type TagebuchWahl } from "./Tagebuch";
+import { kalenderwoche } from "../shared/termine";
 import { DialogHintergrund } from "./DialogHintergrund";
+import { Zurueck } from "./Zurueck";
 
 // Ticket 38: Streak, Heatmap, Lernzeitziel und XP wie die Ansicht "Streak" im Mockup. Die Zahlen rechnet der Server
 // (GET /api/profil), hier steht nur die Anzeige.
@@ -102,8 +105,13 @@ export function Profilseite(props: {
   geaendert: () => void;
   zurueck: () => void;
   melden: (text: string, stoerung?: boolean) => void;
+  /** Ticket 582: zählt Änderungen am Tagebuch. */
+  tagebuchStand: number;
+  tagebuchGeaendert: () => void;
 }) {
   const t = useT();
+  /** Ticket 601: der Rückblick, der unter der Heatmap offen steht. */
+  const [rueckblick, setRueckblick] = useState<TagebuchWahl | null>(null);
   /** Wessen XP-Verlauf offen ist: der eigene oder der eines Freundes. */
   const [verlauf, setVerlauf] = useState<"du" | Freund | null>(null);
   const [freunde, setFreunde] = useState<Freund[]>([]);
@@ -127,10 +135,8 @@ export function Profilseite(props: {
   const n = String(profil.streak);
   return (
     <main className="streak-seite">
+      <Zurueck ziel="profil.zurueck" zurueck={props.zurueck} />
       <div className="streak-kopf">
-        <button type="button" className="symbol zurueck-kasten" onClick={props.zurueck} title={t("profil.zurueck")} aria-label={t("profil.zurueck")}>
-          <Icon name="arrow_back" groesse={20} />
-        </button>
         {streakAnzeigen && (
           <>
             <Icon name="local_fire_department-fill" groesse={24} className="flamme" />
@@ -170,8 +176,17 @@ export function Profilseite(props: {
       ) : (
         <>
           <section className="streak-karte streak-oben">
-            <Heatmap profil={profil} art={heatmapArt} setArt={setHeatmapArt} />
+            <Heatmap profil={profil} art={heatmapArt} setArt={setHeatmapArt} tagebuchStand={props.tagebuchStand} rueckblick={rueckblick} oeffnen={setRueckblick} />
             <Ziel profil={profil} setzen={() => { setZielOffen(true); }} />
+            {rueckblick && (
+              <RueckblickKasten
+                wahl={rueckblick}
+                heute={heute(profil)}
+                waehlen={setRueckblick}
+                geaendert={props.tagebuchGeaendert}
+                geloescht={() => { props.melden(t("loeschen.geloescht")); }}
+              />
+            )}
           </section>
           <Freunde profil={profil} freunde={freunde} oeffnen={setVerlauf} melden={props.melden} />
           <Vorbilder themen={props.themen} melden={props.melden} />
@@ -214,19 +229,36 @@ function sockenFarbe(n: number | null): string {
 /**
  * Ticket 307, entschieden am 21.12.2026 vom Gründer: Mit "Turny strickt Socken" (Ticket 469) schaltet die Person die Heatmap zwischen
  * aktiven Minuten und fertigen Socken pro Tag um. Ohne die Einstellung zeigt sie nur Minuten.
+ *
+ * Ticket 582: Der Hinweis zeigt auch Stufe und Satz aus dem Tagebuch, ein Punkt markiert Tage mit Eintrag.
+ * Ticket 601: Ein Tag und die Nummer einer Woche darunter öffnen den Rückblick unter der Heatmap.
  */
-function Heatmap(props: { profil: Profil; art: "minuten" | "socken"; setArt: (art: "minuten" | "socken") => void }) {
+function Heatmap(props: {
+  profil: Profil;
+  art: "minuten" | "socken";
+  setArt: (art: "minuten" | "socken") => void;
+  tagebuchStand: number;
+  rueckblick: TagebuchWahl | null;
+  oeffnen: (wahl: TagebuchWahl | null) => void;
+}) {
   const t = useT();
   const { stricken } = useEinstellungen();
   const { art, setArt } = props;
   const socken = stricken && art === "socken";
   const [gezeigt, setGezeigt] = useState<number | null>(null);
+  /** Ticket 607: Am Handy zeigt das erste Antippen nur die Wochenzahlen, ein Tipp daneben blendet sie aus. */
+  const [angetippt, setAngetippt] = useState(false);
+  const flaeche = useRef<HTMLDivElement>(null);
   const tage = props.profil.heatmap;
+  const tagebuch = useTagebuch(props.tagebuchStand);
+  const hatTage = tagebuch.some((e) => e.tagebuch?.art === "tag");
+  const block = useRef<HTMLDivElement>(null);
   const bisHeute = tage.filter((h) => h.minuten !== null);
   const summe = bisHeute.reduce((a, h) => a + (h.minuten ?? 0), 0);
   const sockenSumme = props.profil.sockenTage.reduce<number>((a, n) => a + (n ?? 0), 0);
   const heuteTag = heute(props.profil);
-  const text = (i: number) => {
+  const eintrag = (i: number) => eintragZu(tagebuch, "tag", tage[i]?.tag ?? "");
+  const lernen = (i: number) => {
     const h = tage[i];
     if (!h || h.minuten === null) return "";
     if (socken) {
@@ -238,9 +270,50 @@ function Heatmap(props: { profil: Profil; art: "minuten" | "socken"; setArt: (ar
       ? t("profil.tag_gelernt", { tag: tagKurz(t, h.tag), minuten: String(h.minuten) })
       : t("profil.tag_nicht", { tag: tagKurz(t, h.tag) });
   };
+  const text = (i: number) => {
+    const stufe = eintrag(i)?.stufe ?? null;
+    return stufe === null ? lernen(i) : `${lernen(i)} · ${stufeText(t, stufe)}`;
+  };
+  const satz = gezeigt === null ? "" : (eintrag(gezeigt)?.satz ?? "");
+  const offen = (art: TagebuchWahl["art"], datum: string) => props.rueckblick?.art === art && props.rueckblick.datum === datum;
+  /** Ein zweiter Klick schliesst den Rückblick wieder. */
+  const umschalten = (art: TagebuchWahl["art"], datum: string) => { props.oeffnen(offen(art, datum) ? null : { art, datum }); };
+  const wochen = tage.filter((h, i) => i % 7 === 0 && h.tag <= heuteTag).map((h) => montagVon(h.tag));
+  /** Ein Feld ist mit Tab erreichbar, die Pfeile gehen von dort weiter: hoch und runter ein Tag, seitlich eine Woche. */
+  const mitTab = gezeigt ?? bisHeute.length - 1;
+  const pfeil = (ereignis: KeyboardEvent, i: number) => {
+    const schritt = { ArrowUp: -1, ArrowDown: 1, ArrowLeft: -7, ArrowRight: 7 }[ereignis.key];
+    if (schritt === undefined) return;
+    ereignis.preventDefault();
+    block.current?.querySelector<HTMLButtonElement>(`[data-feld="${String(i + schritt)}"]`)?.focus();
+  };
+  const wochenDa = angetippt || props.rueckblick !== null;
+  useEffect(() => {
+    if (!angetippt) return;
+    const daneben = (e: PointerEvent) => {
+      if (!(e.target instanceof Node) || !flaeche.current?.contains(e.target)) setAngetippt(false);
+    };
+    document.addEventListener("pointerdown", daneben);
+    return () => { document.removeEventListener("pointerdown", daneben); };
+  }, [angetippt]);
+  /** Ohne Überfahren fängt der erste Tipp auf Raster oder Wochen den Klick ab. Die Tastatur (detail 0) geht durch. */
+  const ersterTipp = (e: MouseEvent) => {
+    if (wochenDa || e.detail === 0 || !window.matchMedia("(hover: none)").matches) return;
+    if (!(e.target instanceof Element) || !e.target.closest(".heatmap-raster, .heatmap-wochen")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setGezeigt(null);
+    setAngetippt(true);
+  };
   return (
-    <div className="heatmap-block">
-      <div className="heatmap" onMouseLeave={() => { setGezeigt(null); }}>
+    <div
+      className="heatmap-block"
+      ref={block}
+      onBlur={(e) => {
+        if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setGezeigt(null);
+      }}
+    >
+      <div className={wochenDa ? "heatmap wochen-da" : "heatmap"} ref={flaeche} onClickCapture={ersterTipp} onPointerLeave={(e) => { if (e.pointerType === "mouse") setGezeigt(null); }}>
         <div className="heatmap-tage" aria-hidden="true">
           <span>{t("profil.wochentag.1")}</span>
           <span />
@@ -274,14 +347,55 @@ function Heatmap(props: { profil: Profil; art: "minuten" | "socken"; setArt: (ar
             {tage.map((h, i) => (
               <li
                 key={h.tag}
-                aria-label={text(i) || undefined}
-                className={h.tag === heuteTag ? "heute" : undefined}
+                className={[h.tag === heuteTag ? "heute" : "", eintrag(i) ? "mit-eintrag" : "", offen("tag", h.tag) ? "gewaehlt" : ""].filter(Boolean).join(" ") || undefined}
                 style={{ background: socken ? sockenFarbe(props.profil.sockenTage[i] ?? null) : farbe(h.minuten) }}
-                onMouseEnter={() => { setGezeigt(i); }}
-                onClick={() => { setGezeigt(i); }}
-              />
+              >
+                {h.minuten !== null && (
+                  <button
+                    type="button"
+                    data-feld={i}
+                    tabIndex={i === mitTab ? 0 : -1}
+                    aria-label={[text(i), eintrag(i)?.satz].filter(Boolean).join(". ")}
+                    onPointerEnter={(e) => { if (e.pointerType === "mouse") setGezeigt(i); }}
+                    onFocus={() => { setGezeigt(i); }}
+                    onKeyDown={(e) => {
+                      pfeil(e, i);
+                    }}
+                    onClick={() => {
+                      setGezeigt(i);
+                      umschalten("tag", h.tag);
+                    }}
+                  />
+                )}
+              </li>
             ))}
           </ul>
+          <div className="heatmap-wochen">
+            {wochen.map((montag, i) => {
+              const name = t("tagebuch.woche_oeffnen", { nr: String(kalenderwoche(montag)) });
+              return (
+                <button
+                  key={montag}
+                  type="button"
+                  data-woche={i}
+                  tabIndex={i === wochen.length - 1 ? 0 : -1}
+                  className={[eintragZu(tagebuch, "woche", montag) ? "mit-eintrag" : "", offen("woche", montag) ? "gewaehlt" : ""].filter(Boolean).join(" ") || undefined}
+                  title={name}
+                  aria-label={name}
+                  aria-pressed={offen("woche", montag)}
+                  onKeyDown={(e) => {
+                    const schritt = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+                    if (schritt === undefined) return;
+                    e.preventDefault();
+                    block.current?.querySelector<HTMLButtonElement>(`[data-woche="${String(i + schritt)}"]`)?.focus();
+                  }}
+                  onClick={() => { umschalten("woche", montag); }}
+                >
+                  {kalenderwoche(montag)}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
       <span className="klein leise">
@@ -291,6 +405,12 @@ function Heatmap(props: { profil: Profil; art: "minuten" | "socken"; setArt: (ar
             ? t("profil.socken_summe", { n: String(sockenSumme) })
             : t("profil.durchschnitt", { minuten: String(Math.round(summe / Math.max(bisHeute.length, 1))) })}
       </span>
+      {hatTage && (
+        <div className="heatmap-hinweis klein">
+          {satz !== "" && <span className="heatmap-satz">{satz}</span>}
+          {gezeigt === null && <span className="leise heatmap-legende">{t("tagebuch.legende")}</span>}
+        </div>
+      )}
     </div>
   );
 }
@@ -501,10 +621,8 @@ function FreundVerlauf(props: {
 
   return (
     <section className="streak-karte">
+      <Zurueck ziel="profil.xp_zurueck" zurueck={props.schliessen} />
       <div className="xp-kopf">
-        <button type="button" className="symbol" onClick={props.schliessen} title={t("profil.xp_zurueck")} aria-label={t("profil.xp_zurueck")}>
-          <Icon name="arrow_back" groesse={20} />
-        </button>
         <h2>{t("freunde.xp_verlauf", { name })}</h2>
         <span className="klein leise">{t("profil.xp_woche", { xp: zahl(sprache, f.xpWoche) })}</span>
       </div>
@@ -552,10 +670,8 @@ function XpVerlauf(props: { profil: Profil; schliessen: () => void }) {
   const max = Math.max(1, ...p.xpTage);
   return (
     <section className="streak-karte">
+      <Zurueck ziel="profil.xp_zurueck" zurueck={props.schliessen} />
       <div className="xp-kopf">
-        <button type="button" className="symbol" onClick={props.schliessen} title={t("profil.xp_zurueck")} aria-label={t("profil.xp_zurueck")}>
-          <Icon name="arrow_back" groesse={20} />
-        </button>
         <h2>{t("profil.xp_verlauf")}</h2>
         <span className="klein leise">{t("profil.xp_woche", { xp: zahl(sprache, xpWoche(p)) })}</span>
       </div>

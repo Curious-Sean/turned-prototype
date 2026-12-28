@@ -1,10 +1,11 @@
 import { useState } from "react";
-import type { WiederholFolge } from "../shared/schemas";
+import type { Filterwerte, WiederholFolge } from "../shared/schemas";
 import { heuteIso, isoDatum, tageBis } from "../shared/termine";
 import { KARTEN_NACH_UHR, MINUTEN_JE_KARTE, uebersichtZeilen, type UebersichtDaten, type Zeile } from "../shared/wiederhol-filter";
 import type { Filterstand } from "./Filterwahl";
 import { Icon, type IconName } from "./Icon";
-import { imReiter, Listenkopf, type Reiter } from "./Listenkopf";
+import { SESSION_SYMBOL } from "./inhalt-symbole";
+import { imReiter, Listenkopf, type Neu, type Reiter } from "./Listenkopf";
 import { useT } from "./sprache";
 import { minutenText } from "./themenstand";
 
@@ -16,7 +17,7 @@ const ZEILEN_FUER_FILTERHINWEIS = 5;
 type Kartenzeile = Extract<Zeile, { art: "karten" }>;
 const istKarten = (z: Zeile): z is Kartenzeile => z.art === "karten";
 
-export const SYMBOL: Record<Zeile["art"], IconName> = { session: "forum", nacherzaehlung: "forum", karten: "style" };
+export const SYMBOL: Record<Zeile["art"], IconName> = { session: SESSION_SYMBOL, nacherzaehlung: SESSION_SYMBOL, karten: "style" };
 const TUN: Record<Zeile["art"], { symbol: IconName; name: "start.liste.fortfahren" | "start.nacherzaehlen" | "start.liste.wiederholen" }> = {
   session: { symbol: "play_arrow", name: "start.liste.fortfahren" },
   nacherzaehlung: { symbol: "edit_note", name: "start.nacherzaehlen" },
@@ -50,7 +51,7 @@ export function Schritte(props: { session: { schritte: number; schritteErledigt:
 }
 
 /** Die kleine Zeile unter dem Namen: "3 Karten, fällig seit gestern", "Atmung, offen seit 2 Tagen". */
-function useAngabe(): (z: Zeile, folge: WiederholFolge) => string {
+function useAngabe(ohneThema: boolean): (z: Zeile, folge: WiederholFolge) => string {
   const t = useT();
   const seit = (was: "faellig" | "zuletzt" | "offen" | "abgeschlossen" | "erstellt", wann: number) => {
     const tage = -tageBis(isoDatum(new Date(wann)), heuteIso());
@@ -63,9 +64,8 @@ function useAngabe(): (z: Zeile, folge: WiederholFolge) => string {
       const wann = folge === "erstellt" ? seit("erstellt", z.erstellt) : folge !== "lange" ? seit("faellig", z.faelligSeit) : z.zuletzt === null ? t("start.liste.zuletzt_nie") : seit("zuletzt", z.zuletzt);
       return `${karten}, ${wann}`;
     }
-    const thema = z.thema ?? t("wiederholen.session.ohne_thema");
-    if (folge === "erstellt") return `${thema}, ${seit("erstellt", z.erstellt)}`;
-    return `${thema}, ${z.art === "session" ? seit("offen", z.faelligSeit) : seit("abgeschlossen", Date.parse(z.session.abgeschlossenAm))}`;
+    const wann = folge === "erstellt" ? seit("erstellt", z.erstellt) : z.art === "session" ? seit("offen", z.faelligSeit) : seit("abgeschlossen", Date.parse(z.session.abgeschlossenAm));
+    return ohneThema ? wann : `${z.thema ?? t("wiederholen.session.ohne_thema")}, ${wann}`;
   };
 }
 
@@ -93,22 +93,26 @@ export function Uebersichtsliste(
   props: {
     daten: UebersichtDaten;
     filter: Filterstand;
+    /** Ticket 570: Die Liste gehört zu einem Thema. Sie ist kurz, zeigt alles und hat darum weder Lernphase noch Sortieren und Filtern. */
+    imThema?: boolean;
     reiter: Reiter;
     setReiter: (r: Reiter) => void;
     /** Öffnet die grosse Ansicht. null: Sie wäre leer. */
     vergroessern: (() => void) | null;
+    /** Ticket 569: das Plus am Reiter. */
+    neu: Neu;
   } & Listenaktionen,
 ) {
   const t = useT();
-  const angabe = useAngabe();
-  const { filter } = props;
-  const { werte } = filter;
+  const { filter, imThema = false } = props;
+  const angabe = useAngabe(imThema);
+  const werte: Filterwerte = imThema ? { ...filter.werte, eintraege: null, folge: "faellig" } : filter.werte;
   const [mehr, setMehr] = useState(false);
   const [mitAusgeblendeten, setMitAusgeblendeten] = useState(false);
   /** Die gewählten Themen. null: Es läuft keine Auswahl. */
   const [auswahl, setAuswahl] = useState<string[] | null>(null);
 
-  const { zeilen, ausgeblendet } = uebersichtZeilen(props.daten, werte, Date.now());
+  const { zeilen, ausgeblendet } = uebersichtZeilen(props.daten, werte, Date.now(), imThema);
   const alle = [...zeilen, ...ausgeblendet];
   const { vergroessern } = props;
   if (vergroessern === null) return null;
@@ -155,11 +159,11 @@ export function Uebersichtsliste(
     const tun = () => {
       if (z.art === "session") props.fortfahren(z.session.id);
       else if (z.art === "nacherzaehlung") props.nacherzaehlen(z);
-      else props.wiederholen([z.stapel], verborgen);
+      else props.wiederholen([z.stapel], verborgen || imThema);
     };
     return (
       <li key={z.schluessel} className={verborgen ? "start-zeile ausgeblendet" : "start-zeile"} data-hinweis={z === faellig ? "wiederholen" : undefined}>
-        {symbol(z, !verborgen)}
+        {symbol(z, !verborgen && !imThema)}
         <span className="start-zeile-name">
           <strong title={name}>{name}</strong>
           <span className="session-karte-thema">{angabe(z, werte.folge)}</span>
@@ -202,8 +206,9 @@ export function Uebersichtsliste(
           setMitAusgeblendeten(false);
         }}
         titel={t(alle.every(istKarten) ? "wiederholen.art.karten" : "wiederholen.art.sessions")}
-        filter={filter}
-        mitHinweis={zeilen.length > ZEILEN_FUER_FILTERHINWEIS}
+        filter={imThema ? null : filter}
+        mitHinweis={!imThema && zeilen.length > ZEILEN_FUER_FILTERHINWEIS}
+        neu={props.neu}
       />
       {(auswahl !== null || (reiter === "karten" && karten.length > 1)) && (
         <button type="button" className="link liste-mehrere" onClick={() => { setAuswahl(auswahl === null ? [] : null); }}>

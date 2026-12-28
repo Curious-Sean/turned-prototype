@@ -37,6 +37,18 @@ function systemBloecke(anfrage: unknown): string[] {
 const SKRIPT = { name: "skript.txt", daten: "Herzinsuffizienz hat viele Ursachen. ACE-Hemmer senken die Nachlast." };
 
 describe("Turny schlägt Lernziele vor", () => {
+  test("schlägt mit den Lernzielen Fachzeichen fürs Thema vor, die Wahl der Person geht vor (Ticket 555)", async () => {
+    u = await umgebungErstellen(["lernziele-vorschlag-fachzeichen.sse"]);
+    const cookie = await personAnmelden(u, "lena");
+    const themaId = await themaAnlegen(u, cookie, "Organische Chemie");
+    expect((await u.anfrage(`/api/themen/${themaId}/lernziele/vorschlag`, { cookie, body: {} })).status).toBe(200);
+    const thema = async () => themaSchema.parse(await (await u?.anfrage(`/api/themen/${themaId}`, { cookie }))?.json());
+    expect((await thema()).fachzeichen).toEqual(["strukturformeln"]);
+
+    await u.anfrage(`/api/themen/${themaId}`, { cookie, methode: "PATCH", body: { fachzeichen: [] } });
+    expect((await thema()).fachzeichen).toEqual([]);
+  });
+
   test("aus dem Material, jedes mit Denkstufe, woran man es erkennt und Fundstelle", async () => {
     u = await umgebungErstellen(["lernziele-vorschlag.sse"]);
     const cookie = await personAnmelden(u, "lena");
@@ -115,7 +127,7 @@ describe("Turny schlägt Lernziele vor", () => {
     expect(regelnRosa?.startsWith(`${REGELN_FUER_ALLE}\n\n`)).toBe(true);
     expect(regelnRosa).toContain("Schlage 3 bis 12 Lernziele vor");
     expect(regelnRosa).toContain(
-      '{"lernziele":[{"wortlaut":"...","denkstufe":"understand","erkennbarAn":"...","fundstelle":"D1 S. 3","grundlagen":[1],"gruppe":"..."}]}',
+      '{"lernziele":[{"wortlaut":"...","denkstufe":"understand","erkennbarAn":"...","fundstelle":"D1 S. 3","grundlagen":[1],"gruppe":"..."}],"fachzeichen":[]}',
     );
     expect(regelnRosa).toContain("Fertig ist der Vorschlag");
     expect(rahmenRosa).toContain("Weglassen: Kinderkardiologie");
@@ -265,6 +277,25 @@ describe("Turny schlägt weitere Lernziele vor, Ticket 274", () => {
     ]);
     const anfrage = JSON.stringify(u.api.anfragen[0]);
     expect(anfrage).toContain("<vorhandene_lernziele>\\n- Die Ursachen der Herzinsuffizienz nennen.\\n</vorhandene_lernziele>");
+  });
+
+  test("die Lernziele, die im Dialog Neues Thema erst als Entwurf stehen, schlägt Turny nicht noch einmal vor (Ticket 561)", async () => {
+    u = await umgebungErstellen(["lernziele-vorschlag.sse"]);
+    const cookie = await personAnmelden(u, "wera");
+    const themaId = await themaAnlegen(u, cookie, "Herzinsuffizienz");
+    await hochladen(u, cookie, themaId, SKRIPT);
+
+    const antwort = await u.anfrage(`/api/themen/${themaId}/lernziele/vorschlag`, {
+      cookie,
+      body: { entwuerfe: ["die Ursachen der Herzinsuffizienz nennen"] },
+    });
+
+    const vorschlag = lernzielVorschlagListeSchema.parse(await antwort.json());
+    expect(vorschlag.map((v) => v.wortlaut)).toEqual([
+      "erklären, warum ACE-Hemmer bei Herzinsuffizienz helfen",
+      "für einen Fall die passende Therapie wählen",
+    ]);
+    expect(JSON.stringify(u.api.anfragen[0])).toContain("<vorhandene_lernziele>\\n- die Ursachen der Herzinsuffizienz nennen\\n</vorhandene_lernziele>");
   });
 
   test("findet Turny nichts Weiteres, ist der Vorschlag leer und kein Fehler", async () => {

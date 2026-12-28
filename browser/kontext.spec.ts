@@ -83,9 +83,11 @@ test("der Reiter Dokumente schaltet Dokumente erst nach der Warnung aus, an sofo
   ]);
 });
 
-test("der Schalter Nach Plan im aufgeklappten Plan schaltet nach der Warnung auf freies Lernen und wieder zurück (Ticket 180, 347)", async ({ person: { page } }) => {
+test("der Schalter Nach Plan im Reiter Plan schaltet nach der Warnung auf freies Lernen und wieder zurück (Ticket 180, 347)", async ({ person: { page } }) => {
   await sessionStarten(page);
-  await page.getByRole("button", { name: de["session.plan"], exact: true }).click();
+  const planReiter = page.getByRole("tab", { name: de["schritt.reiter.plan"], exact: true });
+  const antwortReiter = page.getByRole("tab", { name: de["schritt.reiter.antwort"], exact: true });
+  await planReiter.click();
   const schalter = page.getByRole("switch", { name: de["session.diese_session"] });
   await expect(schalter).toHaveAttribute("aria-checked", "true");
   const frei = page.getByRole("textbox", { name: de["frei.eingabe"] });
@@ -95,15 +97,18 @@ test("der Schalter Nach Plan im aufgeklappten Plan schaltet nach der Warnung auf
   await expect(page.getByText(de["session.diese_session_warnung_grund"])).toBeVisible();
   await page.getByRole("button", { name: de["kontext.ausschalten"] }).click();
   await expect(schalter).toHaveAttribute("aria-checked", "false");
-  await expect(frei).toBeVisible();
-  // Ticket 347: Statt des Netzes zeigt die Karte des Plans, dass die Person frei lernt.
+  // Ticket 347: Statt des Pfads zeigt der Reiter, dass die Person frei lernt.
   await expect(page.getByText(de["session.plan_aus"])).toBeVisible();
+  await antwortReiter.click();
+  await expect(frei).toBeVisible();
+  await planReiter.click();
 
   await schalter.click();
   await expect(schalter).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByText(de["session.plan_aus"])).toBeHidden();
+  await antwortReiter.click();
   await expect(frei).toBeHidden();
   await expect(page.locator(".zug-frage")).toBeVisible();
-  await expect(page.getByText(de["session.plan_aus"])).toBeHidden();
 });
 
 test("Dokument hinzufügen öffnet die Suche im Vollbild; eine geholte Notiz steht danach unter Notizen in der Session (Ticket 200, 244)", async ({ person: { page } }) => {

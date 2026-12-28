@@ -30,6 +30,14 @@ export function plusTage(d: Date, n: number): Date {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
 }
 
+/** Die Nummer der Kalenderwoche nach ISO 8601, in der `iso` (JJJJ-MM-TT) liegt: Woche 1 enthält den 4. Januar. */
+export function kalenderwoche(iso: string): number {
+  const tag = new Date(`${iso}T00:00:00Z`);
+  // Der Donnerstag entscheidet, zu welchem Jahr die Woche gehört.
+  tag.setUTCDate(tag.getUTCDate() + 3 - ((tag.getUTCDay() + 6) % 7));
+  return Math.floor((tag.getTime() - Date.UTC(tag.getUTCFullYear(), 0, 1)) / (7 * 86_400_000)) + 1;
+}
+
 /** Ganze Kalendertage von `heute` bis `datum`, beide JJJJ-MM-TT. Negativ, wenn `datum` vorbei ist. */
 export function tageBis(datum: string, heute: string): number {
   // In UTC gerechnet, so hat jeder Tag 24 Stunden, auch bei der Zeitumstellung.

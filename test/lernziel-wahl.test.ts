@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { zumSpeichern, type ZielEntwurf } from "../src/web/LernzielWahl";
+import { mitVorschlag, zumSpeichern, type ZielEntwurf } from "../src/web/LernzielWahl";
 
 // Was der Dialog "Neues Thema" aus Vorschlägen, Häkchen und eigenen Lernzielen zum Speichern schickt.
 
@@ -31,4 +31,17 @@ describe("zumSpeichern", () => {
       { wortlaut: "ein EKG selbst befunden", denkstufe: "understand", erkennbarAn: "", grundlagen: [] },
     ]);
   });
+});
+
+// Ticket 561: Nach "Zurück" kommt ein Dokument dazu, und Turny schlägt noch einmal vor.
+test("mitVorschlag: ein neuer Vorschlag lässt eigene und abgewählte Lernziele stehen, seine Grundlagen zeigen auf ihn selbst", () => {
+  const bisher = [ziel("A", { an: false }), ziel("B", { eigen: true })];
+  const neu = [ziel("C"), ziel("D", { grundlagen: [0] })];
+
+  expect(mitVorschlag(bisher, neu).map((z) => [z.wortlaut, z.an, z.eigen, z.grundlagen])).toEqual([
+    ["A", false, false, []],
+    ["B", true, true, []],
+    ["C", true, false, []],
+    ["D", true, false, [2]],
+  ]);
 });

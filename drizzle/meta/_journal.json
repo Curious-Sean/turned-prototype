@@ -1247,6 +1247,104 @@
       "when": 1798296246379,
       "tag": "0177_slim_master_chief",
       "breakpoints": true
+    },
+    {
+      "idx": 178,
+      "version": "7",
+      "when": 1798351329774,
+      "tag": "0178_chubby_war_machine",
+      "breakpoints": true
+    },
+    {
+      "idx": 179,
+      "version": "7",
+      "when": 1798380161475,
+      "tag": "0179_cool_violations",
+      "breakpoints": true
+    },
+    {
+      "idx": 180,
+      "version": "7",
+      "when": 1798385964244,
+      "tag": "0180_flaky_mentallo",
+      "breakpoints": true
+    },
+    {
+      "idx": 181,
+      "version": "7",
+      "when": 1798386201362,
+      "tag": "0181_rich_justin_hammer",
+      "breakpoints": true
+    },
+    {
+      "idx": 182,
+      "version": "7",
+      "when": 1798386212561,
+      "tag": "0182_puzzling_stephen_strange",
+      "breakpoints": true
+    },
+    {
+      "idx": 183,
+      "version": "7",
+      "when": 1798391737675,
+      "tag": "0183_wooden_sentry",
+      "breakpoints": true
+    },
+    {
+      "idx": 184,
+      "version": "7",
+      "when": 1798393632902,
+      "tag": "0184_modern_vindicator",
+      "breakpoints": true
+    },
+    {
+      "idx": 185,
+      "version": "7",
+      "when": 1798396388651,
+      "tag": "0185_lame_kitty_pryde",
+      "breakpoints": true
+    },
+    {
+      "idx": 186,
+      "version": "7",
+      "when": 1798400529579,
+      "tag": "0186_flaky_killraven",
+      "breakpoints": true
+    },
+    {
+      "idx": 187,
+      "version": "7",
+      "when": 1798405231803,
+      "tag": "0187_busy_dark_phoenix",
+      "breakpoints": true
+    },
+    {
+      "idx": 188,
+      "version": "7",
+      "when": 1798409056330,
+      "tag": "0188_little_ultron",
+      "breakpoints": true
+    },
+    {
+      "idx": 189,
+      "version": "7",
+      "when": 1798410879790,
+      "tag": "0189_wide_sprite",
+      "breakpoints": true
+    },
+    {
+      "idx": 190,
+      "version": "7",
+      "when": 1798461253853,
+      "tag": "0190_bent_bug",
+      "breakpoints": true
+    },
+    {
+      "idx": 191,
+      "version": "7",
+      "when": 1798477711026,
+      "tag": "0191_turned_zuruecksetzen",
+      "breakpoints": true
     }
   ]
 }

@@ -6,17 +6,17 @@ import { Eckgriff } from "./Eckgriff";
 import { Icon } from "./Icon";
 import { useT } from "./sprache";
 
-// Ticket 222: das Nebenfenster. Alles, was nicht zum Lerngespräch gehört, läuft hier: Grobfrage, Feinfrage und das
-// Gespräch nach einer Abweichung, die Nebenfrage, die Zwischenfrage und das Gespräch im Planmodus. Es steht im rechten
-// Bereich unter den Reitern, in "Deine Antwort" und im "Viewer". Siehe 04-oberflaeche.md, "Nebenfenster".
-// Ticket 321: Nebenfrage und Planmodus stehen zuerst in einer Karte unter der Nachricht (Nebenkarte.tsx). Hier stehen
-// sie, wenn die Person die Karte angeheftet hat, und zum Nachlesen.
+// Ticket 222: das Nebenfenster für Nebenfrage und Zwischenfrage. Es steht im rechten Bereich unter den Reitern, in "Deine
+// Antwort" und im "Viewer". Siehe 04-oberflaeche.md, "Nebenfenster". Das Gespräch zum Plan und nach einer Abweichung steht
+// seit Ticket 554 als Block im Verlauf (Nebenblock.tsx).
+// Ticket 321: Die Nebenfrage steht zuerst in einer Karte unter der Nachricht (Nebenkarte.tsx). Hier steht sie, wenn die
+// Person die Karte angeheftet hat, und zum Nachlesen.
 
 /** Geschlossen, angedockt unter den Reitern oder über den ganzen rechten Bereich. */
 export type Nebengroesse = "zu" | "normal" | "gross";
 
 /** Was im Nebenfenster steht, für die kleine Überschrift vor jedem Abschnitt. */
-export type Nebenart = "plan" | "abweichung" | "nebenfrage" | "zwischenfrage";
+export type Nebenart = "nebenfrage" | "zwischenfrage";
 
 /**
  * Der Rahmen des Nebenfensters. Geschlossen bleibt der Inhalt im Dokument, damit die Zwischenfrage ihre Uhr behält.
@@ -39,7 +39,7 @@ export function Nebenfenster(props: {
     <>
       {props.groesse === "zu" && props.wartet && (
         <div className="nebenfenster-wartet" role="status">
-          <Icon name="forum" groesse={17} />
+          <Icon name="contact_support" groesse={17} />
           <span className="wachsen">{t("neben.wartet")}</span>
           <button
             type="button"
@@ -52,7 +52,7 @@ export function Nebenfenster(props: {
       )}
       <section className={`nebenfenster nebenfenster-${props.groesse}`} aria-label={t("neben.titel")} hidden={props.groesse === "zu"}>
         <div className="nebenfenster-kopf">
-          <Icon name="forum" groesse={17} />
+          <Icon name="contact_support" groesse={17} />
           <span className="nebenfenster-titel">{t("neben.titel")}</span>
           <span className="wachsen klein leise">{t("neben.ausserhalb")}</span>
           <button
@@ -89,8 +89,6 @@ export function Nebenfenster(props: {
 }
 
 const MARKE = {
-  plan: "planmodus.titel",
-  abweichung: "neben.art.abweichung",
   nebenfrage: "nebenfrage.titel",
   zwischenfrage: "neben.art.zwischenfrage",
 } as const;

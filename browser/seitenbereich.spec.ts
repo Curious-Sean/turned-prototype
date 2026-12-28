@@ -18,7 +18,7 @@ async function dialogOeffnen(page: Page, thema: string) {
   const nav = await leisteOeffnen(page);
   await nav.getByRole("button", { name: thema, exact: true }).click();
   const dokumente = page.getByRole("region", { name: de["dokumente.titel"] });
-  await dokumente.getByRole("button", { name: de["dokumente.hochladen"] }).click();
+  await dokumente.getByRole("button", { name: de["start.erstellen.dokument"] }).click();
   return { dokumente, dialog: page.getByRole("dialog", { name: de["upload.titel"] }) };
 }
 

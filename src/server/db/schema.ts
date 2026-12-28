@@ -3,6 +3,8 @@ import type { GespeicherteEtappe } from "../aufgabe";
 import type { WeitererBeleg } from "../versuch";
 import type { Mangel } from "../fragepruefung";
 import type { VerlaufsEintrag } from "../gateway";
+import type { Planstand } from "../planaenderung";
+import type { ThemaFachzeichen } from "../../shared/fachzeichen";
 import type { Abrufantwort, ExaktVorschlag, ELearningNeueFassung, ThemaAusELearning, Zitat } from "../../shared/schemas";
 import type { ELearningFassung, KopieInhalt } from "../e-learning-fassung";
 import {
@@ -26,10 +28,14 @@ import {
   unique,
   uniqueIndex,
   uuid,
+  type PgTableExtraConfigValue,
 } from "drizzle-orm/pg-core";
 import {
   abfrageAbstandSchema,
   anbieterSchema,
+  chatgptSchema,
+  type ChatGptErgebnis,
+  type ChatGptModell,
   claudeCodeModellSchema,
   dienstVonTurnedSchema,
   dienstSchema,
@@ -70,6 +76,9 @@ import {
   FUER_THEMA_ALLE,
   type FuerThema,
   mitschriftAbschnittSchema,
+  tagebuchArtSchema,
+  type PlanungZeit,
+  type TagebuchStufe,
   terminArtSchema,
   todoPrioritaetSchema,
   todoZustandSchema,
@@ -213,6 +222,11 @@ export const person = pgTable("person", {
    * eingelesen werden. Jev bekommt ihn an die Beschreibung der Option "bildmodell" angehängt. Leer: kein Satz.
    */
   bildkriterium: text("bildkriterium").notNull().default(""),
+  /**
+   * Ticket 562, entschieden am 27.12.2026 vom Gründer: "Mistral OCR verwenden". Aus: Keine Seite geht an Mistral, weder über
+   * den Schlüssel der Person noch über den von turned. Ein gespeicherter Schlüssel bleibt stehen.
+   */
+  mistralOcr: boolean("mistral_ocr").notNull().default(true),
   /**
    * Ticket 359, entschieden am 22.12.2026 vom Gründer: "Tag endet um", Ortszeit. Bis dahin gelten Tages-Todos, siehe
    * src/server/tages-todos.ts. Standard Mitternacht.
@@ -379,8 +393,18 @@ export const skizze = pgTable(
      */
     dokumentId: uuid("dokument_id").references(() => dokument.id, { onDelete: "set null" }),
     seite: integer("seite"),
+    /**
+     * Ticket 577: der Ordner im Thema des Dokuments, in den die Person die Skizze einer Seite legte. Zieht das Dokument in
+     * ein anderes Thema, gilt er nicht mehr, siehe GET /api/skizzen.
+     */
+    ordnerId: uuid("ordner_id"),
   },
   (t) => [
+    foreignKey({
+      name: "skizze_ordner_fk",
+      columns: [t.ordnerId, t.personId],
+      foreignColumns: [ordner.id, ordner.personId],
+    }),
     // Der Fremdschlüssel nennt person_id nicht mit, sonst leerte das Löschen des Dokuments auch sie. Ob das Dokument der
     // Person gehört, prüft POST /api/skizzen als die Person.
     check("skizze_seite_mit_dokument", sql`(${t.dokumentId} IS NULL OR ${t.seite} >= 1)`),
@@ -440,8 +464,8 @@ export const nachricht = pgTable(
      */
     arbeitsschritte: jsonb("arbeitsschritte").$type<Arbeitsschritt[]>().notNull().default([]),
     /**
-     * Ticket 222: Die Nachricht gehört zum Gespräch im Planmodus oder nach einer Abweichung und steht im Nebenfenster.
-     * Leer im Lerngespräch und bei Nachrichten aus der Zeit davor.
+     * Die Nachricht gehört zum Nebenkontext, zum Gespräch über den Plan oder nach einer Abweichung (Tickets 222 und 554):
+     * ein grauer Block im Verlauf, den Turny beim Lernen nicht liest. Leer im Lerngespräch.
      */
     neben: text("neben", { enum: werteliste(nebenSchema.options) }),
   },
@@ -458,7 +482,9 @@ export const nachricht = pgTable(
       name: "nachricht_schritt_fk",
       columns: [t.schrittId, t.personId],
       foreignColumns: [schritt.id, schritt.personId],
-    }).onDelete("cascade"),
+      // Ticket 553: Ein unterbrochenes Stück trägt schon Gespräch. Fällt es beim Ordnen des Plans weg, bleibt das Gespräch.
+      // In der Migration als SET NULL (schritt_id): person_id bleibt.
+    }).onDelete("set null"),
     foreignKey({
       name: "nachricht_skizze_fk",
       columns: [t.skizzeId, t.personId],
@@ -502,8 +528,8 @@ export const tokenverbrauch = pgTable(
     /**
      * Wer den Aufruf bezahlt hat, ADR 0007, Ticket 51. Das Kostenlimit zählt nur Aufrufe im Modus "turned".
      * Leere `kosten_dollar` gibt es im Modus "eigenerSchluessel", wenn der Modellkatalog für das Modell keinen Preis
-     * nennt, bei Jev (Anbieter "typesafe"), wenn seine Antwort keine Tokens meldet (Ticket 133), und im Modus "claudeCode"
-     * (Ticket 466) immer: Das Abo rechnet nicht nach Tokens ab.
+     * nennt, bei Jev (Anbieter "typesafe"), wenn seine Antwort keine Tokens meldet (Ticket 133), und in den Modi
+     * "claudeCode" (Ticket 466) und "chatgpt" (Ticket 584) immer: Das Abo rechnet nicht nach Tokens ab.
      */
     modus: text("modus", { enum: werteliste(modusSchema.options) }).notNull().default("turned"),
     zeitpunkt: timestamp("zeitpunkt", { withTimezone: true }).notNull().defaultNow(),
@@ -521,6 +547,11 @@ export const tokenverbrauch = pgTable(
  * (02-datenmodell.md, "Ordnung", Ticket 98); `oberordnerId` leer heisst: oberste Ebene. Dass ein Ordner nie in sich
  * selbst liegt, auch nicht über Unterordner, prüft ordner.ts beim Verschieben.
  * `reihenfolge` ordnet alle Ordner einer Person in der Seitenleiste, Geschwister in dieser Reihenfolge; ein neuer kommt ans Ende.
+ *
+ * Ticket 577: Mit `themaId` ist es ein Ordner innerhalb dieses Themas, für dessen Sessions, eigene Notizen und Skizzen.
+ * Der Trigger `ordner_im_selben_thema` (Migration dieses Tickets) hält die Regel für alle Tabellen mit Ordner: Eine Zeile
+ * liegt nur in einem Ordner desselben Themas, ohne Thema nur in einem gewöhnlichen Ordner. Die Rolle der App darf
+ * `thema_id` eines Ordners nicht ändern, darum genügt die Prüfung an der Zeile, die hineinkommt.
  */
 export const ordner = pgTable(
   "ordner",
@@ -530,6 +561,8 @@ export const ordner = pgTable(
       .notNull()
       .references(() => person.id, { onDelete: "cascade" }),
     oberordnerId: uuid("oberordner_id"),
+    /** Ticket 577: das Thema, in dem der Ordner liegt. Leer bei einem gewöhnlichen Ordner. */
+    themaId: uuid("thema_id"),
     name: text("name").notNull(),
     reihenfolge: integer("reihenfolge").notNull(),
     angelegtAm: timestamp("angelegt_am", { withTimezone: true }).notNull().defaultNow(),
@@ -541,7 +574,7 @@ export const ordner = pgTable(
     /** Ticket 190: Ordner oder Thema, mit dem die Zeile in den Papierkorb ging. Leer, wenn die Person sie selbst löschte. */
     geloeschtMit: uuid("geloescht_mit"),
   },
-  (t) => [
+  (t): PgTableExtraConfigValue[] => [
     index("ordner_person_id_idx").on(t.personId),
     // Ziel der Fremdschlüssel von thema, notiz, dokument und ordner: alles liegt nur in einem Ordner derselben Person.
     unique("ordner_id_person_id_eindeutig").on(t.id, t.personId),
@@ -551,6 +584,12 @@ export const ordner = pgTable(
       columns: [t.oberordnerId, t.personId],
       foreignColumns: [t.id, t.personId],
     }),
+    index("ordner_thema_id_idx").on(t.themaId),
+    foreignKey({
+      name: "ordner_thema_fk",
+      columns: [t.themaId, t.personId],
+      foreignColumns: [thema.id, thema.personId],
+    }).onDelete("cascade"),
   ],
 );
 
@@ -591,7 +630,10 @@ export const notiz = pgTable(
     geaendertAm: timestamp("geaendert_am", { withTimezone: true }).notNull().defaultNow(),
     /** Das Thema, in dem die Notiz liegt. Löscht die Person das Thema, bleibt die Notiz. */
     themaId: uuid("thema_id"),
-    /** Ticket 98: der Ordner, in dem die Notiz liegt. Thema und Ordner beide leer: unter "Nicht zugeordnet". */
+    /**
+     * Ticket 98: der Ordner, in dem die Notiz liegt. Thema und Ordner beide leer: unter "Nicht zugeordnet". Mit Thema ist
+     * es ein Ordner dieses Themas (Ticket 577).
+     */
     ordnerId: uuid("ordner_id"),
     /**
      * Ticket 104: die Antwort von Turny, aus der die Notiz über "Speichern" entstand. Leer bei einer Notiz, die die
@@ -622,7 +664,6 @@ export const notiz = pgTable(
     }).onDelete("cascade"),
     unique("notiz_id_person_id_eindeutig").on(t.id, t.personId),
     unique("notiz_herkunft_eindeutig").on(t.herkunftNachrichtId),
-    check("notiz_ein_ort", sql`${t.themaId} IS NULL OR ${t.ordnerId} IS NULL`),
     foreignKey({
       name: "notiz_ordner_fk",
       columns: [t.ordnerId, t.personId],
@@ -776,6 +817,10 @@ export const thema = pgTable(
     rahmenAn: boolean("rahmen_an").notNull().default(true),
     /** Ticket 420: Zahlen, die Turny zur Umschreibung unter Exakt-Werte im Material fand, siehe src/server/exakt-werte.ts. */
     exaktVorschlaege: jsonb("exakt_vorschlaege").$type<ExaktVorschlag[]>().notNull().default([]),
+    /** Ticket 555: Fachzeichen, die Turned mit den Lernzielen nach dem Material vorschlug, siehe src/server/fachzeichen.ts. */
+    fachzeichenVorschlag: jsonb("fachzeichen_vorschlag").$type<ThemaFachzeichen[]>().notNull().default([]),
+    /** Ticket 555: die Wahl der Person in "Rahmen". Leer heisst: Der Vorschlag gilt. */
+    fachzeichen: jsonb("fachzeichen").$type<ThemaFachzeichen[]>(),
     kurzbeschreibung: text("kurzbeschreibung").notNull().default(""),
     /** Ticket 42: Startwerte und ausgeblendete Knöpfe, wenn das Thema als Kopie eines E-Learnings entstand. Sonst leer. */
     eLearning: jsonb("e_learning").$type<ThemaAusELearning>(),
@@ -807,6 +852,68 @@ export const thema = pgTable(
   ],
 );
 
+/** Ticket 583: wann die Person lernen kann, eine Zeile je Person (`planungZeitSchema`). Gehört zu keinem Thema. */
+export const planung = pgTable("planung", {
+  personId: text("person_id")
+    .primaryKey()
+    .references(() => person.id, { onDelete: "cascade" }),
+  von: date("von", { mode: "string" }),
+  bis: date("bis", { mode: "string" }),
+  gesperrt: jsonb("gesperrt").$type<PlanungZeit["gesperrt"]>().notNull(),
+  /** Leer: keine Grenze (Ticket 594). */
+  maxStunden: real("max_stunden"),
+  ausnahmen: jsonb("ausnahmen").$type<PlanungZeit["ausnahmen"]>().notNull(),
+  /** Reserve von 20 Prozent der Lernzeit, zu Beginn an (Ticket 598). */
+  reserve: boolean("reserve").notNull().default(true),
+});
+
+/**
+ * Ticket 583: der Teil der Planung zu einem Thema: Stunden, Ziel und Umsetzung in den Worten der Person. Je Thema
+ * höchstens einer ausserhalb des Papierkorbs. Turny, die Suche und Freunde lesen diese Tabelle nie.
+ */
+export const planungThema = pgTable(
+  "planung_thema",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    personId: text("person_id")
+      .notNull()
+      .references(() => person.id, { onDelete: "cascade" }),
+    themaId: uuid("thema_id").notNull(),
+    /** Schätzung der Person. Leer: noch nicht eingegeben. */
+    stunden: real("stunden"),
+    zielErkennbar: text("ziel_erkennbar").notNull().default(""),
+    zielWichtig: text("ziel_wichtig").notNull().default(""),
+    zielNutzen: text("ziel_nutzen").notNull().default(""),
+    zielProblem: text("ziel_problem").notNull().default(""),
+    hindernisse: text("hindernisse").notNull().default(""),
+    pruefer: text("pruefer").notNull().default(""),
+    ausloeser: text("ausloeser").notNull().default(""),
+    vorankommen: text("vorankommen").notNull().default(""),
+    naechsterSchritt: text("naechster_schritt").notNull().default(""),
+    /**
+     * Der Tag, an dem der Teil entstand oder aus dem Papierkorb zurückkam. Ein Termin, der davor endete, bringt ihn nicht
+     * in den Papierkorb (src/server/planung.ts).
+     */
+    termineAb: date("termine_ab", { mode: "string" }).notNull(),
+    /** Der Tag, an dem die Person einen Endtermin des Themas mit "Erledigt" abhakte (Ticket 595). Der Termin selbst ist gelöscht. */
+    erledigtAm: date("erledigt_am", { mode: "string" }),
+    angelegtAm: timestamp("angelegt_am", { withTimezone: true }).notNull().defaultNow(),
+    /** Papierkorb wie bei `notiz`, siehe `papierkorb.ts`. */
+    geloeschtAm: timestamp("geloescht_am", { withTimezone: true }),
+  },
+  (t) => [
+    unique("planung_thema_id_person_id_eindeutig").on(t.id, t.personId),
+    uniqueIndex("planung_thema_je_thema_idx")
+      .on(t.personId, t.themaId)
+      .where(sql`${t.geloeschtAm} IS NULL`),
+    foreignKey({
+      name: "planung_thema_thema_fk",
+      columns: [t.themaId, t.personId],
+      foreignColumns: [thema.id, thema.personId],
+    }).onDelete("cascade"),
+  ],
+);
+
 /**
  * Ein Termin: Prüfung, Abgabe, Lerntermin, persönlicher Meilenstein oder übriger Termin, siehe 02-datenmodell.md.
  * Ticket 389, entschieden am 22.12.2026 vom Gründer: Thema oder keines, Priorität wie beim Todo, Anfang und optional
@@ -833,8 +940,23 @@ export const termin = pgTable(
     endeDatum: date("ende_datum", { mode: "string" }),
     endeUhrzeit: time("ende_uhrzeit"),
     angelegtAm: timestamp("angelegt_am", { withTimezone: true }).notNull().defaultNow(),
+    /** Ticket 583: der Teil der Planung, der diesen Lerntermin eintrug. Ein neuer Vorschlag ersetzt die künftigen davon. */
+    planungThemaId: uuid("planung_thema_id"),
+    /** Ticket 583: mit diesem Teil der Planung liegt der Termin im Papierkorb. Leer ausserhalb. */
+    geloeschtMit: uuid("geloescht_mit"),
   },
   (t) => [
+    // Vergangene Lerntermine bleiben, wenn der Teil der Planung endgültig weg ist. Die Migration nennt nur diese Spalte.
+    foreignKey({
+      name: "termin_planung_fk",
+      columns: [t.planungThemaId, t.personId],
+      foreignColumns: [planungThema.id, planungThema.personId],
+    }).onDelete("set null"),
+    foreignKey({
+      name: "termin_geloescht_mit_fk",
+      columns: [t.geloeschtMit, t.personId],
+      foreignColumns: [planungThema.id, planungThema.personId],
+    }).onDelete("cascade"),
     check("termin_endzeit_nur_mit_enddatum", sql`${t.endeUhrzeit} IS NULL OR ${t.endeDatum} IS NOT NULL`),
     check("termin_ende_nach_anfang", sql`${t.endeDatum} IS NULL OR ${t.endeDatum} >= ${t.datum}`),
     index("termin_person_id_idx").on(t.personId, t.datum),
@@ -912,6 +1034,8 @@ export const externerKalender = pgTable(
     name: text("name").notNull(),
     /** Beginn des letzten Abrufs. Gesetzt vor dem Abruf, so lesen zwei offene Tabs nicht zugleich. */
     abgerufenAm: timestamp("abgerufen_am", { withTimezone: true }).notNull().defaultNow(),
+    /** Ticket 594: Der letzte Abruf ist gescheitert. Die Planung sagt es, der Grund steht nirgends. */
+    veraltet: boolean("veraltet").notNull().default(false),
     angelegtAm: timestamp("angelegt_am", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -1416,7 +1540,8 @@ export const session = pgTable(
     themaId: uuid("thema_id"),
     /**
      * Ticket 340, entschieden am 21.12.2026 vom Gründer: der Ordner einer Session ohne Thema. Leer heisst oberste Ebene.
-     * Eine Session mit Thema liegt unter ihrem Thema und hat keinen eigenen Ordner.
+     * Bei einer Session mit Thema ist es ein Ordner dieses Themas, leer direkt unter dem Thema (Ticket 577, entschieden
+     * am 27.12.2026 vom Gründer).
      */
     ordnerId: uuid("ordner_id"),
     name: text("name").notNull(),
@@ -1516,14 +1641,13 @@ export const session = pgTable(
       columns: [t.themaId, t.personId],
       foreignColumns: [thema.id, thema.personId],
     }).onDelete("cascade"),
-    // Ticket 340: mit person_id, wie bei thema_ordner_fk. Ein Ordner gehört nur zu Sessions ohne Thema.
+    // Ticket 340: mit person_id, wie bei thema_ordner_fk.
     foreignKey({
       name: "session_ordner_fk",
       columns: [t.ordnerId, t.personId],
       foreignColumns: [ordner.id, ordner.personId],
     }),
     index("session_ordner_id_idx").on(t.ordnerId),
-    check("session_thema_oder_ordner", sql`${t.themaId} IS NULL OR ${t.ordnerId} IS NULL`),
   ],
 );
 
@@ -1761,6 +1885,29 @@ export const claudeCodeZugang = pgTable("claude_code_zugang", {
     .references(() => person.id, { onDelete: "cascade" }),
   modellGut: text("modell_gut", { enum: werteliste(claudeCodeModellSchema.options) }).notNull(),
   modellGuenstig: text("modell_guenstig", { enum: werteliste(claudeCodeModellSchema.options) }).notNull(),
+  geaendertAm: timestamp("geaendert_am", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
+ * Ticket 584, ADR 0014: "Sign in with ChatGPT". Höchstens eine Zeile pro Person. Bei "angemeldet" und "abgelaufen" gilt der
+ * Modus "ChatGPT". Nach dem Abmelden bleibt die Zeile ohne Token, denn OpenAI verlangt bei der nächsten Anmeldung mit
+ * demselben Konto dieselbe `client_id`. `geheimnis`: Token, Kennung und E-Mail-Adresse des ChatGPT-Kontos, verschlüsselt mit
+ * AES-256-GCM.
+ */
+export const chatgptZugang = pgTable("chatgpt_zugang", {
+  personId: text("person_id")
+    .primaryKey()
+    .references(() => person.id, { onDelete: "cascade" }),
+  stand: text("stand", { enum: werteliste(chatgptSchema.shape.stand.options) }).notNull(),
+  clientId: text("client_id").notNull(),
+  geheimnis: text("geheimnis").notNull(),
+  modelle: jsonb("modelle").$type<ChatGptModell[]>().notNull(),
+  /** Leer, solange OpenAI keine Modellliste geliefert hat. */
+  modellGut: text("modell_gut"),
+  modellGuenstig: text("modell_guenstig"),
+  /** Der Selbsttest nach der Anmeldung. Danach richtet sich, was das Gateway an OpenAI schickt. */
+  ergebnisse: jsonb("ergebnisse").$type<ChatGptErgebnis[]>().notNull(),
+  geprueftAm: timestamp("geprueft_am", { withTimezone: true }),
   geaendertAm: timestamp("geaendert_am", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -2168,6 +2315,46 @@ export const lernhandlung = pgTable(
 );
 
 /**
+ * Ticket 554: eine Planänderung von Turny an seiner Nachricht, mit dem Plan davor und danach, für "Rückgängig"
+ * (planaenderung.ts, 02-datenmodell.md, "planaenderung").
+ */
+export const planaenderung = pgTable(
+  "planaenderung",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    personId: text("person_id")
+      .notNull()
+      .references(() => person.id, { onDelete: "cascade" }),
+    sessionId: uuid("session_id").notNull(),
+    nachrichtId: uuid("nachricht_id").notNull(),
+    vorher: jsonb("vorher").$type<Planstand>().notNull(),
+    nachher: jsonb("nachher").$type<Planstand>().notNull(),
+    /** Je Schritt die Einschätzung vor der Änderung, damit ein gelöschter Schritt sie beim Zurücknehmen wieder bekommt. */
+    einschaetzungen: jsonb("einschaetzungen").$type<Record<string, string>>().notNull(),
+    /** Grundlagen, die Turny mit der Änderung angelegt hat. "Rückgängig" legt sie in den Papierkorb. */
+    neueLernziele: uuid("neue_lernziele").array().notNull(),
+    zeitpunkt: timestamp("zeitpunkt", { withTimezone: true }).notNull().defaultNow(),
+    /** null: Die Änderung gilt. */
+    rueckgaengigAm: timestamp("rueckgaengig_am", { withTimezone: true }),
+  },
+  (t) => [
+    index("planaenderung_person_id_idx").on(t.personId),
+    index("planaenderung_session_id_idx").on(t.sessionId),
+    unique("planaenderung_nachricht_eindeutig").on(t.nachrichtId),
+    foreignKey({
+      name: "planaenderung_session_fk",
+      columns: [t.sessionId, t.personId],
+      foreignColumns: [session.id, session.personId],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "planaenderung_nachricht_fk",
+      columns: [t.nachrichtId, t.personId],
+      foreignColumns: [nachricht.id, nachricht.personId],
+    }).onDelete("cascade"),
+  ],
+);
+
+/**
  * Eine Nebenfrage über "Turny fragen", Ticket 120 (02-datenmodell.md, "nebenfrage"). Sie steht ausserhalb des
  * Hauptchats: Turny fragt einmal zurück, die Person nennt ihren Gedanken, dann antwortet Turny. Nie bewertet.
  */
@@ -2214,6 +2401,41 @@ export const nebenfrage = pgTable(
       columns: [t.gedankeSkizzeId, t.personId],
       foreignColumns: [skizze.id, skizze.personId],
     }).onDelete("set null"),
+  ],
+);
+
+/**
+ * Ein Rückblick der Person auf einen Tag oder eine Woche (Ticket 582, GLOSSARY "Tagebucheintrag"). Je Tag und je Woche
+ * höchstens einer ausserhalb des Papierkorbs. Turny, die Suche mit freiem Text und Freunde lesen diese Tabelle nie.
+ */
+export const tagebuch = pgTable(
+  "tagebuch",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    personId: text("person_id")
+      .notNull()
+      .references(() => person.id, { onDelete: "cascade" }),
+    art: text("art", { enum: werteliste(tagebuchArtSchema.options) }).notNull(),
+    /** Der Tag, bei einer Woche ihr Montag. */
+    datum: date("datum", { mode: "string" }).notNull(),
+    /** Die Antworten wie in `tagebuchAntwortenSchema`, leer heisst nicht beantwortet. */
+    stufe: integer("stufe").$type<TagebuchStufe>(),
+    satz: text("satz").notNull().default(""),
+    prioritaeten: text("prioritaeten").notNull().default(""),
+    fokus: text("fokus").notNull().default(""),
+    gelungen: text("gelungen").notNull().default(""),
+    hindernis: text("hindernis").notNull().default(""),
+    vorhaben: text("vorhaben").notNull().default(""),
+    angelegtAm: timestamp("angelegt_am", { withTimezone: true }).notNull().defaultNow(),
+    /** Papierkorb wie bei `notiz`, siehe `papierkorb.ts`. */
+    geloeschtAm: timestamp("geloescht_am", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("tagebuch_je_tag_idx")
+      .on(t.personId, t.art, t.datum)
+      .where(sql`${t.geloeschtAm} IS NULL`),
+    check("tagebuch_stufe", sql`${t.stufe} BETWEEN 1 AND 5`),
+    check("tagebuch_woche_ab_montag", sql`${t.art} <> 'woche' OR extract(isodow FROM ${t.datum}) = 1`),
   ],
 );
 
@@ -2471,7 +2693,7 @@ export const mitschriftBlock = pgTable(
  * Eine Änderung an der Mitschrift, vom System an einem Block, Ticket 28 (02-datenmodell.md, "aenderung"), oder von Hand, siehe `standVorher`. `vorher` leer: Das System hat den
  * Block neu angelegt. Wird der Block gelöscht, bleibt die Zeile mit leerem Block, damit sichtbar bleibt, woher etwas kam.
  * `nachrichtId`: die Antwort von Turny, die die Person mit "In die Mitschrift" schickte. Leer beim Nachführen.
- * Ticket 137: `stelleVorher` und `stelleNachher` gesetzt heisst, "Neu gruppieren" hat den Block innerhalb seines Abschnitts
+ * Ticket 137: `stelleVorher` und `stelleNachher` gesetzt heisst, "Neu gruppieren" vor Ticket 201 hat den Block innerhalb seines Abschnitts
  * verschoben, von Stelle zu Stelle ab 1. Der Inhalt blieb dabei gleich, `vorher` und `nachher` sind derselbe Text.
  */
 export const aenderung = pgTable(
@@ -2498,9 +2720,10 @@ export const aenderung = pgTable(
     bloeckeNachher: jsonb("bloecke_nachher").$type<NotizBlock[]>(),
     anker: text("anker"),
     /**
-     * Ticket 263: nur bei einer Änderung der Person von Hand. Die ganze Mitschrift davor, damit der Zurück-Knopf auch sie
+     * Ticket 263: bei einer Änderung der Person von Hand. Die ganze Mitschrift davor, damit der Zurück-Knopf auch sie
      * zurücknimmt. `anker` und die Blöcke bleiben dann leer. `zeitpunkt` ist das letzte Speichern: Schreibt die Person ohne
      * Pause weiter, bleibt es eine Änderung.
+     * Ticket 201: auch bei "Neu ordnen", ein Lauf ist eine Änderung. `anker` ist dann der erste geänderte Block.
      */
     standVorher: jsonb("stand_vorher").$type<{ inhalt: NotizBlock[]; anfaenge: string[]; angehaengt: string[] }>(),
     zeitpunkt: timestamp("zeitpunkt", { withTimezone: true }).notNull().defaultNow(),

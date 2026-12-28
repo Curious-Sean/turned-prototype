@@ -1,0 +1,120 @@
+# Turned as a Mac app
+
+Turned runs in its own window. You do not need Docker, Node.js or a terminal. This is a first attempt for testers, and nobody has opened it on a Mac yet: please report what does not work.
+
+You need macOS 13 or later and about 2 GB of free space.
+
+## Installing
+
+1. **Find out which chip your Mac has.** Open the Apple menu at the top left, then "About This Mac". "Chip" with a name like "Apple M2" means Apple chip. "Processor" with "Intel" means Intel.
+2. **Get the file.** You receive it from the person who runs the test. Only open it if it comes from them.
+   - Apple chip: `Turned-0.4.0-Mac-Apple-Chip.zip`
+   - Intel: `Turned-0.4.0-Mac-Intel.zip`
+3. **Unpack it.** Double-click the file, if your browser has not unpacked it already. You get the program "Turned".
+4. **Move "Turned" to the "Applications" folder.** Do this before you open it for the first time.
+5. **Open it once.** Double-click "Turned". macOS blocks it, because Apple has not checked this program. That check, called notarization, needs a paid account with Apple. Close the message. Do not choose "Move to Trash".
+6. **Allow it.** Open "System Settings", then "Privacy & Security", and scroll down. Next to the message about Turned, click "Open Anyway" and confirm. macOS can ask for your password. Apple describes the steps [here](https://support.apple.com/en-us/102445). From then on, a double-click is enough.
+7. **Create your account.** Type a username. Turned shows a start password once. Copy it, click "Continue to sign-in", sign in with it and choose your own password.
+8. **Connect a language model.** Turny needs one to answer. Follow "Entering API keys" or "ChatGPT plan instead of an API key" in the [README](../README.md#entering-api-keys). The sign-in at OpenAI opens in your normal browser. Return to Turned afterwards. For a Claude subscription, see [Claude Code](#claude-code).
+
+The first start takes longer because Turned sets up its database. When you speak an answer for the first time, macOS asks whether Turned may use the microphone. You can change this later in "System Settings", "Privacy & Security", "Microphone".
+
+macOS can ask for access to "Turned Safe Storage" in your keychain, the password store of macOS. Turned keeps the key there that encrypts the sign-in data of its window. Choose "Always Allow". The question can return with each new version. If you decline, you may have to sign in again.
+
+## Claude Code
+
+Turny can run through Claude Code, Anthropic's program, and use your Claude subscription. In Turned, choose "Claude" when you connect a language model, or open "Settings", "Models and keys", "Language model".
+
+- **You already have Claude Code.** Turned finds it and uses it as it is. If it is not signed in, click "Sign in to Claude Code". If it is too old, Turned offers its own copy and leaves yours unchanged.
+- **You do not have it.** Click "Get Claude Code". Turned downloads about 130 MB directly from Anthropic, checks Anthropic's signature and the checksum, and only then starts it. A checksum is a number that changes when a file changes.
+- **Signing in.** Anthropic's sign-in page opens in your browser. Turned does not see your login. Afterwards Turned continues by itself.
+- **Updates.** Turned keeps its own copy up to date while you use it.
+- **Removing it.** Switch Claude Code off, close Turned and delete `~/Library/Application Support/Turned/claude-code`. You stay signed in to Claude Code on this computer. To sign out, run `claude auth logout` with that program before you delete it.
+
+It is not clearly regulated whether Anthropic allows the subscription to be used in third-party programs. In the worst case, Anthropic suspends your account.
+
+## Study reminders
+
+Turned can remind you to study. This is off at first. Open "Settings", "Learning", turn on "Remind me to study" and choose a time. macOS asks whether Turned may send notifications. Choose "Allow".
+
+- **How it works.** launchd, the scheduler of macOS, starts Turned briefly at that time. Turned checks whether your study time goal is still open, shows one notification and closes again. Nothing runs in between. If the Mac was asleep, the reminder comes when it wakes up. If it was off, it comes after you log in. For this, Turned also starts briefly at each login.
+- **When it stays silent.** You reached your goal, you already got a reminder today, or a session is open. With a weekly goal, one minute of studying is enough for that day.
+- **If nothing appears.** In "System Settings", check that "Notifications" allows Turned, that Turned may run in the background under "General", "Login Items", and that no Focus is on. If you moved Turned to another folder, turn the reminder off and on again.
+
+The choice applies to your account on this Mac. If several people use Turned under the same account, the goal of the person who studied last counts.
+
+## Closing
+
+Close the window or press Cmd+Q. Turned then stops its server and database, which can take a few seconds. Unlike many Mac programs, Turned does not keep running without a window. After a crash or a power cut, Turned continues with the last saved state the next time it starts.
+
+## Your data
+
+Everything is in one folder: `~/Library/Application Support/Turned`. In Turned, open it with "File", "Open data folder".
+
+| Name | Content |
+|---|---|
+| `datenbank` | Accounts, topics, learning progress |
+| `ablage` | Uploaded documents |
+| `turned.env` | Secrets. Without this file, neither the database nor stored API keys can be opened. |
+| `sicherungen` | Copies of the database that Turned makes before an update changes it. It keeps the last three. |
+| `protokoll` | Logs |
+| `erinnerung.json`, `lernstand.json` | Study reminder: your choice, the day of the last one, the last check and until when your goal is reached. No names, no content. |
+| `claude-code` | Claude Code, only if Turned downloaded it for you |
+| `fenster` | Browser data of the window |
+
+Turned does not encrypt the folder. Anyone who can use your Mac account can read it.
+
+**Backing up.** Close Turned and copy the whole folder.
+
+**Restoring.** Close Turned and replace the folder with your copy.
+
+**Going back after a failed update.** Close Turned. Rename `datenbank` to `datenbank-alt`. Move the newest folder from `sicherungen` here and name it `datenbank`. Then install the earlier version of Turned.
+
+Do not copy the folder between Windows and a Mac. The two databases sort text differently, and the copy can give wrong results.
+
+## New version
+
+There are no automatic updates. Close Turned, unpack the new file and replace "Turned" in "Applications". macOS blocks the new version once more, so repeat steps 5 and 6. Your data stays. If the new version changes the database, Turned makes a copy first. An older version does not open data from a newer one.
+
+You see your version under "Settings", "Help".
+
+## Forgotten password
+
+Open "Help" in the menu bar, then "Forgotten password". Enter your username, and Turned shows a new start password. Your documents and learning progress stay.
+
+## Uninstalling
+
+If you use the study reminder, turn it off first. This removes the file `~/Library/LaunchAgents/ch.turned.app.erinnerung.plist`. If the file stays behind, it does no harm, and you can delete it yourself.
+
+Move "Turned" from "Applications" to the Trash. Your data stays in `~/Library/Application Support/Turned`. Delete the folder yourself if you no longer need it.
+
+## Limits
+
+- "Photo from phone" does not work, because the phone cannot reach this computer.
+- Other people cannot use this installation from their computers.
+- Do not run Turned twice with the same data folder, for example from two computers through a synchronised folder.
+
+## Licences
+
+In Turned, open them with "Help", "Licences". The licences of Electron and Chromium are one folder above, in `LICENSE.electron.txt` and `LICENSES.chromium.html`.
+
+## Building the files
+
+This works on Linux. You need Node.js 22.18 or later and `rcodesign`, version 0.29.0, from the project [apple-codesign](https://github.com/indygreg/apple-platform-rs/releases/tag/apple-codesign%2F0.29.0). Macs with an Apple chip only start signed programs, and Apple's own tool for signing runs only on a Mac.
+
+Download `apple-codesign-0.29.0-x86_64-unknown-linux-musl.tar.gz` into a folder outside this repository and check it before you unpack it. `sha256sum` must show this value, which is also next to the file on the release page:
+
+```
+dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002
+```
+
+Then build both files, with the path to the unpacked program in `RCODESIGN`:
+
+```
+npm ci
+cd desktop
+npm ci
+RCODESIGN=/path/to/rcodesign npm run bauen:mac
+```
+
+The files end up in `desktop/ergebnis`. The build signs the program ad hoc, which means without a certificate. It then checks every program in the package: architecture, libraries, required macOS version and signature. It stops if anything is wrong. This does not replace a test on a Mac, where `codesign --verify --deep --strict --verbose=2 /Applications/Turned.app` checks the signature with Apple's own tool.

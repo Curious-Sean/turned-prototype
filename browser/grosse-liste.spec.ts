@@ -67,13 +67,13 @@ test("zwei Gruppen mit kurzen Angaben, ein Thema klappt zu seinen Karten auf, de
   await expect(page.getByRole("tooltip")).toContainText(de["grosse_liste.legende"]);
   await bilder(page, "farbcode");
 
-  await liste.getByRole("button", { name: new RegExp(`^${de["wiederholen.art.karten"]}`) }).click();
+  await liste.getByRole("button", { name: new RegExp(`^${de["wiederholen.art.karten"]}\\s*\\d`) }).click();
   await expect(dran).toHaveCount(3);
   await liste.getByRole("button", { name: de["start.liste.filtern"] }).click();
   await bilder(page, "filter");
   await liste.getByRole("button", { name: de["leiste.suche.klein"] }).click();
   await listeVergroessern(page);
-  await expect(liste.getByRole("button", { name: new RegExp(`^${de["wiederholen.art.karten"]}`) })).toHaveAttribute("aria-pressed", "true");
+  await expect(liste.getByRole("button", { name: new RegExp(`^${de["wiederholen.art.karten"]}\\s*\\d`) })).toHaveAttribute("aria-pressed", "true");
 });
 
 test("Karten aus mehreren Themen auswählen, danach geht es zurück in die grosse Ansicht", async ({ person: { page } }) => {

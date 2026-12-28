@@ -6,7 +6,7 @@
 
 /** Die Namen der Seitenleiste, die abgeschnitten sein können. */
 const NAMEN = [
-  ".leiste .thema-name",
+  ".leiste .thema-name .text",
   ".leiste .ordner-name .text",
   ".leiste .session-name .text",
   ".leiste .notiz-name",

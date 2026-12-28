@@ -3,7 +3,7 @@ import { URHEBER, type Betreiber } from "../shared/betreiber";
 import type { Schluessel } from "../shared/woerterbuch";
 import { BuchAngaben } from "./ProbePdfs";
 import { betreiberLaden } from "./api";
-import { LIZENZEN, SOFTWARE } from "./software";
+import { LIZENZEN, SOFTWARE, VORLAGEN } from "./software";
 import { useT } from "./sprache";
 
 /** Ticket 41: das Foto aus dem Impressum des Mockups, von turned selbst ausgeliefert (src/web/public/impressum/). */
@@ -17,7 +17,7 @@ const FOTO = "/impressum/sean-oppliger.jpg";
 export function Impressum() {
   const t = useT();
   const liste = LIZENZEN.map((lizenz) => {
-    const pakete = SOFTWARE.filter((s) => s.lizenz === lizenz).map((s) => s.paket);
+    const pakete = [...SOFTWARE, ...VORLAGEN].filter((s) => s.lizenz === lizenz).map((s) => s.paket);
     return `${pakete.join(", ")} (${t(`impressum.lizenz.${lizenz}` as Schluessel)})`;
   }).join(", ");
   const [stand, setStand] = useState<{ betreiber: Betreiber | null } | "laedt" | "fehler">("laedt");
@@ -38,9 +38,10 @@ export function Impressum() {
       <p>{t("impressum.haftung.text")}</p>
       <p>{t("impressum.haftung.links")}</p>
       <h2>{t("impressum.urheberrecht.titel")}</h2>
-      <p>{t("impressum.urheberrecht.text")}</p>
+      <p>{t("impressum.urheberrecht.text", { name: URHEBER.name })}</p>
       <section aria-label={t("impressum.software.titel")}>
         <p>{t("impressum.software.text", { liste })}</p>
+        <p>{t("impressum.schaltplaene")}</p>
       </section>
       <section aria-label={t("impressum.probe.titel")}>
         <p>

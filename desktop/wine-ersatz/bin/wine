@@ -1,0 +1,12 @@
+#!/usr/bin/env node
+// Ticket 585: Ersatz für Wine beim Bau unter Linux. electron-builder startet Wine nur, damit eine Vorstufe der
+// Installationsdatei das Programm zum Deinstallieren schreibt. Dieselbe Datei liest electron-builder unter macOS ohne Wine
+// aus der Vorstufe, und genau das ruft dieses Skript auf.
+import { createRequire } from "node:module";
+import { basename, dirname, join } from "node:path";
+
+const [installer] = process.argv.slice(2);
+if (!installer?.endsWith(".exe")) throw new Error(`Unerwarteter Aufruf: ${process.argv.slice(2).join(" ")}`);
+const bauer = createRequire(import.meta.url).resolve("app-builder-lib");
+const { UninstallerReader } = createRequire(bauer)("./targets/nsis/nsisUtil.js");
+await UninstallerReader.exec(installer, join(dirname(installer), `${basename(installer, "exe")}__uninstaller.exe`));

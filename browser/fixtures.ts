@@ -440,3 +440,9 @@ export async function listeVergroessern(page: Page): Promise<Locator> {
   await expect(liste.getByRole("button", { name: de["leiste.suche.klein"] })).toBeVisible();
   return liste;
 }
+
+/** Ticket 570: Die Themenseite zeigt alle Sessions oder Karten erst nach "Gross öffnen" im Startkasten. */
+export async function imThemaGross(page: Page, art: "sessions" | "karten"): Promise<void> {
+  await page.locator(".startkasten").getByRole("button", { name: de["leiste.suche.gross"] }).click();
+  await page.getByRole("group", { name: de["thema.umschalter"] }).getByRole("button", { name: de[`wiederholen.art.${art}`], exact: true }).click();
+}

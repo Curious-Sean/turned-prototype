@@ -1,9 +1,11 @@
 import { HINWEISE, hinweiseAn, hinweiseSchalten, hinweiseZuruecksetzen, zaehlerAn, zaehlerSchalten } from "./Hinweise";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Schluessel } from "../shared/woerterbuch";
 import { useT } from "./sprache";
+import { Ablaufbereich } from "./Ablaeufe";
 import { Icon } from "./Icon";
 import { demoStarten } from "./Demo";
+import { Erklaerfilm } from "./Erklaerfilm";
 
 /**
  * Die häufigen Fragen aus den Einstellungen des Mockups, in seiner Reihenfolge. `datenschutz`: Die Antwort endet wie dort
@@ -16,6 +18,8 @@ const FAQ = [
   // Ticket 252: nicht im Mockup. Pause und Abschliessen stehen im Pomodoro, die Hilfe nennt den Ort.
   { id: "pause" },
   { id: "wiederholung" },
+  // Ticket 564, entschieden am 27.12.2026 vom Gründer: nicht im Mockup.
+  { id: "suche" },
   { id: "steuern" },
   { id: "nebenfenster" },
   { id: "ki_richtig" },
@@ -24,6 +28,8 @@ const FAQ = [
   { id: "kosten" },
 ] as const satisfies readonly { id: string; datenschutz?: true }[];
 
+
+const VERSION = import.meta.env.VITE_APP_VERSION as string | undefined;
 
 type FaqId = (typeof FAQ)[number]["id"];
 
@@ -37,14 +43,27 @@ export function Hilfebereich(props: {
   impressumOeffnen: () => void;
   /** Ticket 283: Die Überschrift steht schon über dem Bereich. */
   ohneTitel?: boolean;
+  /** Ticket 610: Ohne Modell startet die Demo nicht, der Eintrag führt dann zum Verbinden. null: noch nicht geladen. */
+  demoGeht: boolean | null;
+  verbinden: () => void;
 }) {
   const t = useT();
   const [faqOffen, setFaqOffen] = useState(false);
+  const [filmZuEnde, setFilmZuEnde] = useState(false);
+  const starten = useRef<HTMLButtonElement>(null);
   const [offeneFrage, setOffeneFrage] = useState<FaqId | null>(null);
   return (
     <>
       {!props.ohneTitel && <span className="einstellungen-bereich">{t("hilfe.titel")}</span>}
       <div className="hilfe" role="group" aria-label={t("hilfe.titel")}>
+        {/* Ticket 563, entschieden am 27.12.2026 vom Gründer: der Erklärfilm zuoberst, danach geht es zur Demo. */}
+        <Erklaerfilm
+          ende={() => {
+            setFilmZuEnde(true);
+            starten.current?.focus();
+          }}
+        />
+        <Ablaufbereich />
         <button
           type="button"
           className="hilfe-eintrag"
@@ -93,9 +112,9 @@ export function Hilfebereich(props: {
         )}
         {/* Ticket 315, entschieden vom Gründer am 21.12.2026: statt Demo-Tour und Demo die Hinweise zum Nachlesen. */}
         {/* Ticket 493: startet die Demo von vorn, auch mitten in einer laufenden. */}
-        <button type="button" className="hilfe-eintrag" onClick={demoStarten}>
-          <Icon name="play_circle" groesse={18} className="leise-symbol" />
-          <span className="wachsen">{t("hilfe.demo")}</span>
+        <button ref={starten} type="button" className={filmZuEnde ? "hilfe-eintrag film-weiter" : "hilfe-eintrag"} disabled={props.demoGeht === null} onClick={props.demoGeht === false ? props.verbinden : demoStarten}>
+          <Icon name={props.demoGeht === false ? "key" : "play_circle"} groesse={18} className="leise-symbol" />
+          <span className="wachsen">{t(props.demoGeht === false ? "verbinden.titel" : "hilfe.demo")}</span>
         </button>
         <HinweiseNachlesen />
         <button type="button" className="hilfe-eintrag" onClick={props.datenschutzOeffnen}>
@@ -106,6 +125,8 @@ export function Hilfebereich(props: {
           <Icon name="info" groesse={18} className="leise-symbol" />
           <span className="wachsen">{t("hilfe.impressum")}</span>
         </button>
+        {/* Ticket 585: aus package.json, siehe vite.config.ts. Das Schaufenster hat keine Version. */}
+        {VERSION !== undefined && <span className="hilfe-version klein leise">{t("hilfe.version", { version: VERSION })}</span>}
       </div>
     </>
   );
@@ -120,7 +141,7 @@ function HinweiseNachlesen() {
   return (
     <details className="hilfe-hinweise">
       <summary className="hilfe-eintrag">
-        <Icon name="tour" groesse={18} className="leise-symbol" />
+        <Icon name="signpost" groesse={18} className="leise-symbol" />
         <span className="wachsen">{t("hilfe.hinweise")}</span>
         <Icon name="expand_more" groesse={18} className="leise-symbol" />
       </summary>

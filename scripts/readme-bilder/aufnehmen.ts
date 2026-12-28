@@ -324,8 +324,8 @@ async function bilder(b: Browser): Promise<void> {
     }],
     ["lernplan", 560, async (page) => {
       await zurSession(page);
-      await page.getByRole("button", { name: en["session.plan"], exact: true }).click();
-      await page.getByRole("button", { name: en["netz.vergroessern"], exact: true }).click();
+      await page.getByRole("tab", { name: en["schritt.reiter.plan"], exact: true }).click();
+      await page.getByRole("button", { name: en["session.plan_vergroessern"], exact: true }).click();
     }],
   ];
   for (const [bild, hoehe, oeffnen] of ansichten) {

@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   COUNTDOWN_SEKUNDEN_MAX,
   COUNTDOWN_SEKUNDEN_MIN,
@@ -23,10 +23,13 @@ import {
   type Modus,
   type Profil,
 } from "../shared/schemas";
+import { UHRZEIT, type Erinnerung, type ErinnerungZugang } from "../shared/erinnerung";
 import type { Schluessel } from "../shared/woerterbuch";
-import { beispieldokumenteLaden, bildkriteriumVorschlagen, blockierteLaden, DATEN_EXPORT, dienstschluesselLaden, einstellungenAendern, entblocken, kontoLoeschen, modellzugangLaden } from "./api";
+import { beispieldokumenteLaden, bildkriteriumVorschlagen, blockierteLaden, DATEN_EXPORT, dienstschluesselLaden, einstellungenAendern, entblocken, kontoLoeschen, modellzugangLaden, turnedZuruecksetzen, type Ergebnis } from "./api";
+import { browserZuruecksetzen } from "./zuruecksetzen";
 import { Anweisungen } from "./Anweisungen";
-import { Dienstschluesselbereich, Modellbereich } from "./Modellzugang";
+import { SCHAUFENSTER } from "./Einrichten";
+import { Dienstschluesselbereich, Modellbereich, turnyVerbunden } from "./Modellzugang";
 import { Hilfebereich } from "./Hilfe";
 import { useEscape } from "./escape";
 import { GUTTUN_ANKER, Guttunliste } from "./Guttun";
@@ -36,6 +39,12 @@ import { useSprache, useT } from "./sprache";
 import { Icon, type IconName } from "./Icon";
 import { angepassteMinuten, minutenText } from "./themenstand";
 import { signaltonSpielen } from "./signalton";
+
+declare global {
+  interface Window {
+    turnedErinnerung?: ErinnerungZugang;
+  }
+}
 
 /** Was die Person im Fenster "Einstellungen" wählt und was Ansichten tief unten lesen, etwa die Zwischenfrage. */
 export type Einstellungen = Pick<
@@ -61,6 +70,7 @@ export type Einstellungen = Pick<
   | "uebersichtAusgeblendet"
   | "leitlinienWebsites"
   | "bildkriterium"
+  | "mistralOcr"
   | "tagEndetUm"
   | "zeitfaktor"
   | "ressourcen"
@@ -90,6 +100,7 @@ const STANDARD: Einstellungen = {
   uebersichtAusgeblendet: [],
   leitlinienWebsites: [],
   bildkriterium: "",
+  mistralOcr: true,
   tagEndetUm: "00:00",
   zeitfaktor: 1,
   ressourcen: [],
@@ -142,7 +153,8 @@ const BEREICHSNAME: Record<Bereich, Schluessel> = {
  * Kostenlimits dieser Woche (Ticket 38) und "Abmelden" (Ticket 248); die Energie ist eine Schätzung ohne Quelle,
  * siehe `KWH_PRO_MILLION_TOKENS` in src/server/profil.ts. Der Benutzername ist nur zu sehen, ihn vergibt der Gründer.
  * "Konto löschen" im Bereich "Daten" fragt einmal nach, weist dabei auf "Meine Daten herunterladen" hin und verlangt
- * das Passwort (Ticket 165); erst dann löscht der Server alles sofort und endgültig.
+ * das Passwort (Ticket 165); erst dann löscht der Server alles sofort und endgültig. "Turned zurücksetzen" darüber fragt
+ * ebenso (Ticket 623).
  */
 export function Einstellungsfenster(props: {
   /** Ticket 38: Verbrauch für die Kacheln im Konto, `null` solange er lädt. */
@@ -177,10 +189,8 @@ export function Einstellungsfenster(props: {
   useEffect(() => {
     if (anker) document.getElementById(anker)?.scrollIntoView({ block: "start" });
   }, [anker]);
-  const [loeschenFragen, setLoeschenFragen] = useState(false);
-  const [loescht, setLoescht] = useState(false);
-  const [passwort, setPasswort] = useState("");
-  const [passwortFalsch, setPasswortFalsch] = useState(false);
+  // Ticket 623: "Auch Einstellungen zurücksetzen", vorgewählt.
+  const [auchEinstellungen, setAuchEinstellungen] = useState(true);
   const [hintergrund, setHintergrund] = useState(props.hintergrund);
   const [gescheitert, setGescheitert] = useState(false);
   const e = props.einstellungen;
@@ -205,22 +215,6 @@ export function Einstellungsfenster(props: {
     const neu = hintergrund.trim();
     if (neu === props.hintergrund) return;
     setGescheitert(!(await props.hintergrundSpeichern(neu)));
-  }
-
-  async function loeschen() {
-    setLoescht(true);
-    setPasswortFalsch(false);
-    const ergebnis = await kontoLoeschen(passwort);
-    setLoescht(false);
-    if (ergebnis.ok) props.kontoGeloescht();
-    else if (ergebnis.code === "falsches_passwort") setPasswortFalsch(true);
-    else props.melden(t("fehler.allgemein"), true);
-  }
-
-  function loeschenAbbrechen() {
-    setLoeschenFragen(false);
-    setPasswort("");
-    setPasswortFalsch(false);
   }
 
   return (
@@ -394,7 +388,10 @@ export function Einstellungsfenster(props: {
                     props.aendern({ pausenton: an });
                   }}
                 />
-                <TagEndetUm
+                <Erinnerungszeilen melden={props.melden} />
+                <Uhrzeitzeile
+                  name="einstellungen.tag_endet_um"
+                  hilfe="einstellungen.tag_endet_um_hilfe"
                   wert={e.tagEndetUm}
                   aendern={(uhrzeit) => {
                     props.aendern({ tagEndetUm: uhrzeit });
@@ -453,7 +450,17 @@ export function Einstellungsfenster(props: {
             <>
               {/* Ticket 332: dieselbe Übersicht wie in der Verwaltung, Mistral OCR steht nicht im Weg. */}
               {zugang && dienste && <Modellbereich zugang={zugang} geaendert={setZugang} dienste={dienste} diensteGeaendert={setDienste} />}
-              {dienste && <Dienstschluesselbereich dienst="mistral" stand={dienste} geaendert={setDienste} />}
+              {dienste && (
+                <Dienstschluesselbereich
+                  dienst="mistral"
+                  stand={dienste}
+                  geaendert={setDienste}
+                  schalter={{
+                    an: e.mistralOcr,
+                    zeile: <Schalterzeile name="mistralschluessel.verwenden" an={e.mistralOcr} umschalten={(an) => { props.aendern({ mistralOcr: an }); }} />,
+                  }}
+                />
+              )}
             </>
           )}
           {bereich === "darstellung" && (
@@ -514,62 +521,150 @@ export function Einstellungsfenster(props: {
                 <Icon name="download" groesse={17} />
                 {t("einstellungen.herunterladen")}
               </a>
-              {loeschenFragen ? (
-                <form
-                  className="einstellungen-loeschen-frage"
-                  role="group"
-                  aria-label={t("einstellungen.loeschen")}
-                  onSubmit={(ereignis) => {
-                    ereignis.preventDefault();
-                    void loeschen();
-                  }}
-                >
-                  <span>{t("einstellungen.loeschen_frage")}</span>
+              <Loeschfrage
+                name="einstellungen.zuruecksetzen"
+                frage="einstellungen.zuruecksetzen_frage"
+                passwortName="einstellungen.zuruecksetzen_passwort"
+                falsch="einstellungen.zuruecksetzen_falsch"
+                ja="einstellungen.zuruecksetzen_ja"
+                loeschen={(passwort) => turnedZuruecksetzen({ passwort, einstellungen: auchEinstellungen })}
+                geloescht={async () => {
+                  await browserZuruecksetzen(auchEinstellungen);
+                  // Neu laden statt den Zustand leeren: Keine Ansicht darf noch Gelöschtes halten.
+                  window.location.assign("/");
+                }}
+                abgebrochen={() => {
+                  setAuchEinstellungen(true);
+                }}
+                melden={props.melden}
+              >
+                <label className="einstellungen-zeile einstellungen-zuruecksetzen-wahl">
+                  <input
+                    type="checkbox"
+                    checked={auchEinstellungen}
+                    onChange={(ereignis) => {
+                      setAuchEinstellungen(ereignis.target.checked);
+                    }}
+                  />
                   <span>
-                    {t("einstellungen.loeschen_export")}{" "}
-                    <a href={DATEN_EXPORT} download>
-                      {t("einstellungen.herunterladen")}
-                    </a>
+                    {t("einstellungen.zuruecksetzen_auch")}
+                    <span className="klein leise">{t("einstellungen.zuruecksetzen_auch_hilfe")}</span>
                   </span>
-                  <label>
-                    {t("einstellungen.loeschen_passwort")}
-                    <input
-                      type="password"
-                      autoComplete="current-password"
-                      value={passwort}
-                      onChange={(ereignis) => {
-                        setPasswort(ereignis.target.value);
-                        setPasswortFalsch(false);
-                      }}
-                    />
-                  </label>
-                  {passwortFalsch && <span className="klein fehler">{t("einstellungen.falsches_passwort")}</span>}
-                  <div className="einstellungen-loeschen-knoepfe">
-                    <button type="button" className="einstellungen-abbrechen" onClick={loeschenAbbrechen}>
-                      {t("einstellungen.abbrechen")}
-                    </button>
-                    <button type="submit" className="einstellungen-loeschen-ja" disabled={loescht || passwort === ""}>
-                      {t("einstellungen.loeschen_bestaetigen")}
-                    </button>
-                  </div>
-                </form>
-              ) : (
-                <button
-                  type="button"
-                  className="einstellungen-loeschen"
-                  onClick={() => {
-                    setLoeschenFragen(true);
-                  }}
-                >
-                  {t("einstellungen.loeschen")}
-                </button>
-              )}
+                </label>
+              </Loeschfrage>
+              <Loeschfrage
+                name="einstellungen.loeschen"
+                frage="einstellungen.loeschen_frage"
+                passwortName="einstellungen.loeschen_passwort"
+                falsch="einstellungen.falsches_passwort"
+                ja="einstellungen.loeschen_bestaetigen"
+                loeschen={kontoLoeschen}
+                geloescht={props.kontoGeloescht}
+                melden={props.melden}
+              />
             </div>
           )}
-          {bereich === "hilfe" && <Hilfebereich ohneTitel datenschutzOeffnen={props.datenschutzOeffnen} impressumOeffnen={props.impressumOeffnen} />}
+          {bereich === "hilfe" && <Hilfebereich ohneTitel demoGeht={SCHAUFENSTER || (zugang && turnyVerbunden(zugang))} verbinden={() => { setBereich("schluessel"); }} datenschutzOeffnen={props.datenschutzOeffnen} impressumOeffnen={props.impressumOeffnen} />}
         </section>
       </div>
     </div>
+  );
+}
+
+/**
+ * Ein Knopf, der erst nach einer Rückfrage löscht: Warnung, Hinweis auf "Meine Daten herunterladen" und Passwort. Für
+ * "Konto löschen" (Ticket 165) und "Turned zurücksetzen" (Ticket 623), das unter der Warnung noch ein Häkchen hat.
+ */
+function Loeschfrage(props: {
+  name: Schluessel;
+  frage: Schluessel;
+  passwortName: Schluessel;
+  falsch: Schluessel;
+  ja: Schluessel;
+  loeschen: (passwort: string) => Promise<Ergebnis<null>>;
+  geloescht: () => void | Promise<void>;
+  abgebrochen?: () => void;
+  melden: (text: string, stoerung?: boolean) => void;
+  children?: ReactNode;
+}) {
+  const t = useT();
+  const [offen, setOffen] = useState(false);
+  const [loescht, setLoescht] = useState(false);
+  const [passwort, setPasswort] = useState("");
+  const [passwortFalsch, setPasswortFalsch] = useState(false);
+
+  async function loeschen() {
+    setLoescht(true);
+    setPasswortFalsch(false);
+    const ergebnis = await props.loeschen(passwort);
+    if (ergebnis.ok) await props.geloescht();
+    else if (ergebnis.code === "falsches_passwort") setPasswortFalsch(true);
+    else props.melden(t("fehler.allgemein"), true);
+    setLoescht(false);
+  }
+
+  if (!offen) {
+    return (
+      <button
+        type="button"
+        className="einstellungen-loeschen"
+        onClick={() => {
+          setOffen(true);
+        }}
+      >
+        {t(props.name)}
+      </button>
+    );
+  }
+  return (
+    <form
+      className="einstellungen-loeschen-frage"
+      role="group"
+      aria-label={t(props.name)}
+      onSubmit={(ereignis) => {
+        ereignis.preventDefault();
+        void loeschen();
+      }}
+    >
+      <span>{t(props.frage)}</span>
+      {props.children}
+      <span>
+        {t("einstellungen.loeschen_export")}{" "}
+        <a href={DATEN_EXPORT} download>
+          {t("einstellungen.herunterladen")}
+        </a>
+      </span>
+      <label>
+        {t(props.passwortName)}
+        <input
+          type="password"
+          autoComplete="current-password"
+          value={passwort}
+          onChange={(ereignis) => {
+            setPasswort(ereignis.target.value);
+            setPasswortFalsch(false);
+          }}
+        />
+      </label>
+      {passwortFalsch && <span className="klein fehler">{t(props.falsch)}</span>}
+      <div className="einstellungen-loeschen-knoepfe">
+        <button
+          type="button"
+          className="einstellungen-abbrechen"
+          onClick={() => {
+            setOffen(false);
+            setPasswort("");
+            setPasswortFalsch(false);
+            props.abgebrochen?.();
+          }}
+        >
+          {t("einstellungen.abbrechen")}
+        </button>
+        <button type="submit" className="einstellungen-loeschen-ja" disabled={loescht || passwort === ""}>
+          {t(props.ja)}
+        </button>
+      </div>
+    </form>
   );
 }
 
@@ -977,31 +1072,58 @@ function Schalterzeile(props: { name: Schluessel; hilfe?: Schluessel; an: boolea
 }
 
 /**
- * Ticket 359, entschieden am 22.12.2026 vom Gründer: "Tag endet um", beliebige Uhrzeit. Eine gültige Uhrzeit gilt sofort,
- * ein leeres Feld springt beim Verlassen auf den letzten Wert zurück.
+ * Ticket 611: "Ans Lernen erinnern", nur in der Desktop-App. Dort gibt desktop/fenster/preload-turned.cjs den Zugang, im
+ * Browser und im Schaufenster fehlt er, und die Zeilen erscheinen nicht. Die Wahl gilt für diesen Computer, nicht für das Konto.
  */
-function TagEndetUm(props: { wert: string; aendern: (uhrzeit: string) => void }) {
+function Erinnerungszeilen(props: { melden: (text: string, fehler?: boolean) => void }) {
+  const t = useT();
+  const zugang = window.turnedErinnerung;
+  const [stand, setStand] = useState<Erinnerung | null>(null);
+  useEffect(() => {
+    void zugang?.lesen().then(setStand);
+  }, [zugang]);
+  if (!zugang || !stand) return null;
+  const setzen = async (an: boolean, uhrzeit: string) => {
+    const neu = await zugang.setzen(an, uhrzeit);
+    if (neu) setStand(neu);
+    else props.melden(t("einstellungen.erinnern_fehler"), true);
+  };
+  return (
+    <>
+      <Schalterzeile name="einstellungen.erinnern" hilfe="einstellungen.erinnern_hilfe" an={stand.an} umschalten={(an) => void setzen(an, stand.uhrzeit)} />
+      {stand.an && <Uhrzeitzeile name="einstellungen.erinnern_uhrzeit" wert={stand.uhrzeit} unter aendern={(uhrzeit) => void setzen(true, uhrzeit)} />}
+    </>
+  );
+}
+
+/**
+ * Eine beliebige Uhrzeit, etwa "Tag endet um" (Ticket 359, entschieden am 22.12.2026 vom Gründer). Eine gültige Uhrzeit
+ * gilt sofort, ein leeres Feld springt beim Verlassen auf den letzten Wert zurück.
+ */
+function Uhrzeitzeile(props: { name: Schluessel; hilfe?: Schluessel; wert: string; unter?: boolean; aendern: (uhrzeit: string) => void }) {
   const t = useT();
   const [text, setText] = useState(props.wert);
   useEffect(() => {
     setText(props.wert);
   }, [props.wert]);
   return (
-    <div className="einstellungen-zeile">
+    <div className={props.unter ? "einstellungen-zeile einstellungen-unter" : "einstellungen-zeile"}>
       <span className="wachsen">
-        {t("einstellungen.tag_endet_um")}
-        <span className="einstellungen-info" title={t("einstellungen.tag_endet_um_hilfe")} aria-label={t("einstellungen.tag_endet_um_hilfe")}>
-          {" "}
-          <Icon name="info" groesse={15} />
-        </span>
+        {t(props.name)}
+        {props.hilfe && (
+          <span className="einstellungen-info" title={t(props.hilfe)} aria-label={t(props.hilfe)}>
+            {" "}
+            <Icon name="info" groesse={15} />
+          </span>
+        )}
       </span>
       <input
         type="time"
-        aria-label={t("einstellungen.tag_endet_um")}
+        aria-label={t(props.name)}
         value={text}
         onChange={(ereignis) => {
           setText(ereignis.target.value);
-          if (/^([01]\d|2[0-3]):[0-5]\d$/.test(ereignis.target.value)) props.aendern(ereignis.target.value);
+          if (UHRZEIT.test(ereignis.target.value)) props.aendern(ereignis.target.value);
         }}
         onBlur={() => {
           setText(props.wert);
@@ -1129,6 +1251,7 @@ export function einstellungenAus(ich: Ich): Einstellungen {
     uebersichtAusgeblendet: ich.uebersichtAusgeblendet,
     leitlinienWebsites: ich.leitlinienWebsites,
     bildkriterium: ich.bildkriterium,
+    mistralOcr: ich.mistralOcr,
     tagEndetUm: ich.tagEndetUm,
     zeitfaktor: ich.zeitfaktor,
     ressourcen: ich.ressourcen,
@@ -1138,10 +1261,17 @@ export function einstellungenAus(ich: Ich): Einstellungen {
 
 const WOCHE_MS = 7 * 24 * 60 * 60 * 1000;
 
+/** Wo die Person ihren Verbrauch sieht, wenn das Kostenlimit nicht gilt. */
+const VERBRAUCHSTEXT = {
+  eigenerSchluessel: "einstellungen.verbrauch_beim_anbieter",
+  claudeCode: "einstellungen.verbrauch_im_abo",
+  chatgpt: "einstellungen.verbrauch_im_chatgpt",
+} as const;
+
 /**
  * Ticket 319: Verbrauch der Woche als Balken wie auf der Nutzungsseite von Claude, nach der Vorlage
  * `work/prototyp-verbrauch-suche-nebenfenster.html`. Der Strich zeigt, wie viel der Woche vergangen ist. Mit eigenem
- * Schlüssel und über Claude Code (Ticket 466) gilt kein Kostenlimit: Die Zeile ist ausgegraut, ohne Prozent und Strich.
+ * Schlüssel und über Claude Code (Ticket 466) oder ChatGPT (Ticket 584) gilt kein Kostenlimit: Die Zeile ist ausgegraut, ohne Prozent und Strich.
  */
 function Wochenverbrauch({ verbrauch, modus }: { verbrauch: Profil["verbrauch"]; modus: Modus }) {
   const ohneLimit = modus !== "turned";
@@ -1180,7 +1310,7 @@ function Wochenverbrauch({ verbrauch, modus }: { verbrauch: Profil["verbrauch"];
         </div>
         <span className="wochenverbrauch-prozent">{ohneLimit ? "" : `${prozent} %`}</span>
       </div>
-      {ohneLimit && <div className="wochenverbrauch-zeit">{t(modus === "claudeCode" ? "einstellungen.verbrauch_im_abo" : "einstellungen.verbrauch_beim_anbieter")}</div>}
+      {modus !== "turned" && <div className="wochenverbrauch-zeit">{t(VERBRAUCHSTEXT[modus])}</div>}
     </div>
   );
 }

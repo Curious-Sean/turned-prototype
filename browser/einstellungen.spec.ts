@@ -238,6 +238,58 @@ test("Konto löschen fragt nach, löscht erst mit dem richtigen Passwort und zei
   expect((await page.request.get("/api/ich")).status()).toBe(401);
 });
 
+// Ticket 623: Das Häkchen "Auch Einstellungen zurücksetzen" ist vorgewählt. TURNED_BILDER_623 legt Bilder dorthin.
+for (const auch of [true, false]) {
+  test(`Turned zurücksetzen löscht die Inhalte, die Person bleibt angemeldet, Einstellungen auch: ${String(auch)}`, async ({ person: { page, passwort, benutzername } }) => {
+    const headers = { origin: new URL(page.url()).origin };
+    expect((await page.request.post("/api/themen", { headers, data: { name: "Kardiologie" } })).ok()).toBe(true);
+    expect((await page.request.patch("/api/ich", { headers, data: { streakAnzeigen: false } })).ok()).toBe(true);
+    await page.evaluate(() => {
+      localStorage.setItem("turned.pomodoro.zeit", "1500");
+      localStorage.setItem("turned.pomodoro.letzteSession", "weg");
+    });
+    const fenster = await oeffnen(page, "einstellungen.bereich_daten");
+    await fenster.getByRole("button", { name: de["einstellungen.zuruecksetzen"] }).click();
+    const rueckfrage = fenster.getByRole("group", { name: de["einstellungen.zuruecksetzen"] });
+    await expect(rueckfrage.getByText(de["einstellungen.zuruecksetzen_frage"])).toBeVisible();
+    await expect(rueckfrage.getByRole("link", { name: de["einstellungen.herunterladen"] })).toBeVisible();
+    const haken = rueckfrage.getByRole("checkbox");
+    await expect(haken).toBeChecked();
+    if (!auch) await haken.uncheck();
+    const feld = rueckfrage.getByLabel(de["einstellungen.zuruecksetzen_passwort"]);
+    const knopf = rueckfrage.getByRole("button", { name: de["einstellungen.zuruecksetzen_ja"] });
+    await expect(knopf).toBeDisabled();
+    await feld.fill(`${passwort}x`);
+    await knopf.click();
+    await expect(rueckfrage.getByText(de["einstellungen.zuruecksetzen_falsch"])).toBeVisible();
+    if (process.env.TURNED_BILDER_623 && auch) {
+      for (const breite of [1280, 390]) {
+        await page.setViewportSize({ width: breite, height: 844 });
+        await page.screenshot({ path: `${process.env.TURNED_BILDER_623}/rueckfrage-${String(breite)}.png` });
+      }
+      await page.setViewportSize({ width: 1280, height: 844 });
+    }
+
+    await feld.fill(passwort);
+    const geladen = page.waitForEvent("load");
+    await knopf.click();
+    await geladen;
+
+    const ich = ichSchema.parse(await (await page.request.get("/api/ich")).json());
+    expect(ich).toMatchObject({ benutzername, streakAnzeigen: auch, begruessungGesehen: !auch });
+    expect(await (await page.request.get("/api/themen")).json()).toMatchObject({ themen: [] });
+    expect(await page.evaluate(() => [localStorage.getItem("turned.pomodoro.zeit"), localStorage.getItem("turned.pomodoro.letzteSession")])).toEqual([
+      auch ? null : "1500",
+      null,
+    ]);
+    // Der erste Start (Verbinden, Film) kommt nur mit den Einstellungen wieder.
+    await expect(page.getByRole("dialog", { name: de["einstellungen.titel"] })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: `Hallo ${benutzername}` })).toBeVisible();
+    await expect(page.getByRole("dialog", { name: de["begruessung.titel"] })).toHaveCount(auch ? 1 : 0);
+    if (process.env.TURNED_BILDER_623) await page.screenshot({ path: `${process.env.TURNED_BILDER_623}/danach-${auch ? "mit" : "ohne"}-einstellungen.png` });
+  });
+}
+
 test("Abmelden steht im Konto und führt zum Login, auch nach dem Neuladen (Ticket 248)", async ({ person: { page, benutzername } }) => {
   await expect(page.getByRole("banner")).not.toContainText(benutzername);
   const fenster = await oeffnen(page);
@@ -265,6 +317,49 @@ test("der Administrator schaltet Claude Code ein und wieder aus (Ticket 466)", a
   if (process.env.TURNED_BILD_466) await page.screenshot({ path: `${process.env.TURNED_BILD_466}-an.png` });
   await bereich.getByRole("button", { name: de["claudecode.ausschalten"] }).click();
   await expect(bereich.getByRole("button", { name: de["claudecode.einschalten"] })).toBeVisible();
+});
+
+// Ticket 584: Die Seite von OpenAI stellt der Test nach, kein Aufruf geht dorthin.
+test("die Anmeldung mit ChatGPT öffnet OpenAI in einem neuen Tab und meldet das Ergebnis (Ticket 584)", async ({ person: { page } }) => {
+  let ziel = "";
+  await page.context().route("https://auth.openai.com/**", async (route) => {
+    const adresse = new URL(route.request().url());
+    const zurueck = new URL(adresse.searchParams.get("redirect_uri") ?? "");
+    zurueck.search = new URLSearchParams({ error: "access_denied", state: adresse.searchParams.get("state") ?? "" }).toString();
+    ziel = zurueck.toString();
+    await route.fulfill({ contentType: "text/html", body: `<a href="${ziel.replaceAll("&", "&amp;")}">Ablehnen</a>` });
+  });
+  const fenster = await oeffnen(page, "einstellungen.bereich_schluessel");
+  const bereich = fenster.getByRole("form", { name: "ChatGPT" });
+  await expect(bereich.getByRole("note")).toHaveText(de["chatgpt.unerprobt"]);
+  if (process.env.TURNED_BILD_584) await bereich.screenshot({ path: `${process.env.TURNED_BILD_584}-aus.png` });
+
+  const [tab] = await Promise.all([page.waitForEvent("popup"), bereich.getByRole("button", { name: de["chatgpt.anmelden"] }).click()]);
+  await tab.getByRole("link", { name: "Ablehnen" }).click();
+  await expect(tab.getByRole("heading", { name: de["chatgpt.rueckkehr_titel_nein"] })).toBeVisible();
+  expect(ziel).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/api\/chatgpt\/rueckkehr\?/);
+
+  await expect(bereich.getByRole("alert")).toHaveText(de["chatgpt.hinweis.abgelehnt"]);
+  if (process.env.TURNED_BILD_584) {
+    // Der Stand nach einer Anmeldung, nur für das Bild.
+    await page.route("**/api/modellzugang", async (route) => {
+      const antwort = await route.fetch();
+      const e = (punkt: string, geht: string, meldung: string | null = null) => ({ modell: "m1", punkt, geht, meldung });
+      const stand = {
+        ...((await antwort.json()) as object),
+        stand: { modus: "chatgpt", gut: "m1", guenstig: "m1" },
+        chatgpt: {
+          nutzbar: true, stand: "angemeldet", bekannt: true, email: "a@beispiel.ch", anmeldungOffen: false, modelle: [{ id: "m1", name: "GPT Beispiel" }], hinweis: null,
+          test: { laeuft: false, zeitpunkt: new Date().toISOString(), ergebnisse: [e("text", "ja"), e("form", "nein", "HTTP 400: Not supported (subscription_sharing_unsupported_capability)"), e("werkzeuge", "ja"), e("bild", "ja")] },
+        },
+      };
+      await route.fulfill({ response: antwort, json: stand });
+    });
+    await page.reload();
+    const neu = await oeffnen(page, "einstellungen.bereich_schluessel");
+    await expect(neu.getByRole("form", { name: "ChatGPT" }).getByRole("listitem")).toHaveCount(4);
+    await neu.getByRole("form", { name: "ChatGPT" }).screenshot({ path: `${process.env.TURNED_BILD_584}-an.png` });
+  }
 });
 
 test("Was dir guttut: anlegen, ändern, löschen, höchstens vier (Ticket 205)", async ({ person: { page } }) => {

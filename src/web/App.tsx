@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Ich } from "../shared/schemas";
+import { AblaufFenster } from "./Ablaeufe";
 import { abmelden, einstellungenAendern, ichLaden } from "./api";
-import { Begruessung } from "./Begruessung";
 import { einstellungenAus } from "./Einstellungen";
+import { Einrichten } from "./Einrichten";
 import { Einladungsseite } from "./Einladung";
 import { ErsterLogin } from "./ErsterLogin";
 import { Ladebild } from "./Ladebild";
@@ -106,15 +107,16 @@ function Ansicht(props: { geladen: () => void }) {
               });
             }}
           />
-          {/* Ticket 41: Turnys Begrüssung, bis die Person sie gesehen oder geschlossen hat. Gespeichert wird auf dem Server. */}
+          {/* Ticket 41: Turnys Begrüssung, ohne Modell zuerst das Verbinden (Ticket 610), bis die Person sie gesehen oder geschlossen hat. Gespeichert wird auf dem Server. */}
           {!zustand.ich.begruessungGesehen && (
-            <Begruessung
+            <Einrichten
               gesehen={() => {
                 setZustand({ art: "angemeldet", ich: { ...zustand.ich, begruessungGesehen: true } });
                 void einstellungenAendern({ begruessungGesehen: true });
               }}
             />
           )}
+          <AblaufFenster />
         </>
       );
   }

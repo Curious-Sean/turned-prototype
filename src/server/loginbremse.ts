@@ -1,3 +1,5 @@
+import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import type { Context } from "hono";
 import { z } from "zod";
@@ -6,7 +8,8 @@ import type { Fehler } from "../shared/schemas";
 
 // Ticket 523: eigene Bremse gegen das Ausprobieren von Passwörtern. Die von Better Auth ist aus: Sie glaubt der Adresse
 // aus `x-forwarded-for`, die jeder selbst schreiben kann, und gilt nicht bei `npm run dev`. Diese zählt die Adresse der
-// Verbindung. Sie liegt im Arbeitsspeicher, denn turned läuft als ein Prozess.
+// Verbindung, hinter einem vertrauten Vermittler die Adresse, die er nennt (Ticket 541). Sie liegt im Arbeitsspeicher, denn
+// turned läuft als ein Prozess.
 
 /**
  * Wie viele Fehlversuche frei sind und wie lange eine Pause danach höchstens dauert. Jede Pause ist doppelt so lang wie die
@@ -95,6 +98,23 @@ function verbindungsadresse(c: Context): string {
   }
 }
 
+/** Node schreibt eine IPv4-Adresse als `::ffff:192.0.2.1`, wenn der Server auch IPv6 annimmt. */
+const ohneVorsatz = (adresse: string) => adresse.replace(/^::ffff:(?=\d+\.)/i, "");
+
+/**
+ * Die Adresse der Person (Ticket 541). `x-forwarded-for` zählt nur in Verbindungen von `vermittler`, einem Namen oder einer
+ * Adresse, und davon nur der letzte Eintrag: Den schreibt der Vermittler, alles davor kann erfunden sein. Der Name wird
+ * bei jeder Anmeldung nachgeschlagen, denn ein Container bekommt beim Neustart vielleicht eine andere Adresse.
+ */
+async function personenadresse(c: Context, vermittler: string | undefined): Promise<string> {
+  const verbindung = ohneVorsatz(verbindungsadresse(c));
+  if (!vermittler) return verbindung;
+  const adressen = await lookup(vermittler, { all: true }).catch(() => []);
+  if (!adressen.some((a) => a.address === verbindung)) return verbindung;
+  const genannt = c.req.header("x-forwarded-for")?.split(",").at(-1)?.trim() ?? "";
+  return isIP(genannt) ? genannt : verbindung;
+}
+
 const anmeldungSchema = z.object({ username: z.string().max(200), password: z.string().max(1000) });
 
 /**
@@ -102,10 +122,10 @@ const anmeldungSchema = z.object({ username: z.string().max(200), password: z.st
  * die Anfrage unverändert weiter, könnte sie für die Bremse einen anderen Namen nennen als für Better Auth, etwa als
  * Formular statt als JSON.
  */
-export async function gebremstAnmelden(c: Context, auth: Auth, bremse: Loginbremse): Promise<Response> {
+export async function gebremstAnmelden(c: Context, auth: Auth, bremse: Loginbremse, vermittler?: string): Promise<Response> {
   const eingabe = anmeldungSchema.safeParse(await c.req.json().catch(() => null));
   if (!eingabe.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
-  const versuch = bremse.versuch(verbindungsadresse(c), eingabe.data.username.toLowerCase());
+  const versuch = bremse.versuch(await personenadresse(c, vermittler), eingabe.data.username.toLowerCase());
   if (versuch.warteMs > 0) {
     c.header("retry-after", String(Math.ceil(versuch.warteMs / 1000)));
     return c.json<Fehler>({ code: "zu_viele_versuche" }, 429);

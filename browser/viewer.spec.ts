@@ -131,6 +131,36 @@ test("ein Treffer der Suche in der Seitenleiste öffnet den Viewer und markiert 
   expect(f.y + f.height).toBeLessThanOrEqual(wort.unten + 4);
 });
 
+// Ticket 517: Lector passt die Seiten beim Öffnen an die Breite an und setzt dabei die Rollhöhe neu. Kam das erst nach dem
+// Sprung, brach es das weiche Rollen ab, und der Viewer blieb auf Seite 1. Der Test ändert die Breite genau dann.
+for (const [wie, vorher, nachher] of [
+  ["schmaler", "100%", "50%"],
+  ["breiter", "35%", "100%"],
+] as const) {
+  test(`die Fundstelle steht im Bild, auch wenn der Viewer gleich nach dem Sprung ${wie} wird`, async ({ person: { page } }) => {
+    await themaVorbereiten(page, "Kardiologie");
+    await dokumentVorbereiten(page, "Kardiologie", { name: "skript.pdf", mimeType: "application/pdf", buffer: Buffer.from(SKRIPT) });
+    const nav = await leisteOeffnen(page);
+    await nav.getByRole("searchbox", { name: de["leiste.suche"] }).fill("Pumpschwaeche");
+    await page.addStyleTag({ content: `.viewer-seiten { flex: none !important; width: ${vorher}; }` });
+    await page.evaluate((breite) => {
+      const rollen = Reflect.get(Element.prototype, "scrollTo") as (this: Element, ziel?: ScrollToOptions) => void;
+      Element.prototype.scrollTo = function (this: Element, ziel?: ScrollToOptions) {
+        rollen.call(this, ziel);
+        const seiten = this.closest<HTMLElement>(".viewer-seiten");
+        if (!seiten || !ziel?.top || seiten.style.width !== "") return;
+        seiten.style.width = breite;
+        document.body.dataset.breiteGeaendert = "ja";
+      } as typeof Element.prototype.scrollTo;
+    }, nachher);
+    await nav.getByRole("list", { name: de["leiste.suche.treffer"] }).getByRole("button").click();
+
+    await expect(page.locator("body[data-breite-geaendert]")).toHaveCount(1);
+    await expect(page.getByText("skript.pdf · S. 3 / 3")).toBeVisible();
+    await expect(page.locator(".fundstelle")).toBeInViewport();
+  });
+}
+
 // Ticket 124: Suchfeld und Trefferliste der Seitenleiste wie im Mockup. Die Werte stehen dort als Inline-Stil am Suchfeld
 // mit dem Platzhalter des Suchfelds und an der Liste unter hasResults und noResults.
 

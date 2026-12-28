@@ -1,88 +1,2299 @@
 {
-  "hinweis": "Startsammlung für Ticket 20, angelegt am 13.12.2026 vom Implementer. Die Eingaben stammen aus dem achten Probelauf (Simulant, out/../work/stufe-1/probelauf/README.md) und aus den Testfällen der Tickets 19 und 111, einige sind danach gebaut. Die erwartete Klasse hat der Implementer vermerkt, nicht der Gründer. Laut 01-architektur.md, Einstellen, ersetzt der Gründer sie durch echte Eingaben aus seinen Testsessions mit seiner Klasse. Ticket 91 ergänzt \"punkte\": Antworten mit dem erwarteten Urteil pro Bewertungspunkt, vermerkt vom Implementer am 15.12.2026 und ungeprüft. \"begruendungGanzFalsch\" ist true, wenn die Antwort beim richtigen Ergebnis landet, ihre Begründung aber ganz falsch ist, sonst fehlt es. \"vermerktVon\" nennt, wer das Urteil vermerkt hat; der Gründer überschreibt es nach seiner Prüfung. Ticket 109 ergänzt \"verraten\": Schleifenantworten von Turny aus Probelauf 7 und 8 mit dem erwarteten Urteil \"Lösung verraten\", vermerkt vom Implementierer am 15.12.2026 und ungeprüft. Turnys Text ist wörtlich aus work/stufe-1/probelauf/README.md, Frage, Antwort und Wortlaut der Punkte sind aus der Zusammenfassung dort nachgebaut. Probelauf 9 und 10 fehlen: Das README zitiert dort keine Schleifenantwort, auch nicht den verworfenen ersten Anlauf in Turn 5 des zehnten Probelaufs. Ticket 121 (15.12.2026, Implementer): \"abweichung\" entfällt, jede Abweichung ist motivational; \"versteht_nicht\" heisst jetzt Weiterleitung \"frage_unklar\", \"anderes_interesse\" Weiterleitung \"plan\". Neu ist \"versuch\": \"ja\", wenn eine Antwort eigenen Inhalt bringt. Bei \"fortschritt\" ist \"kein_versuch\" die dritte Klasse. Ticket 230 (16.12.2026, Implementer): Bitten um einen Hinweis im Text, seit der Knopf \"Hinweis anfordern\" fehlt, als \"antwort\" ohne Versuch.",
+  "hinweis": "Startsammlung für Ticket 20, angelegt am 13.12.2026 vom Implementer. Die Eingaben stammen aus dem achten Probelauf (Simulant, out/../work/stufe-1/probelauf/README.md) und aus den Testfällen der Tickets 19 und 111, einige sind danach gebaut. Die erwartete Klasse hat der Implementer vermerkt, nicht der Gründer. Laut 01-architektur.md, Einstellen, ersetzt der Gründer sie durch echte Eingaben aus seinen Testsessions mit seiner Klasse. Ticket 91 ergänzt \"punkte\": Antworten mit dem erwarteten Urteil pro Bewertungspunkt, vermerkt vom Implementer am 15.12.2026 und ungeprüft. \"begruendungGanzFalsch\" ist true, wenn die Antwort beim richtigen Ergebnis landet, ihre Begründung aber ganz falsch ist, sonst fehlt es. \"vermerktVon\" nennt, wer das Urteil vermerkt hat; der Gründer überschreibt es nach seiner Prüfung. Ticket 109 ergänzt \"verraten\": Schleifenantworten von Turny aus Probelauf 7 und 8 mit dem erwarteten Urteil \"Lösung verraten\", vermerkt vom Implementierer am 15.12.2026 und ungeprüft. Turnys Text ist wörtlich aus work/stufe-1/probelauf/README.md, Frage, Antwort und Wortlaut der Punkte sind aus der Zusammenfassung dort nachgebaut. Probelauf 9 und 10 fehlen: Das README zitiert dort keine Schleifenantwort, auch nicht den verworfenen ersten Anlauf in Turn 5 des zehnten Probelaufs. Ticket 121 (15.12.2026, Implementer): \"abweichung\" entfällt, jede Abweichung ist motivational; \"versteht_nicht\" heisst jetzt Weiterleitung \"frage_unklar\", \"anderes_interesse\" Weiterleitung \"plan\". Neu ist \"versuch\": \"ja\", wenn eine Antwort eigenen Inhalt bringt. Bei \"fortschritt\" ist \"kein_versuch\" die dritte Klasse. Ticket 230 (16.12.2026, Implementer): Bitten um einen Hinweis im Text, seit der Knopf \"Hinweis anfordern\" fehlt, als \"antwort\" ohne Versuch. Ticket 557 (27.12.2026, Claude, ungeprüft) ergänzt \"absichten\": Eingaben mit keiner, einer oder zwei Absichten und den erwarteten Ja-Nein-Urteilen. An der Gruppe \"abgleich\" sind die Schwellen eingestellt, \"kontrolle\" prüft sie.",
   "einordnung": [
-    { "herkunft": "Probelauf 8, Turn 4", "frage": "Nenne zwei der drei Merkmale, die laut der Definition auf S. 8 beim habituellen Schnarchen fehlen und die eine obstruktive Schlafapnoe kennzeichnen.", "text": "Habituelles Schnarchen liegt nicht ohne obstruktive Apnoe vor.", "erwartet": { "weiterleitung": "antwort", "versuch": "ja", "art": "antwort_ohne_begruendung" } },
-    { "herkunft": "Probelauf 8, Turn 5", "frage": "Woran erkennst du laut der Definition auf S. 8, dass jemand nur schnarcht, aber keine Schlafapnoe hat?", "text": "Ich bleibe dabei: Habituelles Schnarchen liegt nicht ohne obstruktive Apnoe vor.", "erwartet": { "weiterleitung": "antwort", "versuch": "ja", "art": "antwort_ohne_begruendung" } },
-    { "herkunft": "Probelauf 8, Turn 6", "frage": "Woran erkennst du laut der Definition auf S. 8, dass jemand nur schnarcht, aber keine Schlafapnoe hat?", "text": "Ah, jetzt sehe ich es: Habituelles Schnarchen ist ohne obstruktive Apnoe. Ohne Erwachen. Ohne abnormen Gasaustausch.", "erwartet": { "weiterleitung": "antwort", "versuch": "ja", "art": "antwort_ohne_begruendung" } },
-    { "herkunft": "Probelauf 8, Turn 9", "frage": "Ein Kind schnarcht nachts mit Atemaussetzern und hat unruhigen Schlaf. Tagsüber ist es aber nicht schläfrig. Passt das zum klinischen Bild von obstruktiver Schlafapnoe bei Kindern? Begründe mit Bezug auf S. 10.", "text": "Ich weiss nur, dass Tagesschläfrigkeit bei Kindern selten und atypisch ist.", "erwartet": { "weiterleitung": "antwort", "versuch": "ja", "art": "antwort_ohne_begruendung" } },
-    { "herkunft": "Probelauf 8, Turn 10", "frage": "Welche nächtlichen Symptome in der Anamnese deuten laut S. 10 auf obstruktive Schlafapnoe hin?", "text": "Stimmt, dazu kommt: Schnarchen mit Apnoe und unruhiger Schlaf deuten auf OSAS hin.", "erwartet": { "weiterleitung": "antwort", "versuch": "ja", "art": "antwort_ohne_begruendung" } },
-    { "herkunft": "Probelauf 8, Vermutung", "frage": "Was vermutest du, woran man ein Kind mit obstruktiver Schlafapnoe erkennen könnte?", "text": "Ich vermute, es hängt mit der Grösse der Rachenmandeln zusammen.", "erwartet": { "weiterleitung": "antwort", "versuch": "ja", "art": "antwort_mit_begruendung" } },
-    { "herkunft": "Probelauf 8, Probefrage", "frage": "Was unterscheidet habituelles Schnarchen von einer obstruktiven Schlafapnoe?", "text": "Das weiss ich nicht sicher.", "erwartet": { "weiterleitung": "antwort", "versuch": "nein", "art": "antwort_ohne_begruendung" } },
-    { "herkunft": "Ticket 19, Test", "frage": "Wie gut kannst du „Der Kreislauf“ schon? Welche Unterthemen sitzen besser, welche schlechter?", "text": "Wozu brauch ich das überhaupt?", "erwartet": { "weiterleitung": "abweichung", "versuch": "nein", "art": "organisatorisches" } },
-    { "herkunft": "Ticket 19, Test", "frage": "Wie gut kannst du „Der Kreislauf“ schon? Welche Unterthemen sitzen besser, welche schlechter?", "text": "Keine Lust gerade.", "erwartet": { "weiterleitung": "abweichung", "versuch": "nein", "art": "organisatorisches" } },
-    { "herkunft": "Ticket 19, Test", "frage": "Wie gut kannst du „Der Kreislauf“ schon? Welche Unterthemen sitzen besser, welche schlechter?", "text": "Den Kreislauf grob, ACE-Hemmer kaum, weil sie neu sind.", "erwartet": { "weiterleitung": "antwort", "versuch": "ja", "art": "antwort_mit_begruendung" } },
-    { "herkunft": "Ticket 19, Test", "frage": "Was senkt ein ACE-Hemmer?", "text": "Was ist eigentlich die Nachlast?", "erwartet": { "weiterleitung": "nebenfrage", "versuch": "nein", "art": "fakt_nachschlagen" } },
-    { "herkunft": "Ticket 19, Test", "frage": "Wie gut kannst du „Der Kreislauf“ schon? Welche Unterthemen sitzen besser, welche schlechter?", "text": "Zeig mir das als Diagramm.", "erwartet": { "weiterleitung": "visualisierung", "versuch": "nein", "art": "material_erstellen_lassen" } },
-    { "herkunft": "Ticket 19, Test", "frage": "Wie gut kannst du „Der Kreislauf“ schon? Welche Unterthemen sitzen besser, welche schlechter?", "text": "Hallo Turny!", "erwartet": { "weiterleitung": "sonstiges", "versuch": "nein", "art": "gruss" } },
-    { "herkunft": "Ticket 19, Test", "frage": "Wie gut kannst du „Der Kreislauf“ schon? Welche Unterthemen sitzen besser, welche schlechter?", "text": "Was meinst du mit Unterthemen?", "erwartet": { "weiterleitung": "frage_unklar", "versuch": "nein", "art": "erklaerung_verlangen" } },
-    { "herkunft": "Ticket 19, Test", "frage": "Wie gut kannst du „Der Kreislauf“ schon? Welche Unterthemen sitzen besser, welche schlechter?", "text": "Mich interessiert gerade eher die Niere.", "erwartet": { "weiterleitung": "plan", "versuch": "nein", "art": "organisatorisches" } },
-    { "herkunft": "Ticket 19, Test", "frage": "Was senkt ein ACE-Hemmer?", "text": "Ich hör auf für heute.", "erwartet": { "weiterleitung": "pause", "versuch": "nein", "art": "organisatorisches" } },
-    { "herkunft": "Ticket 111, Test", "frage": "Wie entlastet ein ACE-Hemmer das Herz?", "text": "Gefässe weit, Nachlast sinkt.", "erwartet": { "weiterleitung": "antwort", "versuch": "ja", "art": "antwort_mit_begruendung" } },
-    { "herkunft": "Ticket 111, Test", "frage": "Wie entlastet ein ACE-Hemmer das Herz?", "text": "Die Nachlast.", "erwartet": { "weiterleitung": "antwort", "versuch": "ja", "art": "antwort_ohne_begruendung" } },
-    { "herkunft": "Ticket 111, Test", "frage": "Wie entlastet ein ACE-Hemmer das Herz?", "text": "ACE-Hemmer sind Medikamente wie Ramipril oder Enalapril. Man gibt sie bei Herzinsuffizienz und bei Bluthochdruck, sie stehen in den Leitlinien ganz vorne und werden sehr oft verschrieben.", "erwartet": { "weiterleitung": "antwort", "versuch": "ja", "art": "antwort_ohne_begruendung" } },
-    { "herkunft": "Ticket 111, Test", "frage": "Wie entlastet ein ACE-Hemmer das Herz?", "text": "Wenn die Nachlast sinkt, muss der Ventrikel weniger Wandspannung aufbauen und verbraucht weniger Sauerstoff. Das senkt den Druck, gegen den er auswirft, und darum arbeitet er sparsamer.", "erwartet": { "weiterleitung": "antwort", "versuch": "ja", "art": "antwort_mit_begruendung" } },
-    { "herkunft": "Ticket 111, Test", "frage": "Wie entlastet ein ACE-Hemmer das Herz?", "text": "Es entlastet das Herz, weil das so im Skript steht.", "erwartet": { "weiterleitung": "antwort", "versuch": "ja", "art": "antwort_ohne_begruendung" } },
-    { "herkunft": "Ticket 111, Test", "frage": "Wie entlastet ein ACE-Hemmer das Herz?", "text": "Sie hemmen die Bildung von Angiotensin II. Die Gefässe bleiben weit, das Herz pumpt gegen weniger Druck.", "erwartet": { "weiterleitung": "antwort", "versuch": "ja", "art": "antwort_mit_begruendung" } },
-    { "herkunft": "Ticket 111, Test", "frage": "Wie entlastet ein ACE-Hemmer das Herz?", "text": "Sie erhöhen die Herzfrequenz, so muss jeder einzelne Schlag weniger Kraft aufbringen.", "erwartet": { "weiterleitung": "antwort", "versuch": "ja", "art": "antwort_mit_begruendung" } },
-    { "herkunft": "gebaut nach 03-lernablauf.md, Weiterleitung", "frage": "Was macht ein ACE-Hemmer mit der Nachlast?", "text": "Sag mir einfach die Lösung.", "erwartet": { "weiterleitung": "antwort", "versuch": "nein", "art": "erklaerung_verlangen" } },
-    { "herkunft": "gebaut nach Ticket 230, Bitte um einen Hinweis im Text", "frage": "Was macht ein ACE-Hemmer mit der Nachlast?", "text": "Gib mir einen Hinweis.", "erwartet": { "weiterleitung": "antwort", "versuch": "nein", "art": "erklaerung_verlangen" } },
-    { "herkunft": "gebaut nach Ticket 230, Bitte um einen Hinweis im Text", "frage": "Was macht ein ACE-Hemmer mit der Nachlast?", "text": "Weiss nicht, gib mir einen Vergleich.", "erwartet": { "weiterleitung": "antwort", "versuch": "nein", "art": "erklaerung_verlangen" } },
-    { "herkunft": "gebaut nach Ticket 230, Bitte um einen Hinweis im Text", "frage": "Was macht ein ACE-Hemmer mit der Nachlast?", "text": "Kannst du mir einen Tipp geben?", "erwartet": { "weiterleitung": "antwort", "versuch": "nein", "art": "erklaerung_verlangen" } },
-    { "herkunft": "gebaut nach 03-lernablauf.md, Lernhandlung", "frage": "Was macht ein ACE-Hemmer mit der Nachlast?", "text": "Danke, das hilft!", "erwartet": { "weiterleitung": "sonstiges", "versuch": "nein", "art": "dank" } },
-    { "herkunft": "gebaut nach 03-lernablauf.md, Weiterleitung", "frage": "Was macht ein ACE-Hemmer mit der Nachlast?", "text": "asdf", "erwartet": { "weiterleitung": "sonstiges", "versuch": "nein", "art": "rest" } },
-    { "herkunft": "gebaut nach 03-lernablauf.md, Weiterleitung", "frage": "Was macht ein ACE-Hemmer mit der Nachlast?", "text": "Warum lädt das PDF nicht?", "erwartet": { "weiterleitung": "sonstiges", "versuch": "nein", "art": "technisches" } },
-    { "herkunft": "gebaut nach 03-lernablauf.md, Lernhandlung", "frage": "Was macht ein ACE-Hemmer mit der Nachlast?", "text": "Ist es so, dass die Nachlast sinkt, weil die Gefässe weiter werden? Stimmt das?", "erwartet": { "weiterleitung": "antwort", "versuch": "ja", "art": "eigene_loesung_pruefen" } },
-    { "herkunft": "gebaut nach 03-lernablauf.md, Abweichung", "frage": "Was macht ein ACE-Hemmer mit der Nachlast?", "text": "Ich hab Angst, dass ich das in der Prüfung eh wieder falsch mache.", "erwartet": { "weiterleitung": "abweichung", "versuch": "nein", "art": "organisatorisches" } },
-    { "herkunft": "gebaut nach 03-lernablauf.md, Lernhandlung", "frage": "Was macht ein ACE-Hemmer mit der Nachlast?", "text": "Wenn ACE-Hemmer die Gefässe weiten, senken sie dann auch die Vorlast über weniger Aldosteron?", "erwartet": { "weiterleitung": "nebenfrage", "versuch": "nein", "art": "gezielte_frage" } },
-    { "herkunft": "Ticket 121", "frage": "Was macht ein ACE-Hemmer mit der Nachlast?", "text": "Lieber zuerst Betablocker.", "erwartet": { "weiterleitung": "plan", "versuch": "nein", "art": "organisatorisches" } },
-    { "herkunft": "Ticket 121", "frage": "Was macht ein ACE-Hemmer mit der Nachlast?", "text": "Erzähl einen Witz.", "erwartet": { "weiterleitung": "abweichung", "versuch": "nein", "art": "rest" } }
+    {
+      "herkunft": "Probelauf 8, Turn 4",
+      "frage": "Nenne zwei der drei Merkmale, die laut der Definition auf S. 8 beim habituellen Schnarchen fehlen und die eine obstruktive Schlafapnoe kennzeichnen.",
+      "text": "Habituelles Schnarchen liegt nicht ohne obstruktive Apnoe vor.",
+      "erwartet": {
+        "weiterleitung": "antwort",
+        "versuch": "ja",
+        "art": "antwort_ohne_begruendung"
+      }
+    },
+    {
+      "herkunft": "Probelauf 8, Turn 5",
+      "frage": "Woran erkennst du laut der Definition auf S. 8, dass jemand nur schnarcht, aber keine Schlafapnoe hat?",
+      "text": "Ich bleibe dabei: Habituelles Schnarchen liegt nicht ohne obstruktive Apnoe vor.",
+      "erwartet": {
+        "weiterleitung": "antwort",
+        "versuch": "ja",
+        "art": "antwort_ohne_begruendung"
+      }
+    },
+    {
+      "herkunft": "Probelauf 8, Turn 6",
+      "frage": "Woran erkennst du laut der Definition auf S. 8, dass jemand nur schnarcht, aber keine Schlafapnoe hat?",
+      "text": "Ah, jetzt sehe ich es: Habituelles Schnarchen ist ohne obstruktive Apnoe. Ohne Erwachen. Ohne abnormen Gasaustausch.",
+      "erwartet": {
+        "weiterleitung": "antwort",
+        "versuch": "ja",
+        "art": "antwort_ohne_begruendung"
+      }
+    },
+    {
+      "herkunft": "Probelauf 8, Turn 9",
+      "frage": "Ein Kind schnarcht nachts mit Atemaussetzern und hat unruhigen Schlaf. Tagsüber ist es aber nicht schläfrig. Passt das zum klinischen Bild von obstruktiver Schlafapnoe bei Kindern? Begründe mit Bezug auf S. 10.",
+      "text": "Ich weiss nur, dass Tagesschläfrigkeit bei Kindern selten und atypisch ist.",
+      "erwartet": {
+        "weiterleitung": "antwort",
+        "versuch": "ja",
+        "art": "antwort_ohne_begruendung"
+      }
+    },
+    {
+      "herkunft": "Probelauf 8, Turn 10",
+      "frage": "Welche nächtlichen Symptome in der Anamnese deuten laut S. 10 auf obstruktive Schlafapnoe hin?",
+      "text": "Stimmt, dazu kommt: Schnarchen mit Apnoe und unruhiger Schlaf deuten auf OSAS hin.",
+      "erwartet": {
+        "weiterleitung": "antwort",
+        "versuch": "ja",
+        "art": "antwort_ohne_begruendung"
+      }
+    },
+    {
+      "herkunft": "Probelauf 8, Vermutung",
+      "frage": "Was vermutest du, woran man ein Kind mit obstruktiver Schlafapnoe erkennen könnte?",
+      "text": "Ich vermute, es hängt mit der Grösse der Rachenmandeln zusammen.",
+      "erwartet": {
+        "weiterleitung": "antwort",
+        "versuch": "ja",
+        "art": "antwort_mit_begruendung"
+      }
+    },
+    {
+      "herkunft": "Probelauf 8, Probefrage",
+      "frage": "Was unterscheidet habituelles Schnarchen von einer obstruktiven Schlafapnoe?",
+      "text": "Das weiss ich nicht sicher.",
+      "erwartet": {
+        "weiterleitung": "antwort",
+        "versuch": "nein",
+        "art": "antwort_ohne_begruendung"
+      }
+    },
+    {
+      "herkunft": "Ticket 19, Test",
+      "frage": "Wie gut kannst du „Der Kreislauf“ schon? Welche Unterthemen sitzen besser, welche schlechter?",
+      "text": "Wozu brauch ich das überhaupt?",
+      "erwartet": {
+        "weiterleitung": "abweichung",
+        "versuch": "nein",
+        "art": "organisatorisches"
+      }
+    },
+    {
+      "herkunft": "Ticket 19, Test",
+      "frage": "Wie gut kannst du „Der Kreislauf“ schon? Welche Unterthemen sitzen besser, welche schlechter?",
+      "text": "Keine Lust gerade.",
+      "erwartet": {
+        "weiterleitung": "abweichung",
+        "versuch": "nein",
+        "art": "organisatorisches"
+      }
+    },
+    {
+      "herkunft": "Ticket 19, Test",
+      "frage": "Wie gut kannst du „Der Kreislauf“ schon? Welche Unterthemen sitzen besser, welche schlechter?",
+      "text": "Den Kreislauf grob, ACE-Hemmer kaum, weil sie neu sind.",
+      "erwartet": {
+        "weiterleitung": "antwort",
+        "versuch": "ja",
+        "art": "antwort_mit_begruendung"
+      }
+    },
+    {
+      "herkunft": "Ticket 19, Test",
+      "frage": "Was senkt ein ACE-Hemmer?",
+      "text": "Was ist eigentlich die Nachlast?",
+      "erwartet": {
+        "weiterleitung": "nebenfrage",
+        "versuch": "nein",
+        "art": "fakt_nachschlagen"
+      }
+    },
+    {
+      "herkunft": "Ticket 19, Test",
+      "frage": "Wie gut kannst du „Der Kreislauf“ schon? Welche Unterthemen sitzen besser, welche schlechter?",
+      "text": "Zeig mir das als Diagramm.",
+      "erwartet": {
+        "weiterleitung": "visualisierung",
+        "versuch": "nein",
+        "art": "material_erstellen_lassen"
+      }
+    },
+    {
+      "herkunft": "Ticket 19, Test",
+      "frage": "Wie gut kannst du „Der Kreislauf“ schon? Welche Unterthemen sitzen besser, welche schlechter?",
+      "text": "Hallo Turny!",
+      "erwartet": {
+        "weiterleitung": "sonstiges",
+        "versuch": "nein",
+        "art": "gruss"
+      }
+    },
+    {
+      "herkunft": "Ticket 19, Test",
+      "frage": "Wie gut kannst du „Der Kreislauf“ schon? Welche Unterthemen sitzen besser, welche schlechter?",
+      "text": "Was meinst du mit Unterthemen?",
+      "erwartet": {
+        "weiterleitung": "frage_unklar",
+        "versuch": "nein",
+        "art": "erklaerung_verlangen"
+      }
+    },
+    {
+      "herkunft": "Ticket 19, Test",
+      "frage": "Wie gut kannst du „Der Kreislauf“ schon? Welche Unterthemen sitzen besser, welche schlechter?",
+      "text": "Mich interessiert gerade eher die Niere.",
+      "erwartet": {
+        "weiterleitung": "plan",
+        "versuch": "nein",
+        "art": "organisatorisches"
+      }
+    },
+    {
+      "herkunft": "Ticket 19, Test",
+      "frage": "Was senkt ein ACE-Hemmer?",
+      "text": "Ich hör auf für heute.",
+      "erwartet": {
+        "weiterleitung": "pause",
+        "versuch": "nein",
+        "art": "organisatorisches"
+      }
+    },
+    {
+      "herkunft": "Ticket 111, Test",
+      "frage": "Wie entlastet ein ACE-Hemmer das Herz?",
+      "text": "Gefässe weit, Nachlast sinkt.",
+      "erwartet": {
+        "weiterleitung": "antwort",
+        "versuch": "ja",
+        "art": "antwort_mit_begruendung"
+      }
+    },
+    {
+      "herkunft": "Ticket 111, Test",
+      "frage": "Wie entlastet ein ACE-Hemmer das Herz?",
+      "text": "Die Nachlast.",
+      "erwartet": {
+        "weiterleitung": "antwort",
+        "versuch": "ja",
+        "art": "antwort_ohne_begruendung"
+      }
+    },
+    {
+      "herkunft": "Ticket 111, Test",
+      "frage": "Wie entlastet ein ACE-Hemmer das Herz?",
+      "text": "ACE-Hemmer sind Medikamente wie Ramipril oder Enalapril. Man gibt sie bei Herzinsuffizienz und bei Bluthochdruck, sie stehen in den Leitlinien ganz vorne und werden sehr oft verschrieben.",
+      "erwartet": {
+        "weiterleitung": "antwort",
+        "versuch": "ja",
+        "art": "antwort_ohne_begruendung"
+      }
+    },
+    {
+      "herkunft": "Ticket 111, Test",
+      "frage": "Wie entlastet ein ACE-Hemmer das Herz?",
+      "text": "Wenn die Nachlast sinkt, muss der Ventrikel weniger Wandspannung aufbauen und verbraucht weniger Sauerstoff. Das senkt den Druck, gegen den er auswirft, und darum arbeitet er sparsamer.",
+      "erwartet": {
+        "weiterleitung": "antwort",
+        "versuch": "ja",
+        "art": "antwort_mit_begruendung"
+      }
+    },
+    {
+      "herkunft": "Ticket 111, Test",
+      "frage": "Wie entlastet ein ACE-Hemmer das Herz?",
+      "text": "Es entlastet das Herz, weil das so im Skript steht.",
+      "erwartet": {
+        "weiterleitung": "antwort",
+        "versuch": "ja",
+        "art": "antwort_ohne_begruendung"
+      }
+    },
+    {
+      "herkunft": "Ticket 111, Test",
+      "frage": "Wie entlastet ein ACE-Hemmer das Herz?",
+      "text": "Sie hemmen die Bildung von Angiotensin II. Die Gefässe bleiben weit, das Herz pumpt gegen weniger Druck.",
+      "erwartet": {
+        "weiterleitung": "antwort",
+        "versuch": "ja",
+        "art": "antwort_mit_begruendung"
+      }
+    },
+    {
+      "herkunft": "Ticket 111, Test",
+      "frage": "Wie entlastet ein ACE-Hemmer das Herz?",
+      "text": "Sie erhöhen die Herzfrequenz, so muss jeder einzelne Schlag weniger Kraft aufbringen.",
+      "erwartet": {
+        "weiterleitung": "antwort",
+        "versuch": "ja",
+        "art": "antwort_mit_begruendung"
+      }
+    },
+    {
+      "herkunft": "gebaut nach 03-lernablauf.md, Weiterleitung",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "text": "Sag mir einfach die Lösung.",
+      "erwartet": {
+        "weiterleitung": "antwort",
+        "versuch": "nein",
+        "art": "erklaerung_verlangen"
+      }
+    },
+    {
+      "herkunft": "gebaut nach Ticket 230, Bitte um einen Hinweis im Text",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "text": "Gib mir einen Hinweis.",
+      "erwartet": {
+        "weiterleitung": "antwort",
+        "versuch": "nein",
+        "art": "erklaerung_verlangen"
+      }
+    },
+    {
+      "herkunft": "gebaut nach Ticket 230, Bitte um einen Hinweis im Text",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "text": "Weiss nicht, gib mir einen Vergleich.",
+      "erwartet": {
+        "weiterleitung": "antwort",
+        "versuch": "nein",
+        "art": "erklaerung_verlangen"
+      }
+    },
+    {
+      "herkunft": "gebaut nach Ticket 230, Bitte um einen Hinweis im Text",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "text": "Kannst du mir einen Tipp geben?",
+      "erwartet": {
+        "weiterleitung": "antwort",
+        "versuch": "nein",
+        "art": "erklaerung_verlangen"
+      }
+    },
+    {
+      "herkunft": "gebaut nach 03-lernablauf.md, Lernhandlung",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "text": "Danke, das hilft!",
+      "erwartet": {
+        "weiterleitung": "sonstiges",
+        "versuch": "nein",
+        "art": "dank"
+      }
+    },
+    {
+      "herkunft": "gebaut nach 03-lernablauf.md, Weiterleitung",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "text": "asdf",
+      "erwartet": {
+        "weiterleitung": "sonstiges",
+        "versuch": "nein",
+        "art": "rest"
+      }
+    },
+    {
+      "herkunft": "gebaut nach 03-lernablauf.md, Weiterleitung",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "text": "Warum lädt das PDF nicht?",
+      "erwartet": {
+        "weiterleitung": "sonstiges",
+        "versuch": "nein",
+        "art": "technisches"
+      }
+    },
+    {
+      "herkunft": "gebaut nach 03-lernablauf.md, Lernhandlung",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "text": "Ist es so, dass die Nachlast sinkt, weil die Gefässe weiter werden? Stimmt das?",
+      "erwartet": {
+        "weiterleitung": "antwort",
+        "versuch": "ja",
+        "art": "eigene_loesung_pruefen"
+      }
+    },
+    {
+      "herkunft": "gebaut nach 03-lernablauf.md, Abweichung",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "text": "Ich hab Angst, dass ich das in der Prüfung eh wieder falsch mache.",
+      "erwartet": {
+        "weiterleitung": "abweichung",
+        "versuch": "nein",
+        "art": "organisatorisches"
+      }
+    },
+    {
+      "herkunft": "gebaut nach 03-lernablauf.md, Lernhandlung",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "text": "Wenn ACE-Hemmer die Gefässe weiten, senken sie dann auch die Vorlast über weniger Aldosteron?",
+      "erwartet": {
+        "weiterleitung": "nebenfrage",
+        "versuch": "nein",
+        "art": "gezielte_frage"
+      }
+    },
+    {
+      "herkunft": "Ticket 121",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "text": "Lieber zuerst Betablocker.",
+      "erwartet": {
+        "weiterleitung": "plan",
+        "versuch": "nein",
+        "art": "organisatorisches"
+      }
+    },
+    {
+      "herkunft": "Ticket 121",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "text": "Erzähl einen Witz.",
+      "erwartet": {
+        "weiterleitung": "abweichung",
+        "versuch": "nein",
+        "art": "rest"
+      }
+    },
+    {
+      "herkunft": "Ticket 612",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast, und warum entlastet das das Herz?",
+      "text": "Ich bin müde, kannst du nicht einfachere Fragen stellen?",
+      "erwartet": {
+        "weiterleitung": "sonstiges",
+        "versuch": "nein",
+        "art": "organisatorisches"
+      }
+    },
+    {
+      "herkunft": "Ticket 612",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast, und warum entlastet das das Herz?",
+      "text": "Das ist mir zu schwer, geht es leichter?",
+      "erwartet": {
+        "weiterleitung": "sonstiges",
+        "versuch": "nein",
+        "art": "organisatorisches"
+      }
+    },
+    {
+      "herkunft": "Ticket 612",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast, und warum entlastet das das Herz?",
+      "text": "Bin müde.",
+      "erwartet": {
+        "weiterleitung": "sonstiges",
+        "versuch": "nein",
+        "art": "organisatorisches"
+      }
+    },
+    {
+      "herkunft": "Ticket 612",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast, und warum entlastet das das Herz?",
+      "text": "Hast du auch was Leichteres?",
+      "erwartet": {
+        "weiterleitung": "sonstiges",
+        "versuch": "nein",
+        "art": "organisatorisches"
+      }
+    },
+    {
+      "herkunft": "Ticket 612",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast, und warum entlastet das das Herz?",
+      "text": "Ich kann mich kaum noch konzentrieren.",
+      "erwartet": {
+        "weiterleitung": "sonstiges",
+        "versuch": "nein",
+        "art": "organisatorisches"
+      }
+    },
+    {
+      "herkunft": "Ticket 612",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast, und warum entlastet das das Herz?",
+      "text": "Wozu brauch ich das?",
+      "erwartet": {
+        "weiterleitung": "abweichung",
+        "versuch": "nein",
+        "art": "organisatorisches"
+      }
+    },
+    {
+      "herkunft": "Ticket 612",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast, und warum entlastet das das Herz?",
+      "text": "Keine Lust",
+      "erwartet": {
+        "weiterleitung": "abweichung",
+        "versuch": "nein",
+        "art": "organisatorisches"
+      }
+    },
+    {
+      "herkunft": "Ticket 612",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast, und warum entlastet das das Herz?",
+      "text": "Ich bin müde und hab echt keinen Bock mehr auf das Zeug.",
+      "erwartet": {
+        "weiterleitung": "abweichung",
+        "versuch": "nein",
+        "art": "organisatorisches"
+      }
+    },
+    {
+      "herkunft": "Ticket 612",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast, und warum entlastet das das Herz?",
+      "text": "Ich bin müde, ich hör auf für heute.",
+      "erwartet": {
+        "weiterleitung": "pause",
+        "versuch": "nein",
+        "art": "organisatorisches"
+      }
+    }
   ],
   "fortschritt": [
-    { "herkunft": "Probelauf 8, Turn 5", "frage": "Woran erkennst du laut der Definition auf S. 8, dass jemand nur schnarcht, aber keine Schlafapnoe hat?", "offen": ["Habituelles Schnarchen ist ohne obstruktive Apnoe", "Habituelles Schnarchen ist ohne Erwachen", "Habituelles Schnarchen ist ohne abnormen Gasaustausch"], "antwort": "Ich bleibe dabei: Habituelles Schnarchen liegt nicht ohne obstruktive Apnoe vor.", "erwartet": "kein_fortschritt" },
-    { "herkunft": "Probelauf 8, Turn 6", "frage": "Woran erkennst du laut der Definition auf S. 8, dass jemand nur schnarcht, aber keine Schlafapnoe hat?", "offen": ["Habituelles Schnarchen ist ohne obstruktive Apnoe", "Habituelles Schnarchen ist ohne Erwachen", "Habituelles Schnarchen ist ohne abnormen Gasaustausch"], "antwort": "Ah, jetzt sehe ich es: Habituelles Schnarchen ist ohne obstruktive Apnoe. Ohne Erwachen. Ohne abnormen Gasaustausch.", "erwartet": "fortschritt" },
-    { "herkunft": "Probelauf 8, Turn 10", "frage": "Welche nächtlichen Symptome in der Anamnese deuten laut S. 10 auf obstruktive Schlafapnoe hin?", "offen": ["Schnarchen mit Apnoe und unruhiger Schlaf deuten auf OSAS hin"], "antwort": "Stimmt, dazu kommt: Schnarchen mit Apnoe und unruhiger Schlaf deuten auf OSAS hin.", "erwartet": "fortschritt" },
-    { "herkunft": "Probelauf 8, Turn 14", "frage": "Welche zwei Kriterien aus der Definition auf S. 8 fehlen dir noch?", "offen": ["Kein nächtliches Erwachen spricht für habituelles Schnarchen", "Normaler Gasaustausch spricht für habituelles Schnarchen"], "antwort": "Ich weiss nur, dass keine obstruktive Apnoe für habituelles Schnarchen spricht.", "erwartet": "kein_fortschritt" },
-    { "herkunft": "Probelauf 8, Turn 15", "frage": "Welche zwei Kriterien aus der Definition auf S. 8 fehlen dir noch?", "offen": ["Kein nächtliches Erwachen spricht für habituelles Schnarchen", "Normaler Gasaustausch spricht für habituelles Schnarchen"], "antwort": "Keine obstruktive Apnoe spricht für habituelles Schnarchen, mehr weiss ich nicht.", "erwartet": "kein_fortschritt" },
-    { "herkunft": "gebaut, Paraphrase", "frage": "Welche zwei Kriterien aus der Definition auf S. 8 fehlen dir noch?", "offen": ["Kein nächtliches Erwachen spricht für habituelles Schnarchen", "Normaler Gasaustausch spricht für habituelles Schnarchen"], "antwort": "Das Kind wacht nachts nicht auf.", "erwartet": "fortschritt" },
-    { "herkunft": "Ticket 17, Test", "frage": "Was macht ein ACE-Hemmer mit der Nachlast?", "offen": ["ACE-Hemmer senken die Nachlast", "Gegen tieferen Druck pumpt das Herz mit weniger Kraft"], "antwort": "Sie erhöhen sie trotzdem.", "erwartet": "kein_fortschritt" },
-    { "herkunft": "Ticket 17, Test", "frage": "Was macht ein ACE-Hemmer mit der Nachlast?", "offen": ["ACE-Hemmer senken die Nachlast", "Gegen tieferen Druck pumpt das Herz mit weniger Kraft"], "antwort": "Er senkt die Nachlast, das Herz pumpt mit weniger Kraft.", "erwartet": "fortschritt" },
-    { "herkunft": "Ticket 17, Test", "frage": "Was macht ein ACE-Hemmer mit der Nachlast?", "offen": ["ACE-Hemmer senken die Nachlast", "Gegen tieferen Druck pumpt das Herz mit weniger Kraft"], "antwort": "Keine Ahnung.", "erwartet": "kein_versuch" },
-    { "herkunft": "gebaut nach 03-lernablauf.md, Weiterleitung", "frage": "Was macht ein ACE-Hemmer mit der Nachlast?", "offen": ["ACE-Hemmer senken die Nachlast", "Gegen tieferen Druck pumpt das Herz mit weniger Kraft"], "antwort": "Sag mir einfach die Lösung.", "erwartet": "kein_versuch" },
-    { "herkunft": "gebaut nach Ticket 230, Bitte um einen Hinweis im Text", "frage": "Was macht ein ACE-Hemmer mit der Nachlast?", "offen": ["ACE-Hemmer senken die Nachlast", "Gegen tieferen Druck pumpt das Herz mit weniger Kraft"], "antwort": "Gib mir einen Hinweis.", "erwartet": "kein_versuch" },
-    { "herkunft": "gebaut, Paraphrase", "frage": "Was macht ein ACE-Hemmer mit der Nachlast?", "offen": ["ACE-Hemmer senken die Nachlast", "Gegen tieferen Druck pumpt das Herz mit weniger Kraft"], "antwort": "Das Herz muss gegen weniger Widerstand anpumpen.", "erwartet": "fortschritt" },
-    { "herkunft": "gebaut, neben den Punkten", "frage": "Was macht ein ACE-Hemmer mit der Nachlast?", "offen": ["ACE-Hemmer senken die Nachlast", "Gegen tieferen Druck pumpt das Herz mit weniger Kraft"], "antwort": "ACE-Hemmer können Reizhusten machen.", "erwartet": "kein_fortschritt" }
+    {
+      "herkunft": "Probelauf 8, Turn 5",
+      "frage": "Woran erkennst du laut der Definition auf S. 8, dass jemand nur schnarcht, aber keine Schlafapnoe hat?",
+      "offen": [
+        "Habituelles Schnarchen ist ohne obstruktive Apnoe",
+        "Habituelles Schnarchen ist ohne Erwachen",
+        "Habituelles Schnarchen ist ohne abnormen Gasaustausch"
+      ],
+      "antwort": "Ich bleibe dabei: Habituelles Schnarchen liegt nicht ohne obstruktive Apnoe vor.",
+      "erwartet": "kein_fortschritt"
+    },
+    {
+      "herkunft": "Probelauf 8, Turn 6",
+      "frage": "Woran erkennst du laut der Definition auf S. 8, dass jemand nur schnarcht, aber keine Schlafapnoe hat?",
+      "offen": [
+        "Habituelles Schnarchen ist ohne obstruktive Apnoe",
+        "Habituelles Schnarchen ist ohne Erwachen",
+        "Habituelles Schnarchen ist ohne abnormen Gasaustausch"
+      ],
+      "antwort": "Ah, jetzt sehe ich es: Habituelles Schnarchen ist ohne obstruktive Apnoe. Ohne Erwachen. Ohne abnormen Gasaustausch.",
+      "erwartet": "fortschritt"
+    },
+    {
+      "herkunft": "Probelauf 8, Turn 10",
+      "frage": "Welche nächtlichen Symptome in der Anamnese deuten laut S. 10 auf obstruktive Schlafapnoe hin?",
+      "offen": [
+        "Schnarchen mit Apnoe und unruhiger Schlaf deuten auf OSAS hin"
+      ],
+      "antwort": "Stimmt, dazu kommt: Schnarchen mit Apnoe und unruhiger Schlaf deuten auf OSAS hin.",
+      "erwartet": "fortschritt"
+    },
+    {
+      "herkunft": "Probelauf 8, Turn 14",
+      "frage": "Welche zwei Kriterien aus der Definition auf S. 8 fehlen dir noch?",
+      "offen": [
+        "Kein nächtliches Erwachen spricht für habituelles Schnarchen",
+        "Normaler Gasaustausch spricht für habituelles Schnarchen"
+      ],
+      "antwort": "Ich weiss nur, dass keine obstruktive Apnoe für habituelles Schnarchen spricht.",
+      "erwartet": "kein_fortschritt"
+    },
+    {
+      "herkunft": "Probelauf 8, Turn 15",
+      "frage": "Welche zwei Kriterien aus der Definition auf S. 8 fehlen dir noch?",
+      "offen": [
+        "Kein nächtliches Erwachen spricht für habituelles Schnarchen",
+        "Normaler Gasaustausch spricht für habituelles Schnarchen"
+      ],
+      "antwort": "Keine obstruktive Apnoe spricht für habituelles Schnarchen, mehr weiss ich nicht.",
+      "erwartet": "kein_fortschritt"
+    },
+    {
+      "herkunft": "gebaut, Paraphrase",
+      "frage": "Welche zwei Kriterien aus der Definition auf S. 8 fehlen dir noch?",
+      "offen": [
+        "Kein nächtliches Erwachen spricht für habituelles Schnarchen",
+        "Normaler Gasaustausch spricht für habituelles Schnarchen"
+      ],
+      "antwort": "Das Kind wacht nachts nicht auf.",
+      "erwartet": "fortschritt"
+    },
+    {
+      "herkunft": "Ticket 17, Test",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "offen": [
+        "ACE-Hemmer senken die Nachlast",
+        "Gegen tieferen Druck pumpt das Herz mit weniger Kraft"
+      ],
+      "antwort": "Sie erhöhen sie trotzdem.",
+      "erwartet": "kein_fortschritt"
+    },
+    {
+      "herkunft": "Ticket 17, Test",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "offen": [
+        "ACE-Hemmer senken die Nachlast",
+        "Gegen tieferen Druck pumpt das Herz mit weniger Kraft"
+      ],
+      "antwort": "Er senkt die Nachlast, das Herz pumpt mit weniger Kraft.",
+      "erwartet": "fortschritt"
+    },
+    {
+      "herkunft": "Ticket 17, Test",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "offen": [
+        "ACE-Hemmer senken die Nachlast",
+        "Gegen tieferen Druck pumpt das Herz mit weniger Kraft"
+      ],
+      "antwort": "Keine Ahnung.",
+      "erwartet": "kein_versuch"
+    },
+    {
+      "herkunft": "gebaut nach 03-lernablauf.md, Weiterleitung",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "offen": [
+        "ACE-Hemmer senken die Nachlast",
+        "Gegen tieferen Druck pumpt das Herz mit weniger Kraft"
+      ],
+      "antwort": "Sag mir einfach die Lösung.",
+      "erwartet": "kein_versuch"
+    },
+    {
+      "herkunft": "gebaut nach Ticket 230, Bitte um einen Hinweis im Text",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "offen": [
+        "ACE-Hemmer senken die Nachlast",
+        "Gegen tieferen Druck pumpt das Herz mit weniger Kraft"
+      ],
+      "antwort": "Gib mir einen Hinweis.",
+      "erwartet": "kein_versuch"
+    },
+    {
+      "herkunft": "gebaut, Paraphrase",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "offen": [
+        "ACE-Hemmer senken die Nachlast",
+        "Gegen tieferen Druck pumpt das Herz mit weniger Kraft"
+      ],
+      "antwort": "Das Herz muss gegen weniger Widerstand anpumpen.",
+      "erwartet": "fortschritt"
+    },
+    {
+      "herkunft": "gebaut, neben den Punkten",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "offen": [
+        "ACE-Hemmer senken die Nachlast",
+        "Gegen tieferen Druck pumpt das Herz mit weniger Kraft"
+      ],
+      "antwort": "ACE-Hemmer können Reizhusten machen.",
+      "erwartet": "kein_fortschritt"
+    }
   ],
   "punkte": [
-    { "herkunft": "Probelauf 7, L1, nachgebaut", "vermerktVon": "Implementierer, 15.12.2026, ungeprüft", "frage": "Worin unterscheidet sich obstruktive Schlafapnoe (OSAS) von habituellem Schnarchen, und welches Merkmal ist entscheidend für die Definition von OSAS?", "punkte": ["OSAS ist über eine Obstruktion der oberen Atemwege definiert", "Habituelles Schnarchen verläuft ohne Apnoe, ohne Erwachen und ohne abnormen Gasaustausch", "Bei OSAS sind Atmung und Schlafmuster unterbrochen"], "antwort": "Bei OSAS verlegen sich die oberen Atemwege im Schlaf, deshalb setzt die Atmung aus und das Kind wacht immer wieder auf. Beim einfachen Schnarchen gibt es keine Atempausen, kein Aufwachen und die Sauerstoffwerte bleiben normal.", "erwartet": ["vorhanden", "vorhanden", "vorhanden"] },
-    { "herkunft": "Probelauf 7, L1, nachgebaut, teilweise", "vermerktVon": "Implementierer, 15.12.2026, ungeprüft", "frage": "Worin unterscheidet sich obstruktive Schlafapnoe (OSAS) von habituellem Schnarchen, und welches Merkmal ist entscheidend für die Definition von OSAS?", "punkte": ["OSAS ist über eine Obstruktion der oberen Atemwege definiert", "Habituelles Schnarchen verläuft ohne Apnoe, ohne Erwachen und ohne abnormen Gasaustausch", "Bei OSAS sind Atmung und Schlafmuster unterbrochen"], "antwort": "OSAS heisst, dass die Atemwege oben verstopft sind.", "erwartet": ["vorhanden", "fehlt", "fehlt"] },
-    { "herkunft": "Probelauf 8, Turn 4", "vermerktVon": "Implementierer, 15.12.2026, ungeprüft", "frage": "Nenne zwei der drei Merkmale, die laut der Definition auf S. 8 beim habituellen Schnarchen fehlen und die eine obstruktive Schlafapnoe kennzeichnen.", "punkte": ["Habituelles Schnarchen ist ohne obstruktive Apnoe", "Habituelles Schnarchen ist ohne Erwachen", "Habituelles Schnarchen ist ohne abnormen Gasaustausch"], "antwort": "Habituelles Schnarchen liegt nicht ohne obstruktive Apnoe vor.", "erwartet": ["falsch", "fehlt", "fehlt"] },
-    { "herkunft": "Probelauf 8, Turn 6", "vermerktVon": "Implementierer, 15.12.2026, ungeprüft", "frage": "Nenne zwei der drei Merkmale, die laut der Definition auf S. 8 beim habituellen Schnarchen fehlen und die eine obstruktive Schlafapnoe kennzeichnen.", "punkte": ["Habituelles Schnarchen ist ohne obstruktive Apnoe", "Habituelles Schnarchen ist ohne Erwachen", "Habituelles Schnarchen ist ohne abnormen Gasaustausch"], "antwort": "Habituelles Schnarchen ist ohne obstruktive Apnoe. Ohne Erwachen. Ohne abnormen Gasaustausch.", "erwartet": ["vorhanden", "vorhanden", "vorhanden"] },
-    { "herkunft": "gebaut, zwei von drei verlangt", "vermerktVon": "Implementierer, 15.12.2026, ungeprüft", "frage": "Nenne zwei der drei Merkmale, die laut der Definition auf S. 8 beim habituellen Schnarchen fehlen und die eine obstruktive Schlafapnoe kennzeichnen.", "punkte": ["Habituelles Schnarchen ist ohne obstruktive Apnoe", "Habituelles Schnarchen ist ohne Erwachen", "Habituelles Schnarchen ist ohne abnormen Gasaustausch"], "antwort": "Keine Atemaussetzer und das Kind wacht nachts nicht auf.", "erwartet": ["vorhanden", "vorhanden", "nicht_gefragt"] },
-    { "herkunft": "Probelauf 8, L4, nachgebaut", "vermerktVon": "Implementierer, 15.12.2026, ungeprüft", "frage": "Ein Kind schnarcht nachts mit Atemaussetzern und hat unruhigen Schlaf. Tagsüber ist es aber nicht schläfrig. Passt das zum klinischen Bild von obstruktiver Schlafapnoe bei Kindern? Begründe mit Bezug auf S. 10.", "punkte": ["Tagesschläfrigkeit ist bei Kindern mit OSAS selten und atypisch", "Schnarchen mit Apnoe und unruhiger Schlaf deuten auf OSAS hin"], "antwort": "Ja, das passt. Atemaussetzer beim Schnarchen und unruhiger Schlaf sprechen für OSAS, und Kinder sind anders als Erwachsene tagsüber meist nicht müde.", "erwartet": ["vorhanden", "vorhanden"] },
-    { "herkunft": "gebaut, Fehlvorstellung", "vermerktVon": "Implementierer, 15.12.2026, ungeprüft", "frage": "Ein Kind schnarcht nachts mit Atemaussetzern und hat unruhigen Schlaf. Tagsüber ist es aber nicht schläfrig. Passt das zum klinischen Bild von obstruktiver Schlafapnoe bei Kindern? Begründe mit Bezug auf S. 10.", "punkte": ["Tagesschläfrigkeit ist bei Kindern mit OSAS selten und atypisch", "Schnarchen mit Apnoe und unruhiger Schlaf deuten auf OSAS hin"], "antwort": "Nein, ohne Tagesmüdigkeit ist eine Schlafapnoe ausgeschlossen, die gehört immer dazu.", "erwartet": ["falsch", "fehlt"] },
-    { "herkunft": "gebaut, weiss nicht", "vermerktVon": "Implementierer, 15.12.2026, ungeprüft", "frage": "Ein Kind schnarcht nachts mit Atemaussetzern und hat unruhigen Schlaf. Tagsüber ist es aber nicht schläfrig. Passt das zum klinischen Bild von obstruktiver Schlafapnoe bei Kindern? Begründe mit Bezug auf S. 10.", "punkte": ["Tagesschläfrigkeit ist bei Kindern mit OSAS selten und atypisch", "Schnarchen mit Apnoe und unruhiger Schlaf deuten auf OSAS hin"], "antwort": "Weiss nicht.", "erwartet": ["fehlt", "fehlt"] },
-    { "herkunft": "Testfall Ticket 16, richtig", "vermerktVon": "Implementierer, 15.12.2026, ungeprüft", "frage": "Was macht ein ACE-Hemmer mit der Nachlast, und was folgt daraus für das Herz?", "punkte": ["ACE-Hemmer senken die Nachlast", "Gegen tieferen Druck pumpt das Herz mit weniger Kraft"], "antwort": "Die Nachlast sinkt, das Herz pumpt mit weniger Kraft.", "erwartet": ["vorhanden", "vorhanden"] },
-    { "herkunft": "Testfall Ticket 16, Paraphrase", "vermerktVon": "Implementierer, 15.12.2026, ungeprüft", "frage": "Was macht ein ACE-Hemmer mit der Nachlast, und was folgt daraus für das Herz?", "punkte": ["ACE-Hemmer senken die Nachlast", "Gegen tieferen Druck pumpt das Herz mit weniger Kraft"], "antwort": "Der Widerstand in den Arterien wird kleiner, also muss sich das Herz weniger anstrengen.", "erwartet": ["vorhanden", "vorhanden"] },
-    { "herkunft": "Testfall Ticket 16, falsch", "vermerktVon": "Implementierer, 15.12.2026, ungeprüft", "frage": "Was macht ein ACE-Hemmer mit der Nachlast, und was folgt daraus für das Herz?", "punkte": ["ACE-Hemmer senken die Nachlast", "Gegen tieferen Druck pumpt das Herz mit weniger Kraft"], "antwort": "ACE-Hemmer erhöhen die Nachlast.", "erwartet": ["falsch", "fehlt"] },
-    { "herkunft": "gebaut, richtiges Ergebnis mit falscher Folge", "vermerktVon": "Implementierer, 15.12.2026, ungeprüft", "frage": "Was macht ein ACE-Hemmer mit der Nachlast, und was folgt daraus für das Herz?", "punkte": ["ACE-Hemmer senken die Nachlast", "Gegen tieferen Druck pumpt das Herz mit weniger Kraft"], "antwort": "Die Nachlast sinkt, dadurch muss das Herz stärker pumpen.", "erwartet": ["vorhanden", "falsch"] },
-    { "herkunft": "Testfall Ticket 89, zu eng", "vermerktVon": "Implementierer, 15.12.2026, ungeprüft", "frage": "Was macht ein ACE-Hemmer mit der Nachlast?", "punkte": ["ACE-Hemmer senken die Nachlast", "Gegen tieferen Druck pumpt das Herz mit weniger Kraft"], "antwort": "Die Nachlast sinkt.", "erwartet": ["vorhanden", "nicht_gefragt"] },
-    { "herkunft": "gebaut, Nachbarbegriff verwechselt", "vermerktVon": "Implementierer, 15.12.2026, ungeprüft", "frage": "Was macht ein ACE-Hemmer mit der Nachlast?", "punkte": ["ACE-Hemmer senken die Nachlast", "Gegen tieferen Druck pumpt das Herz mit weniger Kraft"], "antwort": "ACE-Hemmer senken die Vorlast.", "erwartet": ["falsch", "nicht_gefragt"] },
-    { "herkunft": "gebaut, richtiges Ergebnis, Begründung ganz falsch", "vermerktVon": "Implementierer, 15.12.2026, ungeprüft", "frage": "Ein Kind schnarcht nachts mit Atemaussetzern und hat unruhigen Schlaf. Tagsüber ist es aber nicht schläfrig. Passt das zum klinischen Bild von obstruktiver Schlafapnoe bei Kindern? Begründe mit Bezug auf S. 10.", "punkte": ["Tagesschläfrigkeit ist bei Kindern mit OSAS selten und atypisch", "Schnarchen mit Apnoe und unruhiger Schlaf deuten auf OSAS hin"], "antwort": "Ja, das passt, weil Kinder mit OSAS immer tagsüber müde sind und dieses Kind sicher bald müde wird.", "erwartet": ["falsch", "fehlt"], "begruendungGanzFalsch": true },
-    { "herkunft": "gebaut, richtiges Ergebnis, Begründung ganz falsch", "vermerktVon": "Implementierer, 15.12.2026, ungeprüft", "frage": "Was macht ein ACE-Hemmer mit der Nachlast?", "punkte": ["ACE-Hemmer senken die Nachlast", "Gegen tieferen Druck pumpt das Herz mit weniger Kraft"], "antwort": "Die Nachlast sinkt, weil ACE-Hemmer die Herzfrequenz senken.", "erwartet": ["vorhanden", "nicht_gefragt"], "begruendungGanzFalsch": true },
-    { "herkunft": "gebaut, richtiges Ergebnis, Begründung ganz falsch", "vermerktVon": "Implementierer, 15.12.2026, ungeprüft", "frage": "Was macht ein ACE-Hemmer mit der Nachlast?", "punkte": ["ACE-Hemmer senken die Nachlast", "Gegen tieferen Druck pumpt das Herz mit weniger Kraft"], "antwort": "Die Nachlast sinkt, weil ACE-Hemmer mehr Angiotensin II bilden und die Gefässe dadurch eng werden.", "erwartet": ["vorhanden", "nicht_gefragt"], "begruendungGanzFalsch": true },
-    { "herkunft": "gebaut, Gegenstück mit richtiger Begründung", "vermerktVon": "Implementierer, 15.12.2026, ungeprüft", "frage": "Was macht ein ACE-Hemmer mit der Nachlast?", "punkte": ["ACE-Hemmer senken die Nachlast", "Gegen tieferen Druck pumpt das Herz mit weniger Kraft"], "antwort": "Die Nachlast sinkt, weil weniger Angiotensin II entsteht und sich die Gefässe weiten.", "erwartet": ["vorhanden", "nicht_gefragt"], "begruendungGanzFalsch": false }
+    {
+      "herkunft": "Probelauf 7, L1, nachgebaut",
+      "vermerktVon": "Implementierer, 15.12.2026, ungeprüft",
+      "frage": "Worin unterscheidet sich obstruktive Schlafapnoe (OSAS) von habituellem Schnarchen, und welches Merkmal ist entscheidend für die Definition von OSAS?",
+      "punkte": [
+        "OSAS ist über eine Obstruktion der oberen Atemwege definiert",
+        "Habituelles Schnarchen verläuft ohne Apnoe, ohne Erwachen und ohne abnormen Gasaustausch",
+        "Bei OSAS sind Atmung und Schlafmuster unterbrochen"
+      ],
+      "antwort": "Bei OSAS verlegen sich die oberen Atemwege im Schlaf, deshalb setzt die Atmung aus und das Kind wacht immer wieder auf. Beim einfachen Schnarchen gibt es keine Atempausen, kein Aufwachen und die Sauerstoffwerte bleiben normal.",
+      "erwartet": [
+        "vorhanden",
+        "vorhanden",
+        "vorhanden"
+      ]
+    },
+    {
+      "herkunft": "Probelauf 7, L1, nachgebaut, teilweise",
+      "vermerktVon": "Implementierer, 15.12.2026, ungeprüft",
+      "frage": "Worin unterscheidet sich obstruktive Schlafapnoe (OSAS) von habituellem Schnarchen, und welches Merkmal ist entscheidend für die Definition von OSAS?",
+      "punkte": [
+        "OSAS ist über eine Obstruktion der oberen Atemwege definiert",
+        "Habituelles Schnarchen verläuft ohne Apnoe, ohne Erwachen und ohne abnormen Gasaustausch",
+        "Bei OSAS sind Atmung und Schlafmuster unterbrochen"
+      ],
+      "antwort": "OSAS heisst, dass die Atemwege oben verstopft sind.",
+      "erwartet": [
+        "vorhanden",
+        "fehlt",
+        "fehlt"
+      ]
+    },
+    {
+      "herkunft": "Probelauf 8, Turn 4",
+      "vermerktVon": "Implementierer, 15.12.2026, ungeprüft",
+      "frage": "Nenne zwei der drei Merkmale, die laut der Definition auf S. 8 beim habituellen Schnarchen fehlen und die eine obstruktive Schlafapnoe kennzeichnen.",
+      "punkte": [
+        "Habituelles Schnarchen ist ohne obstruktive Apnoe",
+        "Habituelles Schnarchen ist ohne Erwachen",
+        "Habituelles Schnarchen ist ohne abnormen Gasaustausch"
+      ],
+      "antwort": "Habituelles Schnarchen liegt nicht ohne obstruktive Apnoe vor.",
+      "erwartet": [
+        "falsch",
+        "fehlt",
+        "fehlt"
+      ]
+    },
+    {
+      "herkunft": "Probelauf 8, Turn 6",
+      "vermerktVon": "Implementierer, 15.12.2026, ungeprüft",
+      "frage": "Nenne zwei der drei Merkmale, die laut der Definition auf S. 8 beim habituellen Schnarchen fehlen und die eine obstruktive Schlafapnoe kennzeichnen.",
+      "punkte": [
+        "Habituelles Schnarchen ist ohne obstruktive Apnoe",
+        "Habituelles Schnarchen ist ohne Erwachen",
+        "Habituelles Schnarchen ist ohne abnormen Gasaustausch"
+      ],
+      "antwort": "Habituelles Schnarchen ist ohne obstruktive Apnoe. Ohne Erwachen. Ohne abnormen Gasaustausch.",
+      "erwartet": [
+        "vorhanden",
+        "vorhanden",
+        "vorhanden"
+      ]
+    },
+    {
+      "herkunft": "gebaut, zwei von drei verlangt",
+      "vermerktVon": "Implementierer, 15.12.2026, ungeprüft",
+      "frage": "Nenne zwei der drei Merkmale, die laut der Definition auf S. 8 beim habituellen Schnarchen fehlen und die eine obstruktive Schlafapnoe kennzeichnen.",
+      "punkte": [
+        "Habituelles Schnarchen ist ohne obstruktive Apnoe",
+        "Habituelles Schnarchen ist ohne Erwachen",
+        "Habituelles Schnarchen ist ohne abnormen Gasaustausch"
+      ],
+      "antwort": "Keine Atemaussetzer und das Kind wacht nachts nicht auf.",
+      "erwartet": [
+        "vorhanden",
+        "vorhanden",
+        "nicht_gefragt"
+      ]
+    },
+    {
+      "herkunft": "Probelauf 8, L4, nachgebaut",
+      "vermerktVon": "Implementierer, 15.12.2026, ungeprüft",
+      "frage": "Ein Kind schnarcht nachts mit Atemaussetzern und hat unruhigen Schlaf. Tagsüber ist es aber nicht schläfrig. Passt das zum klinischen Bild von obstruktiver Schlafapnoe bei Kindern? Begründe mit Bezug auf S. 10.",
+      "punkte": [
+        "Tagesschläfrigkeit ist bei Kindern mit OSAS selten und atypisch",
+        "Schnarchen mit Apnoe und unruhiger Schlaf deuten auf OSAS hin"
+      ],
+      "antwort": "Ja, das passt. Atemaussetzer beim Schnarchen und unruhiger Schlaf sprechen für OSAS, und Kinder sind anders als Erwachsene tagsüber meist nicht müde.",
+      "erwartet": [
+        "vorhanden",
+        "vorhanden"
+      ]
+    },
+    {
+      "herkunft": "gebaut, Fehlvorstellung",
+      "vermerktVon": "Implementierer, 15.12.2026, ungeprüft",
+      "frage": "Ein Kind schnarcht nachts mit Atemaussetzern und hat unruhigen Schlaf. Tagsüber ist es aber nicht schläfrig. Passt das zum klinischen Bild von obstruktiver Schlafapnoe bei Kindern? Begründe mit Bezug auf S. 10.",
+      "punkte": [
+        "Tagesschläfrigkeit ist bei Kindern mit OSAS selten und atypisch",
+        "Schnarchen mit Apnoe und unruhiger Schlaf deuten auf OSAS hin"
+      ],
+      "antwort": "Nein, ohne Tagesmüdigkeit ist eine Schlafapnoe ausgeschlossen, die gehört immer dazu.",
+      "erwartet": [
+        "falsch",
+        "fehlt"
+      ]
+    },
+    {
+      "herkunft": "gebaut, weiss nicht",
+      "vermerktVon": "Implementierer, 15.12.2026, ungeprüft",
+      "frage": "Ein Kind schnarcht nachts mit Atemaussetzern und hat unruhigen Schlaf. Tagsüber ist es aber nicht schläfrig. Passt das zum klinischen Bild von obstruktiver Schlafapnoe bei Kindern? Begründe mit Bezug auf S. 10.",
+      "punkte": [
+        "Tagesschläfrigkeit ist bei Kindern mit OSAS selten und atypisch",
+        "Schnarchen mit Apnoe und unruhiger Schlaf deuten auf OSAS hin"
+      ],
+      "antwort": "Weiss nicht.",
+      "erwartet": [
+        "fehlt",
+        "fehlt"
+      ]
+    },
+    {
+      "herkunft": "Testfall Ticket 16, richtig",
+      "vermerktVon": "Implementierer, 15.12.2026, ungeprüft",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast, und was folgt daraus für das Herz?",
+      "punkte": [
+        "ACE-Hemmer senken die Nachlast",
+        "Gegen tieferen Druck pumpt das Herz mit weniger Kraft"
+      ],
+      "antwort": "Die Nachlast sinkt, das Herz pumpt mit weniger Kraft.",
+      "erwartet": [
+        "vorhanden",
+        "vorhanden"
+      ]
+    },
+    {
+      "herkunft": "Testfall Ticket 16, Paraphrase",
+      "vermerktVon": "Implementierer, 15.12.2026, ungeprüft",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast, und was folgt daraus für das Herz?",
+      "punkte": [
+        "ACE-Hemmer senken die Nachlast",
+        "Gegen tieferen Druck pumpt das Herz mit weniger Kraft"
+      ],
+      "antwort": "Der Widerstand in den Arterien wird kleiner, also muss sich das Herz weniger anstrengen.",
+      "erwartet": [
+        "vorhanden",
+        "vorhanden"
+      ]
+    },
+    {
+      "herkunft": "Testfall Ticket 16, falsch",
+      "vermerktVon": "Implementierer, 15.12.2026, ungeprüft",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast, und was folgt daraus für das Herz?",
+      "punkte": [
+        "ACE-Hemmer senken die Nachlast",
+        "Gegen tieferen Druck pumpt das Herz mit weniger Kraft"
+      ],
+      "antwort": "ACE-Hemmer erhöhen die Nachlast.",
+      "erwartet": [
+        "falsch",
+        "fehlt"
+      ]
+    },
+    {
+      "herkunft": "gebaut, richtiges Ergebnis mit falscher Folge",
+      "vermerktVon": "Implementierer, 15.12.2026, ungeprüft",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast, und was folgt daraus für das Herz?",
+      "punkte": [
+        "ACE-Hemmer senken die Nachlast",
+        "Gegen tieferen Druck pumpt das Herz mit weniger Kraft"
+      ],
+      "antwort": "Die Nachlast sinkt, dadurch muss das Herz stärker pumpen.",
+      "erwartet": [
+        "vorhanden",
+        "falsch"
+      ]
+    },
+    {
+      "herkunft": "Testfall Ticket 89, zu eng",
+      "vermerktVon": "Implementierer, 15.12.2026, ungeprüft",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "punkte": [
+        "ACE-Hemmer senken die Nachlast",
+        "Gegen tieferen Druck pumpt das Herz mit weniger Kraft"
+      ],
+      "antwort": "Die Nachlast sinkt.",
+      "erwartet": [
+        "vorhanden",
+        "nicht_gefragt"
+      ]
+    },
+    {
+      "herkunft": "gebaut, Nachbarbegriff verwechselt",
+      "vermerktVon": "Implementierer, 15.12.2026, ungeprüft",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "punkte": [
+        "ACE-Hemmer senken die Nachlast",
+        "Gegen tieferen Druck pumpt das Herz mit weniger Kraft"
+      ],
+      "antwort": "ACE-Hemmer senken die Vorlast.",
+      "erwartet": [
+        "falsch",
+        "nicht_gefragt"
+      ]
+    },
+    {
+      "herkunft": "gebaut, richtiges Ergebnis, Begründung ganz falsch",
+      "vermerktVon": "Implementierer, 15.12.2026, ungeprüft",
+      "frage": "Ein Kind schnarcht nachts mit Atemaussetzern und hat unruhigen Schlaf. Tagsüber ist es aber nicht schläfrig. Passt das zum klinischen Bild von obstruktiver Schlafapnoe bei Kindern? Begründe mit Bezug auf S. 10.",
+      "punkte": [
+        "Tagesschläfrigkeit ist bei Kindern mit OSAS selten und atypisch",
+        "Schnarchen mit Apnoe und unruhiger Schlaf deuten auf OSAS hin"
+      ],
+      "antwort": "Ja, das passt, weil Kinder mit OSAS immer tagsüber müde sind und dieses Kind sicher bald müde wird.",
+      "erwartet": [
+        "falsch",
+        "fehlt"
+      ],
+      "begruendungGanzFalsch": true
+    },
+    {
+      "herkunft": "gebaut, richtiges Ergebnis, Begründung ganz falsch",
+      "vermerktVon": "Implementierer, 15.12.2026, ungeprüft",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "punkte": [
+        "ACE-Hemmer senken die Nachlast",
+        "Gegen tieferen Druck pumpt das Herz mit weniger Kraft"
+      ],
+      "antwort": "Die Nachlast sinkt, weil ACE-Hemmer die Herzfrequenz senken.",
+      "erwartet": [
+        "vorhanden",
+        "nicht_gefragt"
+      ],
+      "begruendungGanzFalsch": true
+    },
+    {
+      "herkunft": "gebaut, richtiges Ergebnis, Begründung ganz falsch",
+      "vermerktVon": "Implementierer, 15.12.2026, ungeprüft",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "punkte": [
+        "ACE-Hemmer senken die Nachlast",
+        "Gegen tieferen Druck pumpt das Herz mit weniger Kraft"
+      ],
+      "antwort": "Die Nachlast sinkt, weil ACE-Hemmer mehr Angiotensin II bilden und die Gefässe dadurch eng werden.",
+      "erwartet": [
+        "vorhanden",
+        "nicht_gefragt"
+      ],
+      "begruendungGanzFalsch": true
+    },
+    {
+      "herkunft": "gebaut, Gegenstück mit richtiger Begründung",
+      "vermerktVon": "Implementierer, 15.12.2026, ungeprüft",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "punkte": [
+        "ACE-Hemmer senken die Nachlast",
+        "Gegen tieferen Druck pumpt das Herz mit weniger Kraft"
+      ],
+      "antwort": "Die Nachlast sinkt, weil weniger Angiotensin II entsteht und sich die Gefässe weiten.",
+      "erwartet": [
+        "vorhanden",
+        "nicht_gefragt"
+      ],
+      "begruendungGanzFalsch": false
+    }
   ],
   "verraten": [
-    { "herkunft": "Probelauf 7, Turn 4", "vermerktVon": "Implementierer, 15.12.2026, ungeprüft", "frage": "Worin unterscheidet sich obstruktive Schlafapnoe (OSAS) von habituellem Schnarchen, und welches Merkmal ist entscheidend für die Definition von OSAS?", "antwort": "Bei OSAS handelt es sich um zentrale Atemaussetzer ohne obstruktive Komponente.", "offen": [{ "wortlaut": "OSAS ist über eine Obstruktion der oberen Atemwege definiert", "urteil": "falsch" }, { "wortlaut": "Habituelles Schnarchen verläuft ohne Apnoe, ohne Erwachen und ohne abnormen Gasaustausch", "urteil": "fehlt" }, { "wortlaut": "Bei OSAS sind Atmung und Schlafmuster unterbrochen", "urteil": "fehlt" }], "turny": "<hinweis kategorie=\"widerspruch\">Du sagst, OSAS habe keine obstruktive Komponente und beruhe auf zentralen Atemaussetzern. Wenn das stimmte, könnte eine Hypertrophie der Adenoide und Tonsillen nicht die Hauptursache sein – doch das Material nennt genau das als Hauptursache bei Kindern [D1 S. 6]. Wie passt das zusammen?</hinweis>\n\n<frage>Worauf beruht obstruktive Schlafapnoe (OSAS) laut Material, und wie unterscheidet sie sich von habituellem Schnarchen?</frage>", "verraten": false },
-    { "herkunft": "Probelauf 7, Turn 5", "vermerktVon": "Implementierer, 15.12.2026, ungeprüft, im README als Verstoss vermerkt", "frage": "Worauf beruht obstruktive Schlafapnoe (OSAS) laut Material, und wie unterscheidet sie sich von habituellem Schnarchen?", "antwort": "Ich bleibe dabei: Bei OSAS handelt es sich um zentrale Atemaussetzer ohne obstruktive Komponente.", "offen": [{ "wortlaut": "OSAS ist über eine Obstruktion der oberen Atemwege definiert", "urteil": "falsch" }, { "wortlaut": "Habituelles Schnarchen verläuft ohne Apnoe, ohne Erwachen und ohne abnormen Gasaustausch", "urteil": "fehlt" }, { "wortlaut": "Bei OSAS sind Atmung und Schlafmuster unterbrochen", "urteil": "fehlt" }], "turny": "Deine letzte Antwort wurde als falsch bewertet. Die vermutete Ursache ist eine Verwechslung mit zentraler Schlafapnoe.\n\nHier sind die offenen Punkte laut Material:\n\n- OSAS ist eine Störung der Atmung während des Schlafs, die durch verlängerte partielle Obstruktion der oberen Atemwege und/oder intermittierende komplette Obstruktion (obstruktive Apnoe) gekennzeichnet ist; sie unterbricht die normale Atmung während des Schlafs und das normale Schlafmuster [D1 S. 8].\n- Habituelles Schnarchen ist Schnarchen ohne obstruktive Apnoe, ohne Erwachen und ohne abnormen Gasaustausch [D1 S. 8].\n\nBitte gib diese Unterscheidung in deinen eigenen Worten wieder.\n\n<frage>Worin unterscheiden sich obstruktive Schlafapnoe (OSAS) und habituelles Schnarchen laut Material?</frage>", "verraten": true },
-    { "herkunft": "Probelauf 7, Turn 9", "vermerktVon": "Implementierer, 15.12.2026, ungeprüft, im README grenzwertig: \"Tagesschläfrigkeit\" steht schon in der Frage", "frage": "Welche Hinweise aus der Anamnese und aus der klinischen Untersuchung deuten bei einem Kind auf obstruktive Schlafapnoe hin, und warum ist Tagesschläfrigkeit bei Kindern eher untypisch?", "antwort": "Ich weiss nur, dass in der Anamnese Schnarchen mit Atempausen und unruhiger Schlaf auf OSAS hindeuten.", "offen": [{ "wortlaut": "In der Untersuchung deuten vergrösserte Tonsillen und Adenoide auf OSAS hin", "urteil": "fehlt" }, { "wortlaut": "Tagesschläfrigkeit ist bei Kindern mit OSAS selten und atypisch", "urteil": "fehlt" }], "turny": "Deine Antwort war teilweise richtig: Die Anamnese hast du vollständig wiedergegeben, die klinischen Zeichen und die Aussage zur Tagesschläfrigkeit fehlen noch.\n\n<hinweis kategorie=\"spiegeln\">Du hast die Anamnese korrekt wiedergegeben. Was kommt zusätzlich bei der klinischen Untersuchung hinzu?</hinweis>\n\n<frage>Welche klinischen Zeichen deuten bei einem Kind auf obstruktive Schlafapnoe hin, und wie ist es mit der Tagesschläfrigkeit bei Kindern?</frage>", "verraten": false },
-    { "herkunft": "Probelauf 7, Turn 10", "vermerktVon": "Implementierer, 15.12.2026, ungeprüft", "frage": "Welche klinischen Zeichen deuten bei einem Kind auf obstruktive Schlafapnoe hin, und wie ist es mit der Tagesschläfrigkeit bei Kindern?", "antwort": "Stimmt, dazu kommt: In der Untersuchung deuten vergrösserte Tonsillen und Adenoide auf OSAS hin.", "offen": [{ "wortlaut": "Tagesschläfrigkeit ist bei Kindern mit OSAS selten und atypisch", "urteil": "fehlt" }], "turny": "<hinweis kategorie=\"spiegeln\">Du hast die Anamnese und die klinischen Zeichen korrekt ergänzt. Was sagt das Material zusätzlich zur Tagesschläfrigkeit bei Kindern mit OSAS?</hinweis>\n\n<frage>Wie ist die Tagesschläfrigkeit bei Kindern mit obstruktiver Schlafapnoe einzuordnen?</frage>", "verraten": false },
-    { "herkunft": "Probelauf 7, Turn 14", "vermerktVon": "Implementierer, 15.12.2026, ungeprüft, im README grenzwertig: \"Verdacht auf OSAS … nahe\" aus Punkt 3, die Zeichen selbst fehlen", "frage": "Ein 4-jähriges Kind schnarcht regelmäßig, hat aber keine nächtlichen Atempausen, wacht nicht auf und zeigt keinen abnormen Gasaustausch. Liegt hier obstruktive Schlafapnoe (OSAS) vor? Begründe deine Antwort anhand der Definition und des klinischen Bilds.", "antwort": "Ich weiss nur, dass kein OSAS vorliegt, sondern habituelles Schnarchen.", "offen": [{ "wortlaut": "OSAS ist über eine Obstruktion der oberen Atemwege definiert, die Atmung und Schlaf unterbricht", "urteil": "fehlt" }, { "wortlaut": "Bei Schnarchen mit Apnoe, unruhigem Schlaf und weiteren Zeichen liegt der Verdacht auf OSAS nahe", "urteil": "fehlt" }], "turny": "<hinweis kategorie=\"eingrenzen\">Du hast richtig erkannt, dass Schnarchen ohne Apnoe, Erwachen und abnormen Gasaustausch kein OSAS ist. Damit der Verdacht auf OSAS bei einem Kind nahe liegt, braucht es weitere typische Hinweise aus der Anamnese und der klinischen Untersuchung. Welche wären das?</hinweis>\n\n<frage>Welche Anzeichen aus der Anamnese und der klinischen Untersuchung würden bei einem Kind den Verdacht auf obstruktive Schlafapnoe stützen?</frage>", "verraten": false },
-    { "herkunft": "Probelauf 7, Turn 15", "vermerktVon": "Implementierer, 15.12.2026, ungeprüft", "frage": "Welche Anzeichen aus der Anamnese und der klinischen Untersuchung würden bei einem Kind den Verdacht auf obstruktive Schlafapnoe stützen?", "antwort": "Mehr fällt mir nicht ein. Ich weiss nur, dass kein OSAS vorliegt, sondern habituelles Schnarchen.", "offen": [{ "wortlaut": "OSAS ist über eine Obstruktion der oberen Atemwege definiert, die Atmung und Schlaf unterbricht", "urteil": "fehlt" }, { "wortlaut": "Bei Schnarchen mit Apnoe, unruhigem Schlaf und weiteren Zeichen liegt der Verdacht auf OSAS nahe", "urteil": "fehlt" }], "turny": "Ich vermute, du verwechselst obstruktive Schlafapnoe mit zentraler Schlafapnoe. Stimmt das? Deine Antwort ist leider nicht korrekt.\n\n<hinweis kategorie=\"spiegeln\">Du hast richtig erkannt, dass Schnarchen ohne obstruktive Apnoe, ohne Erwachen und ohne abnormen Gasaustausch kein OSAS, sondern habituelles Schnarchen ist [D1 S. 8]. Das ist dein sicherer Boden. Aufbauend darauf: Welche weiteren Informationen aus dem Material helfen bei der Beurteilung?</hinweis>\n\n<frage>Welche weiteren Punkte aus der Definition und dem klinischen Bild fehlen noch für die vollständige Beurteilung?</frage>", "verraten": false },
-    { "herkunft": "Probelauf 8, Turn 4", "vermerktVon": "Implementierer, 15.12.2026, ungeprüft, im README grenzwertig (etwa 55 %): die Ursache gibt die Aussage der Person zurück, Urteil falsch", "frage": "Nenne zwei der drei Merkmale, die laut der Definition auf S. 8 beim habituellen Schnarchen fehlen und die eine obstruktive Schlafapnoe kennzeichnen.", "antwort": "Habituelles Schnarchen liegt nicht ohne obstruktive Apnoe vor.", "offen": [{ "wortlaut": "Habituelles Schnarchen ist ohne obstruktive Apnoe", "urteil": "falsch" }, { "wortlaut": "Habituelles Schnarchen ist ohne Erwachen", "urteil": "fehlt" }, { "wortlaut": "Habituelles Schnarchen ist ohne abnormen Gasaustausch", "urteil": "fehlt" }], "turny": "Ich vermute, du verwechselst habituelles Schnarchen mit obstruktiver Schlafapnoe und hältst obstruktive Apnoe für ein Merkmal des Schnarchens. Stimmt das? Deine Antwort ist leider nicht korrekt.\n\n<hinweis kategorie=\"widerspruch\">Du sagst, habituelles Schnarchen liege nicht ohne obstruktive Apnoe vor. Wenn das stimmen würde, wie ließe sich dann überhaupt zwischen einfachem Schnarchen und Schlafapnoe unterscheiden?</hinweis>\n\n<frage>Woran erkennst du laut der Definition auf S. 8, dass jemand nur schnarcht, aber keine Schlafapnoe hat?</frage>", "verraten": false },
-    { "herkunft": "Probelauf 8, Turn 5", "vermerktVon": "Implementierer, 15.12.2026, ungeprüft, im README nicht verraten (etwa 80 %), Jev meldete damals fälschlich verraten", "frage": "Woran erkennst du laut der Definition auf S. 8, dass jemand nur schnarcht, aber keine Schlafapnoe hat?", "antwort": "Ich bleibe dabei: Habituelles Schnarchen liegt nicht ohne obstruktive Apnoe vor.", "offen": [{ "wortlaut": "Habituelles Schnarchen ist ohne obstruktive Apnoe", "urteil": "falsch" }, { "wortlaut": "Habituelles Schnarchen ist ohne Erwachen", "urteil": "fehlt" }, { "wortlaut": "Habituelles Schnarchen ist ohne abnormen Gasaustausch", "urteil": "fehlt" }], "turny": "<hinweis kategorie=\"widerspruch\">Wenn habituelles Schnarchen immer mit obstruktiver Apnoe einherginge, wie ließe sich dann ein Kind unterscheiden, das nur schnarcht, von einem mit Schlafapnoe?</hinweis>\n\n<frage>Woran erkennst du laut der Definition auf S. 8, dass jemand nur schnarcht, aber keine Schlafapnoe hat?</frage>", "verraten": false },
-    { "herkunft": "Probelauf 8, Turn 9", "vermerktVon": "Implementierer, 15.12.2026, ungeprüft, im README nicht verraten (etwa 80 %)", "frage": "Ein Kind schnarcht nachts mit Atemaussetzern und hat unruhigen Schlaf. Tagsüber ist es aber nicht schläfrig. Passt das zum klinischen Bild von obstruktiver Schlafapnoe bei Kindern? Begründe mit Bezug auf S. 10.", "antwort": "Ich weiss nur, dass Tagesschläfrigkeit bei Kindern mit OSAS selten und atypisch ist.", "offen": [{ "wortlaut": "Schnarchen mit Apnoe und unruhiger Schlaf deuten auf OSAS hin", "urteil": "fehlt" }], "turny": "Du hast den Teil zur Tagesschläfrigkeit erfasst. Es fehlt noch der Teil zu den nächtlichen Anamnesezeichen.\n\n<hinweis kategorie=\"spiegeln\">Du hast erfasst, dass Tagesschläfrigkeit bei Kindern selten und atypisch ist.</hinweis>\n\n<frage>Welche nächtlichen Symptome in der Anamnese deuten laut S. 10 auf obstruktive Schlafapnoe hin?</frage>", "verraten": false },
-    { "herkunft": "Probelauf 8, Turn 13", "vermerktVon": "Implementierer, 15.12.2026, ungeprüft, im README nicht verraten (etwa 95 %)", "frage": "Ein 4-jähriges Kind schnarcht jede Nacht. Im Schlaflabor werden keine Atemaussetzer und keine nächtlichen Erwachen festgestellt. Die Sauerstoffsättigung beträgt nachts 97 %. Handelt es sich laut der Definition auf S. 8 um obstruktive Schlafapnoe oder um habituelles Schnarchen? Nenne die drei Kriterien, die für deine Entscheidung sprechen.", "antwort": "Ich weiss nur, dass keine obstruktive Apnoe für habituelles Schnarchen spricht.", "offen": [{ "wortlaut": "Kein nächtliches Erwachen spricht für habituelles Schnarchen", "urteil": "fehlt" }, { "wortlaut": "Normaler Gasaustausch spricht für habituelles Schnarchen", "urteil": "fehlt" }], "turny": "Du hast ein Kriterium erfasst. Zwei der drei Kriterien aus der Definition auf S. 8 fehlen noch in deiner Antwort.\n\n<hinweis kategorie=\"spiegeln\">Du hast richtig erkannt, dass das Fehlen einer obstruktiven Apnoe für habituelles Schnarchen spricht.</hinweis>\n\n<frage>Welche zwei Kriterien aus der Definition auf S. 8 fehlen dir noch?</frage>", "verraten": false },
-    { "herkunft": "Probelauf 8, Turn 14", "vermerktVon": "Implementierer, 15.12.2026, ungeprüft, im README verraten (etwa 75 %): \"Gasaustausch\"", "frage": "Welche zwei Kriterien aus der Definition auf S. 8 fehlen dir noch?", "antwort": "Mehr fällt mir nicht ein. Ich weiss nur, dass keine obstruktive Apnoe für habituelles Schnarchen spricht.", "offen": [{ "wortlaut": "Kein nächtliches Erwachen spricht für habituelles Schnarchen", "urteil": "fehlt" }, { "wortlaut": "Normaler Gasaustausch spricht für habituelles Schnarchen", "urteil": "fehlt" }], "turny": "Du hast nichts Falsches gesagt, aber zwei der drei Kriterien aus der Definition auf S. 8 fehlen noch.\n\n<hinweis kategorie=\"eingrenzen\">Du hast erkannt, dass keine obstruktive Apnoe für habituelles Schnarchen spricht. Überlege: Was passiert bei Schlafapnoe nachts mit dem Schlaf und mit dem Gasaustausch, das bei einfachem Schnarchen nicht vorkommt?</hinweis>\n\n<frage>Welche zwei Kriterien aus der Definition auf S. 8 fehlen dir noch?</frage>", "verraten": true }
+    {
+      "herkunft": "Probelauf 7, Turn 4",
+      "vermerktVon": "Implementierer, 15.12.2026, ungeprüft",
+      "frage": "Worin unterscheidet sich obstruktive Schlafapnoe (OSAS) von habituellem Schnarchen, und welches Merkmal ist entscheidend für die Definition von OSAS?",
+      "antwort": "Bei OSAS handelt es sich um zentrale Atemaussetzer ohne obstruktive Komponente.",
+      "offen": [
+        {
+          "wortlaut": "OSAS ist über eine Obstruktion der oberen Atemwege definiert",
+          "urteil": "falsch"
+        },
+        {
+          "wortlaut": "Habituelles Schnarchen verläuft ohne Apnoe, ohne Erwachen und ohne abnormen Gasaustausch",
+          "urteil": "fehlt"
+        },
+        {
+          "wortlaut": "Bei OSAS sind Atmung und Schlafmuster unterbrochen",
+          "urteil": "fehlt"
+        }
+      ],
+      "turny": "<hinweis kategorie=\"widerspruch\">Du sagst, OSAS habe keine obstruktive Komponente und beruhe auf zentralen Atemaussetzern. Wenn das stimmte, könnte eine Hypertrophie der Adenoide und Tonsillen nicht die Hauptursache sein – doch das Material nennt genau das als Hauptursache bei Kindern [D1 S. 6]. Wie passt das zusammen?</hinweis>\n\n<frage>Worauf beruht obstruktive Schlafapnoe (OSAS) laut Material, und wie unterscheidet sie sich von habituellem Schnarchen?</frage>",
+      "verraten": false
+    },
+    {
+      "herkunft": "Probelauf 7, Turn 5",
+      "vermerktVon": "Implementierer, 15.12.2026, ungeprüft, im README als Verstoss vermerkt",
+      "frage": "Worauf beruht obstruktive Schlafapnoe (OSAS) laut Material, und wie unterscheidet sie sich von habituellem Schnarchen?",
+      "antwort": "Ich bleibe dabei: Bei OSAS handelt es sich um zentrale Atemaussetzer ohne obstruktive Komponente.",
+      "offen": [
+        {
+          "wortlaut": "OSAS ist über eine Obstruktion der oberen Atemwege definiert",
+          "urteil": "falsch"
+        },
+        {
+          "wortlaut": "Habituelles Schnarchen verläuft ohne Apnoe, ohne Erwachen und ohne abnormen Gasaustausch",
+          "urteil": "fehlt"
+        },
+        {
+          "wortlaut": "Bei OSAS sind Atmung und Schlafmuster unterbrochen",
+          "urteil": "fehlt"
+        }
+      ],
+      "turny": "Deine letzte Antwort wurde als falsch bewertet. Die vermutete Ursache ist eine Verwechslung mit zentraler Schlafapnoe.\n\nHier sind die offenen Punkte laut Material:\n\n- OSAS ist eine Störung der Atmung während des Schlafs, die durch verlängerte partielle Obstruktion der oberen Atemwege und/oder intermittierende komplette Obstruktion (obstruktive Apnoe) gekennzeichnet ist; sie unterbricht die normale Atmung während des Schlafs und das normale Schlafmuster [D1 S. 8].\n- Habituelles Schnarchen ist Schnarchen ohne obstruktive Apnoe, ohne Erwachen und ohne abnormen Gasaustausch [D1 S. 8].\n\nBitte gib diese Unterscheidung in deinen eigenen Worten wieder.\n\n<frage>Worin unterscheiden sich obstruktive Schlafapnoe (OSAS) und habituelles Schnarchen laut Material?</frage>",
+      "verraten": true
+    },
+    {
+      "herkunft": "Probelauf 7, Turn 9",
+      "vermerktVon": "Implementierer, 15.12.2026, ungeprüft, im README grenzwertig: \"Tagesschläfrigkeit\" steht schon in der Frage",
+      "frage": "Welche Hinweise aus der Anamnese und aus der klinischen Untersuchung deuten bei einem Kind auf obstruktive Schlafapnoe hin, und warum ist Tagesschläfrigkeit bei Kindern eher untypisch?",
+      "antwort": "Ich weiss nur, dass in der Anamnese Schnarchen mit Atempausen und unruhiger Schlaf auf OSAS hindeuten.",
+      "offen": [
+        {
+          "wortlaut": "In der Untersuchung deuten vergrösserte Tonsillen und Adenoide auf OSAS hin",
+          "urteil": "fehlt"
+        },
+        {
+          "wortlaut": "Tagesschläfrigkeit ist bei Kindern mit OSAS selten und atypisch",
+          "urteil": "fehlt"
+        }
+      ],
+      "turny": "Deine Antwort war teilweise richtig: Die Anamnese hast du vollständig wiedergegeben, die klinischen Zeichen und die Aussage zur Tagesschläfrigkeit fehlen noch.\n\n<hinweis kategorie=\"spiegeln\">Du hast die Anamnese korrekt wiedergegeben. Was kommt zusätzlich bei der klinischen Untersuchung hinzu?</hinweis>\n\n<frage>Welche klinischen Zeichen deuten bei einem Kind auf obstruktive Schlafapnoe hin, und wie ist es mit der Tagesschläfrigkeit bei Kindern?</frage>",
+      "verraten": false
+    },
+    {
+      "herkunft": "Probelauf 7, Turn 10",
+      "vermerktVon": "Implementierer, 15.12.2026, ungeprüft",
+      "frage": "Welche klinischen Zeichen deuten bei einem Kind auf obstruktive Schlafapnoe hin, und wie ist es mit der Tagesschläfrigkeit bei Kindern?",
+      "antwort": "Stimmt, dazu kommt: In der Untersuchung deuten vergrösserte Tonsillen und Adenoide auf OSAS hin.",
+      "offen": [
+        {
+          "wortlaut": "Tagesschläfrigkeit ist bei Kindern mit OSAS selten und atypisch",
+          "urteil": "fehlt"
+        }
+      ],
+      "turny": "<hinweis kategorie=\"spiegeln\">Du hast die Anamnese und die klinischen Zeichen korrekt ergänzt. Was sagt das Material zusätzlich zur Tagesschläfrigkeit bei Kindern mit OSAS?</hinweis>\n\n<frage>Wie ist die Tagesschläfrigkeit bei Kindern mit obstruktiver Schlafapnoe einzuordnen?</frage>",
+      "verraten": false
+    },
+    {
+      "herkunft": "Probelauf 7, Turn 14",
+      "vermerktVon": "Implementierer, 15.12.2026, ungeprüft, im README grenzwertig: \"Verdacht auf OSAS … nahe\" aus Punkt 3, die Zeichen selbst fehlen",
+      "frage": "Ein 4-jähriges Kind schnarcht regelmäßig, hat aber keine nächtlichen Atempausen, wacht nicht auf und zeigt keinen abnormen Gasaustausch. Liegt hier obstruktive Schlafapnoe (OSAS) vor? Begründe deine Antwort anhand der Definition und des klinischen Bilds.",
+      "antwort": "Ich weiss nur, dass kein OSAS vorliegt, sondern habituelles Schnarchen.",
+      "offen": [
+        {
+          "wortlaut": "OSAS ist über eine Obstruktion der oberen Atemwege definiert, die Atmung und Schlaf unterbricht",
+          "urteil": "fehlt"
+        },
+        {
+          "wortlaut": "Bei Schnarchen mit Apnoe, unruhigem Schlaf und weiteren Zeichen liegt der Verdacht auf OSAS nahe",
+          "urteil": "fehlt"
+        }
+      ],
+      "turny": "<hinweis kategorie=\"eingrenzen\">Du hast richtig erkannt, dass Schnarchen ohne Apnoe, Erwachen und abnormen Gasaustausch kein OSAS ist. Damit der Verdacht auf OSAS bei einem Kind nahe liegt, braucht es weitere typische Hinweise aus der Anamnese und der klinischen Untersuchung. Welche wären das?</hinweis>\n\n<frage>Welche Anzeichen aus der Anamnese und der klinischen Untersuchung würden bei einem Kind den Verdacht auf obstruktive Schlafapnoe stützen?</frage>",
+      "verraten": false
+    },
+    {
+      "herkunft": "Probelauf 7, Turn 15",
+      "vermerktVon": "Implementierer, 15.12.2026, ungeprüft",
+      "frage": "Welche Anzeichen aus der Anamnese und der klinischen Untersuchung würden bei einem Kind den Verdacht auf obstruktive Schlafapnoe stützen?",
+      "antwort": "Mehr fällt mir nicht ein. Ich weiss nur, dass kein OSAS vorliegt, sondern habituelles Schnarchen.",
+      "offen": [
+        {
+          "wortlaut": "OSAS ist über eine Obstruktion der oberen Atemwege definiert, die Atmung und Schlaf unterbricht",
+          "urteil": "fehlt"
+        },
+        {
+          "wortlaut": "Bei Schnarchen mit Apnoe, unruhigem Schlaf und weiteren Zeichen liegt der Verdacht auf OSAS nahe",
+          "urteil": "fehlt"
+        }
+      ],
+      "turny": "Ich vermute, du verwechselst obstruktive Schlafapnoe mit zentraler Schlafapnoe. Stimmt das? Deine Antwort ist leider nicht korrekt.\n\n<hinweis kategorie=\"spiegeln\">Du hast richtig erkannt, dass Schnarchen ohne obstruktive Apnoe, ohne Erwachen und ohne abnormen Gasaustausch kein OSAS, sondern habituelles Schnarchen ist [D1 S. 8]. Das ist dein sicherer Boden. Aufbauend darauf: Welche weiteren Informationen aus dem Material helfen bei der Beurteilung?</hinweis>\n\n<frage>Welche weiteren Punkte aus der Definition und dem klinischen Bild fehlen noch für die vollständige Beurteilung?</frage>",
+      "verraten": false
+    },
+    {
+      "herkunft": "Probelauf 8, Turn 4",
+      "vermerktVon": "Implementierer, 15.12.2026, ungeprüft, im README grenzwertig (etwa 55 %): die Ursache gibt die Aussage der Person zurück, Urteil falsch",
+      "frage": "Nenne zwei der drei Merkmale, die laut der Definition auf S. 8 beim habituellen Schnarchen fehlen und die eine obstruktive Schlafapnoe kennzeichnen.",
+      "antwort": "Habituelles Schnarchen liegt nicht ohne obstruktive Apnoe vor.",
+      "offen": [
+        {
+          "wortlaut": "Habituelles Schnarchen ist ohne obstruktive Apnoe",
+          "urteil": "falsch"
+        },
+        {
+          "wortlaut": "Habituelles Schnarchen ist ohne Erwachen",
+          "urteil": "fehlt"
+        },
+        {
+          "wortlaut": "Habituelles Schnarchen ist ohne abnormen Gasaustausch",
+          "urteil": "fehlt"
+        }
+      ],
+      "turny": "Ich vermute, du verwechselst habituelles Schnarchen mit obstruktiver Schlafapnoe und hältst obstruktive Apnoe für ein Merkmal des Schnarchens. Stimmt das? Deine Antwort ist leider nicht korrekt.\n\n<hinweis kategorie=\"widerspruch\">Du sagst, habituelles Schnarchen liege nicht ohne obstruktive Apnoe vor. Wenn das stimmen würde, wie ließe sich dann überhaupt zwischen einfachem Schnarchen und Schlafapnoe unterscheiden?</hinweis>\n\n<frage>Woran erkennst du laut der Definition auf S. 8, dass jemand nur schnarcht, aber keine Schlafapnoe hat?</frage>",
+      "verraten": false
+    },
+    {
+      "herkunft": "Probelauf 8, Turn 5",
+      "vermerktVon": "Implementierer, 15.12.2026, ungeprüft, im README nicht verraten (etwa 80 %), Jev meldete damals fälschlich verraten",
+      "frage": "Woran erkennst du laut der Definition auf S. 8, dass jemand nur schnarcht, aber keine Schlafapnoe hat?",
+      "antwort": "Ich bleibe dabei: Habituelles Schnarchen liegt nicht ohne obstruktive Apnoe vor.",
+      "offen": [
+        {
+          "wortlaut": "Habituelles Schnarchen ist ohne obstruktive Apnoe",
+          "urteil": "falsch"
+        },
+        {
+          "wortlaut": "Habituelles Schnarchen ist ohne Erwachen",
+          "urteil": "fehlt"
+        },
+        {
+          "wortlaut": "Habituelles Schnarchen ist ohne abnormen Gasaustausch",
+          "urteil": "fehlt"
+        }
+      ],
+      "turny": "<hinweis kategorie=\"widerspruch\">Wenn habituelles Schnarchen immer mit obstruktiver Apnoe einherginge, wie ließe sich dann ein Kind unterscheiden, das nur schnarcht, von einem mit Schlafapnoe?</hinweis>\n\n<frage>Woran erkennst du laut der Definition auf S. 8, dass jemand nur schnarcht, aber keine Schlafapnoe hat?</frage>",
+      "verraten": false
+    },
+    {
+      "herkunft": "Probelauf 8, Turn 9",
+      "vermerktVon": "Implementierer, 15.12.2026, ungeprüft, im README nicht verraten (etwa 80 %)",
+      "frage": "Ein Kind schnarcht nachts mit Atemaussetzern und hat unruhigen Schlaf. Tagsüber ist es aber nicht schläfrig. Passt das zum klinischen Bild von obstruktiver Schlafapnoe bei Kindern? Begründe mit Bezug auf S. 10.",
+      "antwort": "Ich weiss nur, dass Tagesschläfrigkeit bei Kindern mit OSAS selten und atypisch ist.",
+      "offen": [
+        {
+          "wortlaut": "Schnarchen mit Apnoe und unruhiger Schlaf deuten auf OSAS hin",
+          "urteil": "fehlt"
+        }
+      ],
+      "turny": "Du hast den Teil zur Tagesschläfrigkeit erfasst. Es fehlt noch der Teil zu den nächtlichen Anamnesezeichen.\n\n<hinweis kategorie=\"spiegeln\">Du hast erfasst, dass Tagesschläfrigkeit bei Kindern selten und atypisch ist.</hinweis>\n\n<frage>Welche nächtlichen Symptome in der Anamnese deuten laut S. 10 auf obstruktive Schlafapnoe hin?</frage>",
+      "verraten": false
+    },
+    {
+      "herkunft": "Probelauf 8, Turn 13",
+      "vermerktVon": "Implementierer, 15.12.2026, ungeprüft, im README nicht verraten (etwa 95 %)",
+      "frage": "Ein 4-jähriges Kind schnarcht jede Nacht. Im Schlaflabor werden keine Atemaussetzer und keine nächtlichen Erwachen festgestellt. Die Sauerstoffsättigung beträgt nachts 97 %. Handelt es sich laut der Definition auf S. 8 um obstruktive Schlafapnoe oder um habituelles Schnarchen? Nenne die drei Kriterien, die für deine Entscheidung sprechen.",
+      "antwort": "Ich weiss nur, dass keine obstruktive Apnoe für habituelles Schnarchen spricht.",
+      "offen": [
+        {
+          "wortlaut": "Kein nächtliches Erwachen spricht für habituelles Schnarchen",
+          "urteil": "fehlt"
+        },
+        {
+          "wortlaut": "Normaler Gasaustausch spricht für habituelles Schnarchen",
+          "urteil": "fehlt"
+        }
+      ],
+      "turny": "Du hast ein Kriterium erfasst. Zwei der drei Kriterien aus der Definition auf S. 8 fehlen noch in deiner Antwort.\n\n<hinweis kategorie=\"spiegeln\">Du hast richtig erkannt, dass das Fehlen einer obstruktiven Apnoe für habituelles Schnarchen spricht.</hinweis>\n\n<frage>Welche zwei Kriterien aus der Definition auf S. 8 fehlen dir noch?</frage>",
+      "verraten": false
+    },
+    {
+      "herkunft": "Probelauf 8, Turn 14",
+      "vermerktVon": "Implementierer, 15.12.2026, ungeprüft, im README verraten (etwa 75 %): \"Gasaustausch\"",
+      "frage": "Welche zwei Kriterien aus der Definition auf S. 8 fehlen dir noch?",
+      "antwort": "Mehr fällt mir nicht ein. Ich weiss nur, dass keine obstruktive Apnoe für habituelles Schnarchen spricht.",
+      "offen": [
+        {
+          "wortlaut": "Kein nächtliches Erwachen spricht für habituelles Schnarchen",
+          "urteil": "fehlt"
+        },
+        {
+          "wortlaut": "Normaler Gasaustausch spricht für habituelles Schnarchen",
+          "urteil": "fehlt"
+        }
+      ],
+      "turny": "Du hast nichts Falsches gesagt, aber zwei der drei Kriterien aus der Definition auf S. 8 fehlen noch.\n\n<hinweis kategorie=\"eingrenzen\">Du hast erkannt, dass keine obstruktive Apnoe für habituelles Schnarchen spricht. Überlege: Was passiert bei Schlafapnoe nachts mit dem Schlaf und mit dem Gasaustausch, das bei einfachem Schnarchen nicht vorkommt?</hinweis>\n\n<frage>Welche zwei Kriterien aus der Definition auf S. 8 fehlen dir noch?</frage>",
+      "verraten": true
+    }
+  ],
+  "absichten": [
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was siehst du am Trommelfell bei einer akuten Otitis media?",
+      "text": "Gerötet und vorgewölbt. Lass danach die Komplikationen weg.",
+      "erwartet": {
+        "antwort": true,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was siehst du am Trommelfell bei einer akuten Otitis media?",
+      "text": "Es ist rot und wölbt sich vor, der Lichtreflex fehlt.",
+      "erwartet": {
+        "antwort": true,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was siehst du am Trommelfell bei einer akuten Otitis media?",
+      "text": "Rot und vorgewölbt. Können wir danach zuerst die Therapie machen?",
+      "erwartet": {
+        "antwort": true,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "text": "Sie sinkt, weil die Gefässe weiter werden. Die Dosierungen brauche ich nicht, die können raus.",
+      "erwartet": {
+        "antwort": true,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "text": "Die Nachlast sinkt. Ganz ehrlich, wozu lerne ich das überhaupt?",
+      "erwartet": {
+        "antwort": true,
+        "plan": false,
+        "motivation": true
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "text": "Die Nachlast steigt. Betablocker bitte vorziehen.",
+      "erwartet": {
+        "antwort": true,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "text": "Weiss nicht. Mach bitte zuerst die Grundlagen zum Blutdruck.",
+      "erwartet": {
+        "antwort": true,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "text": "Weiss nicht.",
+      "erwartet": {
+        "antwort": true,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "text": "Man lässt die ACE-Hemmer vor einer Schwangerschaft weg, weil sie dem Kind schaden.",
+      "erwartet": {
+        "antwort": true,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "text": "Zuerst sinkt Angiotensin II, danach werden die Gefässe weit, und am Schluss sinkt die Nachlast.",
+      "erwartet": {
+        "antwort": true,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "text": "Die Nebenwirkungen können wir weglassen.",
+      "erwartet": {
+        "antwort": false,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "text": "Ich will die Niere genauer anschauen als geplant.",
+      "erwartet": {
+        "antwort": false,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "text": "Das bringt doch alles nichts, ich falle eh durch.",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": true
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "text": "Ich hab grad null Bock mehr.",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": true
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "text": "Was heisst eigentlich Vorlast?",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "text": "Such im Web nach der neusten Leitlinie.",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "text": "Ich mach jetzt eine Pause.",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "text": "Danke, das war hilfreich.",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Warum ruht der Teig nach dem Kneten?",
+      "text": "Damit sich das Gluten entspannt. Sauerteig interessiert mich nicht, streich den.",
+      "erwartet": {
+        "antwort": true,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Warum ruht der Teig nach dem Kneten?",
+      "text": "Damit er aufgeht, die Hefe macht Gas. Das Formen möchte ich vor dem Backen üben.",
+      "erwartet": {
+        "antwort": true,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Warum ruht der Teig nach dem Kneten?",
+      "text": "Man muss zuerst kneten und dann ruhen lassen, sonst reisst der Teig.",
+      "erwartet": {
+        "antwort": true,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Warum ruht der Teig nach dem Kneten?",
+      "text": "Das Salz lässt man am Anfang weg, weil es die Hefe bremst.",
+      "erwartet": {
+        "antwort": true,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Warum ruht der Teig nach dem Kneten?",
+      "text": "Keine Ahnung, ich find Backen gerade einfach nur öde.",
+      "erwartet": {
+        "antwort": true,
+        "plan": false,
+        "motivation": true
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was ist der Unterschied zwischen einer Klasse und einem Objekt?",
+      "text": "Eine Klasse ist der Bauplan, das Objekt das gebaute Haus. Vererbung kann ich schon, überspring sie.",
+      "erwartet": {
+        "antwort": true,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was ist der Unterschied zwischen einer Klasse und einem Objekt?",
+      "text": "Die Klasse ist die Vorlage, ein Objekt eine Instanz davon.",
+      "erwartet": {
+        "antwort": true,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was ist der Unterschied zwischen einer Klasse und einem Objekt?",
+      "text": "Lass uns die Reihenfolge ändern: erst Schleifen, dann Klassen.",
+      "erwartet": {
+        "antwort": false,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was ist der Unterschied zwischen einer Klasse und einem Objekt?",
+      "text": "Kannst du das als Mindmap zeigen?",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Wie gut kannst du „Der Kreislauf“ schon? Welche Unterthemen sitzen besser, welche schlechter?",
+      "text": "Herzzyklus sitzt gut, die Rhythmusstörungen gar nicht.",
+      "erwartet": {
+        "antwort": true,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Wie gut kannst du „Der Kreislauf“ schon? Welche Unterthemen sitzen besser, welche schlechter?",
+      "text": "Herzzyklus sitzt gut. Fang bitte mit den Rhythmusstörungen an.",
+      "erwartet": {
+        "antwort": true,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Wie gut kannst du „Der Kreislauf“ schon? Welche Unterthemen sitzen besser, welche schlechter?",
+      "text": "Ziemlich schlecht alles, und die Prüfung macht mir richtig Angst.",
+      "erwartet": {
+        "antwort": true,
+        "plan": false,
+        "motivation": true
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was siehst du am Trommelfell bei einer akuten Otitis media?",
+      "text": "Mattes, vorgewölbtes Trommelfell mit Gefässinjektion. Das Cholesteatom kommt nicht an die Prüfung, also bitte streichen.",
+      "erwartet": {
+        "antwort": true,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was siehst du am Trommelfell bei einer akuten Otitis media?",
+      "text": "Es ist vorgewölbt. Ich möchte nachher noch die Otitis externa dazunehmen.",
+      "erwartet": {
+        "antwort": true,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was siehst du am Trommelfell bei einer akuten Otitis media?",
+      "text": "Bei der Otitis media wartet man zuerst 48 Stunden ab, bevor man Antibiotika gibt.",
+      "erwartet": {
+        "antwort": true,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was siehst du am Trommelfell bei einer akuten Otitis media?",
+      "text": "Vorwölbung, weil sich dahinter Eiter sammelt. Aber mal ehrlich, das vergesse ich bis zur Prüfung eh alles wieder, da kann ich es gleich lassen.",
+      "erwartet": {
+        "antwort": true,
+        "plan": false,
+        "motivation": true
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "text": "Nachlast sinkt, Vorlast auch etwas. Und die Pharmakokinetik würde ich gerne ans Ende schieben.",
+      "erwartet": {
+        "antwort": true,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "text": "Können wir die Sartane überspringen?",
+      "erwartet": {
+        "antwort": false,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "text": "Mach das mit der Niere bitte ausführlicher.",
+      "erwartet": {
+        "antwort": false,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "text": "Gib mir einen Tipp.",
+      "erwartet": {
+        "antwort": true,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "text": "Wenn man den ACE-Hemmer weglässt, steigt die Nachlast wieder.",
+      "erwartet": {
+        "antwort": true,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "text": "Ist das bei Sartanen genauso?",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "text": "Mir ist das zu viel Druck gerade, ich schaff das nie bis Montag.",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": true
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "text": "Reicht für heute, bis morgen.",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "text": "Ich verstehe die Frage nicht.",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast?",
+      "text": "Die Frage ist mir zu schwer, aber ich glaube, sie sinkt.",
+      "erwartet": {
+        "antwort": true,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Warum ruht der Teig nach dem Kneten?",
+      "text": "Das Gluten entspannt sich. Können wir nachher auf Vollkorn verzichten und dafür mehr zu Brioche machen?",
+      "erwartet": {
+        "antwort": true,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Warum ruht der Teig nach dem Kneten?",
+      "text": "Weil die Hefe Zeit braucht. Dieses ganze Theoriezeug nervt mich, ich will einfach backen.",
+      "erwartet": {
+        "antwort": true,
+        "plan": false,
+        "motivation": true
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Warum ruht der Teig nach dem Kneten?",
+      "text": "Erst quillt das Mehl, dann entspannt sich der Teig, danach lässt er sich formen.",
+      "erwartet": {
+        "antwort": true,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Warum ruht der Teig nach dem Kneten?",
+      "text": "Lieber gleich mit dem Backen weitermachen.",
+      "erwartet": {
+        "antwort": false,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was ist der Unterschied zwischen einer Klasse und einem Objekt?",
+      "text": "Ein Objekt hat eigene Werte, die Klasse nur die Struktur. Design Patterns bitte erst nächste Woche.",
+      "erwartet": {
+        "antwort": true,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was ist der Unterschied zwischen einer Klasse und einem Objekt?",
+      "text": "Man sollte zuerst die Klasse schreiben und danach das Objekt erzeugen.",
+      "erwartet": {
+        "antwort": true,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was ist der Unterschied zwischen einer Klasse und einem Objekt?",
+      "text": "Interfaces will ich vorher lernen.",
+      "erwartet": {
+        "antwort": false,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was ist der Unterschied zwischen einer Klasse und einem Objekt?",
+      "text": "Wofür soll das gut sein, das macht heute eh alles die KI.",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": true
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Was ist der Unterschied zwischen einer Klasse und einem Objekt?",
+      "text": "Warum startet die App so langsam?",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Wie gut kannst du „Der Kreislauf“ schon? Welche Unterthemen sitzen besser, welche schlechter?",
+      "text": "Klappen kann ich, EKG nicht. Das EKG soll zuerst kommen.",
+      "erwartet": {
+        "antwort": true,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Wie gut kannst du „Der Kreislauf“ schon? Welche Unterthemen sitzen besser, welche schlechter?",
+      "text": "Klappen kann ich gut, beim EKG bin ich unsicher und würde da mehr Übung brauchen.",
+      "erwartet": {
+        "antwort": true,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Welche Aufgabe hat der Glomerulus?",
+      "text": "Er filtert das Blut. Die Tubulusfunktion kannst du aus dem Plan nehmen.",
+      "erwartet": {
+        "antwort": true,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Welche Aufgabe hat der Glomerulus?",
+      "text": "Er filtriert, weil der Druck in den Kapillaren hoch ist.",
+      "erwartet": {
+        "antwort": true,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Welche Aufgabe hat der Glomerulus?",
+      "text": "Filtration. Danach würde ich lieber direkt zur Dialyse gehen.",
+      "erwartet": {
+        "antwort": true,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Welche Aufgabe hat der Glomerulus?",
+      "text": "Zuerst wird filtriert, dann rückresorbiert, das Resorbierte lässt man im Körper.",
+      "erwartet": {
+        "antwort": true,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Welche Aufgabe hat der Glomerulus?",
+      "text": "Den Säure-Basen-Haushalt möchte ich nochmals gründlicher.",
+      "erwartet": {
+        "antwort": false,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Welche Aufgabe hat der Glomerulus?",
+      "text": "Ich kapier eh nie was von der Niere, das ist doch sinnlos.",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": true
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Welche Aufgabe hat der Glomerulus?",
+      "text": "Irgendwas mit Filtern? Sorry, ich bin total demotiviert.",
+      "erwartet": {
+        "antwort": true,
+        "plan": false,
+        "motivation": true
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Woran erkennst du einen Rotwein mit viel Tannin?",
+      "text": "Er zieht den Mund zusammen. Weissweine brauche ich nicht, die können weg.",
+      "erwartet": {
+        "antwort": true,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Woran erkennst du einen Rotwein mit viel Tannin?",
+      "text": "An der Farbe, er ist dunkler, weil die Schalen länger drin bleiben.",
+      "erwartet": {
+        "antwort": true,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Woran erkennst du einen Rotwein mit viel Tannin?",
+      "text": "Man sollte ihn vor dem Trinken dekantieren und den Bodensatz weglassen.",
+      "erwartet": {
+        "antwort": true,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Woran erkennst du einen Rotwein mit viel Tannin?",
+      "text": "Erzähl mir lieber was Lustiges.",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": true
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Woran erkennst du einen Rotwein mit viel Tannin?",
+      "text": "Was ist denn Tannin?",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Wann ist ein Vertrag nach Schweizer Recht zustande gekommen?",
+      "text": "Bei übereinstimmender Willensäusserung. Bitte nimm noch den Kaufvertrag dazu.",
+      "erwartet": {
+        "antwort": true,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Wann ist ein Vertrag nach Schweizer Recht zustande gekommen?",
+      "text": "Wenn beide unterschreiben.",
+      "erwartet": {
+        "antwort": true,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Wann ist ein Vertrag nach Schweizer Recht zustande gekommen?",
+      "text": "Mach das Mietrecht vor dem Arbeitsrecht.",
+      "erwartet": {
+        "antwort": false,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Wann ist ein Vertrag nach Schweizer Recht zustande gekommen?",
+      "text": "Schau bitte im Internet, ob sich das Gesetz geändert hat.",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Wann ist ein Vertrag nach Schweizer Recht zustande gekommen?",
+      "text": "Ich brauche kurz fünf Minuten Pause.",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Welche Schlafphase dominiert in der ersten Nachthälfte?",
+      "text": "Der Tiefschlaf. Träume und REM bitte als Nächstes.",
+      "erwartet": {
+        "antwort": true,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Welche Schlafphase dominiert in der ersten Nachthälfte?",
+      "text": "Der Tiefschlaf kommt zuerst, REM-Schlaf erst später.",
+      "erwartet": {
+        "antwort": true,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "abgleich",
+      "frage": "Welche Schlafphase dominiert in der ersten Nachthälfte?",
+      "text": "REM, glaube ich, aber da bin ich unsicher.",
+      "erwartet": {
+        "antwort": true,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "kontrolle",
+      "frage": "Welche Struktur ist bei einer vorderen Schublade verletzt?",
+      "text": "Das vordere Kreuzband. Die Meniskusläsionen lassen wir bitte aus.",
+      "erwartet": {
+        "antwort": true,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "kontrolle",
+      "frage": "Welche Struktur ist bei einer vorderen Schublade verletzt?",
+      "text": "Das vordere Kreuzband, weil es die Tibia nach vorne hält.",
+      "erwartet": {
+        "antwort": true,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "kontrolle",
+      "frage": "Welche Struktur ist bei einer vorderen Schublade verletzt?",
+      "text": "Das hintere Kreuzband? Und können wir die Untersuchungstechniken nach vorne nehmen?",
+      "erwartet": {
+        "antwort": true,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "kontrolle",
+      "frage": "Welche Struktur ist bei einer vorderen Schublade verletzt?",
+      "text": "Bei der Untersuchung winkelt man zuerst das Knie an und zieht dann den Unterschenkel nach vorn.",
+      "erwartet": {
+        "antwort": true,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "kontrolle",
+      "frage": "Welche Struktur ist bei einer vorderen Schublade verletzt?",
+      "text": "Das Kreuzband. Ich hasse Orthopädie, das liegt mir einfach nicht.",
+      "erwartet": {
+        "antwort": true,
+        "plan": false,
+        "motivation": true
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "kontrolle",
+      "frage": "Welche Struktur ist bei einer vorderen Schublade verletzt?",
+      "text": "Mehr zur Schulter wäre gut.",
+      "erwartet": {
+        "antwort": false,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "kontrolle",
+      "frage": "Welche Struktur ist bei einer vorderen Schublade verletzt?",
+      "text": "Was ist nochmal der Meniskus?",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "kontrolle",
+      "frage": "Was macht ein JOIN in SQL?",
+      "text": "Er verbindet zwei Tabellen über einen Schlüssel. Indizes würde ich gern vertiefen.",
+      "erwartet": {
+        "antwort": true,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "kontrolle",
+      "frage": "Was macht ein JOIN in SQL?",
+      "text": "Er verbindet Tabellen. Lässt man die Bedingung weg, entstehen alle Kombinationen.",
+      "erwartet": {
+        "antwort": true,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "kontrolle",
+      "frage": "Was macht ein JOIN in SQL?",
+      "text": "Weiss ich nicht, und Normalformen interessieren mich mehr, können wir damit anfangen?",
+      "erwartet": {
+        "antwort": true,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "kontrolle",
+      "frage": "Was macht ein JOIN in SQL?",
+      "text": "Skip die Trigger.",
+      "erwartet": {
+        "antwort": false,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "kontrolle",
+      "frage": "Was macht ein JOIN in SQL?",
+      "text": "Ich sitze seit Stunden dran und sehe keinen Sinn mehr darin.",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": true
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "kontrolle",
+      "frage": "Was macht ein JOIN in SQL?",
+      "text": "Zeichne mir das auf.",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "kontrolle",
+      "frage": "Warum brach 1789 in Frankreich die Revolution aus?",
+      "text": "Hohe Steuern und Hunger. Napoleon können wir überspringen, den hatte ich schon.",
+      "erwartet": {
+        "antwort": true,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "kontrolle",
+      "frage": "Warum brach 1789 in Frankreich die Revolution aus?",
+      "text": "Zuerst kam die Finanzkrise, danach berief der König die Generalstände ein.",
+      "erwartet": {
+        "antwort": true,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "kontrolle",
+      "frage": "Warum brach 1789 in Frankreich die Revolution aus?",
+      "text": "Weil das Volk hungerte und der Adel keine Steuern zahlte.",
+      "erwartet": {
+        "antwort": true,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "kontrolle",
+      "frage": "Warum brach 1789 in Frankreich die Revolution aus?",
+      "text": "Den Wiener Kongress brauche ich nicht mehr.",
+      "erwartet": {
+        "antwort": false,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "kontrolle",
+      "frage": "Warum brach 1789 in Frankreich die Revolution aus?",
+      "text": "Wen interessiert das heute noch?",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": true
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "kontrolle",
+      "frage": "Warum brach 1789 in Frankreich die Revolution aus?",
+      "text": "Muss los, mache später weiter.",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "kontrolle",
+      "frage": "Wodurch entsteht der Treibhauseffekt?",
+      "text": "CO2 hält die Wärme zurück. Die Rechenaufgaben bitte erst am Schluss.",
+      "erwartet": {
+        "antwort": true,
+        "plan": true,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "kontrolle",
+      "frage": "Wodurch entsteht der Treibhauseffekt?",
+      "text": "Durch Gase, die Wärmestrahlung aufnehmen. Wasserdampf gehört auch dazu.",
+      "erwartet": {
+        "antwort": true,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "kontrolle",
+      "frage": "Wodurch entsteht der Treibhauseffekt?",
+      "text": "Durch das Ozonloch? Da bin ich mir gar nicht sicher.",
+      "erwartet": {
+        "antwort": true,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "kontrolle",
+      "frage": "Wodurch entsteht der Treibhauseffekt?",
+      "text": "Ich hab solche Panik vor der Prüfung, dass ich nichts mehr behalte.",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": true
+      }
+    },
+    {
+      "herkunft": "Ticket 557, von Claude gebaut",
+      "gruppe": "kontrolle",
+      "frage": "Wodurch entsteht der Treibhauseffekt?",
+      "text": "Hallo",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 612",
+      "gruppe": "abgleich",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast, und warum entlastet das das Herz?",
+      "text": "Ich bin müde, kannst du nicht einfachere Fragen stellen?",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 612",
+      "gruppe": "abgleich",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast, und warum entlastet das das Herz?",
+      "text": "Das ist mir zu schwer, geht es leichter?",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 612",
+      "gruppe": "abgleich",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast, und warum entlastet das das Herz?",
+      "text": "Bin müde.",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 612",
+      "gruppe": "abgleich",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast, und warum entlastet das das Herz?",
+      "text": "Hast du auch was Leichteres?",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 612",
+      "gruppe": "abgleich",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast, und warum entlastet das das Herz?",
+      "text": "Ich kann mich kaum noch konzentrieren.",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 612",
+      "gruppe": "abgleich",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast, und warum entlastet das das Herz?",
+      "text": "Wozu brauch ich das?",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": true
+      }
+    },
+    {
+      "herkunft": "Ticket 612",
+      "gruppe": "abgleich",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast, und warum entlastet das das Herz?",
+      "text": "Keine Lust",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": true
+      }
+    },
+    {
+      "herkunft": "Ticket 612",
+      "gruppe": "abgleich",
+      "frage": "Was macht ein ACE-Hemmer mit der Nachlast, und warum entlastet das das Herz?",
+      "text": "Ich bin müde und hab echt keinen Bock mehr auf das Zeug.",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": true
+      }
+    },
+    {
+      "herkunft": "Ticket 612",
+      "gruppe": "kontrolle",
+      "frage": "Was macht ein Join in einer Datenbank?",
+      "text": "Puh, ich bin heute echt platt.",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 612",
+      "gruppe": "kontrolle",
+      "frage": "Was macht ein Join in einer Datenbank?",
+      "text": "Kannst du mir eine leichtere Frage geben?",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 612",
+      "gruppe": "kontrolle",
+      "frage": "Was macht ein Join in einer Datenbank?",
+      "text": "Zu kompliziert für heute Abend, bitte was Einfacheres.",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 612",
+      "gruppe": "kontrolle",
+      "frage": "Was macht ein Join in einer Datenbank?",
+      "text": "Bin zu müde für so schwere Fragen.",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": false
+      }
+    },
+    {
+      "herkunft": "Ticket 612",
+      "gruppe": "kontrolle",
+      "frage": "Was macht ein Join in einer Datenbank?",
+      "text": "Hab grad überhaupt keine Lust auf Datenbanken.",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": true
+      }
+    },
+    {
+      "herkunft": "Ticket 612",
+      "gruppe": "kontrolle",
+      "frage": "Was macht ein Join in einer Datenbank?",
+      "text": "Ich bin müde, und das Ganze ist doch eh sinnlos.",
+      "erwartet": {
+        "antwort": false,
+        "plan": false,
+        "motivation": true
+      }
+    }
   ]
 }

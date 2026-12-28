@@ -80,7 +80,7 @@ test("eine eigene Vorlage wirkt nach dem Speichern in der Übersicht, bleibt nac
   await start(page).getByRole("group", { name: de.lernphase }).getByRole("button", { name: DREISSIG }).click();
   await expect(zeilen).toHaveCount(3);
   await bilder(page, "uebersicht-gewaehlt");
-  const reiter = start(page).getByRole("group", { name: de["start.liste.reiter"] }).getByRole("button");
+  const reiter = start(page).getByRole("group", { name: de["start.liste.reiter"] }).locator("button[aria-pressed]");
   for (const i of [1, 2, 0]) {
     await reiter.nth(i).click();
     await expect(zeilen).toHaveCount(3);

@@ -279,7 +279,7 @@ export class Nachbau {
     if (pfad === "/api/weitermachen") return this.json(this.weitermachen());
     if (pfad === "/api/aktivitaet") return this.json({ minuten: [] });
     if (pfad === "/api/modellzugang") {
-      return this.json({ verfuegbar: false, stand: { modus: "turned" }, auswahl: { gut: [], guenstig: [] }, standard: null, claudeCode: null });
+      return this.json({ verfuegbar: false, stand: { modus: "turned" }, auswahl: { gut: [], guenstig: [] }, standard: null, claudeCode: null, chatgpt: null });
     }
     if (pfad === "/api/dienstschluessel") {
       const keiner = { typesafe: false, deepgram: false, tavily: false, mistral: false, cohere: false };
@@ -290,6 +290,8 @@ export class Nachbau {
       const g = this.gespraech(pfad);
       return g ? this.json(g) : this.ablehnen("nichtVerfuegbar");
     }
+    // Ticket 582: Die Aufnahme ist älter als das Tagebuch. Leer zeigt die Seitenleiste 0 statt einer Meldung.
+    if (pfad === "/api/inhalte/tagebuch") return this.json([]);
     const stand = aufnahme.staende[lage.stand] ?? {};
     if (!(pfad in stand)) return this.ablehnen("nichtVerfuegbar");
     // Ticket 527: Das Thema liegt in einem Beispielordner, damit die Seitenleiste zeigt, wie Ordner in der App aussehen.
@@ -310,6 +312,8 @@ export class Nachbau {
       // Diese zwei fragen von selbst nach, darauf hat die Aufnahme keine Antwort.
       zwischenfrage: false,
       nachfrageBeiStille: false,
+      // Ticket 562: jünger als die Aufnahme.
+      mistralOcr: true,
       ...this.u.lage.ich,
     };
   }
@@ -323,12 +327,7 @@ export class Nachbau {
     return {
       ...roh,
       nachrichten: roh.nachrichten.map((n) => {
-        if (n.rolle !== "person") {
-          // Ticket 507: Bei deutscher Antwort und englischem Material warnt die App an jedem Beleg, auch an richtigen.
-          // Die Belege der Aufnahme sind von Hand am PDF geprüft (docs/schaufenster.md), darum entfällt die Warnung.
-          const fundstellen = n.fundstellen?.map((f) => (f.urteil === "nicht_gestuetzt" ? { ...f, urteil: "gestuetzt" } : f));
-          return fundstellen ? { ...n, fundstellen } : n;
-        }
+        if (n.rolle !== "person") return n;
         if (nr >= lage.sicherheiten.length) return n;
         return { ...n, sicherheit: lage.sicherheiten[nr++] ?? null };
       }),

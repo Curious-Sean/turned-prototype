@@ -1,9 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { endetVorAnfang, type Termin, type TerminAendern, type TerminAnlegen, type TerminArt, type ThemaKurz, type TodoPrioritaet, type Zweck } from "../shared/schemas";
-import { abstandAb, abstandText, heuteIso, kommendeTermine, naechsteTermine, TERMINART_TEXT } from "../shared/termine";
+import { endetVorAnfang, type Termin, type TerminAendern, type TerminAnlegen, type TerminArt, type TerminErledigt, type ThemaKurz, type TodoPrioritaet, type Zweck } from "../shared/schemas";
+import { abstandAb, abstandText, heuteIso, kommendeTermine, letzterTag, naechsteTermine, TERMINART_TEXT } from "../shared/termine";
 import { PRIORITAET_TEXT, TODO_PRIORITAETEN } from "../shared/todos";
 import type { Schluessel } from "../shared/woerterbuch";
-import { terminAendern, terminAnlegen, terminLoeschen, termineLaden } from "./api";
+import { terminAendern, terminAnlegen, terminErledigen, terminLoeschen, termineLaden } from "./api";
 import { useSprache, useT } from "./sprache";
 import { PrioritaetPunkt } from "./Todos";
 import { Fehlermeldung } from "./Meldefenster";
@@ -20,6 +20,10 @@ interface TermineWert {
   /** Ticket 236. */
   aendern: (id: string, aenderung: TerminAendern) => Promise<boolean>;
   loeschen: (id: string) => Promise<boolean>;
+  /** Ticket 595: "Erledigt". Leer, wenn es nicht ging. */
+  erledigen: (id: string) => Promise<TerminErledigt | null>;
+  /** Ticket 583: nachdem die Planung Lerntermine eingetragen oder weggelegt hat. */
+  neuLaden: () => Promise<void>;
 }
 
 const TermineKontext = createContext<TermineWert>({
@@ -29,6 +33,8 @@ const TermineKontext = createContext<TermineWert>({
   anlegen: () => Promise.resolve(false),
   aendern: () => Promise.resolve(false),
   loeschen: () => Promise.resolve(false),
+  erledigen: () => Promise.resolve(null),
+  neuLaden: () => Promise.resolve(),
 });
 
 /**
@@ -62,6 +68,12 @@ export function TermineAnbieter({ children, themen }: { children: ReactNode; the
       anlegen: async (eingabe) => danach((await terminAnlegen(eingabe)).ok),
       aendern: async (id, aenderung) => danach((await terminAendern(id, aenderung)).ok),
       loeschen: async (id) => danach((await terminLoeschen(id)).ok),
+      erledigen: async (id) => {
+        const e = await terminErledigen(id);
+        await danach(e.ok);
+        return e.ok ? e.wert : null;
+      },
+      neuLaden,
     };
   }, [termine, geladen, themen, neuLaden]);
 
@@ -79,14 +91,15 @@ export function useTermine(): TermineWert {
 const ARTEN_IM_FORMULAR: TerminArt[] = ["lerntermin", "pruefung", "abgabe", "meilenstein", "uebrige"];
 
 /**
- * Symbol jeder Art im Kalender. Prüfung und Abgabe teilen sich die Fahne wie im Mockup. Ticket 389: Der persönliche
- * Meilenstein hat ebenfalls die Fahne, in eigener Farbe.
+ * Symbol jeder Art im Kalender. Ticket 597, entschieden am 27.12.2026 vom Gründer: Die Fahne steht in der App nur noch
+ * für das Melden, darum hat jede Art ein eigenes Symbol.
  */
 const SYMBOL: Record<TerminArt, IconName> = {
-  pruefung: "flag",
-  abgabe: "flag",
+  // Ticket 601: ein Blatt mit Stift statt der Sprechblasen mit Fragezeichen.
+  pruefung: "contract_edit",
+  abgabe: "assignment_turned_in",
   lerntermin: "school",
-  meilenstein: "flag",
+  meilenstein: "trophy",
   uebrige: "event",
 };
 
@@ -240,7 +253,7 @@ export function TerminFormular(props: {
               setArt(a);
             }}
           >
-            {a === "meilenstein" && <Icon name="flag" groesse={14} />}
+            {a === "meilenstein" && <Icon name="trophy" groesse={14} />}
             {t(TERMINART_TEXT[a])}
           </button>
         ))}
@@ -392,7 +405,7 @@ function ZeilenInhalt(props: { termin: Termin; mitThema?: boolean }) {
   return (
     <>
       <span className="termin-marke">
-        {termin.art === "meilenstein" && <Icon name="flag" groesse={12} />}
+        {termin.art === "meilenstein" && <Icon name="trophy" groesse={12} />}
         {t(TERMINART_TEXT[termin.art])}
       </span>
       <TerminPunkt prioritaet={termin.prioritaet} />
@@ -400,8 +413,37 @@ function ZeilenInhalt(props: { termin: Termin; mitThema?: boolean }) {
         {mitZeit(termin.name, termin, sprache)}
         {props.mitThema && termin.themaName !== null && <span className="termin-unter"> · {termin.themaName}</span>}
       </span>
-      <span className="termin-abstand">{abstandText(abstandAb(termin, heute), heute, t)}</span>
+      <span className="termin-abstand">
+        {/* Ticket 600: Die Planung zeigt auch einen Termin, der schon vorbei ist. */}
+        {letzterTag(termin) < heute
+          ? new Intl.DateTimeFormat(sprache === "de" ? "de-CH" : "en-GB", { day: "numeric", month: "numeric", year: "numeric" }).format(new Date(`${letzterTag(termin)}T12:00`))
+          : abstandText(abstandAb(termin, heute), heute, t)}
+      </span>
     </>
+  );
+}
+
+/** Ticket 601, entschieden am 27.12.2026 vom Gründer: "Ändern" und "Erledigt" nur als Symbole, in allen Ansichten. */
+export function EintragAktionen(props: {
+  aendern: () => void;
+  /** Fehlt bei einem schon erledigten Todo. */
+  erledigen?: () => void;
+  /** Auf der Themenseite heisst "Erledigt" "Entfernen". */
+  entfernen?: boolean;
+}) {
+  const t = useT();
+  const ende = t(props.entfernen ? "termin.entfernen" : "termin.erledigt");
+  return (
+    <div className="termin-aktionen">
+      <button type="button" className="symbol" title={t("termin.aendern")} aria-label={t("termin.aendern")} onClick={props.aendern}>
+        <Icon name="edit" groesse={18} />
+      </button>
+      {props.erledigen && (
+        <button type="button" className="symbol" title={ende} aria-label={ende} onClick={props.erledigen}>
+          <Icon name={props.entfernen ? "delete" : "check"} groesse={18} />
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -418,11 +460,20 @@ export function TerminEintrag(props: {
 }) {
   const t = useT();
   const { sprache } = useSprache();
-  const { aendern, loeschen } = useTermine();
+  const { aendern, loeschen, erledigen } = useTermine();
   const [offen, setOffen] = useState(false);
   const [bearbeiten, setBearbeiten] = useState(false);
   const { termin } = props;
   const imThema = props.form === "thema";
+  /** Der Satz für die Person, leer, wenn es nicht ging. */
+  const wegnehmen = async (): Promise<string | null> => {
+    if (imThema) return (await loeschen(termin.id)) ? t("termin.entfernt_meldung", { name: termin.name }) : null;
+    const erledigt = await erledigen(termin.id);
+    if (!erledigt) return null;
+    return erledigt.planungEndet
+      ? t("termin.erledigt_planung", { name: termin.name, thema: termin.themaName ?? "" })
+      : t("termin.erledigt_meldung", { name: termin.name });
+  };
 
   return (
     <div className={`termin ${props.form === "kalender" ? "im-kalender" : "als-zeile"} ${termin.art}`}>
@@ -472,31 +523,17 @@ export function TerminEintrag(props: {
         )}
       </button>
       {offen && (
-        <div className="termin-aktionen">
-          <button
-            type="button"
-            className="neben klein-knopf"
-            onClick={() => {
-              setBearbeiten(true);
-            }}
-          >
-            <Icon name="edit" groesse={15} />
-            {t("termin.aendern")}
-          </button>
-          <button
-            type="button"
-            className={imThema ? "neben klein-knopf" : "erledigt"}
-            onClick={() => {
-              void loeschen(termin.id).then((ok) => {
-                const meldung = imThema ? "termin.entfernt_meldung" : "termin.erledigt_meldung";
-                props.melden(ok ? t(meldung, { name: termin.name }) : t("fehler.allgemein"), !ok);
-              });
-            }}
-          >
-            <Icon name={imThema ? "delete" : "check"} groesse={16} />
-            {t(imThema ? "termin.entfernen" : "termin.erledigt")}
-          </button>
-        </div>
+        <EintragAktionen
+          entfernen={imThema}
+          aendern={() => {
+            setBearbeiten(true);
+          }}
+          erledigen={() => {
+            void wegnehmen().then((text) => {
+              props.melden(text ?? t("fehler.allgemein"), text === null);
+            });
+          }}
+        />
       )}
     </div>
   );
@@ -512,6 +549,7 @@ export function TermineAbschnitt(props: { themaId: string; zweck: Zweck; melden:
   const { termine, geladen, anlegen } = useTermine();
   const [formOffen, setFormOffen] = useState(false);
   /** Ticket 494: Wer auf eine Prüfung lernt und noch keinen Termin hat, bekommt den Hinweis dazu. */
+  const kommende = kommendeTermine(termine, props.themaId, heuteIso());
   const terminFehlt = geladen && props.zweck !== "praxis" && !termine.some((x) => x.themaId === props.themaId);
 
   return (
@@ -522,7 +560,7 @@ export function TermineAbschnitt(props: { themaId: string; zweck: Zweck; melden:
         </h2>
         <button
           type="button"
-          className={formOffen ? "symbol an" : "symbol"}
+          className="kasten-plus"
           data-hinweis={terminFehlt ? "termin" : undefined}
           title={t("termin.hinzufuegen")}
           aria-label={t("termin.hinzufuegen")}
@@ -531,7 +569,7 @@ export function TermineAbschnitt(props: { themaId: string; zweck: Zweck; melden:
             setFormOffen(!formOffen);
           }}
         >
-          <Icon name="add" groesse={18} />
+          <Icon name="add" groesse={20} />
         </button>
       </div>
       {formOffen && (
@@ -556,7 +594,8 @@ export function TermineAbschnitt(props: { themaId: string; zweck: Zweck; melden:
           />
         </TerminPopup>
       )}
-      {kommendeTermine(termine, props.themaId, heuteIso()).map((x) => (
+      {geladen && kommende.length === 0 && <span className="leise klein">{t("termine.nichts_geplant")}</span>}
+      {kommende.map((x) => (
         <TerminEintrag key={x.id} termin={x} form="thema" melden={props.melden} />
       ))}
     </section>

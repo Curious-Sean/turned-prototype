@@ -16,9 +16,13 @@ export type Herkunft = { nachrichtId: string } | { quelle: ZitatQuelle };
 export interface Anstreichaktionen {
   /** Welches Eingabefeld es gerade gibt. Ohne Feld ist das Ziel gesperrt. */
   ziele: Record<Zitatziel, boolean>;
+  /** Ticket 554: Das zweite Ziel ist das Feld im grauen Block statt das der Nebenfrage. */
+  imBlock?: boolean;
   zitieren: (ziel: Zitatziel, zitat: Zitat) => void;
   /** Meldet, ob der Text in der Mitschrift steht. Danach zeigt die Session die Mitschrift. null: noch nicht geladen. */
   inMitschrift: ((weg: MitschriftWeg, text: string, herkunft: Herkunft) => Promise<boolean>) | null;
+  /** Ticket 201: öffnet "Neu ordnen" mit dem Text, den die Person in der Mitschrift angestrichen hat. null: gesperrt. */
+  neuOrdnen: (() => void) | null;
 }
 
 export const AnstreichKontext = createContext<Anstreichaktionen | null>(null);
@@ -27,8 +31,8 @@ export const AnstreichKontext = createContext<Anstreichaktionen | null>(null);
 export const DokumentnameKontext = createContext<string | null>(null);
 
 /**
- * Die zwei Aktionen der Leiste, je Icon und Wort. "Zitieren" klappt zu den zwei Zielen auf, "In die Mitschrift" zu den
- * zwei Wegen. `davor`: steht über den zwei Knöpfen, solange nichts aufgeklappt ist, etwa die Farben im PDF.
+ * Die Aktionen der Leiste, je Icon und Wort. "Zitieren" klappt zu den zwei Zielen auf, "In die Mitschrift" zu den
+ * zwei Wegen. In der Mitschrift kommt "Neu ordnen" dazu (Ticket 201). `davor`: steht über den zwei Knöpfen, solange nichts aufgeklappt ist, etwa die Farben im PDF.
  * `fertig`: schliesst die Leiste.
  */
 export function Anstreichknoepfe(props: {
@@ -42,7 +46,7 @@ export function Anstreichknoepfe(props: {
   const aktionen = useContext(AnstreichKontext);
   const [stand, setStand] = useState<"start" | "ziele" | "wege" | "laeuft" | "fehler">("start");
   if (!aktionen) return <>{props.davor}</>;
-  const { ziele, zitieren, inMitschrift } = aktionen;
+  const { ziele, zitieren, inMitschrift, neuOrdnen, imBlock } = aktionen;
   const knopf = "neben klein-knopf";
 
   if (stand === "ziele") {
@@ -62,7 +66,7 @@ export function Anstreichknoepfe(props: {
                 props.fertig();
               }}
             >
-              <Icon name={ziel === "hauptchat" ? "chat_bubble" : "contact_support"} groesse={16} /> {t(`zitat.ziel.${ziel}`)}
+              <Icon name={ziel === "hauptchat" ? "chat_bubble" : "contact_support"} groesse={16} /> {t(`zitat.ziel.${imBlock && ziel === "nebenfrage" ? "block" : ziel}`)}
             </button>
           ))}
         </div>
@@ -120,6 +124,20 @@ export function Anstreichknoepfe(props: {
         >
           <Icon name="edit_note" groesse={16} /> {t("mitschrift.hinein")}
         </button>
+        {props.quelle.art === "mitschrift" && (
+          <button
+            type="button"
+            className={knopf}
+            disabled={!neuOrdnen}
+            title={neuOrdnen ? undefined : t("mitschrift.ordnen.gesperrt")}
+            onClick={() => {
+              neuOrdnen?.();
+              props.fertig();
+            }}
+          >
+            <Icon name="autorenew" groesse={16} /> {t("mitschrift.ordnen")}
+          </button>
+        )}
       </div>
     </>
   );
@@ -171,6 +189,8 @@ function auswahlLesen(): Auswahl | null {
   const stueck = bereich.getRangeAt(0);
   const start = stueck.startContainer instanceof Element ? stueck.startContainer : stueck.startContainer.parentElement;
   if (!start) return null;
+  // Ticket 201: Solange "Neu ordnen" offen ist, wählt das Anstreichen dort.
+  if (start.closest(".mitschrift-waehlt")) return null;
   const ort = stueck.getBoundingClientRect();
   const rand = { links: ort.left, oben: ort.top, unten: ort.bottom };
   const wurzel = start.closest<HTMLElement>("[data-anstreichbar]");

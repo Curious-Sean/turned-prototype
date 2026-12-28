@@ -252,11 +252,15 @@ function sessionZeilen(daten: Pick<UebersichtDaten, "sessions" | "nacherzaehlung
   ];
 }
 
-/** Die Zeilen der Übersicht in ihrer Reihenfolge, und getrennt davon, was der Filter ausblendet. */
-export function uebersichtZeilen(daten: UebersichtDaten, werte: Filterwerte, jetzt: number): { zeilen: Zeile[]; ausgeblendet: Zeile[] } {
+/**
+ * Die Zeilen der Übersicht in ihrer Reihenfolge, und getrennt davon, was der Filter ausblendet. `alles`: Ticket 570, die
+ * Themenseite blendet nichts aus. Die Zeit begrenzt dort nur, wie viele Karten ein Durchgang hat.
+ */
+export function uebersichtZeilen(daten: UebersichtDaten, gewaehlt: Filterwerte, jetzt: number, alles = false): { zeilen: Zeile[]; ausgeblendet: Zeile[] } {
+  const werte: Filterwerte = alles ? { ...gewaehlt, fokus: null, tiefe: null, folge: "faellig" } : gewaehlt;
   const zeilen: Zeile[] = [];
   const ausgeblendet: Zeile[] = [];
-  for (const { zeile, passt, faellig } of sessionZeilen(daten, werte, jetzt)) if (faellig) (passt ? zeilen : ausgeblendet).push(zeile);
+  for (const { zeile, passt, faellig } of sessionZeilen(daten, werte, jetzt)) if (faellig) (passt || alles ? zeilen : ausgeblendet).push(zeile);
   for (const k of daten.karten) {
     if (k.stapel.length === 0) continue;
     const passend = k.stapel.filter((s) => karteImFilter({ ...s, zweck: k.zweck }, werte));

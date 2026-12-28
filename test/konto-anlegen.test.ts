@@ -5,7 +5,8 @@ import { promisify } from "node:util";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, inject, test } from "vitest";
 import { kontoAnlegen, passwortZuruecksetzen } from "../src/server/konto";
-import { cookieAus, datenbankAusVorlage, datenbankLoeschen, umgebungErstellen, type Umgebung } from "./umgebung";
+import { cookieAus, SCHLUESSEL_GEHEIMNIS, umgebungErstellen, type Umgebung } from "./umgebung";
+import { kontoAnlegenBefehl, passwortZuruecksetzenBefehl } from "../scripts/konto-befehl";
 import { testordnerAnlegen } from "../scripts/testablage";
 
 let u: Umgebung;
@@ -75,39 +76,57 @@ describe("Passwort zurücksetzen (Ticket 538)", () => {
 });
 
 const TSX = fileURLToPath(new URL("../node_modules/.bin/tsx", import.meta.url));
-const SKRIPT = fileURLToPath(new URL("../scripts/konto-anlegen.ts", import.meta.url));
-const ZURUECKSETZEN = fileURLToPath(new URL("../scripts/passwort-zuruecksetzen.ts", import.meta.url));
+
+/** Startet ein Skript als eigenen Prozess. Sparsam aufrufen: Jeder Start lädt den ganzen Server (Ticket 136). */
+async function skriptStarten(name: string, argumente: string[], adminUrl: string): Promise<{ stdout: string }> {
+  // Ein leerer Arbeitsordner, damit das Skript keine .env liest. Dasselbe Geheimnis wie die Testumgebung, denn das
+  // Skript setzt damit die Passwörter der Rollen, und die gelten im ganzen Postgres-Server.
+  const ordner = testordnerAnlegen("turned-konto-skript-");
+  // BASE_URL setzt Vitest selbst auf "/", darum hier eine echte Adresse.
+  const env = { ...process.env, DATABASE_URL: adminUrl, BETTER_AUTH_SECRET: inject("geheimnis"), SCHLUESSEL_GEHEIMNIS, BASE_URL: "http://localhost:3000" };
+  try {
+    return await promisify(execFile)(TSX, [fileURLToPath(new URL(`../scripts/${name}`, import.meta.url)), ...argumente], { cwd: ordner, env });
+  } finally {
+    rmSync(ordner, { recursive: true, force: true });
+  }
+}
 
 describe("Skripte konto:anlegen und passwort:zuruecksetzen", () => {
   test("mit --administrator auf einen bestehenden Benutzernamen vergibt es nur die Rolle und legt kein zweites Konto an", async () => {
-    const { adminUrl } = await datenbankAusVorlage();
-    // Ein leerer Arbeitsordner, damit das Skript keine .env liest. Dasselbe Geheimnis wie die Testumgebung, denn das
-    // Skript setzt damit die Passwörter der Rollen, und die gelten im ganzen Postgres-Server.
-    const ordner = testordnerAnlegen("turned-konto-skript-");
-    // BASE_URL setzt Vitest selbst auf "/", darum hier eine echte Adresse.
-    const env = { ...process.env, DATABASE_URL: adminUrl, BETTER_AUTH_SECRET: inject("geheimnis"), BASE_URL: "http://localhost:3000" };
-    const skript = (...argumente: string[]) => promisify(execFile)(TSX, [SKRIPT, ...argumente], { cwd: ordner, env });
-    const db = new pg.Client({ connectionString: adminUrl });
+    const konten = async () =>
+      (
+        await db.query<{ id: string; administrator: boolean; password: string }>(
+          "SELECT p.id, p.administrator, z.password FROM person p JOIN zugang z ON z.person_id = p.id ORDER BY p.id",
+        )
+      ).rows;
+    const db = new pg.Client({ connectionString: u.verwaltungUrl });
     await db.connect();
     try {
-      const angelegt = await skript("paula");
-      expect(angelegt.stdout).toContain("Konto angelegt.");
-      const vorher = await db.query<{ id: string; password: string }>("SELECT p.id, z.password FROM person p JOIN zugang z ON z.person_id = p.id");
+      expect(await kontoAnlegenBefehl(u.auth, "paula", false)).toMatch(/^Konto angelegt\.\n {2}Benutzername: paula\n {2}Startpasswort: \S{16}$/);
+      const { rows } = await db.query<{ id: string }>("SELECT id FROM person WHERE username = 'paula'");
+      const id = rows[0]?.id;
+      const vorher = await konten();
 
-      const rolle = await skript("Paula", "--administrator");
+      const rolle = await skriptStarten("konto-anlegen.ts", ["Paula", "--administrator"], u.verwaltungUrl);
 
       expect(rolle.stdout).toBe("paula ist jetzt Administrator.\n");
-      const nachher = await db.query("SELECT p.id, p.administrator, z.password FROM person p JOIN zugang z ON z.person_id = p.id");
-      expect(nachher.rows).toEqual(vorher.rows.map((z) => ({ ...z, administrator: true })));
-
-      // Ticket 538: im selben Test, weil jeder Start von tsx lange dauert.
-      const zurueck = (name: string) => promisify(execFile)(TSX, [ZURUECKSETZEN, name], { cwd: ordner, env });
-      expect((await zurueck("paula")).stdout).toMatch(/Startpasswort: \S{16}\n/);
-      await expect(zurueck("niemand")).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining("Kein Konto mit Benutzername niemand") as string });
+      expect(vorher.find((z) => z.id === id)?.administrator).toBe(false);
+      expect(await konten()).toEqual(vorher.map((z) => (z.id === id ? { ...z, administrator: true } : z)));
     } finally {
       await db.end();
-      rmSync(ordner, { recursive: true, force: true });
-      await datenbankLoeschen(adminUrl);
     }
-  }, 300_000); // Startet tsx viermal. Im Container auf dem Windows-Ordner dauert ein Start bis 2 Minuten.
+  }, 60_000);
+
+  test("passwort:zuruecksetzen nennt das neue Startpasswort", async () => {
+    await kontoAnlegen(u.auth, { benutzername: "olga", startpasswort: "start-passwort-136" });
+
+    expect(await passwortZuruecksetzenBefehl(u.auth, "olga")).toMatch(/Startpasswort: \S{16}$/);
+  });
+
+  test("passwort:zuruecksetzen endet bei einem unbekannten Benutzernamen mit Fehler", async () => {
+    await expect(skriptStarten("passwort-zuruecksetzen.ts", ["niemand"], u.verwaltungUrl)).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining("Kein Konto mit Benutzername niemand") as string,
+    });
+  }, 60_000);
 });

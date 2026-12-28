@@ -1,0 +1,32 @@
+import type { Sprache } from "../shared/schemas";
+import { einstellungenAendern } from "./api";
+import { spracheDesBrowsers } from "./sprache";
+
+/** Was Turned im Browser speichert, beginnt mit diesem Wort. */
+const TURNED = "turned";
+/** Davon gehört zu den Inhalten: die Station der Demo und was sich auf eine gelöschte Session bezieht. Der Rest ist eine Einstellung. */
+const INHALTE = ["turned-demo", "turned.pomodoro.letzteSession", "turned.viewer.zu."];
+
+/**
+ * Ticket 623: Räumt auf, was "Turned zurücksetzen" auf dem Server nicht erreicht: den Speicher des Browsers und mit
+ * `einstellungen` die Erinnerungen der Desktop-App. Die Sprache folgt dann wieder dem Browser wie beim ersten Öffnen, der
+ * Server kennt nur seinen Startwert Deutsch. Scheitert ein Schritt davon, ist der Rest trotzdem zurückgesetzt.
+ */
+export async function browserZuruecksetzen(einstellungen: boolean): Promise<void> {
+  for (const name of Object.keys(localStorage)) {
+    if (einstellungen ? name.startsWith(TURNED) : INHALTE.some((anfang) => name.startsWith(anfang))) localStorage.removeItem(name);
+  }
+  if (!einstellungen) return;
+  const sprache: Sprache = spracheDesBrowsers();
+  await Promise.allSettled([einstellungenAendern({ sprache }), erinnerungAus()]);
+}
+
+async function erinnerungAus(): Promise<void> {
+  const zugang = window.turnedErinnerung;
+  if (!zugang) return;
+  const { an } = await zugang.lesen();
+  if (an) await zugang.setzen(false, ERINNERUNG_START);
+}
+
+/** Startwert der Uhrzeit, wie in der Desktop-App (Ticket 611). */
+const ERINNERUNG_START = "12:00";

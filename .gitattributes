@@ -1,0 +1,3 @@
+# Windows liest .bat nur mit CRLF zuverlässig, macOS und Linux lesen .sh nur mit LF (Ticket 539).
+*.bat text eol=crlf
+*.sh text eol=lf

@@ -23,9 +23,12 @@ import { deepgramErstellen } from "./deepgram";
 import { websucheErstellen } from "./websuche";
 import { modellwahlErstellen } from "./modellwahl";
 import { schluesselPruefen } from "./schluesselpruefung";
-import { mistralLeserErstellen } from "./dokumente/mistral-ocr";
+import { mistralEingeschaltet, mistralLeserErstellen } from "./dokumente/mistral-ocr";
 import { meldungAnhaengeAufraeumen } from "./meldungen";
 import { aufraeumenStarten, papierkorbAufraeumen } from "./papierkorb";
+import { chatgptZugangErstellen, lokalerRuecksprung } from "./chatgpt-zugang";
+import { aktualisierungPlanen, claudeCodeDesktopErstellen } from "./claude-code-desktop";
+import { desktopApp } from "./desktop";
 import { claudeCodeZugangErstellen } from "./claude-code-zugang";
 import { eigenerSchluesselErstellen, schluesselZaehlen, zugangNachModus } from "./eigener-schluessel";
 
@@ -55,8 +58,8 @@ const { auth } = authErstellen(verbindungen.auth, {
 });
 const protokoll = verbrauchInDatenbank(db);
 const kostenlimit = kostenlimitAusDatenbank(db, { startwert: k.KOSTENLIMIT_DOLLAR_WOCHE, zeitzone: k.KOSTENLIMIT_ZEITZONE });
-// Eigene API-Schlüssel der Personen (Ticket 51, ADR 0007), verschlüsselt mit SCHLUESSEL_GEHEIMNIS. Ohne Geheimnis bieten
-// die Einstellungen sie nicht an. Sind schon Schlüssel gespeichert, antwortet Turny diesen Personen mit einem Fehler,
+// Eigene API-Schlüssel der Personen (Ticket 51, ADR 0007), verschlüsselt mit SCHLUESSEL_GEHEIMNIS. Es
+// entsteht seit Ticket 590 beim ersten Start. Ohne Geheimnis bieten die Einstellungen sie nicht an. Sind schon Schlüssel gespeichert, antwortet Turny diesen Personen mit einem Fehler,
 // statt still über den Schlüssel von turned zu laufen.
 const eigenerSchluessel = eigenerSchluesselErstellen({ db, geheimnis: k.SCHLUESSEL_GEHEIMNIS, katalog });
 if (!eigenerSchluessel.verfuegbar) {
@@ -68,10 +71,16 @@ if (!eigenerSchluessel.verfuegbar) {
   }
 }
 // Ticket 466, ADR 0012: Ein Administrator kann Turny über die Claude Code CLI auf diesem Rechner laufen lassen.
-const claudeCode = claudeCodeZugangErstellen({ db });
+// Ticket 618: In der Desktop-App holt Turned es auf Klick, aber nur, wenn der Server allein auf diesem Rechner antwortet.
+const nurDieserRechner = k.HOST === "127.0.0.1" && lokalerRuecksprung(k.BASE_URL, k.vertrauteUrspruenge) !== null;
+const claudeCodeDesktop = desktopApp.claudeCodeOrdner !== null && nurDieserRechner ? claudeCodeDesktopErstellen({ ordner: desktopApp.claudeCodeOrdner }) : null;
+if (claudeCodeDesktop) aktualisierungPlanen(claudeCodeDesktop, k.DATABASE_URL);
+const claudeCode = claudeCodeZugangErstellen({ db, desktop: claudeCodeDesktop });
+// Ticket 584, ADR 0014: "Sign in with ChatGPT", nur wenn BASE_URL und VERTRAUTE_URSPRUENGE auf diesen Rechner zeigen.
+const chatgpt = chatgptZugangErstellen({ db, geheimnis: k.BETTER_AUTH_SECRET, ruecksprung: lokalerRuecksprung(k.BASE_URL, k.vertrauteUrspruenge) });
 // Beide Gateways lesen vor jedem Aufruf den Modus der Person und die Wahl, so gilt eine neue Wahl ohne Neustart.
 const gateway = gatewayMitWahl({
-  zugang: zugangNachModus(eigenerSchluessel, "gut", () => modellwahl.zugang("gut"), claudeCode),
+  zugang: zugangNachModus(eigenerSchluessel, "gut", () => modellwahl.zugang("gut"), claudeCode, chatgpt),
   katalog,
   protokoll,
   kostenlimit,
@@ -79,7 +88,7 @@ const gateway = gatewayMitWahl({
 // Bildbeschreibungen beim Upload und Kurzbeschreibungen schreibt das günstige Modell (Tickets 08, 11 und 48). Im Modus
 // "Modell von turned" zählt es ins selbe Kostenlimit.
 const guenstigesGateway = gatewayMitWahl({
-  zugang: zugangNachModus(eigenerSchluessel, "guenstig", () => modellwahl.zugang("guenstig"), claudeCode),
+  zugang: zugangNachModus(eigenerSchluessel, "guenstig", () => modellwahl.zugang("guenstig"), claudeCode, chatgpt),
   katalog,
   protokoll,
   kostenlimit,
@@ -133,6 +142,7 @@ const dienstschluessel = dienstschluesselErstellen({
 });
 // Ticket 344: Mistral OCR liest die Seiten mit Wahl "mistral", mit dem Schlüssel der Person oder dem von turned.
 const mistral = mistralLeserErstellen({
+  eingeschaltet: mistralEingeschaltet(db),
   schluessel: () => modellwahl.anbieterSchluessel("mistral"),
   eigenerSchluessel: (personId) => dienstschluessel.schluessel(personId, "mistral"),
   protokoll,
@@ -168,17 +178,24 @@ const warteschlange = await warteschlangeStarten(
   verbindungen.app,
   einleserErstellen({ db, ablage, guenstig: guenstigesGateway, bedeutung, leser: { jev, kostenlimit, mistral } }),
 );
+// Ticket 584: Mit ChatGPT angemeldet entscheidet das Lehrmodell über das Abo, ausser die Person hat einen eigenen Jev-Schlüssel.
 const entscheider = entscheiderJeNachJev({
-  jevAn,
+  jevAn: async (personId) => (await jevAn()) && (!(await chatgpt.aktiv(personId)) || (await dienstschluessel.schluessel(personId, "typesafe")) !== null),
   mitJev: entscheiderMitJev({ jev, lehrmodell: entscheiderMitLehrmodell(gateway), schwelle }),
   lehrmodell: entscheiderMitLehrmodell(gateway),
 });
 console.log((await jevAn()) ? `Entscheider: Jev, unter Schwelle ${String(schwelle)} das Lehrmodell` : "Entscheider: Lehrmodell, bis ein Jev-Schlüssel eingetragen ist");
 const handyfotos = handyfotosErstellen();
 const handyweg = k.HANDY_TUNNEL ? wegPerTunnel(k.HANDY_TUNNEL) : () => Promise.resolve({ adresse: k.HANDY_ADRESSE ?? null, ueberCloudflare: false });
-const app = appErstellen({ db, auth, gateway, guenstig: guenstigesGateway, dokumente: { ablage, warteschlange }, modellwahl, eigenerSchluessel, claudeCode, dienstschluessel, diensteVonTurned: dienste, einbettenNachholen: einbettenNachholenErstellen({ db, bedeutung, verwaltungUrl: k.DATABASE_URL }), umschreiber, websuche, entscheider, bedeutung, handyfotos, handyweg, betreiber, zeitzone: k.KOSTENLIMIT_ZEITZONE, wochenkosten: kostenlimit.woche, jev, kostenlimit });
+const app = appErstellen({ db, auth, gateway, guenstig: guenstigesGateway, dokumente: { ablage, warteschlange }, modellwahl, eigenerSchluessel, claudeCode, chatgpt, dienstschluessel, diensteVonTurned: dienste, einbettenNachholen: einbettenNachholenErstellen({ db, bedeutung, verwaltungUrl: k.DATABASE_URL }), umschreiber, websuche, entscheider, bedeutung, handyfotos, handyweg, vertrauterVermittler: k.VERTRAUTER_VERMITTLER, betreiber, zeitzone: k.KOSTENLIMIT_ZEITZONE, wochenkosten: kostenlimit.woche, jev, kostenlimit });
 
 // Gebaute Oberfläche aus `npm run build`. In der Entwicklung liefert Vite sie aus.
+// Ticket 621: Ohne diese Angabe hält der Browser die Seite eine Weile für aktuell und zeigt nach einer neuen Version die alte.
+// Die Namen unter /assets/ ändern sich mit dem Inhalt.
+app.use("/*", async (c, next) => {
+  if (!c.req.path.startsWith("/assets/")) c.header("cache-control", "no-cache");
+  await next();
+});
 app.use("/*", serveStatic({ root: "./dist/web" }));
 app.get("/foto", serveStatic({ path: "./dist/web/handy.html" }));
 app.get("*", serveStatic({ path: "./dist/web/index.html" }));

@@ -11,7 +11,8 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file: 'unsafe-inline'; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data:; font-src 'self' file:; media-src 'self' file:; connect-src 'none'; form-action 'none'">
 <!--
   Ticket 497: die Landingpage. Papierschnitt am Tag, am Handy zeigen die Blasen im Hauptstock nur den Titel, der Rest kommt auf Druck.
-  Alle Texte liegen in texte.js, deutsch und englisch. Der Laptop führt ins Schaufenster (schaufenster.html).
+  Alle Texte liegen in texte.js, deutsch und englisch. Paket und Treppe führen ins Archiv zum Herunterladen, die Demo
+  (schaufenster.html) steht am Ende jeder Akte (Ticket 625).
 -->
 <style>
 @font-face{font-family:"Plus Jakarta Sans";font-weight:200 800;src:url("dateien/schriften/plus-jakarta-sans-latin-wght-normal.woff2") format("woff2")}
@@ -19,12 +20,12 @@
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;overflow:hidden;font-family:"Plus Jakarta Sans",system-ui,sans-serif;color:#1f1d18;background:#111}
 #buehne{position:fixed;inset:0;overflow:hidden}
-#buehne.zoom{transform:scale(9);transition:transform 1.1s cubic-bezier(.7,0,.9,.5)}
+#rahmen,#akte{transition:opacity .5s}body.geht #rahmen,body.geht #akte{opacity:0}
 .rolle{position:absolute;inset:0;overflow-y:auto;overflow-x:hidden;scroll-snap-type:y mandatory;scroll-behavior:smooth;scrollbar-width:none}
 .rolle::-webkit-scrollbar{display:none}
 .stock{position:relative;height:100vh;scroll-snap-align:start;overflow:hidden}
 .stock svg.szene{position:absolute;inset:0;width:100%;height:100%;display:block}
-.laptop,.server{cursor:pointer}
+.server{cursor:pointer}
 .puls{animation:puls 2.6s ease-in-out infinite}
 @keyframes puls{0%,100%{opacity:.2}50%{opacity:.85}}
 .blink{animation:puls 1.4s steps(2) infinite}
@@ -47,7 +48,7 @@ html,body{margin:0;height:100%;overflow:hidden;font-family:"Plus Jakarta Sans",s
 .zz{animation:zz 3.8s ease-in-out infinite}
 @keyframes zz{0%{opacity:0;transform:translateY(8px)}40%{opacity:.9}100%{opacity:0;transform:translateY(-12px)}}
 .zettel{transition:filter .2s}
-.laptop:hover .zettel,.server:hover .zettel{filter:brightness(1.12) saturate(1.3)}
+.server:hover .zettel{filter:brightness(1.12) saturate(1.3)}
 .server:hover .blink{animation:none;opacity:1}
 .runter:hover{filter:brightness(1.15)}
 .buchnav{cursor:pointer;animation:anbieten 8s ease-in-out infinite}
@@ -143,9 +144,6 @@ body.liest #knoepfe{display:none}
 body.liest #buehne *{animation-play-state:paused !important}
 body.liest .rolle{overflow:hidden}
 body.liest #licht{display:none}
-.knopfB{transform-box:fill-box;transform-origin:center;animation:knopf 2.6s ease-in-out infinite}
-@keyframes knopf{50%{filter:brightness(1.18)}}
-.laptop:hover .knopfB{animation:none;filter:brightness(1.25);transform:scale(1.05);transition:transform .15s}
 /* Lesezeichen an der Oberkante: alle gleich lang. Das aktuelle liegt auf der Seite, die übrigen stecken dahinter und zeigen nur die Beschriftung */
 #buch .zeichen{top:-32px;z-index:auto;filter:none;align-items:flex-start}
 #buch .seite{z-index:1}#buch .seiten::after{z-index:2}
@@ -203,19 +201,6 @@ body.handy .blase h2{font-size:25px}
 #buch .foto::before{left:-26px;transform:rotate(-37deg)}
 #buch .foto::after{right:-26px;transform:rotate(35deg)}
 #buch .foto figcaption{font:italic 500 13.5px/1.4 Georgia,serif;padding:9px 4px 0;transform:rotate(1deg)}
-/* Hinweise am Laptop */
-.hw{display:none;pointer-events:none}
-.hSchein,.hWelle,.geraet{transform-box:fill-box;transform-origin:center}
-.geraet{transform-origin:50% 100%}
-body[data-hinweis=schein] .hSchein,body[data-hinweis=pulslicht] .hSchein,body[data-hinweis=knopf] .hSchein{display:block;animation:hSchein 2s ease-in-out infinite}
-@keyframes hSchein{0%,100%{opacity:.4;transform:scale(.86)}50%{opacity:1;transform:scale(1.08)}}
-body[data-hinweis=puls] .geraet,body[data-hinweis=pulslicht] .geraet{animation:hPuls 2s ease-in-out infinite}
-@keyframes hPuls{0%,100%{transform:scale(1)}50%{transform:scale(1.07)}}
-body[data-hinweis=knopf] .knopfB{animation:hKnopf 2s ease-in-out infinite}
-@keyframes hKnopf{0%,100%{transform:scale(1)}50%{transform:scale(1.16);filter:brightness(1.2)}}
-body[data-hinweis=welle] .hWelle{display:block;animation:hWelle 2.4s ease-out infinite}
-@keyframes hWelle{0%{transform:scale(.3);opacity:1}100%{transform:scale(1.15);opacity:0}}
-body[data-hinweis=welle] .geraet{animation:hPuls 2.4s ease-out infinite}
 /* Buch am Handy: eine Seite, Blättern mit Wischen oder den Pfeilen */
 body.handy #buch{padding:40px 8px 12px}
 body.handy #buch .seiten{width:100%;height:100%;grid-template-columns:1fr;padding:12px 14px 14px}
@@ -275,6 +260,49 @@ body.handy #buch .fuss .blatt.w{margin-left:auto}
 .nachweis a{color:inherit;text-underline-offset:2px}
 body.handy .nachweis{left:0;right:0;bottom:4px;text-align:center;font-size:10.5px}
 body.handy #buch .lauf .foto{width:86% !important;margin:30px auto 14px !important}
+/* Ticket 625: Paket vor der Tür und Archiv. Die Box geht auf, das Blatt kommt heraus und liegt als Akte da */
+.paket,.box,.fach{cursor:pointer}
+.paket:hover .karton,.fach:hover .karton{filter:brightness(1.1)}
+.deckel,.blaettchen{transform-box:fill-box;transition:transform .42s cubic-bezier(.3,.1,.3,1)}
+.deckel{transform-origin:0 100%}
+.box:hover .deckel{transform:translateY(-7px) rotate(-2deg)}
+.box.geoeffnet .deckel{transform:translate(-26px,-30px) rotate(-24deg)}
+.box.geoeffnet .blaettchen{transform:translateY(-62px);transition-delay:.2s}
+.fach{transform-box:fill-box;transform-origin:50% 50%;transition:transform .2s}.fach.geoeffnet{transform:translateY(7px) scale(1.05)}
+#akte{position:fixed;inset:0;z-index:62;display:none;align-items:center;justify-content:center;padding:52px 16px 28px;background:#1f1d1880}
+#akte.offen{display:flex;animation:schleier .4s ease-out}
+#akte.offen .mappe{animation:heraus .45s cubic-bezier(.2,.75,.3,1)}
+#akte.weg{animation:schleier .33s ease-in reverse forwards}#akte.weg .mappe{animation:hinein .33s ease-in forwards}
+@keyframes heraus{from{transform:translate(var(--x),var(--y)) scale(.14);opacity:.5}}
+@keyframes hinein{to{transform:translate(var(--x),var(--y)) scale(.14);opacity:0}}
+.mappe{position:relative;width:min(900px,100%);height:100%;background:var(--f);border-radius:0 10px 10px 10px;padding:14px 16px 16px;box-shadow:0 24px 60px #0008}
+.reiter{position:absolute;left:0;bottom:100%;background:var(--f);color:#fff;font:700 16px "Plus Jakarta Sans",sans-serif;border-radius:10px 10px 0 0;padding:8px 24px 6px;margin-bottom:-1px}
+#akte .kreuz{position:absolute;z-index:5;top:-15px;right:-15px;width:36px;height:36px;border-radius:50%;border:0;padding:0 0 2px;background:#5f3e26;color:#fbf3e0;font:400 25px/1 Georgia,serif;cursor:pointer;box-shadow:0 2px 5px #0005}
+#akte .kreuz:hover{background:#7a5233}
+.papier{height:100%;overflow:auto;border-radius:3px;padding:40px 56px 40px 84px;outline:0;color:#2b2419;font:16.5px/1.55 "Plus Jakarta Sans",sans-serif;box-shadow:0 2px 6px #0005,5px 5px 0 -1px #efe3c6,6px 6px 0 -1px #0003;
+  background:radial-gradient(circle at 34px 50%,#54371f 0 9px,#0000 10px) 0 -90px/100% 100% no-repeat,radial-gradient(circle at 34px 50%,#54371f 0 9px,#0000 10px) 0 90px/100% 100% no-repeat,#fbf3e0}
+.papier h1,.papier h2{font-family:Georgia,serif;font-weight:400;font-style:italic;line-height:1.12;margin:0 0 12px}
+.papier h1{font-size:clamp(30px,4vw,50px)}.papier h2{font-size:28px;margin-top:38px}
+.papier p{margin:0 0 12px;max-width:66ch}.papier ol{padding-left:1.3em;max-width:66ch}.papier ul{margin:8px 0 10px;padding-left:1.2em}.papier li{margin-bottom:8px}
+.papier header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 20px;margin-bottom:10px}.papier header h1{margin:0}
+.stempel{font:800 19px "Plus Jakarta Sans",sans-serif;color:#a8452c;border:3px solid;border-radius:6px;padding:5px 12px;transform:rotate(-5deg)}
+.kn{display:inline-block;font:700 16px/1.2 "Plus Jakarta Sans",sans-serif;background:#1f6a5a;color:#fbf3e0;border:0;border-radius:99px;padding:12px 22px;cursor:pointer;text-decoration:none}
+.kn.hell{background:none;color:#1f6a5a;box-shadow:inset 0 0 0 2px #1f6a5a}
+.kn:hover{filter:brightness(1.12)}.kn:focus-visible{outline:3px solid #e9b872;outline-offset:2px}
+.kn:disabled{background:#2b241922;color:#2b2419b0;filter:none;cursor:default}
+.papier .holen{display:flex;flex-wrap:wrap;gap:12px;margin-top:18px}.holen .kn{font-size:18px;padding:14px 28px}
+.holen .bald{display:block;font-size:13px;font-weight:500;margin-top:2px}
+.meldung{background:#dcebdc;border-radius:6px;padding:10px 14px}
+.papier footer{margin-top:36px;padding-top:2px;border-top:2px dashed #2b241950}.papier footer h2{margin-top:22px}
+/* Karteikarte aus einer Schublade */
+.mappe.karte{height:auto;max-height:100%;width:min(620px,100%);background:none;padding:0;box-shadow:none;display:flex}
+.karte .papier{height:auto;max-height:100%;width:100%;padding:30px 36px 34px;background:#fbf3e0;border-radius:0 8px 8px 8px;box-shadow:0 20px 50px #0008}
+.karte .reiter{background:#fbf3e0;color:#2b2419}.karte.gelb .papier,.karte.gelb .reiter{background:#ffe9a0}
+.karte h1{font-size:32px}
+body.handy #akte{padding:50px 8px 14px}body.handy .mappe{padding:8px}body.handy .mappe.karte{padding:0}
+body.handy .papier{padding:24px 18px 30px;background:#fbf3e0}body.handy .karte.gelb .papier{background:#ffe9a0}
+body.handy .reiter{font-size:14px;padding:7px 14px 5px}body.handy #akte .kreuz{top:-20px;right:-2px;width:40px;height:40px}
+@media (prefers-reduced-motion:reduce){#akte,#akte .mappe,.deckel,.blaettchen{animation:none !important;transition:none}}
 </style>
 </head>
 <body>
@@ -284,6 +312,7 @@ body.handy #buch .lauf .foto{width:86% !important;margin:30px auto 14px !importa
 <div id="licht" hidden></div>
 
 <div id="buch"></div>
+<div id="akte"></div>
 <div id="gross" onclick="this.classList.remove('offen')"></div>
 </div>
 <nav id="knoepfe">
@@ -333,15 +362,6 @@ function katze(x, y, s, f) { // schlafend, eingerollt
 // Ticket 535: das Schild über der Tür, Logo und Name wie in der Kopfzeile der App
 const torschild = (R, wand) => R(680, 118, 240, 62, wand, 10) + `<image href="dateien/logo.png" x="702" y="131" width="54" height="36"/>
   <text x="768" y="162" font-family="Plus Jakarta Sans,sans-serif" font-weight="800" font-size="38" fill="#0f2e27">Turned</text>`;
-const bildschirm = (x, y, w, h, knopf) => knopf ? `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#e9e5db"/>
-  <rect x="${x}" y="${y}" width="${w}" height="${h * .14}" fill="#0f2e27"/>
-  <text x="${x + w / 2}" y="${y + h * .46}" text-anchor="middle" font-family="Plus Jakarta Sans,sans-serif" font-weight="800" font-size="${h * .22}" fill="#0f2e27">Turned</text>
-  <g class="knopfB"><rect x="${x + w * .09}" y="${y + h * .6}" width="${w * .82}" height="${h * .27}" rx="${h * .135}" fill="#00a676"/>
-  <text x="${x + w / 2}" y="${y + h * .785}" text-anchor="middle" font-family="Plus Jakarta Sans,sans-serif" font-weight="700" font-size="${h * .15}" fill="#fff">${knopf}</text></g>` : `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#e9e5db"/>
-  <rect x="${x}" y="${y}" width="${w}" height="${h * .16}" fill="#0f2e27"/>
-  <text x="${x + w * .08}" y="${y + h * .5}" font-family="Plus Jakarta Sans,sans-serif" font-weight="800" font-size="${h * .24}" fill="#0f2e27">Turned</text>
-  <rect x="${x + w * .08}" y="${y + h * .66}" width="${w * .5}" height="${h * .2}" rx="${h * .1}" fill="#00a676"/>`;
-
 /* ---------- Sprache: Adresse, dann gemerkte Wahl, sonst Deutsch. Die Sprache des Browsers zählt nicht ---------- */
 const SPEICHER = 'turned-seite-sprache', gueltig = s => TEXTE[s] ? s : null;
 let sprache = gueltig(new URLSearchParams(location.search).get('sprache')) || gueltig((() => { try { return localStorage.getItem(SPEICHER); } catch { return null; } })()) || 'de';
@@ -482,6 +502,18 @@ const kasten = (x, w, y, kante, ax, tx, ty, html, k = '') => `<g class="sprech $
     <clipPath id="rund"><circle cx="800" cy="360" r="200"/></clipPath>
   </defs></svg>`;
 
+  // Ein kleines Paket vor der Tür führt ins Archiv
+  const schrift = (x, y, g, text, f = '#2b2419', d = 700) => `<text x="${n(x)}" y="${n(y)}" text-anchor="middle" font-family="Plus Jakarta Sans,sans-serif" font-size="${n(g)}" font-weight="${d}" fill="${f}">${text}</text>`;
+  const paket = (x, y, w, h) => `<g class="paket"><title>${X.archiv.herunterladen}</title><g class="karton">` + R(x, y - h, w, h, '#c99562', 3) + R(x + w / 2 - 8, y - h, 16, h, '#e7d1a9') + R(x - 3, y - h - 3, w + 6, 12, '#b07f4e', 2) + '</g>' +
+    `<g transform="rotate(-2 ${x + w / 2} ${y - h / 2})">` + R(x + w * .06, y - h * .72, w * .88, h * .54, '#fbf3e0', 2) + schrift(x + w / 2, y - h * .405, w * .112, X.archiv.herunterladen, '#2b2419', 800) + '</g></g>';
+  // Archiv: Box mit losem Deckel, darin ein Blatt. Schublade mit Schild und Griff. Die übrigen Schachteln sind Schmuck.
+  const box = (x, y, w, h, os) => { const f = BOXFARBE[os], b = X.archiv.boxen[os]; return `<g class="box" data-box="${os}"><title>${b.name}: ${X.archiv.boxAuf}</title>` + R(x + 4, y - h, w - 8, h, '#2e1d10', 3) +
+    '<g class="blaettchen">' + R(x + w * .14, y - h + 14, w * .72, h * .7, '#fbf3e0', 2) + `<path d="M${x + w * .22} ${y - h + 32} h${w * .4} M${x + w * .22} ${y - h + 46} h${w * .54}" stroke="#2b241955" stroke-width="4"/></g>` +
+    R(x, y - h + 26, w, h - 26, f, 4) + R(x + w * .14, y - h * .68, w * .72, h * .54, '#fbf3e0', 3) + schrift(x + w / 2, y - h * .43, w * .125, b.name, '#2b2419', 800) + schrift(x + w / 2, y - h * .25, w * .078, `${X.archiv.beta} ${DOWNLOAD.version}`, '#a8452c') +
+    '<g class="deckel">' + R(x - 5, y - h - 4, w + 10, 38, mix(f, '#ffffff', .08), 4) + `<rect x="${x + w / 2 - 20}" y="${y - h + 11}" width="40" height="9" rx="4.5" fill="#0004"/></g></g>`; };
+  const schublade = (x, y, w, h, i, g) => `<g class="fach" data-fach="${i}"><title>${X.archiv.faecher[i][0]}</title><g class="karton">` + R(x, y, w, h, S.holz, 4) + '</g>' + R(x + w * .07, y + h * .16, w * .86, h * .4, i ? '#fbf3e0' : '#ffe9a0', 2) +
+    schrift(x + w / 2, y + h * .36 + g * .36, g, X.archiv.faecher[i][0]) + `<rect x="${x + w / 2 - 17}" y="${y + h * .7}" width="34" height="8" rx="4" fill="#e9b872"/></g>`;
+  const schachteln = (x, y, hs) => hs.map(([w, h, f], i) => { const a = x + hs.slice(0, i).reduce((q, z) => q + z[0] + 7, 0); return R(a, y - h, w, h, f, 3) + R(a - 3, y - h - 3, w + 6, 16, f, 3) + `<rect x="${a}" y="${y - h + 13}" width="${w}" height="3" fill="#0003"/>` + R(a + w * .25, y - h * .6, w * .5, h * .28, '#fbf3e0', 2); }).join('');
   /* --- Aussen: die Tür. Die Fassade hat ein Loch in Türform, dahinter liegt der Lernraum. --- */
   let mauer = '';
   for (let i = 0; i < 26; i++) mauer += `<rect x="${n(zufall() * 1560)}" y="${n(zufall() * 760)}" width="70" height="26" rx="4" fill="#fff" opacity=".07"/>`;
@@ -496,6 +528,7 @@ const kasten = (x, w, y, kante, ax, tx, ty, html, k = '') => `<g class="sprech $
       `<circle cx="540" cy="420" r="90" fill="url(#glut)" pointer-events="none"/><circle cx="1060" cy="420" r="90" fill="url(#glut)" pointer-events="none"/>` + R(526, 396, 28, 44, '#ffe2a0', 6) + R(1046, 396, 28, 44, '#ffe2a0', 6) +
       R(540, 800, 520, 28, S.stufe) + R(500, 828, 600, 30, S.stufe) + R(460, 858, 680, 60, S.stufe)) +
     L(.03, gummi(440, 800, 190) + schwert(1160, 800, 170) + `<g class="turnyT" data-ein="ton">${turny(522, 654, .8, S.strich)}</g>`) +
+    L(.035, paket(1290, 846, 128, 88)) +
     L(.05, ranken([50, 170, 300, 430, 1180, 1310, 1440, 1560])),
     'aussenG',
     blase(176, 180, 424, 400, 520, 568, 640, satz(X.blasen.tuer) + `<div class="knoepfe"><button class="haupt" data-ein="ton">${X.tuerMusik}</button><button class="leise" data-ein="still">${X.tuerStill}</button></div>`, 'b1'),
@@ -524,12 +557,8 @@ const kasten = (x, w, y, kante, ax, tx, ty, html, k = '') => `<g class="sprech $
   const ruecken = (b, x, y, w, h) => `<g class="buchnav" data-buch="${b}"><title>${X.buchAuf}</title>` + R(x, y, w, h, X.buecher[b].f, 7) + `<path d="M${x + 16} ${y} v${h} M${x + 22} ${y} v${h} M${x + w - 16} ${y} v${h} M${x + w - 22} ${y} v${h}" stroke="#e9b872" stroke-width="2.5"/><rect x="${x}" y="${y + h - 7}" width="${w}" height="7" rx="3" fill="#0002"/>` +
     `<text x="${x + w / 2}" y="${y + h / 2 + 6}" text-anchor="middle" font-family="Plus Jakarta Sans,sans-serif" font-size="18" font-weight="700" fill="#fbf3e0">${X.buecher[b].t}</text></g>`;
   const stapelB = ruecken(1, 78, 584, 234, 56) + ruecken(0, 90, 528, 214, 56);
-  const stapel = `<g transform="translate(14 0)">` + R(70, 640, 250, 14, S.holz, 4) + R(88, 654, 12, 88, S.holzD) + R(290, 654, 12, 88, S.holzD) + stapelB + `</g>`;
 
-  // Laptop mit den wählbaren Hinweisen: Schein, Lichtkegel, Funken, Zeiger
-  const laptopG = `<g class="laptop"><title>${X.zumSchaufenster}</title><circle cx="800" cy="644" r="150" fill="url(#glut)" pointer-events="none" class="puls"/>
-    <circle class="hw hSchein" cx="800" cy="640" r="270" fill="url(#warm)"/><circle class="hw hWelle" cx="800" cy="640" r="300" fill="url(#warm)"/><circle class="hw hWelle" cx="800" cy="640" r="300" fill="url(#warm)" style="animation-delay:1.2s"/>
-    <g class="geraet"><rect x="708" y="578" width="184" height="124" rx="7" fill="#16211f" ${st}/>${bildschirm(716, 586, 168, 108, X.laptop)}<path d="M694 702 H906 l10 10 H684Z" fill="#d9d3c4" ${st}/></g></g>`;
+  const buchTisch = `<g transform="translate(${n(805 - 195 * 1.05)} ${n(712 - 640 * 1.05)}) scale(1.05)">${stapelB}</g>`;
 
   /* --- Stock 2: Hauptstock, hier wird abgerufen --- */
   const s2 = svg(
@@ -541,13 +570,25 @@ const kasten = (x, w, y, kante, ax, tx, ty, html, k = '') => `<g class="sprech $
       `<path d="M520 720 L480 150 M566 720 L526 150 ${[0, 1, 2, 3, 4, 5, 6].map(i => `M${n(517 - i * 5.3)} ${670 - i * 76} h46`).join(' ')}" fill="none" stroke="${S.holz}" stroke-width="6"/>` +
       '') + L(.02, treppeLoch(1, -60, 780) + weiser(424, X.stock[0], 0, -1, -60, 452) + weiser(480, X.stock[2], 2, 1, 452, 830), false) +
     L(.03, lampe(620, 200, 150) + lampe(990, 170, 130) + ranke(305, 240) + ranke(1155, 90)) +
-    L(.045, E(800, 792, 340, 44, S.teppich) + E(800, 792, 276, 30, S.teppich2) + stapel +
+    L(.045, E(800, 792, 340, 44, S.teppich) + E(800, 792, 276, 30, S.teppich2) + gummi(215, 752, 230) +
       turny(545, 620, .95, S.strich) + R(670, 712, 320, 16, S.holz, 4) + R(688, 728, 12, 52, S.holzD) + R(960, 728, 12, 52, S.holzD) +
-      laptopG + tasse(948, 712)),
+      buchTisch + tasse(948, 712)),
     '',
     blase(352, 190, 356, 396, 572, 602, 611, satz(X.blasen.hauptstock)));
 
-  /* --- Stock 3: Keller, die Katze schläft beim Rechner --- */
+  /* --- Stock 3: Archiv, hier liegt das Programm (Ticket 625) --- */
+  const sA = svg(
+    R(-60, -60, 1720, 800, S.wand) + R(-60, 560, 1720, 170, S.wand2) + R(-60, 720, 1720, 130, S.boden) + platte + L(.02, loch(780), false) +
+    L(.02, R(520, 96, 740, 636, S.holzD, 5) + R(534, 110, 712, 610, '#54371f') +
+      schachteln(552, 232, [[86, 96, '#8a7a5a'], [74, 84, '#2a7a6a'], [104, 100, '#d9a05a'], [80, 88, '#b8653f'], [92, 98, '#1f5a52'], [84, 80, '#8a7a5a'], [100, 96, '#2a7a6a']]) + R(520, 232, 740, 14, S.holz) +
+      box(588, 478, 270, 200, 'win') + box(922, 478, 270, 200, 'mac') + R(520, 478, 740, 14, S.holz) +
+      X.archiv.faecher.map((_, i) => schublade(538 + i % 2 * 354, 498 + (i >> 1) * 111, 350, 107, i, 20)).join('')) +
+    L(.02, treppeLoch(2, -60, 780) + weiser(424, X.stock[1], 1, -1, -60, 452) + weiser(480, X.stock[3], 3, 1, 452, 830), false) +
+    L(.03, lampe(400, 110, 140) + ranke(80, 210) + ranke(1300, 110)) +
+    L(.045, E(270, 800, 190, 26, S.teppich) + E(270, 800, 150, 17, S.teppich2) + turny(213, 620, .95, S.strich)),
+    '', blase(76, 190, 410, 396, 290, 270, 611, satz(X.blasen.archiv)));
+
+  /* --- Stock 4: Keller, die Katze schläft beim Rechner --- */
   let stein = '', lichter = '';
   for (let i = 0; i < 40; i++) stein += `<rect x="${n(zufall() * 1560)}" y="${n(zufall() * 700)}" width="84" height="30" rx="5" fill="#fff" opacity=".06"/>`;
   for (let r = 0; r < 7; r++) for (let c = 0; c < 4; c++) lichter += `<circle cx="${900 + c * 22}" cy="${352 + r * 52}" r="4.5" fill="${zufall() < .7 ? '#3fe0a0' : '#ffd23f'}" class="blink" style="animation-delay:${n(zufall() * 2)}s"/>`;
@@ -559,7 +600,7 @@ const kasten = (x, w, y, kante, ax, tx, ty, html, k = '') => `<g class="sprech $
       `<text x="960" y="292" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="18" fill="#f7efd9">${X.quellcode}</text></g>`) +
     L(.035, lampe(1140, 330, 230) + turny(620, 594, .8, S.strich) + schwert(528, 742, 140) +
       E(1142, 746, 96, 20, S.kissen) + katze(1078, 660, 1.1, S.katze)) +
-    `<rect x="-60" y="-60" width="1720" height="1020" fill="url(#dunkel)" pointer-events="none"/>` + L(.02, treppe(2, -60, 742, 45, true) + weiser(470, X.stock[1], 1, -1, -60, 800), false),
+    `<rect x="-60" y="-60" width="1720" height="1020" fill="url(#dunkel)" pointer-events="none"/>` + L(.02, treppe(2, -60, 742, 45, true) + weiser(470, X.stock[2], 2, -1, -60, 800), false),
     '',
     blase(488, 180, 360, 372, 642, 668, 585, satz(X.blasen.keller)));
 
@@ -597,7 +638,7 @@ const kasten = (x, w, y, kante, ax, tx, ty, html, k = '') => `<g class="sprech $
         L(.02, torschild(R, S.wand) +
           `<circle cx="560" cy="420" r="90" fill="url(#glut)" pointer-events="none"/><circle cx="1040" cy="420" r="90" fill="url(#glut)" pointer-events="none"/>` + R(546, 396, 28, 44, '#ffe2a0', 6) + R(1026, 396, 28, 44, '#ffe2a0', 6) +
           R(540, 800, 520, 28, S.stufe) + R(500, 828, 600, 30, S.stufe) + R(460, 858, 680, 60, S.stufe)) +
-        L(.03, schwert(1046, 800, 150) + `<g class="turnyT" data-ein="ton">${turny(552, 654, .8, S.strich)}</g>`), 800, 800, 250, TUER, .68) +
+        L(.035, paket(892, 856, 150, 98)) + L(.03, schwert(1080, 800, 130) + `<g class="turnyT" data-ein="ton">${turny(552, 654, .8, S.strich)}</g>`), 800, 800, 250, TUER, .68) +
       L(.05, ranken([24, 110, 408, 478])),
       'aussenG',
       kasten(46, 408, 838, 'u', 130, 122, TUER + 6, satz(X.blasen.tuer) + `<div class="knoepfe"><button class="haupt" data-ein="ton">${X.tuerMusik}</button><button class="leise" data-ein="still">${X.tuerStill}</button></div>`, 'b1'),
@@ -623,7 +664,7 @@ const kasten = (x, w, y, kante, ax, tx, ty, html, k = '') => `<g class="sprech $
       'innenG',
       sprich(X.blasen.lernraum, 'bIn', H === 1 ? 316 : H === 2 ? 105 : 92, H === 2 ? by - 100 : g - 230));
 
-    /* Hauptstock: der Laptop auf dem Tisch, die zwei Bücher darunter */
+    /* Hauptstock: die zwei Bücher auf dem Tisch */
     const tp = g - 126, [wy, wr] = H === 1 ? [212, 88] : H === 2 ? [462, 82] : [330, 104];
     const h2 = svg(
       boden(S.wand, S.wand2, S.boden) + L(.02, schacht, false) +
@@ -631,12 +672,19 @@ const kasten = (x, w, y, kante, ax, tx, ty, html, k = '') => `<g class="sprech $
         `<path d="M200 ${wy - wr} v${wr * 2} M${200 - wr} ${wy} h${wr * 2}" stroke="${S.rahmen}" stroke-width="7"/><circle cx="200" cy="${wy}" r="${wr}" fill="none" stroke="${S.rahmen}" stroke-width="12"/>`) +
       (H === 2 ? L(.02, brett(56, 282, 348, 150, 176) + turny(72, 248, .55, S.strich)) : '') +
       L(.045, E(196, g + 6, 156, 18, S.teppich) + E(196, g + 6, 120, 11, S.teppich2) +
-        R(56, tp, 12, 128, S.holzD) + R(324, tp, 12, 128, S.holzD) + M(laptopG, 800, 712, H === 3 ? 234 : 196, tp, .9) + (H === 1 ? M(stapelB, 195, 640, 176, g + 2, .88) : M(stapelB, 195, 640, 196, g + 2, .96)) +
+        R(56, tp, 12, 128, S.holzD) + R(324, tp, 12, 128, S.holzD) + M(stapelB, 195, 640, 236, tp, .8) +
         (H === 3 ? turny(48, tp - 107, .59, S.strich) : '') + R(42, tp, 308, 14, S.holz, 4) + (H === 1 ? vorne : '')) +
-      // nach dem Laptop, damit sein Schein die Treppe nicht einfärbt
       L(.02, treppeH(1, -60) + schild(m1 - 36, X.stock[0], 0, -1, -60, m1) + schild(m1 + 36, X.stock[2], 2, 1, m1, f + 90), false),
       '',
       sprich(X.blasen.hauptstock, '', H === 1 ? 316 : H === 2 ? 105 : 83, H === 2 ? 248 : tp - 107));
+
+    /* Archiv: oben die Boxen auf einem Wandbrett, unten die Schubladen, darauf Turny */
+    const hA = svg(
+      boden(S.wand, S.wand2, S.boden) + L(.02, schacht, false) +
+      L(.02, box(52, 262, 136, 128, 'win') + box(202, 262, 136, 128, 'mac') + R(42, 262, 306, 11, S.holz, 2) + R(66, 273, 9, 18, S.holzD) + R(314, 273, 9, 18, S.holzD)) +
+      L(.03, turny(60, g - 296, .6, S.strich) + schachteln(168, g - 187, [[46, 66, '#8a7a5a'], [40, 54, '#d9a05a'], [48, 72, '#1f5a52']]) + R(44, g - 187, 304, 187, S.holzD, 4) + X.archiv.faecher.map((_, i) => schublade(50 + i % 2 * 148, g - 181 + (i >> 1) * 89, 144, 85, i, 15)).join('')) +
+      L(.02, treppeH(2, -60) + schild(m1 - 36, X.stock[1], 1, -1, -60, m1) + schild(m1 + 36, X.stock[3], 3, 1, m1, f + 90), false),
+      '', kasten(46, 296, g - 322, 'u', 100, 96, g - 301, `<h2>${X.blasen.archiv[0]}</h2>${X.blasen.archiv[2]}`, ''));
 
     /* Keller: grosser Server, die Katze schläft darauf oder daneben */
     const sv = H === 1 ? .86 : H === 2 ? 1 : .84, sx = 48 + 90 * sv, so = g - 430 * sv;
@@ -646,27 +694,30 @@ const kasten = (x, w, y, kante, ax, tx, ty, html, k = '') => `<g class="sprech $
       L(.02, `<g class="server"><title>${X.code}</title><rect x="42" y="${so - 6}" width="${180 * sv + 12}" height="${430 * sv + 14}" fill="transparent"/>` + M(serverK, 960, 740, sx, g, sv) +
         `<g class="zettel" transform="rotate(-3 ${sx} ${g - 48})"><rect x="${sx - 58}" y="${g - 74}" width="120" height="54" fill="#0003"/>` + R(sx - 60, g - 77, 120, 54, '#ffe9a0') + `<rect x="${sx - 15}" y="${g - 83}" width="30" height="11" fill="#fff" opacity=".65"/><text text-anchor="middle" font-family="Plus Jakarta Sans,sans-serif" font-size="17" font-weight="700" fill="#2b2419"><tspan x="${sx}" y="${g - 53}">${X.codeZettel[0]}</tspan><tspan x="${sx}" y="${g - 33}">${X.codeZettel[1]}</tspan></text></g></g>`) +
       L(.035, lampe(284, f - 260, 150) + katzeH + (H === 1 ? vorne : turny(sx - 36, so - 109, .6, S.strich))) +
-      `<rect x="-160" y="-60" width="820" height="1020" fill="url(#dunkel)" opacity=".6" pointer-events="none"/>` + L(.02, treppeH(2, -60, f + 56, true) + schild(m1, X.stock[1], 1, -1, -60, f + 90), false),
+      `<rect x="-160" y="-60" width="820" height="1020" fill="url(#dunkel)" opacity=".6" pointer-events="none"/>` + L(.02, treppeH(2, -60, f + 56, true) + schild(m1, X.stock[2], 2, -1, -60, f + 90), false),
       '',
       sprich(X.blasen.keller, '', H === 1 ? 316 : sx, so - 109));
 
     return defs + `<div class="rolle zu" id="rolle">
       <section class="stock" id="st0" style="background:linear-gradient(${S.wand} 60%,${S.platte} 60%)">${h1}${h0}</section>
       <section class="stock" id="st1">${h2}</section>
-      <section class="stock" id="st2">${h3}<p class="nachweis">${X.musik}: ${X.werk}</p></section>
+      <section class="stock" id="st2">${hA}</section>
+      <section class="stock" id="st3">${h3}<p class="nachweis">${X.musik}: ${X.werk}</p></section>
     </div>`;
   }
 
   return defs + `<div class="rolle zu" id="rolle">
     <section class="stock" id="st0" style="background:linear-gradient(${S.wand} 60%,${S.platte} 60%)">${s1}${s0}</section>
     <section class="stock" id="st1">${s2}</section>
-    <section class="stock" id="st2">${s3}<p class="nachweis">${X.musik}: ${X.werk}</p></section>
+    <section class="stock" id="st2">${sA}</section>
+    <section class="stock" id="st3">${s3}<p class="nachweis">${X.musik}: ${X.werk}</p></section>
   </div>`;
 }
 
 const $ = q => document.querySelector(q);
 const buehne = $('#buehne'), rahmen = $('#rahmen');
 // Handy: hochkant und schmal. Beim Drehen zeichnet sich die Seite neu.
+const BOXFARBE = { win: '#2a7a6a', mac: '#b8653f' };
 const HOCHKANT = matchMedia('(max-width:600px) and (orientation:portrait)');
 let handy = HOCHKANT.matches;
 function geraetSetzen() { document.body.classList.toggle('handy', handy); document.body.classList.toggle('computer', !handy); }
@@ -676,7 +727,6 @@ function zeige() {
   document.documentElement.lang = sprache; document.title = X.titel;
   $('#textfassung').innerHTML = TEXTFASSUNG(X); $('meta[name=description]').content = X.beschreibung;
   document.querySelectorAll('[data-sprache]').forEach(b => b.setAttribute('aria-pressed', b.dataset.sprache === sprache));
-  buehne.classList.remove('zoom');
   buehne.innerHTML = szenen(STILE.F, handy ? 3 : 0);
   const r = $('#rolle'); r.style.scrollBehavior = 'auto'; r.scrollTop = stand; r.style.scrollBehavior = '';
   if (auf) $('#st0').classList.add('auf');
@@ -702,7 +752,7 @@ async function schattenBild(g, ohne) {
   return e;
 }
 // Was sich bewegt, bekommt einen eigenen Schatten, der mitgeht. Türflügel stehen im Rahmen, Lichtscheine werfen keinen.
-const BEWEGT = '.turnyT,.turnyNach,.geraet,.buchnav', OHNE = '.tuerL,.tuerR,.puls,.hw,.schatten';
+const BEWEGT = '.turnyT,.turnyNach,.buchnav', OHNE = '.tuerL,.tuerR,.puls,.schatten';
 async function schattenBacken() {
   for (const g of document.querySelectorAll('#rolle .eb[filter]')) try {
     const teile = [...g.querySelectorAll(BEWEGT)], bilder = [await schattenBild(g, BEWEGT + ',' + OHNE)];
@@ -711,7 +761,7 @@ async function schattenBacken() {
     [g, ...teile].forEach((x, k) => x.prepend(bilder[k])); g.removeAttribute('filter');
   } catch { /* der bisherige Schatten bleibt */ }
 }
-function buchWeg() { $('#buch').classList.remove('offen', 'schliesst'); document.body.classList.remove('liest'); offen = null; }
+function buchWeg() { $('#buch').classList.remove('offen', 'schliesst'); document.body.classList.remove('liest'); offen = null; akteWeg(); }
 document.querySelectorAll('[data-sprache]').forEach(b => { b.onclick = () => {
   sprache = b.dataset.sprache; X = TEXTE[sprache];
   try { localStorage.setItem(SPEICHER, sprache); } catch { /* ohne Speicher gilt die Adresse */ }
@@ -719,7 +769,6 @@ document.querySelectorAll('[data-sprache]').forEach(b => { b.onclick = () => {
   buchWeg(); zeige();
 }; });
 HOCHKANT.onchange = () => { handy = HOCHKANT.matches; geraetSetzen(); buchWeg(); zeige(); };
-document.body.dataset.hinweis = 'pulslicht'; // Hinweis am Laptop
 geraetSetzen();
 addEventListener('keydown', e => {
   if (e.target.matches('input,textarea,select,[contenteditable]')) return;
@@ -728,6 +777,7 @@ addEventListener('keydown', e => {
 });
 
 buehne.addEventListener('click', e => {
+  if (e.target.closest('.paket')) { insArchiv(); return; }
   const ein = e.target.closest('[data-ein]');
   if (ein && !$('#st0').classList.contains('auf')) { // Turny öffnet die Tür und tritt zur Seite, die Kamera fährt hinein
     if (ein.dataset.ein === 'ton') musikSetzen(true);
@@ -737,21 +787,58 @@ buehne.addEventListener('click', e => {
   const kl = e.target.closest('.klappt'); if (kl) { kl.classList.toggle('offen'); blasenFormen(); return; }
   const bn = e.target.closest('.buchnav'); if (bn) { buchZeigen(+bn.dataset.buch, 0); return; }
   const et = e.target.closest('.runter'); if (et) { $('#st' + et.dataset.i).scrollIntoView(); return; }
-  const l = e.target.closest('.laptop');
-  if (l) {
-    if (buehne.classList.contains('zoom')) return; // ein zweiter Klick beginnt nicht von vorn
-    const r = l.querySelector('rect').getBoundingClientRect(), f = rahmen.getBoundingClientRect();
-    buehne.style.transformOrigin = `${r.left - f.left + r.width / 2}px ${r.top - f.top + r.height / 2}px`;
-    try { history.replaceState(null, '', '#hauptstock'); } catch { /* manche Browser sperren das bei Dateien */ } // für die Zurück-Taste
-    const ausklang = spielt ? musikAusklingen() : 0;
-    // Die Fahrt dauert so lange wie das Ausklingen und beginnt gleich sichtbar, sonst wirkt es wie Warten
-    buehne.style.transition = ausklang ? `transform ${ausklang}ms cubic-bezier(.35,.05,.8,.6)` : '';
-    buehne.classList.add('zoom');
-    setTimeout(() => { location.href = 'schaufenster.html?sprache=' + sprache; }, ausklang || 800);
-  } else if (e.target.closest('.server')) window.open('https://github.com/Curious-Sean/turned-prototype', '_blank', 'noopener');
+  const bx = e.target.closest('.box'); if (bx) { akteAuf(bx, akteBox(bx.dataset.box)); return; }
+  const fa = e.target.closest('.fach'); if (fa) { akteAuf(fa, akteFach(+fa.dataset.fach)); return; }
+  if (e.target.closest('.server')) window.open('https://github.com/Curious-Sean/turned-prototype', '_blank', 'noopener');
 });
-// Mit "Zurück" im Browser steht die Szene wieder da statt des herangezoomten Bildschirms
-addEventListener('pageshow', () => { buehne.style.transition = ''; buehne.classList.remove('zoom'); if (ausgeklungen) { ausgeklungen = false; musikSetzen(true); } });
+// Mit "Zurück" im Browser steht das Archiv wieder da statt der ausgeblendeten Seite
+addEventListener('pageshow', () => { document.body.classList.remove('geht'); if (ausgeklungen) { ausgeklungen = false; musikSetzen(true); } });
+
+/* Ticket 625: das Archiv. Aus einer Box kommt eine Akte mit dem Download, aus einer Schublade eine Karteikarte. */
+// Steht ohne Fahrt im Stock i, vom Paket vor der Tür oder aus der Demo zurück
+function sprung(i) {
+  cancelAnimationFrame(lauf); lauf = 0; zeit = FAHRT_MS; $('#st0').classList.add('auf'); zoomSetzen();
+  const r = $('#rolle'); r.style.scrollBehavior = 'auto'; r.scrollTop = $('#st' + i).offsetTop; r.style.scrollBehavior = '';
+}
+function insArchiv() {
+  buehne.style.transition = 'opacity .3s'; buehne.style.opacity = 0;
+  setTimeout(() => { sprung(2); buehne.style.opacity = 1; }, 300);
+}
+const akteBox = os => { const A = X.archiv, b = A.boxen[os]; return { farbe: BOXFARBE[os], reiter: b.name, html: `
+  <header><h1>${b.titel}</h1><span class="stempel">${A.beta} ${DOWNLOAD.version}</span></header><p>${b.braucht}</p>
+  ${handy ? `<p>${A.handy}</p><p><button type="button" class="kn" data-teilen>${A.teilen}</button></p>`
+    : `<p class="holen">${b.dateien.map(([d, name], i) => DOWNLOAD[d] ? `<a class="kn ${i ? 'hell' : ''}" href="${DOWNLOAD[d]}" data-laden>${name}</a>` : `<button type="button" class="kn" disabled>${b.dateien.length > 1 ? `${name}<span class="bald">${A.baldDa}</span>` : A.baldDa}</button>`).join('')}</p><p class="meldung" role="status" hidden></p>`}
+  <h2>${A.erstesMal}</h2><p>${b.warnung}</p><ol>${b.schritte.map(s => `<li>${s}</li>`).join('')}</ol><p>${A.verweis}</p>
+  <footer><h2>${A.demoTitel}</h2><p>${A.demoText}</p><button type="button" class="kn hell" data-demo>${A.demo}</button></footer>` }; };
+const akteFach = i => { const [titel, text] = X.archiv.faecher[i]; return { klein: i ? 'karte' : 'karte gelb', reiter: titel, html: `<h1>${titel}</h1>${text}` }; };
+let akteVon = null, akteUhr = 0; // akteVon: die offene Box oder Schublade
+function akteAuf(von, a) {
+  if (akteVon) return;
+  akteVon = von; von.classList.add('geoeffnet');
+  // Die Akte wächst von dort heraus, wo die Box steht
+  const r = von.getBoundingClientRect(), k = $('#akte'), ruhig = matchMedia('(prefers-reduced-motion:reduce)').matches;
+  k.style.setProperty('--x', r.left + r.width / 2 - innerWidth / 2 + 'px'); k.style.setProperty('--y', r.top + r.height * .2 - innerHeight / 2 + 'px');
+  k.innerHTML = `<div class="mappe ${a.klein || ''}" style="--f:${a.farbe || ''}" role="dialog" aria-modal="true" aria-label="${a.reiter}"><span class="reiter">${a.reiter}</span><button type="button" class="kreuz" aria-label="${X.archiv.schliessen}" title="${X.archiv.schliessen}">&times;</button><div class="papier" tabindex="0">${a.html}</div></div>`;
+  akteUhr = setTimeout(() => { k.className = 'offen'; document.body.classList.add('liest'); $('#akte .papier').focus({ preventScroll: true }); if (!a.klein) demoVorausladen(); }, ruhig ? 0 : a.klein ? 220 : 620);
+}
+function akteWeg() { clearTimeout(akteUhr); $('#akte').className = ''; akteVon?.classList.remove('geoeffnet'); akteVon = null; }
+function akteZu() {
+  if (!akteVon) return;
+  clearTimeout(akteUhr); if ($('#akte').className) $('#akte').className = 'offen weg';
+  document.body.classList.remove('liest'); akteUhr = setTimeout(akteWeg, 330);
+}
+$('#akte').onclick = e => {
+  const z = q => e.target.closest(q), teilen = z('[data-teilen]');
+  if (e.target.id === 'akte' || z('.kreuz')) akteZu();
+  else if (z('[data-laden]')) { const m = $('#akte .meldung'); m.hidden = false; m.textContent = X.archiv.laeuft; }
+  else if (teilen) { if (navigator.share) navigator.share({ title: 'Turned', url: 'https://turned.ch/' }).catch(() => {}); else teilen.textContent = X.archiv.teilenOhne; }
+  else if (z('[data-demo]') && !document.body.classList.contains('geht')) {
+    try { history.replaceState(null, '', '#archiv'); } catch { /* manche Browser sperren das bei Dateien */ } // für die Zurück-Taste
+    const ausklang = spielt ? musikAusklingen() : 0;
+    document.body.classList.add('geht'); // die Seite blendet aus, solange die Musik ausklingt
+    setTimeout(() => { location.href = 'schaufenster.html?sprache=' + sprache; }, ausklang || 500);
+  }
+};
 
 /* Form der Sprechblasen: abgerundeter Kasten in der Höhe des Textes, der Zipfel läuft als Bogen zu Turnys Mund */
 function blasenFormen() {
@@ -807,7 +894,7 @@ function buchZu() { // erst zuklappen lassen, dann ausblenden
   offen = null; $('#gross').classList.remove('offen'); $('#buch').classList.add('schliesst');
   zuTimer = setTimeout(() => { zuTimer = 0; $('#buch').classList.remove('offen', 'schliesst'); document.body.classList.remove('liest'); }, 260);
 }
-addEventListener('keydown', e => { if (e.key === 'Escape') buchZu(); });
+addEventListener('keydown', e => { if (e.key === 'Escape') { buchZu(); akteZu(); } });
 
 /* Eintreten: Die Fassade wächst um die Tür, der Raum dahinter wächst langsamer und wird scharf.
    Tür, Turny und Kamera hängen an einer Uhr, zeit in Millisekunden. Stockt das Gerät, bleibt die Uhr mit stehen, danach
@@ -834,13 +921,15 @@ function zoomSetzen() {
 }
 function fahrtBild(t) {
   lauf = 0; zeit = Math.min(FAHRT_MS, zeit + Math.max(0, Math.min(50, t - zuletzt))); zuletzt = t; zoomSetzen();
-  if (zeit < FAHRT_MS) lauf = requestAnimationFrame(fahrtBild); else demoVorausladen();
+  if (zeit < FAHRT_MS) lauf = requestAnimationFrame(fahrtBild);
 }
 function fahrtStarten() { if (lauf || zeit) return; zuletzt = performance.now(); lauf = requestAnimationFrame(fahrtBild); }
 
-/* Im Haus lädt der Browser die Demo voraus, damit sie nach dem Klick auf den Laptop gleich da ist. Nicht im Datensparmodus. */
+/* Bei offener Akte lädt der Browser die Demo voraus, damit sie nach dem Klick gleich da ist. Nicht im Datensparmodus. */
+let vorausgeladen = false;
 function demoVorausladen() {
-  if (navigator.connection?.saveData) return;
+  if (vorausgeladen || navigator.connection?.saveData) return;
+  vorausgeladen = true;
   for (const [href, as] of [['dateien/schaufenster.css', 'style'], ['dateien/schaufenster.js', 'script']]) {
     const l = document.createElement('link'); l.rel = 'preload'; l.as = as; l.href = href; document.head.append(l);
   }
@@ -848,13 +937,13 @@ function demoVorausladen() {
 addEventListener('resize', zoomSetzen);
 
 addEventListener('mousemove', e => {
-  if (handy || $('#buch').classList.contains('offen')) return; // beim Lesen steht das Bild still
+  if (handy || document.body.classList.contains('liest')) return; // beim Lesen steht das Bild still
   const dx = e.clientX / innerWidth - .5, dy = e.clientY / innerHeight - .5;
   document.querySelectorAll('.eb').forEach(g => { const t = +g.dataset.t; if (t) g.setAttribute('transform', `translate(${(-dx * t * 700).toFixed(1)} ${(-dy * t * 400).toFixed(1)})`); });
   const li = $('#licht'); li.style.left = e.clientX + 'px'; li.style.top = e.clientY + 'px';
 });
 
-/* Musik: eine Aufnahme, blendet langsam ein. Nachweis (CC BY 4.0) steht im Buch "Für Lernende", Lesezeichen "Prototyp" */
+/* Musik: eine Aufnahme, blendet langsam ein. Nachweis (CC BY 4.0) steht im Buch "Für Lernende", Lesezeichen "Betaversion" */
 let musik = null, uhr = 0, spielt = false;
 // Ticket 535: Lautsprecher statt Wort, mit Wellen bei laufender Musik, sonst durchgestrichen
 const lautsprecher = an => `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5Z" fill="currentColor"/>${an ? '<path d="M15.5 9q2 3 0 6M18.5 6.5q4 5.5 0 11"/>' : '<path d="M16 9.5l5 5M21 9.5l-5 5"/>'}</svg>`;
@@ -869,7 +958,7 @@ function musikSetzen(an) {
   if (an) { musik.volume = 0; musik.play().catch(() => {}); uhr = setInterval(() => { musik.volume = Math.min(.5, musik.volume + .02); if (musik.volume >= .5) clearInterval(uhr); }, 120); } else musik.pause();
   spielt = an; musikText();
 }
-// Beim Klick auf den Laptop klingt die Musik aus, bevor die Seite wechselt. Gibt zurück, wie lange das dauert.
+// Beim Klick auf "Demo öffnen" klingt die Musik aus, bevor die Seite wechselt. Gibt zurück, wie lange das dauert.
 let ausgeklungen = false;
 function musikAusklingen() {
   const dauer = 1600, ab = performance.now(), laut = musik.volume;
@@ -883,11 +972,8 @@ function musikAusklingen() {
 }
 $('#tBtn').onclick = () => musikSetzen(!spielt);
 zeige();
-// Wer aus der Demo zurückkommt, steht gleich wieder im Hauptstock beim Laptop, nicht vor der Tür
-if (location.hash === '#hauptstock') {
-  zeit = FAHRT_MS; $('#st0').classList.add('auf'); zoomSetzen(); demoVorausladen();
-  const r = $('#rolle'); r.style.scrollBehavior = 'auto'; r.scrollTop = $('#st1').offsetTop; r.style.scrollBehavior = '';
-}
+// Wer aus der Demo zurückkommt, steht gleich wieder im Archiv, nicht vor der Tür
+if (location.hash === '#archiv') sprung(2);
 </script>
 </body>
 </html>

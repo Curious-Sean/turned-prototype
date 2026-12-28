@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "vitest";
-import { quellenPruefen, type Fundstellenfall, type FundstellenEntscheider, type Pruefseite } from "../src/server/quellenpruefung";
+import { fragePruefen } from "../src/server/fragepruefung";
+import { fremdePunktePruefen, quellenPruefen, stelleLesen, type Fundstellenfall, type FundstellenEntscheider, type Pruefseite } from "../src/server/quellenpruefung";
 import { entscheiderMitLehrmodell } from "../src/server/entscheider";
 import {
   gespraechSchema,
@@ -190,6 +191,62 @@ describe("Den Entscheider braucht es nur bei unklarem Treffer", () => {
     const text = "Polypen der Rachenmandel bei Kindern. [D1 S. 12] Die Rachenmandel bildet sich ab dem Schulalter zurück. [D1 S. 12]";
     const geprueft = await quellenPruefen(text, { seiten: SKRIPT, entscheider, ort: ORT });
     expect(geprueft.map((g) => g.urteil)).toEqual(["nicht_gestuetzt", "gestuetzt"]);
+  });
+});
+
+// Ticket 507, entschieden am 27.12.2026 vom Gründer: Hat die Seite eine andere Sprache als die Aussage, entscheidet der
+// Entscheider, ohne ihn steht keine Warnung. Seite 3 ist dem Probe-PDF "Brot lagern" nachgebaut.
+describe("Material in einer anderen Sprache", () => {
+  const BROT: Pruefseite[] = [
+    { dokument: "D1", nr: 2, text: "Storage\nFreezer 3 months", zeitmarken: [] },
+    {
+      dokument: "D1",
+      nr: 3,
+      text: "Storing bread\nThe more water you use to make the bread,\nthe longer it stays good.",
+      zeitmarken: [],
+    },
+  ];
+  const RICHTIG = "[D1 S. 3 Z2-3] Je mehr Wasser im Teig steckt, desto länger bleibt das Brot geniessbar.";
+  const FALSCH = "[D1 S. 3 Z2-3] Im Kühlschrank wird das Brot schneller hart als bei Raumtemperatur.";
+  const pruefen = (text: string, entscheider: FundstellenEntscheider | null) => quellenPruefen(text, { seiten: BROT, entscheider, ort: ORT });
+
+  test("ohne Entscheider und bei einem gescheiterten steht keine Warnung", async () => {
+    const kaputt: FundstellenEntscheider = { fundstellePruefen: () => Promise.reject(new Error("Gateway überlastet")) };
+    expect(await pruefen(RICHTIG, null)).toEqual([{ urteil: "gestuetzt", stelle: null }]);
+    expect(await pruefen(RICHTIG, kaputt)).toEqual([{ urteil: "gestuetzt", stelle: null }]);
+  });
+
+  test("mit Entscheider gilt sein Urteil, er sieht Aussage und Seite", async () => {
+    const entscheider = entscheiderMit("nicht_gestuetzt");
+    expect(await pruefen(FALSCH, entscheider)).toEqual([{ urteil: "nicht_gestuetzt", stelle: null }]);
+    expect(entscheider.faelle).toMatchObject([{ genannt: { text: BROT[1]?.text }, kandidat: null }]);
+    expect(await pruefen(RICHTIG, entscheiderMit("gestuetzt"))).toEqual([{ urteil: "gestuetzt", stelle: null }]);
+  });
+
+  test("ein kurzer Satz und eine Seite mit wenig Text nehmen die Sprache der Antwort und des Dokuments", async () => {
+    const entscheider = entscheiderMit("gestuetzt");
+    await pruefen(`${RICHTIG} [D1 S. 2 Z2] Tiefgekühlt hält Brot drei Monate.`, entscheider);
+    expect(entscheider.faelle).toHaveLength(2);
+  });
+
+  test("eine Seite oder Zeilen, die es nicht gibt, bleiben unklar", async () => {
+    expect(await pruefen("[D1 S. 3 Z40] Je mehr Wasser im Teig steckt, desto länger bleibt das Brot geniessbar.", entscheiderMit("gestuetzt"))).toEqual([
+      { urteil: "stelle_unklar", stelle: null },
+    ]);
+  });
+
+  test("ein Bewertungspunkt fällt nur durch, wenn der Entscheider ihn verwirft", async () => {
+    const geprueft = fragePruefen(
+      { lernziel: "L1", eigenschaften: [], punkte: [{ wortlaut: "Je mehr Wasser im Teig, desto länger bleibt das Brot frisch", fundstelle: "[D1 S. 3 Z2-3]" }] },
+      { lernziele: ["L1"], exaktWerte: "", materialtreue: "strikt", stelleLesen: (b) => stelleLesen(BROT, b) },
+    );
+    expect(geprueft.maengel).toEqual([]);
+    expect(geprueft.punkte[0]?.pruefergebnis).toBe("gestuetzt");
+    expect(await fremdePunktePruefen(geprueft.fremd, null, ORT)).toEqual([]);
+    expect(await fremdePunktePruefen(geprueft.fremd, entscheiderMit("gestuetzt"), ORT)).toEqual([]);
+    expect((await fremdePunktePruefen(geprueft.fremd, entscheiderMit("nicht_gestuetzt"), ORT)).map((f) => f.mangel)).toEqual([
+      { art: "kernwoerter_fehlen", punkt: 1, fundstelle: "[D1 S. 3 Z2-3]" },
+    ]);
   });
 });
 
@@ -461,8 +518,7 @@ describe("Eval S3 Nr. 4, soweit ohne echtes Modell", () => {
 
     expect(geprueft.filter((g) => g.urteil !== "gestuetzt")).toEqual([]);
     expect(u.api.anfragen).toHaveLength(3);
-    expect(JSON.stringify(u.api.anfragen[0])).toContain("Genannte Seite, D1 S. 1");
-    expect(JSON.stringify(u.api.anfragen[1])).toContain("Genannte Seite, D1 S. 2");
-    expect(JSON.stringify(u.api.anfragen[2])).toContain("Genannte Seite, D1 S. 5");
+    // Die Anfragen laufen nebeneinander, ihre Reihenfolge ist offen.
+    expect(u.api.anfragen.map((a) => /Genannte Seite, (D1 S\. \d+)/.exec(JSON.stringify(a))?.[1]).sort()).toEqual(["D1 S. 1", "D1 S. 2", "D1 S. 5"]);
   });
 });

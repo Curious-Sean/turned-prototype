@@ -1,5 +1,8 @@
+import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { abrechnungErstellen } from "../abrechnung";
+import { alsPerson, type Datenbank } from "../db/client";
+import { person } from "../db/schema";
 import { KostenlimitErreicht, type Verbrauchsprotokoll } from "../gateway";
 import type { Kostenlimit } from "../gateway/kostenlimit";
 import { schluesselSchwaerzen } from "../verschluesselung";
@@ -168,17 +171,27 @@ export async function mistralPruefen(schluessel: string, fetch: typeof globalThi
 export interface MistralLeser {
   /**
    * Liest die Seiten `nummern` (ab 1) des PDFs, über den eigenen Schlüssel der Person, sonst über den von turned. Gibt
-   * null zurück, wenn kein Schlüssel da ist oder das Kostenlimit (nur über den Schlüssel von turned) erreicht ist: Dann
+   * null zurück, wenn die Person Mistral OCR ausgeschaltet hat (Ticket 562), kein Schlüssel da ist oder das Kostenlimit (nur über den Schlüssel von turned) erreicht ist: Dann
    * liest das günstige Modell. Jede gelesene Seite steht in `tokenverbrauch`. Wirft `MistralFehler`.
    */
   lesen: (personId: string, pdf: Uint8Array, nummern: number[]) => Promise<Map<number, string> | null>;
 }
 
+/** Ticket 562: ob die Person Mistral OCR eingeschaltet hat, bei jedem Lesen neu gefragt. */
+export const mistralEingeschaltet =
+  (db: Datenbank) =>
+  async (personId: string): Promise<boolean> => {
+    const [p] = await alsPerson(db, personId, (tx) => tx.select({ an: person.mistralOcr }).from(person).where(eq(person.id, personId)));
+    return p?.an ?? false;
+  };
+
 /**
  * `schluessel`: der von turned, die Vorgabe des Administrators oder `MISTRAL_API_KEY`. `eigenerSchluessel`: der der
- * Person, er geht vor und zählt nicht zum Kostenlimit, wie bei der Websuche (Tickets 284 und 291).
+ * Person, er geht vor und zählt nicht zum Kostenlimit, wie bei der Websuche (Tickets 284 und 291). `eingeschaltet`: der
+ * Schalter "Mistral OCR verwenden" der Person, siehe `mistralEingeschaltet`.
  */
 export function mistralLeserErstellen({
+  eingeschaltet,
   schluessel,
   eigenerSchluessel,
   fetch = globalThis.fetch,
@@ -186,6 +199,7 @@ export function mistralLeserErstellen({
   kostenlimit = null,
   jetzt = () => new Date(),
 }: {
+  eingeschaltet: (personId: string) => Promise<boolean>;
   schluessel: () => Promise<string | null>;
   eigenerSchluessel: (personId: string) => Promise<string | null>;
   fetch?: typeof globalThis.fetch;
@@ -196,6 +210,7 @@ export function mistralLeserErstellen({
   const abrechnung = abrechnungErstellen({ protokoll, kostenlimit, jetzt });
   return {
     lesen: async (personId, pdf, nummern) => {
+      if (!(await eingeschaltet(personId))) return null;
       const eigen = await eigenerSchluessel(personId);
       const zugang = eigen ?? (await schluessel());
       if (zugang === null) return null;

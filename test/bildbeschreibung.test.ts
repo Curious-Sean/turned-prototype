@@ -323,6 +323,29 @@ describe("Mistral liest die Seiten mit Wahl mistral (Ticket 344)", () => {
     const personId = u.auftraege.at(-1)?.personId ?? "";
     expect(await verbrauchLesen(u.db, personId)).toContainEqual(expect.objectContaining({ anbieter: "mistral-ocr", modus: "eigenerSchluessel" }));
   });
+
+  test("ausgeschaltet geht keine Seite an Mistral, auch mit eigenem Schlüssel; wieder an liest Mistral mit demselben Schlüssel (Ticket 562)", async () => {
+    const jev = jevAttrappe({ keines: 0.01, mistral: 0.9, bildmodell: 0.09 });
+    const mistral = mistralAttrappe();
+    u = await umgebungErstellen(["bildseite-beschreibung.sse"], undefined, { jev: jev.fetch, mistral: mistral.fetch });
+    const cookie = await personAnmelden(u, "aus");
+    expect((await u.anfrage("/api/dienstschluessel/mistral", { cookie, methode: "PUT", body: { schluessel: "mistral-eigen-1234" } })).status).toBe(200);
+    const themaId = await themaAnlegen(u, cookie);
+    const schalten = async (an: boolean) => {
+      expect((await u.anfrage("/api/ich", { cookie, methode: "PATCH", body: { mistralOcr: an } })).status).toBe(200);
+    };
+
+    await schalten(false);
+    expect((await hochladen(u, cookie, themaId, { name: "aus.pdf", daten: pdfBauen([{ zeilen: ["Frank-Starling"], bild: true }]) })).status).toBe(201);
+    expect(mistral.anfragen).toHaveLength(0);
+    const auftrag = u.auftraege.at(-1);
+    const [seite] = await seitenLesen(u.db, auftrag?.personId ?? "", auftrag?.dokumentId ?? "", [1]);
+    expect(seite?.bildbeschreibung?.text).toBe(FRANK_STARLING);
+
+    await schalten(true);
+    expect((await hochladen(u, cookie, themaId, { name: "an.pdf", daten: pdfBauen([{ zeilen: ["JAK-STAT"], bild: true }]) })).status).toBe(201);
+    expect(mistral.anfragen.map((a) => a.schluessel)).toEqual(["mistral-eigen-1234"]);
+  });
 });
 
 /**

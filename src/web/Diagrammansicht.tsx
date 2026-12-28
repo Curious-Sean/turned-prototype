@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { Diagramm as DiagrammDaten, VerlinktVon } from "../shared/schemas";
 import { diagrammAendern, diagrammLaden, inPapierkorbLegen, verlinktVonDiagramm } from "./api";
 import { Loeschen } from "./Loeschen";
+import { istSvgDiagramm } from "../shared/svg-diagramm";
 import { useT } from "./sprache";
 import { Diagramm } from "./TurnyFragen";
 import { Fehlermeldung } from "./Meldefenster";
@@ -107,23 +108,28 @@ function Editor(props: {
           vormerken({ titel: e.target.value });
         }}
       />
-      <div className="diagrammansicht-code-kopf">
-        <label htmlFor={`code-${id}`}>{t("diagrammansicht.code")}</label>
-        <a href="https://mermaid.js.org/syntax/flowchart.html" target="_blank" rel="noreferrer">
-          {t("diagrammansicht.syntax")}
-        </a>
-      </div>
-      <textarea
-        id={`code-${id}`}
-        className="diagrammansicht-code"
-        value={code}
-        spellCheck={false}
-        rows={8}
-        onChange={(e) => {
-          setCode(e.target.value);
-          vormerken({ mermaid: e.target.value });
-        }}
-      />
+      {/* Ticket 602: Ein SVG von Turny hat keinen Code-Editor. Geändert wird es mit einer neuen Bitte. */}
+      {!istSvgDiagramm(code) && (
+        <>
+          <div className="diagrammansicht-code-kopf">
+            <label htmlFor={`code-${id}`}>{t("diagrammansicht.code")}</label>
+            <a href="https://mermaid.js.org/syntax/flowchart.html" target="_blank" rel="noreferrer">
+              {t("diagrammansicht.syntax")}
+            </a>
+          </div>
+          <textarea
+            id={`code-${id}`}
+            className="diagrammansicht-code"
+            value={code}
+            spellCheck={false}
+            rows={8}
+            onChange={(e) => {
+              setCode(e.target.value);
+              vormerken({ mermaid: e.target.value });
+            }}
+          />
+        </>
+      )}
       <section className="diagrammansicht-vorschau" aria-labelledby={`vorschau-${id}`}>
         <h2 id={`vorschau-${id}`}>{t("diagrammansicht.vorschau")}</h2>
         <Diagramm quelltext={code} />

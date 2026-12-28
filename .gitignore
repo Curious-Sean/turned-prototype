@@ -1,5 +1,8 @@
 node_modules/
 dist/
+# Desktop-App (Ticket 585, 613): Zwischenstand und fertige Dateien
+desktop/bau/
+desktop/ergebnis/
 .env
 .env.*
 coverage/

@@ -206,6 +206,21 @@ function linkabsatz(id: string, notizId: string, ueberschriftId = "") {
 // ihrem Inhalt, denn die Datei des Ziels liegt nicht daneben. Eine fette Zeile nennt die Herkunft. Ein Ziel im
 // Papierkorb fällt weg.
 describe("Eingebettete Mitschrift und Diagramm für Obsidian", () => {
+  // Ticket 602: Obsidian zeigt kein SVG im Codeblock, darum liegt es als PNG daneben.
+  test("ein SVG-Diagramm liegt als PNG im ZIP, die Datei zeigt darauf", async () => {
+    const cookie = await personAnmelden(u, "ida602");
+    const { id: diagrammId } = (await (await u.anfrage("/api/diagramme", { cookie, body: { titel: "Druck" } })).json()) as { id: string };
+    const svg = `<svg viewBox="0 0 720 88" width="720" height="88"><rect width="99" height="40"/><rect x="200" width="99" height="40"/><text x="9" y="20">Vorlast</text></svg>`;
+    await u.alsVerwaltung(`UPDATE diagramm SET mermaid = '${svg}', titel = 'Druck' WHERE id = '${diagrammId}'`);
+    const id = await notizMit(cookie, "Mit SVG", [{ id: "a", type: "diagrammEinbettung", props: { diagrammId }, children: [] }]);
+
+    const dateien = zipLesen(new Uint8Array(await (await exportieren(cookie, id)).arrayBuffer()));
+
+    const bild = [...dateien.keys()].find((n) => n.endsWith("Diagramm 1.png")) ?? "";
+    expect(Buffer.from(dateien.get(bild) ?? []).subarray(1, 4).toString()).toBe("PNG");
+    expect(text(dateien.get("Mit SVG.md"))).toMatch(/^\*\*Druck\*\*\n\n!\[.*Diagramm 1\.png/);
+  });
+
   test("stehen mit ihrem Inhalt in der Datei, das Diagramm als Mermaid-Block; ein Ziel im Papierkorb fehlt", async () => {
     const cookie = await personAnmelden(u, "ida220");
     const session = (await (await u.anfrage("/api/sessions", { cookie, body: { themaId: null, schwerpunkt: "Nachlast" } })).json()) as { id: string };

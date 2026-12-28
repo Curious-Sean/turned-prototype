@@ -5,18 +5,6 @@ import type { EvidenzVorgabe } from "./ExterneEvidenz";
 import { useT } from "./sprache";
 import { Icon } from "./Icon";
 
-/**
- * Ticket 425 (vorher 323): Ein kleines "i" am Suchfeld, wie man sucht. Überfahren zeigt den Text als `title`, Tastaturfokus
- * über CSS. Auf der Übersicht und in der Suche im Vollbild gleich. `id` verbindet es über `aria-describedby` mit dem Feld.
- */
-export function SuchHinweis(props: { id: string; text: "suche.hinweis" | "lernsuche.hinweis" }) {
-  const t = useT();
-  const text = t(props.text);
-  return (
-    <span id={props.id} className="info hilfe such-info" title={text} aria-label={text} role="img" tabIndex={0} />
-  );
-}
-
 /** So lange wartet die Suche nach dem letzten Tastendruck, bevor sie den Server fragt. Startwert ohne Evidenz. */
 export const SUCHE_WARTET_MS = 250;
 

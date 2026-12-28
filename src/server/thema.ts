@@ -1,4 +1,5 @@
 import type { thema } from "./db/schema";
+import { fachzeichenIm } from "./fachzeichen";
 import { proTextfeld, type Thema } from "../shared/schemas";
 
 /** Eine Zeile der Tabelle thema, wie die API sie zeigt. */
@@ -13,6 +14,7 @@ export function themaAusZeile(t: typeof thema.$inferSelect): Thema {
     kurzbeschreibung: t.kurzbeschreibung,
     lernzeitFaktor: t.lernzeitFaktor,
     exaktVorschlaege: t.exaktVorschlaege,
+    fachzeichen: fachzeichenIm(t),
     eLearning: t.eLearning,
   };
 }

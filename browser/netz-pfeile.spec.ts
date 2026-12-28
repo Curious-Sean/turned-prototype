@@ -28,7 +28,7 @@ test("Pfeile grün, Gegenpfeile nebeneinander, Pfad grau mit Spitze je Abschnitt
 
   // Gegenpfeil: L2 zeigt auf L1, obwohl L1 schon auf L2 zeigt.
   await kasten("L2").hover();
-  const plus = await kasten("L2").locator("[data-plus]").boundingBox();
+  const plus = await kasten("L2").locator("[data-punkt]").boundingBox();
   const nach = await kasten("L1").boundingBox();
   if (!plus || !nach) throw new Error("Kein Kasten");
   await page.mouse.move(plus.x + plus.width / 2, plus.y + plus.height / 2);
@@ -126,7 +126,7 @@ test("Acht Lernziele auf drei Ebenen: Pfad umgeht fremde Kästen", async ({ pers
   await page.request.post(`/api/themen/${id}/lernziele`, { headers: kopf, data: { lernziele: GROSS } });
   await page.reload();
   await (await leisteOeffnen(page)).getByRole("button", { name: "Onkologie", exact: true }).click();
-  await page.getByRole("button", { name: de["lernziele.plan"] }).click();
+  await page.getByRole("button", { name: de["lernziele.plan"], exact: true }).click();
   const plan = page.getByRole("group", { name: de["lernziele.plan"] });
   await page.getByRole("button", { name: de["netz.ganzer_pfad"] }).click();
   await expect(plan.locator("path.netz-weg")).not.toHaveCount(0);

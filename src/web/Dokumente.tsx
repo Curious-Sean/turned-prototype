@@ -479,8 +479,8 @@ export function lesbar(d: Dokument): boolean {
 }
 
 /**
- * Abschnitt "Dokumente" der Themenseite: Liste mit Art, Seitenzahl und Stand des Einlesens, dazu "PDF / Transkript".
- * Klick auf den Namen öffnet das Dokument. Die Abdeckung bleibt bei 0 %, bis Sessions Seiten bearbeiten.
+ * Abschnitt "Dokumente" der Themenseite: Liste mit Art, Seitenzahl und Stand des Einlesens, dazu das Plus zum Hochladen (Ticket 570).
+ * Klick auf den Namen öffnet das Dokument.
  */
 export function Dokumente(props: { themaId: string; melden: (text: string, stoerung?: boolean) => void; oeffnen: (d: Dokument) => void }) {
   const t = useT();
@@ -518,16 +518,17 @@ export function Dokumente(props: { themaId: string; melden: (text: string, stoer
         </h2>
         <button
           type="button"
-          className="neben klein-knopf"
+          className="kasten-plus"
+          title={t("start.erstellen.dokument")}
+          aria-label={t("start.erstellen.dokument")}
           onClick={() => {
             setDialogOffen(true);
           }}
         >
-          <Icon name="upload" groesse={16} />
-          {t("dokumente.hochladen")}
+          <Icon name="add" groesse={20} />
         </button>
       </div>
-      <span className="klein leise">{t("dokumente.abdeckung")}</span>
+      {liste?.length === 0 && <span className="leise klein">{t("dokumente.keine")}</span>}
       <ul className="dokumente">
         {(liste ?? []).map((d) => (
           <li key={d.id}>
@@ -550,7 +551,6 @@ export function Dokumente(props: { themaId: string; melden: (text: string, stoer
               ) : (
                 <span className="dokument-name">{d.dateiname}</span>
               )}
-              <span className="dokument-anteil">{t("dokumente.anteil", { n: "0" })}</span>
               <DokumentLoeschen
                 id={d.id}
                 dateiname={d.dateiname}
@@ -559,9 +559,6 @@ export function Dokumente(props: { themaId: string; melden: (text: string, stoer
                   setStand((s) => s + 1);
                 }}
               />
-            </div>
-            <div className="abdeckung">
-              <div style={{ width: "0%" }} />
             </div>
             <span className="dokument-meta">
               {t(META[d.art], { n: String(d.seitenzahl) })}

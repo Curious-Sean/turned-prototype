@@ -10,7 +10,9 @@ Turned is a prototype maintained by one person. There is no guaranteed response 
 
 ## What Turned is built for
 
-Turned is meant to run on your own computer. By default it only accepts connections from that computer. Do not put it on the internet without HTTPS and further protection in front of it.
+Turned is meant to run on your own computer. By default it only accepts connections from that computer.
+
+An institution can run it on a server for its people, see [docs/server.md](docs/server.md). There Turned is only reachable through a reverse proxy with HTTPS. Whoever runs the server can technically access all data. Do not put Turned on the internet in any other way without HTTPS.
 
 ## Known limitations
 

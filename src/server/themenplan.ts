@@ -133,6 +133,20 @@ async function zeileSchreiben(tx: AppDb, personId: string, themaId: string, plan
     .onConflictDoUpdate({ target: lernzielplan.themaId, set: werte });
 }
 
+/** Plan und Vorschlag, wie sie gespeichert sind. */
+export type ThemenplanStand = { plan: Gespeichert; vorschlag: Gespeichert };
+
+/** Ticket 554: Plan und Vorschlag des Themas vor und nach einer Änderung von Turny, für "Rückgängig". */
+export async function themenplanStandLesen(tx: AppDb, themaId: string, gesperrt: boolean): Promise<ThemenplanStand> {
+  if (gesperrt) await sperren(tx, themaId);
+  return zeileLesen(tx, themaId);
+}
+
+/** Ticket 554: "Rückgängig" schreibt den Stand vor Turnys Änderung zurück. */
+export async function themenplanZurueckstellen(tx: AppDb, personId: string, themaId: string, stand: ThemenplanStand): Promise<void> {
+  await zeileSchreiben(tx, personId, themaId, stand.plan, stand.vorschlag);
+}
+
 /** Der Plan des Themas und ob er Turnys letztem eigenen Vorschlag gleicht. */
 export interface Themenplan {
   plan: Lernzielplan;

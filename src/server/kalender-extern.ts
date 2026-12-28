@@ -47,7 +47,7 @@ async function ohneLink<T>(link: string, arbeit: () => Promise<T>): Promise<T> {
 /** Was die Oberfläche sieht: die Kalender ohne Link und ihre Termine, frühester zuerst. */
 async function lesen(tx: AppDb): Promise<ExterneKalender> {
   const kalender = await tx
-    .select({ id: externerKalender.id, name: externerKalender.name })
+    .select({ id: externerKalender.id, name: externerKalender.name, veraltet: externerKalender.veraltet })
     .from(externerKalender)
     .orderBy(asc(externerKalender.angelegtAm), asc(externerKalender.id));
   const termine = await tx
@@ -154,8 +154,10 @@ export function kalenderExternRouten({
       faellig.map(({ id, link }) =>
         ohneLink(link, async () => {
           const gelesen = await holen(link);
-          if (typeof gelesen === "string") return;
           await alsPerson(db, personId, async (tx) => {
+            const veraltet = typeof gelesen === "string";
+            await tx.update(externerKalender).set({ veraltet }).where(eq(externerKalender.id, id));
+            if (veraltet) return;
             // Inzwischen getrennt: nichts zu tun, der Fremdschlüssel liesse die Termine ohnehin nicht zu.
             const [noch] = await tx.select({ id: externerKalender.id }).from(externerKalender).where(eq(externerKalender.id, id));
             if (noch) await termineErsetzen(tx, personId, id, gelesen.termine);

@@ -1170,6 +1170,17 @@ async function bisZurAntwortMitJev(danach: string[], jev: ReturnType<typeof jevA
 }
 
 describe("Hinweise und Free-Recall-Schleife", () => {
+  // Ticket 234: Eine falsche Aussage, die stehen bleibt, festigt sich. Darum geht die Vorgabe dem Wunsch der Person vor.
+  test("wünscht die Person bei einer falschen Aussage einen Vergleich, verlangt die Vorgabe trotzdem einen Widerspruch", async () => {
+    const { umgebung, cookie, id } = await bisZurAntwort(["bewertung-falsch.sse", "schritt-schleife-widerspruch.sse"]);
+    u = umgebung;
+
+    await antworten(u, cookie, id, { text: "ACE-Hemmer erhöhen die Nachlast. Gib mir einen Vergleich.", sicherheit: 70 });
+
+    expect(anfrage(u, 5)).toContain("Vorgabe: Free-Recall-Schleife. Gib genau einen Hinweis, Kategorie Widerspruch.");
+    expect(anfrage(u, 5)).toContain("Die Kategorie bestimmt zuerst die Vorgabe, wenn sie eine nennt");
+  });
+
   test("S2: nach einer falschen Antwort folgt die Schleife mit einem Hinweis pro Turn, zuerst ein Widerspruch, bis die Antwort sitzt", async () => {
     const { umgebung, cookie, id, themaId, personId } = await bisZurAntwort([
       "bewertung-falsch.sse",
@@ -2162,7 +2173,7 @@ describe("Zitate (Ticket 263)", () => {
 });
 
 describe("Diagramm über „Visualisieren als …“ (Ticket 120)", () => {
-  test("Turny zeichnet die gewählte Art als Mermaid im Hauptchat, ohne Entscheider und Bewertung, die Frage bleibt offen", async () => {
+  test("Turny zeichnet die gewählte Art als SVG im Hauptchat, ohne Entscheider und Bewertung, die Frage bleibt offen", async () => {
     u = await umgebungErstellen(
       ["plan.sse", "schritt-vermutung.sse", "schritt-erklaerung.sse", "schritt-frage.sse", "schritt-diagramm.sse"],
       undefined,
@@ -2178,17 +2189,20 @@ describe("Diagramm über „Visualisieren als …“ (Ticket 120)", () => {
     await bisZurFrage(u, cookie, id);
     const vorher = await gespraech(u, cookie, id);
 
-    const antwort = await u.anfrage(`/api/sessions/${id}/diagramm`, { cookie, body: { art: "ablauf", worueber: "" } });
+    const antwort = await u.anfrage(`/api/sessions/${id}/diagramm`, { cookie, body: { art: "ablauf", worueber: "", machart: "hochwertig" } });
 
     expect(antwort.status).toBe(200);
     const ereignisse = await alleEreignisse(antwort);
     expect(ereignisse.at(-1)).toMatchObject({ art: "fertig" });
-    expect(anfrage(u, 4)).toContain("Vorgabe: Eingabe neben der Frage: die Bitte um ein Diagramm der Art Ablauf, Mermaid flowchart, über Der Kreislauf.");
+    expect(anfrage(u, 4)).toContain("Vorgabe: Eingabe neben der Frage: die Bitte um ein Diagramm der Art Ablauf (");
     const danach = await gespraech(u, cookie, id);
     const neu = danach.nachrichten.slice(vorher.nachrichten.length);
     expect(neu.map((n) => n.rolle)).toEqual(["person", "turny"]);
     expect(neu[0]?.text).toBe("Visualisiere als Ablauf: Der Kreislauf");
-    expect(neu[1]?.text).toContain("```mermaid\nflowchart TD");
+    // Ticket 602: Gespeichert ist nur das bereinigte SVG. Turny liest es später als kurze Beschreibung.
+    expect(neu[1]?.text).toContain("```svg\n<svg");
+    expect(neu[1]?.text).toContain("Nachlast sinkt");
+    expect(neu[1]?.text).not.toMatch(/script|onload/);
     expect(danach.offen).toEqual(vorher.offen);
     expect(danach.bewertungen).toEqual([]);
   });
@@ -2204,17 +2218,84 @@ describe("Diagramm über „Visualisieren als …“ (Ticket 120)", () => {
 
     const antwort = await u.anfrage(`/api/sessions/${id}/nebenfragen`, {
       cookie,
-      body: { text: "Visualisiere als Ablauf: Der Kreislauf", diagramm: { art: "ablauf", worueber: "" } },
+      body: { text: "Visualisiere als Ablauf: Der Kreislauf", diagramm: { art: "ablauf", worueber: "", machart: "hochwertig" } },
     });
 
     expect(antwort.status).toBe(200);
     expect((await alleEreignisse(antwort)).at(-1)).toMatchObject({ art: "fertig" });
-    expect(anfrage(u, 4)).toContain("die Bitte um ein Diagramm der Art Ablauf, Mermaid flowchart");
+    expect(anfrage(u, 4)).toContain("die Bitte um ein Diagramm der Art Ablauf (");
     const danach = await gespraech(u, cookie, id);
     expect(danach.nachrichten).toEqual(vorher.nachrichten);
     expect(danach.offen).toEqual(vorher.offen);
     expect(danach.nebenfragen).toMatchObject([{ frage: "Visualisiere als Ablauf: Der Kreislauf", rueckfrage: null, gedanke: null }]);
-    expect(danach.nebenfragen?.[0]?.antwort).toContain("```mermaid\nflowchart TD");
+    expect(danach.nebenfragen?.[0]?.antwort).toMatch(/^```svg\n<svg(?!.*(script|onload))/);
+  });
+
+  // Ticket 556: "Automatisch" überlässt Turny die Art, das Überblicksdiagramm zeigt ohne "Worüber?" die ganze Session.
+  // Ticket 602: Die Anleitung zum Zeichnen passt zur Art, bei "Eigene Art" gelten die Worte der Person.
+  test.each([
+    ["automatisch", "", "Visualisiere: Der Kreislauf", "die Bitte um ein Diagramm, über Der Kreislauf.", "Mengenfluss"],
+    ["ueberblick", "", "Visualisiere als Überblicksdiagramm: die ganze Session", ", über die ganze Session.", "Karte über mehrere Teilgebiete"],
+    ["eigene", "Venn-Diagramm", "Visualisiere als Venn-Diagramm: Der Kreislauf", "die Bitte um ein Diagramm in der Form „Venn-Diagramm“, über Der Kreislauf.", "die die Bitte nennt"],
+  ] as const)("die Wahl %s", async (art, form, bitte, vorgabe, anleitung) => {
+    u = await umgebungErstellen(["plan.sse", "schritt-vermutung.sse", "schritt-erklaerung.sse", "schritt-frage.sse", "schritt-diagramm.sse"]);
+    const cookie = await personAnmelden(u, "lena");
+    const { id } = await sessionMitPlan(u, cookie);
+    await bisZurFrage(u, cookie, id);
+
+    await alleEreignisse(await u.anfrage(`/api/sessions/${id}/diagramm`, { cookie, body: { art, worueber: "", form, machart: "hochwertig" } }));
+
+    expect(anfrage(u, 4)).toContain(vorgabe);
+    expect(anfrage(u, 4)).toContain(anleitung);
+    expect((await gespraech(u, cookie, id)).nachrichten.at(-2)?.text).toBe(bitte);
+  });
+
+  // Ticket 602: Ohne lesbares SVG zeichnet Turny einmal neu. Misslingt es wieder, kommt eine Meldung, nie der rohe Text.
+  test("fehlt das SVG, zeichnet Turny neu; fehlt es wieder, meldet es der Server und speichert keine Antwort", async () => {
+    const OHNE = "schritt-diagramm-ohne-svg.sse";
+    u = await umgebungErstellen(["plan.sse", "schritt-vermutung.sse", "schritt-erklaerung.sse", "schritt-frage.sse", OHNE, "schritt-diagramm.sse", OHNE, OHNE]);
+    const cookie = await personAnmelden(u, "lena");
+    const { id } = await sessionMitPlan(u, cookie);
+    await bisZurFrage(u, cookie, id);
+    const zeichnen = async () => alleEreignisse(await (u as Umgebung).anfrage(`/api/sessions/${id}/diagramm`, { cookie, body: { art: "zeit", worueber: "", machart: "hochwertig" } }));
+
+    expect((await zeichnen()).at(-1)).toMatchObject({ art: "fertig" });
+    expect(anfrage(u, 5)).toContain("Es fehlt der Codeblock");
+    expect((await zeichnen()).at(-1)).toMatchObject({ art: "fehler", code: "diagramm_unbrauchbar" });
+
+    expect(anfrage(u, 6)).toContain("(Gezeigtes Diagramm „Nachlast und Herzarbeit: Weniger Druck, weniger Arbeit.“)");
+    expect(anfrage(u, 6)).not.toContain("Nachlast sinkt<");
+    expect((await gespraech(u, cookie, id)).nachrichten.at(-1)).toMatchObject({ rolle: "person" });
+  });
+
+  // Ticket 604: Ohne Angabe gilt "schnell". Zeichnet Pele den Mermaid-Text nicht, nennt der zweite Anlauf den Grund.
+  test.each(["diagramm", "nebenfragen"])("Machart „Schnell“ über /%s: Turny schreibt Mermaid, einen kaputten Text schreibt er neu", async (weg) => {
+    u = await umgebungErstellen(["plan.sse", "schritt-vermutung.sse", "schritt-erklaerung.sse", "schritt-frage.sse", "schritt-diagramm-kaputt.sse", "schritt-diagramm-mermaid.sse"]);
+    const cookie = await personAnmelden(u, "lena");
+    const { id } = await sessionMitPlan(u, cookie);
+    await bisZurFrage(u, cookie, id);
+    const wunsch = { art: "ueberblick", worueber: "" };
+
+    const antwort = await u.anfrage(`/api/sessions/${id}/${weg}`, { cookie, body: weg === "diagramm" ? wunsch : { text: "Diagramm", diagramm: wunsch } });
+
+    expect((await alleEreignisse(antwort)).at(-1)).toMatchObject({ art: "fertig", nachricht: { text: expect.stringContaining("```mermaid\nflowchart TD") as string } });
+    expect(anfrage(u, 4)).toContain("je Teilgebiet ein Knoten");
+    expect(anfrage(u, 5)).toContain("mit einem einfacheren Diagramm als gültigem Mermaid.");
+  });
+
+  // Ticket 556: Die Zeichnung kommt geprüft zurück, das Gespräch bleibt, wie es war.
+  test("Machart „Nachbearbeitbar“: Eine Zeichnung mit einem Pfeil ins Leere fordert der Server neu an, das Gespräch bleibt unverändert", async () => {
+    u = await umgebungErstellen(["plan.sse", "zeichnung-pfeil-ins-leere.sse", "zeichnung.sse"]);
+    const cookie = await personAnmelden(u, "lena");
+    const { id } = await sessionMitPlan(u, cookie);
+    const vorher = await gespraech(u, cookie, id);
+
+    const antwort = await u.anfrage(`/api/sessions/${id}/zeichnung`, { cookie, body: { art: "ueberblick", worueber: "Nachlast" } });
+
+    expect(antwort.status).toBe(200);
+    expect(await antwort.json()).toMatchObject({ titel: "Nachlast und Herzarbeit", pfeile: [{ von: "nachlast", nach: "arbeit" }] });
+    expect(anfrage(u, 1)).toContain("Vorgabe: Zeichnung zum Nachbearbeiten, über Nachlast.");
+    expect((await gespraech(u, cookie, id)).nachrichten).toEqual(vorher.nachrichten);
   });
 
   test("eine unbekannte Art lehnt der Server ab", async () => {

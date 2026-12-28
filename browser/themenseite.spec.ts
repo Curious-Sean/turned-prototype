@@ -54,16 +54,16 @@ test("Lernziele mit Stand, Priorität per Klick, selbst abhaken, Plan und Minute
   await page.getByRole("button", { name: de["lernziele.plan"] }).click();
   const plan = page.getByRole("group", { name: de["lernziele.plan"] });
   await expect(plan.locator("[data-lz]").filter({ hasText: LERNZIELE[0]?.wortlaut ?? "" })).toContainText("L1");
-  await expect(plan.getByRole("button", { name: /L1 → L2/ })).toHaveCount(1);
+  await expect(plan.locator("title").filter({ hasText: /^L1 → L2/ })).toHaveCount(1);
 
   const grafik = page.getByRole("region", { name: de["sicherheit.titel"] });
   await expect(grafik.getByText(de["sicherheit.zu_wenig"])).toBeVisible();
 });
 
-// Ticket 168, seit Ticket 301 mit den Gesten des Netzes: Das Plus eines Lernziels auf ein anderes ziehen setzt einen
+// Ticket 168, seit Ticket 301 mit den Gesten des Netzes: Den Punkt eines Lernziels auf ein anderes ziehen setzt einen
 // Pfeil, antippen entfernt ihn. Klick auf ein Schritticon öffnet den Pfad als Liste, Pfeiltasten verschieben. Doppelklick
 // ändert den Namen. Der Pfeil zurück nimmt die letzte Änderung zurück, "Vorschlag von Turny" setzt zurück.
-test("Plan bearbeiten: verbinden, Pfeil entfernen, Pfad ordnen, umbenennen, zurück und zurücksetzen", async ({
+test("Plan direkt ändern: verbinden, Pfeil entfernen, Pfad ordnen, umbenennen, zurück und zurücksetzen", async ({
   person: { page },
   baseURL,
 }) => {
@@ -80,9 +80,16 @@ test("Plan bearbeiten: verbinden, Pfeil entfernen, Pfad ordnen, umbenennen, zur�
   const zurueck = page.getByRole("button", { name: de["lernziele.plan_zuruecksetzen"] });
   await expect(zurueck).toBeHidden();
 
-  // Plus von L2 auf L1 ziehen: L1 baut auf L2 auf.
+  // Ticket 605: Ein Klick wählt das Lernziel und ändert nichts, alles andere geht ohne Stift. Ticket 592: ohne Tabelle darunter.
+  await kasten("L2").click();
+  await expect(kasten("L2")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("group", { name: de["netz.gewaehlt"] })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: de["netz.zurueck"] })).toHaveCount(0);
+  await expect(kasten("L1").locator("[data-punkt]")).toHaveCSS("opacity", "0");
+
+  // Punkt von L2 auf L1 ziehen: L1 baut auf L2 auf.
   await kasten("L2").hover();
-  const plus = await kasten("L2").locator("[data-plus]").boundingBox();
+  const plus = await kasten("L2").locator("[data-punkt]").boundingBox();
   const nach = await kasten("L1").boundingBox();
   if (!plus || !nach) throw new Error("Kein Kasten");
   await page.mouse.move(plus.x + plus.width / 2, plus.y + plus.height / 2);
@@ -96,14 +103,40 @@ test("Plan bearbeiten: verbinden, Pfeil entfernen, Pfad ordnen, umbenennen, zur�
   await page.keyboard.press("Enter");
   await expect(pfeil).toHaveCount(0);
 
+  // Ticket 550: Verbinden mit der Tastatur, Punkt und dann Lernziel mit Enter.
+  await kasten("L2").locator("[data-punkt]").focus();
+  await page.keyboard.press("Enter");
+  await kasten("L1").focus();
+  await page.keyboard.press("Enter");
+  await expect(pfeil).toHaveCount(1);
+  // Mit der Maus: Punkt und dann Lernziel anklicken.
+  await pfeil.focus();
+  await page.keyboard.press("Enter");
+  await expect(pfeil).toHaveCount(0);
+  await kasten("L2").hover();
+  await kasten("L2").locator("[data-punkt]").click();
+  await kasten("L1").click();
+  await expect(pfeil).toHaveCount(1);
+  // Ticket 605: Ein Klick auf den Pfeil entfernt ihn sofort, der Pfeil zurück steht da.
+  // Eine senkrechte Linie hat keine Breite, darum gilt sie für Playwright als unsichtbar.
+  const linie = await pfeil.boundingBox();
+  if (!linie) throw new Error("Kein Pfeil");
+  await page.mouse.click(linie.x + linie.width / 2, linie.y + linie.height / 2);
+  await expect(pfeil).toHaveCount(0);
+  await expect(page.getByRole("button", { name: de["netz.zurueck"] })).toBeVisible();
+
   // Pfad als Liste: L2 eins nach oben.
   await plan.getByRole("button", { name: new RegExp(`^L2: `) }).click();
   const pfad = page.getByRole("group", { name: de["netz.pfad"] });
+  // Ticket 550: Zwei Klicks auf Zeilen tauschen nichts.
+  await pfad.getByRole("listitem", { name: /^1\. L1 / }).click();
+  await pfad.getByRole("listitem", { name: /^2\. L2 / }).click();
+  await expect(pfad.getByRole("listitem", { name: /^1\. L1 / })).toBeVisible();
   await page.keyboard.press("ArrowUp");
-  await expect(pfad.getByRole("button", { name: /^1\. L2 / })).toBeVisible();
+  await expect(pfad.getByRole("listitem", { name: /^1\. L2 / })).toBeVisible();
   await expect(zurueck).toBeVisible();
   await page.getByRole("button", { name: de["netz.zurueck"] }).click();
-  await expect(pfad.getByRole("button", { name: /^1\. L1 / })).toBeVisible();
+  await expect(pfad.getByRole("listitem", { name: /^1\. L1 / })).toBeVisible();
   await expect(zurueck).toBeHidden();
 
   // Ticket 463: Scheitert der Pfeil zurück, geht er danach noch einmal. Eine gescheiterte Änderung nimmt er nicht zurück,

@@ -6,6 +6,7 @@ import { alleEintraegeLesen } from "./mitschrift";
 import { type Angemeldet, eingabeLesen, idPflicht } from "./http";
 import { ausPapierkorbHolen, inPapierkorbLegen, loeschenAntwort } from "./papierkorb";
 import { antwortZerlegen } from "../shared/antwort";
+import { istSvgDiagramm, svgSuchtext, svgTexte } from "../shared/svg-diagramm";
 import { uebersetzen } from "../shared/woerterbuch";
 import { diagrammAendernSchema, notizAnlegenSchema, type Diagramm, type Fehler, type InhaltEintrag, type Sprache } from "../shared/schemas";
 
@@ -30,7 +31,7 @@ export function diagrammeRouten(db: Datenbank) {
     return c.json<Diagramm>(gelesen[0], 201);
   });
 
-  // "Speichern" unter einer Antwort mit Diagramm: ein Diagramm pro Mermaid-Block, in der Reihenfolge der Antwort.
+  // "Speichern" unter einer Antwort mit Diagramm: ein Diagramm pro Codeblock, in der Reihenfolge der Antwort.
   routen.post("/diagramme/aus-antwort", async (c) => {
     const { nachrichtId } = await eingabeLesen(c, notizAnlegenSchema.required());
     const { personId } = c.var;
@@ -99,6 +100,9 @@ export function diagrammeRouten(db: Datenbank) {
     const id = idPflicht(c);
     const { titel, mermaid } = await eingabeLesen(c, diagrammAendernSchema);
     const geaendert = await alsPerson(db, c.var.personId, async (tx) => {
+      // Ticket 602: Ein SVG von Turny hat keinen Code-Editor, nur sein Titel ändert sich.
+      const [alt] = await tx.select({ mermaid: diagramm.mermaid }).from(diagramm).where(eq(diagramm.id, id));
+      if (alt && mermaid !== undefined && istSvgDiagramm(alt.mermaid)) return "svg" as const;
       const zeilen = await tx
         .update(diagramm)
         .set({ titel, mermaid, geaendertAm: sql`now()` })
@@ -106,6 +110,7 @@ export function diagrammeRouten(db: Datenbank) {
         .returning({ id: diagramm.id });
       return zeilen.length > 0 ? diagrammeLesen(tx, [id]) : [];
     });
+    if (geaendert === "svg") return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
     if (!geaendert[0]) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
     return c.json<Diagramm>(geaendert[0]);
   });
@@ -133,7 +138,7 @@ async function diagrammeLesen(tx: AppDb, ids: string[]): Promise<Diagramm[]> {
 
 /**
  * Die Diagramme einer Antwort von Turny mit dem Titel, den "Speichern" ihnen gibt: die Bitte davor ohne "Visualisiere
- * als", wie im Mockup, sonst "Diagramm aus dem Chat". Ab dem zweiten Diagramm der Antwort mit Nummer. null, wenn es
+ * als", wie im Mockup, sonst der Titel im SVG (Ticket 602), sonst "Diagramm aus dem Chat". Ab dem zweiten Diagramm der Antwort mit Nummer. null, wenn es
  * die Antwort für die Person nicht gibt.
  */
 async function chatDiagramme(
@@ -160,17 +165,19 @@ async function chatDiagramme(
 
 /** Siehe `chatDiagramme`, ohne Datenbank. */
 function diagrammeDerAntwort(text: string, bitte: string | null, sprache: Sprache) {
-  const gebeten = bitte && /^(Visualisiere als|Visualise as)\s+(.+)$/s.exec(bitte.trim())?.[2]?.trim();
-  const titel = gebeten || uebersetzen(sprache, "diagramm.aus_chat");
-  return (antwortZerlegen(text).diagramme ?? []).map((mermaid, stelle) => ({
+  const gebeten = bitte && /^(Visualisiere als|Visualisiere:|Visualise as|Visualise:)\s+(.+)$/s.exec(bitte.trim())?.[2]?.trim();
+  const diagramme = antwortZerlegen(text).diagramme ?? [];
+  const [erstes = ""] = diagramme;
+  const titel = gebeten || (istSvgDiagramm(erstes) ? svgTexte(erstes).titel : "") || uebersetzen(sprache, "diagramm.aus_chat");
+  return diagramme.map((mermaid, stelle) => ({
     titel: stelle === 0 ? titel : `${titel} (${String(stelle + 1)})`,
     mermaid,
     stelle,
   }));
 }
 
-/** Die Mermaid-Blöcke in Markdown, jeder mit der Überschrift "### " davor als Titel. */
-function mermaidImMarkdown(markdown: string): { titel: string; mermaid: string }[] {
+/** Die Diagramme in Markdown, Mermaid oder SVG, jeder mit der Überschrift "### " davor als Titel. */
+function diagrammeImMarkdown(markdown: string): { titel: string; mermaid: string }[] {
   const gefunden: { titel: string; mermaid: string }[] = [];
   let titel = "";
   let code: string[] | null = null;
@@ -180,7 +187,7 @@ function mermaidImMarkdown(markdown: string): { titel: string; mermaid: string }
         gefunden.push({ titel, mermaid: code.join("\n").trim() });
         code = null;
       } else code.push(zeile);
-    } else if (/^```mermaid\s*$/.test(zeile.trim())) code = [];
+    } else if (/^```(?:mermaid|svg)\s*$/.test(zeile.trim())) code = [];
     else {
       const ueberschrift = /^###\s+(.+)$/.exec(zeile)?.[1];
       if (ueberschrift) titel = ueberschrift.trim();
@@ -191,8 +198,8 @@ function mermaidImMarkdown(markdown: string): { titel: string; mermaid: string }
 
 /**
  * Inhalte, Diagramme (Ticket 152) wie die Mockup-Seite "Visualisierungen": zuerst die gespeicherten, neueste zuerst,
- * dann die Diagramme in Mitschriften, dann die ungespeicherten aus dem Chat. Text ist der Mermaid-Code, so sucht die
- * Seite über Titel und Code. Ein Diagramm steht "in der Mitschrift", wenn sein Code in der Mitschrift seiner Session steht.
+ * dann die Diagramme in Mitschriften, dann die ungespeicherten aus dem Chat. Text ist der Mermaid-Code, bei einem SVG
+ * sein lesbarer Text: So sucht die Seite über Titel und Inhalt. Ein Diagramm steht "in der Mitschrift", wenn sein Code in der Mitschrift seiner Session steht.
  */
 export async function diagrammeFuerInhalte(tx: AppDb, personId: string): Promise<InhaltEintrag[]> {
   const gespeichert = await tx
@@ -227,24 +234,24 @@ export async function diagrammeFuerInhalte(tx: AppDb, personId: string): Promise
   const eintraege: InhaltEintrag[] = gespeichert.map(({ d, sessionId, session: name }) => ({
     id: d.id,
     titel: d.titel,
-    text: d.mermaid,
+    text: svgSuchtext(d.mermaid),
     ort: name ?? "",
     themaId: null,
     sessionId,
-    diagramm: { herkunft: d.herkunftNachrichtId ? "chat" : "eigen", gespeichert: true, inMitschrift: inMitschrift(sessionId, d.mermaid, d.herkunftNachrichtId), nachrichtId: d.herkunftNachrichtId },
+    diagramm: { quelltext: d.mermaid, herkunft: d.herkunftNachrichtId ? "chat" : "eigen", gespeichert: true, inMitschrift: inMitschrift(sessionId, d.mermaid, d.herkunftNachrichtId), nachrichtId: d.herkunftNachrichtId },
   }));
 
   for (const m of mitschriften) {
     for (const b of bloecke(m.mitschriftId)) {
-      for (const d of mermaidImMarkdown(b.inhalt)) {
+      for (const d of diagrammeImMarkdown(b.inhalt)) {
         eintraege.push({
           id: b.id,
           titel: d.titel,
-          text: d.mermaid,
+          text: svgSuchtext(d.mermaid),
           ort: m.session,
           themaId: null,
           sessionId: m.sessionId,
-          diagramm: { herkunft: "mitschrift", gespeichert: false, inMitschrift: true, nachrichtId: null },
+          diagramm: { quelltext: d.mermaid, herkunft: "mitschrift", gespeichert: false, inMitschrift: true, nachrichtId: null },
         });
       }
     }
@@ -255,7 +262,7 @@ export async function diagrammeFuerInhalte(tx: AppDb, personId: string): Promise
     .select({ id: nachricht.id, text: nachricht.text, nr: nachricht.nr, sessionId: session.id, session: session.name })
     .from(nachricht)
     .innerJoin(session, eq(session.id, nachricht.sessionId))
-    .where(and(eq(nachricht.rolle, "turny"), sql`${nachricht.text} LIKE '%\`\`\`mermaid%'`))
+    .where(and(eq(nachricht.rolle, "turny"), sql`(${nachricht.text} LIKE '%\`\`\`mermaid%' OR ${nachricht.text} LIKE '%\`\`\`svg%')`))
     .orderBy(desc(nachricht.nr));
   const [p] = await tx.select({ sprache: person.sprache }).from(person).where(eq(person.id, personId));
   for (const a of antworten.filter((x) => !gespeicherteAntworten.has(x.id))) {
@@ -269,11 +276,11 @@ export async function diagrammeFuerInhalte(tx: AppDb, personId: string): Promise
       eintraege.push({
         id: a.id,
         titel: d.titel,
-        text: d.mermaid,
+        text: svgSuchtext(d.mermaid),
         ort: a.session,
         themaId: null,
         sessionId: a.sessionId,
-        diagramm: { herkunft: "chat", gespeichert: false, inMitschrift: inMitschrift(a.sessionId, d.mermaid, a.id), nachrichtId: a.id },
+        diagramm: { quelltext: d.mermaid, herkunft: "chat", gespeichert: false, inMitschrift: inMitschrift(a.sessionId, d.mermaid, a.id), nachrichtId: a.id },
       });
     }
   }

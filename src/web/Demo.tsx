@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Schluessel } from "../shared/woerterbuch";
 import { useT } from "./sprache";
+import { AblaufLink } from "./Ablaeufe";
 import { Icon } from "./Icon";
 import { alsGesehen, type HinweisId } from "./Hinweise";
 import { AUSZUEGE, auszugDateiname } from "../shared/probe-pdfs";
@@ -50,6 +51,8 @@ const sichtbar = (sel: string) => [...document.querySelectorAll(sel)].some((e) =
 const DIALOG_THEMA = '[aria-labelledby="neues-thema-titel"]';
 const DIALOG_SESSION = '[aria-labelledby="neue-session-titel"]';
 const DIALOG_ABLENKUNG = '[aria-labelledby="ablenkung-titel"]';
+/** Das Raster der Übersicht. Die Themenseite hat dasselbe (Ticket 570). */
+export const UEBERSICHT = "main:not(.themenseite) > .start-spalten";
 const THEMENSEITE = '[data-tour="themenseite"]';
 /** Der Schritt im Dialog "Neues Thema": 0 Name, 1 Rahmen, 2 Material, 3 Lernziele. */
 const themaSchritt = () => Number(document.querySelector(DIALOG_THEMA)?.getAttribute("data-schritt") ?? "-1");
@@ -77,7 +80,14 @@ const POMODORO_KLICKBAR = [".pomodoro-abschliessen", "body:has(.schritt) .pomodo
 /** Die Demo meldet damit einen Klick, den sie abgefangen hat. Das Schaufenster zeigt dann einen Hinweis. */
 export const DEMO_ABGEFANGEN = "turned-demo-abgefangen";
 
-/** Ob das Ereignis die Rollleiste trifft. Rollen darf die Person immer. */
+/** Ticket 548: Beides gilt in der App. Das Schaufenster schaltet es ab, es zeigt seine eigene Meldung. */
+export const DEMO_ART = { meldung: true, rollenSperren: true };
+/** So lange steht die Meldung nach einem abgefangenen Klick. */
+const MELDUNG_MS = 1500;
+/** Tasten, mit denen der Browser die Seite rollt. */
+const ROLLTASTEN = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
+
+/** Ob das Ereignis die Rollleiste trifft, etwa im Ziel. Den Hintergrund sperrt `rollenZu` (Ticket 548). */
 const rollleiste = (e: Event, el: Element) => e instanceof MouseEvent && el.scrollHeight > el.clientHeight && e.offsetX >= el.clientWidth;
 
 /**
@@ -102,7 +112,8 @@ export const STATIONEN: Station[] = [
   { id: "thema", ziel: [DIALOG_THEMA], fertig: () => themaSchritt() >= 1 || themaFertig() },
   { id: "rahmen", ziel: [DIALOG_THEMA], fertig: () => themaSchritt() >= 2 || themaFertig() },
   { id: "material", ziel: [DIALOG_THEMA], fertig: () => themaSchritt() >= 3 || themaFertig(), warten: true },
-  { id: "lernziele", ziel: [DIALOG_THEMA], fertig: themaFertig, hinweise: ["lernziele"] },
+  // Ticket 561: Hat die Person die Beispiel-PDFs abgewählt, lädt sie hier eines hoch, in einem eigenen Dialog.
+  { id: "lernziele", ziel: [DIALOG_THEMA], erlaubt: ['[aria-labelledby="upload-titel"]'], fertig: themaFertig, hinweise: ["lernziele"] },
   {
     id: "session",
     ziel: ['[data-tour="neue-session"]', THEMENKARTE],
@@ -175,11 +186,11 @@ export const STATIONEN: Station[] = [
     id: "zurueck",
     ziel: [".zug-form.abschluss", ".schritt .zug-form", ".abschluss-fertig", ANTWORT_REITER],
     frei: true,
-    fertig: () => da(".abschluss-fertig") || da(".start-spalten"),
+    fertig: () => da(".abschluss-fertig") || da(UEBERSICHT),
     // Nach dem Beleg steht oft noch der Viewer offen, dann sind Turnys Fragen im anderen Reiter.
     zusatz: () => (!sichtbar(".zug-form.abschluss, .schritt .zug-form, .abschluss-fertig") && sichtbar(ANTWORT_REITER) ? "demo.zurueck.reiter" : null),
   },
-  { id: "uebersicht", ziel: [".abschluss-fertig .haupt", ".abschluss-fertig"], fertig: () => da(".start-spalten") },
+  { id: "uebersicht", ziel: [".abschluss-fertig .haupt", ".abschluss-fertig"], fertig: () => da(UEBERSICHT) },
   // Ticket 506: Die abgeschlossene Session steht in der Liste zum Nacherzählen. Hat die Person sie vorher verlassen, fehlt
   // die Liste, dann zeigt die Station auf den ganzen Kasten.
   { id: "wiederholen", ansicht: "heute", ziel: [".startkasten .uebersichtsliste", ".startkasten"], hinweise: ["wiederholen"] },
@@ -298,6 +309,10 @@ export function Demo(props: { uebersichtOeffnen: () => void }) {
   const [ziel, setZiel] = useState<Rechteck | null>(null);
   const [fehlt, setFehlt] = useState(false);
   const [gesperrt, setGesperrt] = useState(false);
+  /** Ticket 548: zählt die abgefangenen Klicks. Jeder zeigt die Meldung neu, 0 zeigt keine. */
+  const [abgefangen, setAbgefangen] = useState(0);
+  /** Ticket 548: Das Ziel steht ganz im Fenster, die Person muss die Seite also nicht rollen. */
+  const [passt, setPasst] = useState(true);
   /** Die Person hat die Karte umgeschaltet: knapp statt ganz, oder bei engem Platz ganz statt knapp. */
   const [umgeschaltet, setUmgeschaltet] = useState(false);
   /** Die Höhe der ganzen Karte, gemessen, solange sie ganz dasteht. Danach richtet sich der Platz. */
@@ -360,6 +375,10 @@ export function Demo(props: { uebersichtOeffnen: () => void }) {
         gerollt.current = true;
         if (el.getBoundingClientRect().bottom > window.innerHeight) el.scrollIntoView({ block: "nearest" });
       }
+      const lage = el?.getBoundingClientRect();
+      // Am Handy stehen Gespräch und Antwort untereinander, dort rollt die Person zwischen beiden.
+      const untereinander = window.innerWidth < 760 && !!el?.closest(".schritt");
+      setPasst(!lage || (!untereinander && lage.top >= 0 && lage.bottom <= window.innerHeight));
       setZiel((alt) => (JSON.stringify(alt) === JSON.stringify(r) ? alt : r));
       setFehlt(!r && Date.now() - beginn.current > ZIEL_WARTEN_MS);
       const h = karte.current?.dataset.ganz === "1" ? karte.current.offsetHeight : 0;
@@ -386,7 +405,9 @@ export function Demo(props: { uebersichtOeffnen: () => void }) {
       if (rollleiste(e, el)) return;
       e.preventDefault();
       e.stopPropagation();
-      if (e.type === "click") window.dispatchEvent(new Event(DEMO_ABGEFANGEN));
+      if (e.type !== "click") return;
+      window.dispatchEvent(new Event(DEMO_ABGEFANGEN));
+      if (DEMO_ART.meldung) setAbgefangen((n) => n + 1);
     };
     const arten = ["click", "pointerdown", "mousedown", "dblclick", "contextmenu"];
     for (const a of arten) document.addEventListener(a, wache, true);
@@ -394,6 +415,39 @@ export function Demo(props: { uebersichtOeffnen: () => void }) {
       for (const a of arten) document.removeEventListener(a, wache, true);
     };
   }, [station, sperrt]);
+
+  useEffect(() => {
+    if (abgefangen === 0) return;
+    const uhr = window.setTimeout(() => {
+      setAbgefangen(0);
+    }, MELDUNG_MS);
+    return () => {
+      window.clearTimeout(uhr);
+    };
+  }, [abgefangen]);
+
+  // Ticket 548, entschieden am 27.12.2026 vom Gründer: Der Hintergrund rollt während der Demo nicht. Ziel, Karte und
+  // Gespräch rollen weiter. Ragt das Ziel aus dem Fenster, rollt auch die Seite, sonst wäre der Rest nicht zu erreichen.
+  const rollenZu = DEMO_ART.rollenSperren && sperrt && passt;
+  useEffect(() => {
+    if (!station || !rollenZu) return;
+    const frei = [...station.ziel, ...(station.erlaubt ?? []), "[data-demokarte]", ".schritt-verlauf"].join(", ");
+    const wache = (e: Event) => {
+      if (e.target instanceof Element && e.target.closest(frei)) return;
+      if (e instanceof KeyboardEvent && (!ROLLTASTEN.has(e.key) || (e.target instanceof Element && e.target.matches("input, textarea, button, [contenteditable]")))) return;
+      e.preventDefault();
+    };
+    document.documentElement.classList.add("demo-rollt-nicht");
+    document.addEventListener("wheel", wache, { capture: true, passive: false });
+    document.addEventListener("touchmove", wache, { capture: true, passive: false });
+    document.addEventListener("keydown", wache, true);
+    return () => {
+      document.documentElement.classList.remove("demo-rollt-nicht");
+      document.removeEventListener("wheel", wache, true);
+      document.removeEventListener("touchmove", wache, true);
+      document.removeEventListener("keydown", wache, true);
+    };
+  }, [station, rollenZu]);
 
   function beenden() {
     setzen(null);
@@ -405,7 +459,7 @@ export function Demo(props: { uebersichtOeffnen: () => void }) {
     return (
       <div className="tour-karte demo-karte" style={{ left: "auto" }} data-demokarte role="dialog" aria-label={t("demo.titel")}>
         <div className="tour-karte-kopf">
-          <Icon name="tour" groesse={15} className="tour-ort" />
+          <Icon name="signpost" groesse={15} className="tour-ort" />
           <span className="wachsen">{t("demo.titel")}</span>
         </div>
         <div className="tour-inhalt">
@@ -441,6 +495,12 @@ export function Demo(props: { uebersichtOeffnen: () => void }) {
 
   return (
     <>
+      {/* Der Schlüssel zählt mit, so erscheint die Meldung bei jedem Klick sichtbar neu. */}
+      {abgefangen > 0 && (
+        <div key={abgefangen} className="meldung demo-meldung" role="status">
+          {t("demo.nicht_verfuegbar")}
+        </div>
+      )}
       {!station.frei && (
         <svg className="tour-abdunkeln" aria-hidden="true">
           <path d={pfad} fillRule="evenodd" />
@@ -459,7 +519,7 @@ export function Demo(props: { uebersichtOeffnen: () => void }) {
         aria-label={t("demo.titel")}
       >
         <div className="tour-karte-kopf">
-          <Icon name="tour" groesse={15} className="tour-ort" />
+          <Icon name="signpost" groesse={15} className="tour-ort" />
           <span className="wachsen">{ganz ? t("demo.titel") : titel}</span>
           <span className="tour-nummer">{`${String(nr + 1)}/${String(STATIONEN.length)}`}</span>
           <button
@@ -505,6 +565,8 @@ export function Demo(props: { uebersichtOeffnen: () => void }) {
             )}
           </div>
         )}
+        {/* Ticket 580, entschieden am 27.12.2026 vom Gründer: Am Ende führt die Demo zu den Abläufen. */}
+        {letzte && ganz && <AblaufLink text="ablauf.weitere" className="link hinweis-ablauf" vorher={beenden} />}
         {station.warten && <p className="demo-warten">{t("demo.warten")}</p>}
         {station.fertig && (
           <div className="tour-aufgabe">

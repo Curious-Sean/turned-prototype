@@ -23,10 +23,13 @@ async function leisteSchliessen(page: Page) {
   await expect(page.getByRole("navigation", { name: de["kopf.menue"] })).toBeHidden();
 }
 
+/** Ticket 564: am Ende der Liste. Gelten sie als gesehen, bleiben Zahlen und Reihenfolge der Durchgänge unten gleich. */
+const NEU_564 = ["gluecksrad", "lernsuche", "suche"];
+
 const zaehler = (page: Page) => page.getByRole("navigation", { name: de["kopf.menue"] }).locator(".hinweis-zaehler");
 
 test("der Zähler im Fuss der Seitenleiste nennt die restlichen Hinweise, in der Einzahl „Noch 1 Hinweis“", async ({ person: { page } }) => {
-  await zaehlerEin(page, ["thema", "lernziele", "plan", "session", "antwort"]);
+  await zaehlerEin(page, ["thema", "lernziele", "plan", "session", "antwort", ...NEU_564]);
   await leisteOeffnen(page);
   await expect(zaehler(page)).toContainText("Noch 8 Hinweise");
   const fuss = page.locator(".leiste-fuss");
@@ -37,7 +40,7 @@ test("der Zähler im Fuss der Seitenleiste nennt die restlichen Hinweise, in der
 const karte = (page: Page, id: string) => page.getByRole("dialog", { name: de[`hinweis.${id}.titel` as keyof typeof de], exact: true });
 
 test("ein Klick führt durch die restlichen Hinweise: sichtbare Stellen umrandet, sonst in der Mitte mit dem Ort, der Zähler sinkt", async ({ person: { page } }) => {
-  await zaehlerEin(page, ["thema", "lernziele", "plan", "session", "antwort"]);
+  await zaehlerEin(page, ["thema", "lernziele", "plan", "session", "antwort", ...NEU_564]);
   await (await leisteOeffnen(page)).locator(".hinweis-zaehler").getByRole("button", { name: "Noch 8 Hinweise" }).click();
   await expect(page.getByRole("navigation", { name: de["kopf.menue"] })).toBeHidden();
 
@@ -80,7 +83,7 @@ async function hilfeHinweise(page: Page) {
 }
 
 test("das Kreuz blendet den Zähler aus, die Hilfe wieder ein, „Alle Hinweise wieder zeigen“ bringt ihn nach dem letzten zurück", async ({ person: { page } }) => {
-  await zaehlerEin(page, ["thema", "lernziele", "plan", "session", "antwort", "beleg", "abschliessen", "wiederholen", "gross", "filter", "termin", "ordner"]);
+  await zaehlerEin(page, ["thema", "lernziele", "plan", "session", "antwort", "beleg", "abschliessen", "wiederholen", "gross", "filter", "termin", "ordner", ...NEU_564]);
   await leisteOeffnen(page);
   await expect(zaehler(page)).toContainText("Noch 1 Hinweis");
   await zaehler(page).getByRole("button", { name: de["hinweis.zaehler_ausblenden"] }).click();

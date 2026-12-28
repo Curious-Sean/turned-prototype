@@ -4,12 +4,9 @@ import { Icon } from "./Icon";
 import { useT } from "./sprache";
 import { useEscape } from "./escape";
 
-// Ticket 321, entschieden am 21.12.2026 vom Gründer: Nebenfrage und "Plan ändern" öffnen eine Karte direkt unter der
-// Nachricht, an der die Frage entstand, statt im Nebenfenster rechts. Aussehen nach LearnHarness (floating-window.tsx):
+// Ticket 321, entschieden am 21.12.2026 vom Gründer: Die Nebenfrage öffnet eine Karte direkt unter der Nachricht, an der
+// die Frage entstand, statt im Nebenfenster rechts. "Plan ändern" steht seit Ticket 554 als Block im Verlauf. Aussehen nach LearnHarness (floating-window.tsx):
 // Radius 12, seit Ticket 472 deckend, Schatten, Kopfzeile mit Griff, Titel, Anheften und Schliessen.
-
-/** Ticket 376: Stelle im Fenster (Pixel), an der die Person ein Symbol gedrückt hat. */
-export type Ort = { links: number; oben: number; unten: number };
 
 /** Abstand zwischen der Nachricht und der Karte. */
 const ABSTAND = 12;
@@ -42,8 +39,6 @@ const zwischen = (klein: number, wert: number, gross: number) => Math.round(Math
 export function Nebenkarte(props: {
   titel: string;
   anker: HTMLElement | null;
-  /** Ticket 376: Ist der Ort gesetzt, steht die Karte unter diesem Symbol statt unter der Nachricht. */
-  ort?: Ort | null;
   schliessen: () => void;
   /**
    * Ticket 379: Escape fragt zuerst hier nach. `true`: Es hat etwas abgebrochen, was in der Karte läuft, und die Karte
@@ -64,26 +59,12 @@ export function Nebenkarte(props: {
   const eckzug = useRef<{ x: number; y: number; start: DOMRect } | null>(null);
   const zug = useRef<{ x: number; y: number; start: { x: number; y: number } } | null>(null);
   const { anker, schliessen } = props;
-  const ort = props.ort ?? null;
 
   // Unter der Nachricht, auch wenn sie wächst oder der Verlauf rollt. Die Lage ist die im Fenster des Browsers.
   useLayoutEffect(() => {
     const verlauf = platzhalter.current?.parentElement;
     if (!verlauf) return;
     const messen = () => {
-      if (ort) {
-        // Ticket 376: unter dem gedrückten Symbol, ganz im Fenster. Passt die Karte nicht darunter, steht sie darüber
-        // oder am unteren Rand.
-        const RAND = 8;
-        const breite = Math.min(560, window.innerWidth - 2 * RAND);
-        const hoehe = karte.current?.offsetHeight ?? 0;
-        let oben = ort.unten + ABSTAND;
-        if (oben + hoehe > window.innerHeight - RAND) {
-          oben = ort.oben - ABSTAND - hoehe >= RAND ? ort.oben - ABSTAND - hoehe : Math.max(RAND, window.innerHeight - RAND - hoehe);
-        }
-        setLage({ oben, links: Math.max(RAND, Math.min(ort.links, window.innerWidth - breite - RAND)), breite });
-        return;
-      }
       const v = verlauf.getBoundingClientRect();
       const a = anker?.getBoundingClientRect();
       const hoehe = karte.current?.offsetHeight ?? 0;
@@ -108,7 +89,7 @@ export function Nebenkarte(props: {
       verlauf.removeEventListener("scroll", messen);
       window.removeEventListener("resize", messen);
     };
-  }, [anker, ort]);
+  }, [anker]);
 
   /** Die Karte hält ihre linke obere Ecke und endet spätestens am Rand des Fensters. */
   function groesseSetzen(start: DOMRect, breite: number, hoehe: number) {

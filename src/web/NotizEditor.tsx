@@ -34,7 +34,7 @@ import type { LinkZiele } from "../shared/schemas";
 import { kuerzen, NotizLinkKontext, notizLinkInline, zielLinkInline } from "./NotizLink";
 import { skizzeBlock, Skizzenwahl } from "./SkizzeInNotiz";
 import { diagrammEinbettungBlock, mitschriftEinbettungBlock, notizEinbettungBlock, seitenEinbettungBlock } from "./NotizEinbettung";
-import { ABSCHNITT_SCHLUESSEL, abschnittBlock, diagrammBlock } from "./MitschriftBloecke";
+import { ABSCHNITT_SCHLUESSEL, abschnittBlock, diagrammBlock, fachzeichenBlock } from "./MitschriftBloecke";
 import { mitschriftLaden, notizBildHochladen } from "./api";
 import { de as bnDe, en as bnEn } from "@blocknote/core/locales";
 import { BlockNoteView } from "@blocknote/mantine";
@@ -75,6 +75,8 @@ export const editorSchema = BlockNoteSchema.create({
     // Ticket 204: die festen Abschnitte und die Diagramme der Mitschrift, die eine Notiz ist. Nicht im Menü "/".
     mitschriftAbschnitt: abschnittBlock(),
     diagramm: diagrammBlock(),
+    // Ticket 555: Formel, Strukturformel oder Noten.
+    fachzeichen: fachzeichenBlock(),
   },
   // Ticket 100: Links auf eigene Notizen, gesetzt über "[[". Ticket 101: ebenso auf Lernziele, Mitschriften, Seiten und Markierungen.
   inlineContentSpecs: { ...defaultInlineContentSpecs, notizLink: notizLinkInline, zielLink: zielLinkInline },

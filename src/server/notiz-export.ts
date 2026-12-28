@@ -7,7 +7,9 @@ import { linkNamenLesen, zielNamenLesen } from "./notiz-links";
 import { bilderIn, markdownAusBloecken, skizzenIn, skizzenNamen } from "./notiz-markdown";
 import { mitPapierkorb } from "./papierkorb";
 import type { ZipEintrag } from "./zip";
+import { svgAlsPng } from "./svg-png";
 import { ABSCHNITT_NAMEN, DIAGRAMM_BLOCK } from "../shared/mitschrift-inhalt";
+import { istSvgDiagramm, svgBereinigen } from "../shared/svg-diagramm";
 import { abschnittAus, alsDiagrammEinbettung, alsMitschriftEinbettung } from "../shared/notiz-links";
 import { uebersetzen } from "../shared/woerterbuch";
 import type { NotizBlock } from "../shared/schemas";
@@ -77,12 +79,49 @@ export async function notizFuerObsidian(
     bilder.push({ pfad, daten: await ablage.lesen(personId, id) });
   }
 
+  const mitDiagrammen = await diagrammeAlsBilder(n.inhalt, belegt);
+  for (const [url, pfad] of mitDiagrammen.pfade) bildPfade.set(url, pfad);
+  bilder.push(...mitDiagrammen.bilder);
+
   const name = eindeutig(dateiname(n.titel) || unbenannt, belegt, ".md");
   // Ticket 100: Ein Link auf eine eigene Notiz nennt den Dateinamen, unter dem ihr Export sie ablegt.
   const links = await linkNamenLesen(tx, n.inhalt, (titel) => dateiname(titel) || unbenannt);
   // Ticket 101: Links auf Lernziele, Mitschriften und Dokumentseiten in derselben Form wie für Turny.
-  const markdown = markdownAusBloecken(n.inhalt, mitEndung, bildPfade, links, await zielNamenLesen(tx, n.inhalt));
+  const markdown = markdownAusBloecken(mitDiagrammen.inhalt, mitEndung, bildPfade, links, await zielNamenLesen(tx, n.inhalt));
   return { name, dateien: [{ pfad: `${name}.md`, daten: new TextEncoder().encode(`${markdown}\n`) }, ...skizzen, ...bilder] };
+}
+
+/**
+ * Ticket 602: Ein Diagramm, das Turny als SVG zeichnete, liegt als "Diagramm 1.png" neben der Notiz, denn Markdown zeigt
+ * kein SVG im Text. Lässt es sich nicht umwandeln, bleibt sein Codeblock. Mermaid bleibt immer Code, Obsidian zeichnet es.
+ */
+async function diagrammeAlsBilder(inhalt: NotizBlock[], belegt: Set<string>): Promise<{ inhalt: NotizBlock[]; pfade: Map<string, string>; bilder: ZipEintrag[] }> {
+  const pfade = new Map<string, string>();
+  const bilder: ZipEintrag[] = [];
+  let nummer = 0;
+  const umwandeln = async (bloecke: NotizBlock[]): Promise<NotizBlock[]> => {
+    const neu: NotizBlock[] = [];
+    // Nacheinander: Jede Umwandlung startet einen Worker.
+    for (const b of bloecke) {
+      const quelltext = b.type === DIAGRAMM_BLOCK && typeof b.props.mermaid === "string" && istSvgDiagramm(b.props.mermaid) ? b.props.mermaid : null;
+      const svg = quelltext === null ? null : svgBereinigen(quelltext);
+      const png = svg?.ok ? await svgAlsPng(new TextEncoder().encode(svg.svg)) : null;
+      if (!png?.ok) {
+        neu.push({ ...b, children: await umwandeln(b.children) });
+        continue;
+      }
+      let pfad: string;
+      do pfad = `Diagramm ${String(++nummer)}.png`;
+      while (belegt.has(pfad.toLowerCase()));
+      belegt.add(pfad.toLowerCase());
+      const url = `diagramm:${pfad}`;
+      pfade.set(url, pfad);
+      bilder.push({ pfad, daten: png.png });
+      neu.push({ id: b.id, type: "image", props: { url }, children: [] });
+    }
+    return neu;
+  };
+  return { inhalt: await umwandeln(inhalt), pfade, bilder };
 }
 
 /**
@@ -232,7 +271,8 @@ export function eindeutig(name: string, vergeben: Set<string>, endung = ""): str
  * mit eigenen Notizen ebenso, mit seinem Namen. Jede Notiz liegt mit ihren Skizzen und Bildern darin, wie
  * `notizFuerObsidian` sie liefert. Pfade ohne führenden Schrägstrich. Ist `wurzel` kein Ordner der Person, gibt es null.
  * `ablegen` ersetzt `notizFuerObsidian` für jede Notiz, etwa für den Papierkorb im Datenexport (Ticket 193); `belegt`
- * sind die im selben Ordner vergebenen Namen wie bei `notizFuerObsidian`.
+ * sind die im selben Ordner vergebenen Namen wie bei `notizFuerObsidian`. Ticket 577: Ordner innerhalb eines Themas
+ * gliedern nur die Seitenleiste, die Notizen eines Themas stehen hier ohne sie. Ein solcher Ordner als `wurzel` geht.
  */
 export async function notizenAlsBaum(
   tx: AppDb,
@@ -244,7 +284,7 @@ export async function notizenAlsBaum(
     (await notizFuerObsidian(tx, ablage, personId, id, unbenannt, belegt))?.dateien ?? [],
 ): Promise<MitQuelle[] | null> {
   const alleOrdner = await tx
-    .select({ id: ordner.id, name: ordner.name, oberordnerId: ordner.oberordnerId })
+    .select({ id: ordner.id, name: ordner.name, oberordnerId: ordner.oberordnerId, themaId: ordner.themaId })
     .from(ordner)
     .orderBy(asc(ordner.reihenfolge), asc(ordner.angelegtAm), asc(ordner.id));
   if (wurzel !== null && !alleOrdner.some((o) => o.id === wurzel)) return null;
@@ -267,7 +307,7 @@ export async function notizenAlsBaum(
 
   async function verzeichnis(ordnerId: string | null, pfad: string) {
     const belegt = await ablegen(
-      notizen.filter((n) => n.ordnerId === ordnerId && n.themaId === null).map((n) => n.id),
+      notizen.filter((n) => n.ordnerId === ordnerId && (ordnerId !== null || n.themaId === null)).map((n) => n.id),
       pfad,
     );
     for (const th of themen.filter((x) => x.ordnerId === ordnerId)) {
@@ -275,7 +315,7 @@ export async function notizenAlsBaum(
       if (ids.length === 0) continue;
       await ablegen(ids, `${pfad}${eindeutig(dateiname(th.name) || unbenannt, belegt)}/`);
     }
-    for (const o of alleOrdner.filter((x) => x.oberordnerId === ordnerId)) {
+    for (const o of alleOrdner.filter((x) => x.oberordnerId === ordnerId && (ordnerId !== null || x.themaId === null))) {
       await verzeichnis(o.id, `${pfad}${eindeutig(dateiname(o.name) || unbenannt, belegt)}/`);
     }
   }

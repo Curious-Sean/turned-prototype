@@ -94,6 +94,9 @@ test("Impressum einer Instanz ohne Betreiber nennt den Gründer nur als Urheber 
   const seite = page.getByRole("main");
   await expect(seite).toContainText("Für diese Instanz ist kein Betreiber eingetragen.");
   await expect(seite).toContainText("Turned stammt von Sean Oppliger.");
+  // Ticket 545: Die Rechte liegen beim Urheber, egal wer die Instanz betreibt.
+  await expect(seite).toContainText("Die Rechte liegen bei Sean Oppliger oder");
+  await expect(seite).toContainText("schriftliche Zustimmung von Sean Oppliger.");
   await expect(seite.getByRole("img", { name: "Sean Oppliger" })).toHaveCount(0);
   await expect(seite.getByRole("link", { name: "info@turned.ch" })).toHaveCount(0);
 });

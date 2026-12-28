@@ -11,7 +11,7 @@ import { abdruck, dateienIn, eLearningFassungSchema, inhalteDer, type ELearningF
 import { neueKarte } from "./fsrs";
 import { idPflicht, type Angemeldet, eingabeLesen } from "./http";
 import { alleEintraegeLesen } from "./mitschrift";
-import { bloeckeAusMarkdown } from "./notiz-aus-antwort";
+import { ausMarkdown } from "./mitschrift-inhalt";
 import { notizFuerObsidian } from "./notiz-export";
 import { inhaltSpeichern } from "./notizen";
 import { mitPapierkorb } from "./papierkorb";
@@ -403,7 +403,7 @@ async function notizFuellen(
     nachkopien.push({ von: b.datei, nach: bild.id, dokument: false });
   }
   await tx.update(notiz).set({ titel: n.titel }).where(eq(notiz.id, notizId));
-  await inhaltSpeichern(tx, personId, notizId, vorher, mitBildern(bloeckeAusMarkdown(n.markdown), adressen));
+  await inhaltSpeichern(tx, personId, notizId, vorher, mitBildern(ausMarkdown(n.markdown), adressen));
   return nachkopien;
 }
 

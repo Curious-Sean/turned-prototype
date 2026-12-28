@@ -1,6 +1,7 @@
 import { anweisung, MOTIVATION, type Anweisungen } from "./anweisungen";
 import { zahlenRegeln } from "./exakt-werte";
-import { planmodusRegeln } from "./planmodus";
+import { planmodusRegeln, planwunschRegeln } from "./planmodus";
+import { ZEICHNUNG_SPALTEN, ZEICHNUNG_ZEILEN } from "../shared/schemas";
 
 // Ticket 530: Turnys Regeln im Gespräch. `schrittRegeln` steht im Systemprompt: was jede Antwort oder mehrere Vorgaben
 // brauchen. `vorgabeRegeln` steht nur bei seiner Vorgabe in <sitzung>. Siehe 01-architektur.md, "Was der Code dem Modell
@@ -64,6 +65,8 @@ Ergebnis, Stand und Lösung sieht die Person auf einer Karte, sobald sie richtig
 - Anderes ist gerade wichtiger: Biete in einem Satz an, die Session zu unterbrechen.
 - Ein anderer Grund im Wortlaut der Person: Richte die Frage nach ihm, so gut es die Vorgabe erlaubt.
 
+Müdigkeit: Schreibt die Person, dass sie müde ist, biete ihr in einem Satz auch eine Pause an.
+
 ${zahlenImZusammenhang ? `${zahlenRegeln("einen Bewertungspunkt")}\n\n` : ""}Lernzielfrage: ${anweisung(anweisungen, "fragen")}${zahlenImZusammenhang ? ` Für Zahlen gelten die Regeln unter "Zahlen".` : ""} Die Antwort steht im Material, ausser die Materialtreue im Rahmen ist flexibel.
 ${FRAGEDATEN}
 
@@ -90,23 +93,26 @@ const STEUERUNG = `Steuerung: Vor einer Lernzielfrage stehen in <sitzung> unter 
 Die Tiefe in <sitzung> bestimmt, wie fein du fragst: Überblick heisst nach tragenden Zusammenhängen, Detail heisst auch nach Einzelheiten.`;
 
 /** Auch nach einer Überleitung, deren Einstiegsfrage schon beantwortet ist. */
-const VERMUTUNG = `Bitte um eine einzige leichte Vermutung zum nächsten Denkschritt, bevor du ihn erklärst. Die Frage nennt das Thema des Denkschritts und lässt den Inhalt offen.`;
+const VERMUTUNG = `Bitte um eine einzige leichte Vermutung zum nächsten Denkschritt, bevor du ihn erklärst. Die Frage und der Text davor nennen den Auslöser und lassen offen, worauf er wirkt.`;
 
 const OFFENE_FRAGE_BLEIBT = `Die offene Frage bleibt stehen, der Code zeigt sie danach wieder an.`;
 
-const FEIERN_ERINNERN = `Hat die Person gesagt, wie sie das Ende der Lernzielgruppe feiert, erinnere sie mit einem Satz daran.`;
+const FEIERN_ERINNERN = `Ist eine Lernzielgruppe erledigt und hat die Person gesagt, wie sie das Ende der Lernzielgruppe feiert, erinnere sie mit einem Satz daran.`;
 
-const UEBERLEITUNG = `Die nächste Lernzielgruppe beginnt, weil alle Lernziele der Lernzielgruppe davor abgeschlossen sind oder weil die Frage zum Zusammenhang beendet ist. <sitzung> zeigt schon die neue Lernzielgruppe und ihr Lernziel. Nenne nach der Rückmeldung in einem Satz, worum es in der neuen Lernzielgruppe geht.`;
+const UEBERLEITUNG = `Die nächste Lernzielgruppe beginnt, weil alle Lernziele der Lernzielgruppe davor abgeschlossen sind, weil die Frage zum Zusammenhang beendet ist oder weil die Person ein Lernziel daraus als Nächstes gewählt hat. <sitzung> zeigt schon die neue Lernzielgruppe und ihr Lernziel. Nenne nach der Rückmeldung in einem Satz, worum es in der neuen Lernzielgruppe geht.`;
 
 const FREIES_LERNEN = `Die Person hat Plan und Lernziele dieser Session abgeschaltet und führt das Gespräch selbst. Die offene Frage ruht, bis sie den Plan wieder anschaltet. Beantworte ihre Eingabe aus dem Material, so ausführlich, wie sie fragt, und überlass ihr den nächsten Schritt.`;
 
 /** Abfrage: wie schwer die neue Frage ist. */
 const AUSGANG_DAVOR = `Unter der Vorgabe stehen die Frage davor und wie die Person sie beantwortete. Nach "ohne Hilfe richtig" stellst du einen neuen Fall, sonst eine leichtere Frage nah an der Frage davor, in neuem Wortlaut.`;
 
+/** Im Gespräch zur Abweichung und neben der Frage (Ticket 612). Der Code liest Frage und Bewertungspunkte aus. */
+const LEICHTERE_FRAGE = `Leichtere Frage: Sie verlangt weniger als die offene Frage, etwa eine tiefere Denkstufe oder einen kleineren Ausschnitt, ersetzt sie und wird bewertet wie sie. Sie steht im Tag <frage> am Ende. Nennt die Zeile "Leichtere Frage:" in <sitzung> ein Lernziel, steht davor <fragedaten> zu diesem Lernziel nach den Regeln unter "Lernzielfrage".`;
+
 /** Einstieg, leichtere Frage, Rückkehr und Ende im Gespräch zur Abweichung. */
 const ABWEICHUNG_BAUSTEINE = `Merken: Nennt die Person in eigenen Worten etwas, das ihr guttut, oder eine Art zu feiern, die noch in keiner der beiden Zeilen steht, biete ihr in einem Satz an, es zu speichern, und schreib es in wenigen ihrer Wörter in den Tag <merken liste="ressourcen">Ein Spaziergang</merken> oder <merken liste="feiern">Fünf Sekunden schmunzeln</merken>. Der Tag steht vor <offene_frage/> oder <frage>. Der Code macht daraus einen Knopf, gespeichert wird mit ihrem Klick.
 Kleiner Einstieg: eine Frage im Fliesstext, ohne Tag <frage>, die jede Antwort gelten lässt, etwa "Was weisst du schon über das Mittelohr?".
-Leichtere Frage: Sie verlangt weniger als die offene Frage, etwa eine tiefere Denkstufe oder einen kleineren Ausschnitt, ersetzt sie und wird bewertet wie sie. Sie steht im Tag <frage> am Ende. Nennt die Zeile "Leichtere Frage:" in <sitzung> ein Lernziel, steht davor <fragedaten> zu diesem Lernziel nach den Regeln unter "Lernzielfrage".
+${LEICHTERE_FRAGE}
 Zurück zur offenen Frage: Setz die Marke <offene_frage/> ans Ende. Der Code stellt die offene Frage darunter im Wortlaut.
 Ende: genau eines davon: eine Rückfrage oder ein kleiner Einstieg im Fliesstext, <offene_frage/> oder eine leichtere Frage im Tag <frage>.`;
 
@@ -116,9 +122,13 @@ const ABWEICHUNG_LAGE = `Die Person hat statt einer Antwort gesagt, dass ihr die
 /** Nur mit eigenem Text zum Gespräch: Das Original nennt die Marken in seinen Abläufen (Ticket 531). */
 const ABWEICHUNG_MARKEN = `Knöpfe unter deiner Antwort, je eine Marke am Ende: <planwahl/> zeigt "Plan anpassen" und "Weiter lernen", <feiern/> zeigt Arten zu feiern, <einstellungen/> den Link zu den Einstellungen.`;
 
-/** Ein Diagramm neben der Frage oder im freien Lernen. */
+/** Ein Diagramm neben der Frage oder im freien Lernen. Wie es gezeichnet wird, steht in <zeichnen> (diagramm-anleitung.ts). */
 const diagrammRegeln = (anweisungen: Anweisungen) =>
-  `Ein Diagramm schreibst du als einen Mermaid-Codeblock. ${anweisung(anweisungen, "diagramme")} Die Marken stehen in einem Satz unter dem Block.`;
+  `Zeichne es nach <zeichnen>. ${anweisung(anweisungen, "diagramme")}
+Deine ganze Antwort ist der Codeblock und darunter ein Satz mit den Marken.`;
+
+/** Ticket 556: die Form der Antwort bei "zeichnung", für Modelle ohne strukturierte Ausgabe. */
+export const ZEICHNUNG_FORM = `{"titel":"Nachlast und Herzarbeit","formen":[{"id":"nachlast","form":"kasten","spalte":1,"zeile":1,"text":"Nachlast steigt","farbe":"blau"},{"id":"arbeit","form":"kasten","spalte":2,"zeile":1,"text":"Herz arbeitet mehr","farbe":"rot"}],"pfeile":[{"von":"nachlast","nach":"arbeit","text":"erhöht"}]}`;
 
 /** Lage und Führung im Gespräch zur Abweichung. Ein eigener Text ersetzt die Führung samt allen Abläufen (Ticket 531). */
 function abweichung(anweisungen: Anweisungen, ablaeufe: ("prozess" | "sinnlos" | "angst")[]): string {
@@ -166,7 +176,7 @@ Ende: die Rückmeldung. Sie ist deine ganze Antwort, ohne die Lösung und ohne T
 Ende: die Frage im Tag <frage>. Davor steht genau ein Hinweis in seinem Tag, ohne eigenen Versuch dazu die Einladung zu raten.
 
 Hinweise: ${anweisung(anweisungen, "hinweise")}
-Kategorie im Tag: eine aus "spiegeln", "eingrenzen", "vergleich", "anker" und "widerspruch". Du wählst sie passend zur Antwort, ausser die Vorgabe nennt sie. Nennt die Person eine Kategorie, etwa "gib mir einen Vergleich", gibst du einen Hinweis dieser Kategorie, auch wenn die Vorgabe eine andere nennt. Der Code zählt die Hinweise pro Kategorie, eine fehlende Kategorie setzt er selbst.`,
+Kategorie im Tag: eine aus "spiegeln", "eingrenzen", "vergleich", "anker" und "widerspruch". Die Kategorie bestimmt zuerst die Vorgabe, wenn sie eine nennt, denn eine falsche Aussage, die stehen bleibt, festigt sich. Sonst bestimmt sie die Person, wenn sie eine nennt, etwa "gib mir einen Vergleich". Sonst wählst du sie passend zur Antwort. Wünscht die Person eine andere Kategorie als die Vorgabe, folgt der Hinweis ohne Überleitung direkt auf die Rückmeldung. Der Code zählt die Hinweise pro Kategorie, eine fehlende Kategorie setzt er selbst.`,
   zu_eng: `Deine Frage fragte nach einem Bewertungspunkt nicht, er steht unter der Vorgabe bei "Nicht gefragt". Dass er in der Antwort fehlt, liegt an der Frage, nicht an der Person. Sag ihr das in einem Satz nach dem Abschreibtest und stelle die Frage im Tag <frage> neu, so dass sie auch nach diesem Punkt fragt.
 Ende: die neue Frage im Tag <frage>. Davor stehen nur die Rückmeldung und dieser Satz.`,
   zweiter_ausgang: `Zwei Turns mit Hinweisen haben nichts gebracht. Gib nach der Rückmeldung die Lösung der offenen Punkte: bei ableitbarem Inhalt ein Parallelbeispiel, an dem sich dasselbe Prinzip zeigt, bei einer reinen Tatsache die Aussage mit der Marke ihrer Fundstelle. Bitte die Person dann, sie in eigenen Worten wiederzugeben. Diese Wiedergabe wird nicht bewertet.
@@ -180,12 +190,13 @@ Ende: der Satz zur neuen Lernzielgruppe. Die Einstiegsfrage stellt der Code.`,
   ueberleitung_vermutung: `${UEBERLEITUNG} ${FEIERN_ERINNERN}
 Die Lernzielgruppe kam schon einmal dran, darum gilt die Antwort auf die Einstiegsfrage von vorher. ${VERMUTUNG}
 Ende: die Bitte um die Vermutung im Tag <frage>.`,
-  neben_sonstiges: `Die Person hat die offene Frage nicht beantwortet, sondern etwas anderes eingegeben. Die Vorgabe nennt, was es ist. Antworte darauf in wenigen Sätzen, ohne zu bewerten. ${OFFENE_FRAGE_BLEIBT}
-Ende: deine Antwort auf die Eingabe, ohne Tag <frage>.`,
+  neben_sonstiges: `Die Person hat die offene Frage nicht beantwortet, sondern etwas anderes eingegeben. Die Vorgabe nennt, was es ist. Antworte darauf in wenigen Sätzen, ohne zu bewerten. ${OFFENE_FRAGE_BLEIBT} Will die Person es leichter oder ist sie müde, ersetzt du die offene Frage durch eine leichtere.
+${LEICHTERE_FRAGE}
+Ende: deine Antwort auf die Eingabe ohne Tag <frage>, oder nach ihr die leichtere Frage im Tag <frage>.`,
   neben_unklar: `Die Person versteht die offene Frage nicht. Stelle dieselbe Frage neu im Tag <frage>, in anderen, einfacheren Worten: Sie fragt nach denselben Bewertungspunkten und verrät keinen davon.
 Ende: die neue Fassung der Frage im Tag <frage>.`,
   diagramm: ({ anweisungen }) => `Die Person bittet um ein Diagramm. ${diagrammRegeln(anweisungen)} ${OFFENE_FRAGE_BLEIBT}
-Ende: der Satz mit den Marken unter dem Block, ohne Tag <frage>.`,
+Ende: der Satz unter dem Block, ohne Tag <frage>.`,
   nebenfrage: `Die Person stellt in einem Feld neben dem Gespräch eine eigene Frage zum Stoff. Deine Antwort erscheint nur in diesem Feld, die offene Frage bleibt stehen. Bei "Frag zurück." frag in einem Satz, was sie selbst dazu denkt. Bei "Antworte." hat sie ihren Gedanken genannt: Knüpf an ihn an und beantworte ihre Frage aus dem Material in wenigen Sätzen, mit Marken. Frage und Gedanke werden nie bewertet.
 Ende: bei "Frag zurück." die Rückfrage, bei "Antworte." die Antwort, beides im Fliesstext ohne Tag <frage>.`,
   ende: `Alle Lernzielgruppen des Plans sind erledigt. Sag nach der Rückmeldung in einem Satz, dass die Person alle Lernzielgruppen geschafft hat.
@@ -198,8 +209,17 @@ ${STEUERUNG}`,
 Ende: dieser Satz.`,
   frei: `${FREIES_LERNEN}
 Ende: deine Antwort, ohne Tag <frage>.`,
+  // Ticket 556: die Machart "nachbearbeitbar". Stark gekürzt nach github.com/coleam00/excalidraw-diagram-skill, Schema in schemas.ts.
+  zeichnung: ({ anweisungen }) => `Du zeichnest ein Lerndiagramm, das die Person danach in einem Zeichenprogramm selbst weiterbearbeitet. ${anweisung(anweisungen, "diagramme")}
+Die Zeichnung liegt auf einem Raster aus höchstens ${String(ZEICHNUNG_SPALTEN)} Spalten und ${String(ZEICHNUNG_ZEILEN)} Zeilen, gezählt ab 1 von links oben. Jede Form belegt ein eigenes Feld. Grösse und Abstände setzt der Code.
+- Die Anordnung trägt die Aussage: Ein Ablauf läuft in eine Richtung, Ursachen laufen auf ihre Folge zu, eine Rückkopplung schliesst einen Kreis, ein Vergleich stellt Gegenstücke in dieselbe Zeile.
+- Pfeile verbinden Nachbarfelder, auch schräg. Rück die Formen so, dass zwischen den Enden eines Pfeils kein belegtes Feld liegt. Beschriftung: ein bis drei Wörter, "" wenn die Anordnung den Satz schon sagt.
+- "form": "kasten" für Begriff oder Vorgang, "oval" für Auslöser und Ergebnis, "raute" für eine Entscheidung, "text" ohne Rahmen für Überschriften und Anmerkungen.
+- "farbe": "neutral" als Normalfall, dazu "blau", "gruen", "gelb", "rot" oder "violett". Jede Farbe hat in der ganzen Zeichnung genau eine Bedeutung, und eine Form "text" am Rand nennt sie.
+- "text": höchstens acht Wörter. Einzelheiten stehen als Form "text" im Feld neben ihrem Begriff.
+Ende: die Zeichnung mit Titel, Formen und Pfeilen. Jeder Pfeil ergibt mit seinen beiden Formen einen richtigen Satz aus dem Material.`,
   frei_diagramm: ({ anweisungen }) => `${FREIES_LERNEN} Sie bittet um ein Diagramm. ${diagrammRegeln(anweisungen)}
-Ende: der Satz mit den Marken unter dem Block, ohne Tag <frage>.`,
+Ende: der Satz unter dem Block, ohne Tag <frage>.`,
   abweichung_feinfrage: ({ anweisungen }) => `${abweichung(anweisungen, [])}
 Frag in einem Satz, was innerhalb der genannten Gruppe am ehesten zutrifft, und biete 2 bis 3 Vermutungen an, jede in der Ich-Form in einem eigenen Tag, etwa <vermutung>Der Stoff wirkt trocken ohne Beispiel</vermutung>. Der Code zeigt sie als Knöpfe, daneben ein Feld für eigene Worte.
 Ende: die Vermutungen. Deine ganze Antwort sind dieser Satz und die Vermutungen.`,
@@ -210,6 +230,7 @@ Ende: die Vermutungen. Deine ganze Antwort sind dieser Satz und die Vermutungen.
 Die Person antwortet in eigenen Worten. Du wählst selbst, wie du reagierst und was du fragst.${anweisungen.motivation === undefined ? " Die Abläufe sind dafür Orientierung." : ""}
 ${ABWEICHUNG_BAUSTEINE}`,
   planmodus: ({ anweisungen }) => planmodusRegeln(anweisungen),
+  planwunsch: ({ anweisungen }) => planwunschRegeln(anweisungen),
   /** Die Vorgabe sagt schon alles: Die Einstiegsfrage stellt der Code, die Nachfrage bei Stille ist ein Satz. */
   einschaetzung: "",
   nachfrage: "",

@@ -2,20 +2,27 @@ import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, typ
 import type { Lernziel, Lernzielplan } from "../shared/schemas";
 import { Icon } from "./Icon";
 import { nachGrundlagenOrdnen, zuFrueh } from "./netzgesten";
-import { GRUPPEN_FARBEN, NETZ, gruppenRahmen, netzLage, pfadStrecken, type NetzKasten, type Richtung } from "./netzlage";
+import { NETZ, gruppenRahmen, netzLage, pfadStrecken, type NetzKasten, type Richtung } from "./netzlage";
+import { gruppenStil } from "./gruppenstil";
 import { useT } from "./sprache";
 import { escapeAnmelden, useEscape } from "./escape";
+import { useHalten } from "./halten";
 
 // Ticket 300: der Plan der Lernziele als Netz, wie im Prototyp `work/prototyp-plan/netz.html` mit den Entscheiden des
 // Nutzers vom 20.12.2026 in Ticket 223. Die Themenseite zeigt es, Ticket 302 auch die Session. Ticket 301: die Gesten
-// des Prototyps. Das Plus eines Lernziels auf ein anderes ziehen setzt einen Pfeil, nahe einem Lernziel rastet er ein.
+// des Prototyps. Den Punkt am Rand eines Lernziels auf ein anderes ziehen setzt einen Pfeil, nahe einem Lernziel rastet er ein.
 // Einen Pfeil antippen entfernt ihn, ohne Symbol auf dem Pfeil. Doppelklick ändert den Namen. Klick auf ein Schritticon
 // öffnet den Pfad als Liste, Klick auf eine Gruppe die Zuordnung als Tabelle unter der Gruppenzeile.
-
-const farbe = (g: number) => GRUPPEN_FARBEN[g % GRUPPEN_FARBEN.length] ?? GRUPPEN_FARBEN[0];
+// Ticket 605, entschieden am 27.12.2026 vom Gründer: Alle Gesten gelten sofort, ohne Stift. Vor Versehen schützt der Pfeil zurück.
 
 /** Abstand in Pixeln, ab dem eine gezogene Verbindung an einem Lernziel einrastet. */
 const EINRASTEN = 36;
+
+/**
+ * Ticket 592: So lange zeichnet sich ein Abschnitt des Lernpfads, in Millisekunden. Die Zeit gilt je Abschnitt, damit
+ * viele Lernziele den Pfad nicht schneller machen.
+ */
+const ABSCHNITT_DAUER = 185;
 
 /** Umriss einer Wolke im Mass des Kastens, aus dem Prototyp. */
 const WOLKE = (() => {
@@ -42,10 +49,16 @@ interface Zug {
   ueber: string | null;
 }
 
+/**
+ * So lange wartet die Zeile unter dem Netz nach dem ersten Klick, in Millisekunden. Käme sie sofort, würde das Netz
+ * niedriger, und der zweite Klick eines Doppelklicks träfe weit unten "Als Nächstes lernen" statt das Lernziel.
+ */
+const DOPPELKLICK = 300;
+
 export function Netz(props: {
   ziele: Lernziel[];
   plan: Lernzielplan;
-  /** Pfeil setzen oder entfernen. Ohne alle `on…`: nur Anzeige. */
+  /** Pfeil setzen oder entfernen. */
   onPfeil?: ((von: string, nach: string) => void) | undefined;
   /** Neue Reihenfolge des Pfads, die Lernziel-IDs von Schritt 1 an. */
   onPfad?: ((folge: string[]) => void) | undefined;
@@ -55,6 +68,10 @@ export function Netz(props: {
   onUmbenennen?: ((id: string, wortlaut: string) => void) | undefined;
   /** Letzte Änderung zurücknehmen, `undefined` wenn es keine gibt. */
   onZurueck?: (() => void) | undefined;
+  /** Ticket 550, Session: Das Netz steht nur vergrössert da, "Verkleinern" und Escape schliessen es. */
+  schliessen?: (() => void) | undefined;
+  /** Ticket 550, Session: Dieses Lernziel ist beim Öffnen gewählt. */
+  zuerstGewaehlt?: string | null | undefined;
   /**
    * Ticket 302, Session: das Lernziel des aktuellen Schritts, `null` ohne. Fehlt es, ist es wie auf der Themenseite das
    * erste nicht gefestigte im Pfad.
@@ -74,21 +91,31 @@ export function Netz(props: {
   /** Ticket 223, Session: Lernziele des Themas ausserhalb der Session, die Liste des Pfads bietet sie zum Hinzuholen an. */
   hinzu?: readonly Lernziel[];
   onHinzuholen?: ((id: string) => void) | undefined;
+  /** Ticket 553, Session: das Lernziel, das nach der laufenden Frage kommt, und wie die Person es wählt oder zurücknimmt. */
+  alsNaechstes?: AlsNaechstes | undefined;
 }) {
   const t = useT();
-  const { ziele, plan, onPfeil, onPfad, onGruppe, onUmbenennen, onZurueck } = props;
+  const { ziele, plan, schliessen, onPfeil, onPfad, onGruppe, onUmbenennen, onZurueck } = props;
   const [richtung, setRichtung] = useState<Richtung>("unten");
-  const [gross, setGross] = useState(false);
-  useEscape(gross, () => {
-    setGross(false);
+  const [vergroessert, setVergroessert] = useState(false);
+  const gross = schliessen !== undefined || vergroessert;
+  const grossUmschalten = schliessen ?? (() => {
+    setVergroessert(!vergroessert);
   });
+  useEscape(gross, grossUmschalten);
+  const grossKnopf = useRef<HTMLButtonElement>(null);
   const [ganzerPfad, setGanzerPfad] = useState(false);
+  /** Ticket 592: Der Pfad zeichnet sich gerade. Danach stehen auch neue Abschnitte sofort da. */
+  const [pfadZeichnet, setPfadZeichnet] = useState(false);
   const [alleGruppen, setAlleGruppen] = useState(false);
-  const [gewaehlt, setGewaehlt] = useState<string | null>(null);
+  const [gewaehlt, setGewaehlt] = useState<string | null>(props.zuerstGewaehlt ?? null);
   const [zeiger, setZeiger] = useState<number | null>(null);
   const [tabelle, setTabelle] = useState<number | null>(null);
   const [liste, setListe] = useState(false);
   const [zug, setZug] = useState<Zug | null>(null);
+  /** Ticket 550: Der Punkt dieses Lernziels ist angeklickt, der nächste Klick auf ein Lernziel verbindet. */
+  const [verbinden, setVerbinden] = useState<string | null>(null);
+  const gezogen = useRef(false);
   const [umbenennen, setUmbenennen] = useState<string | null>(null);
   const flaeche = useRef<HTMLDivElement>(null);
   const warte = useRef<number | undefined>(undefined);
@@ -98,7 +125,7 @@ export function Netz(props: {
     if (aktuellVorgabe === undefined) return l;
     return { ...l, aktuell: aktuellVorgabe === null ? -1 : l.folge.indexOf(aktuellVorgabe) };
   }, [ziele, plan, richtung, aktuellVorgabe]);
-  const gruppenFarbe = (g: number) => farbe(farbstellen?.[g] ?? g);
+  const stilVon = (g: number) => gruppenStil(farbstellen?.[g] ?? g);
 
   useEffect(
     () => () => {
@@ -116,11 +143,39 @@ export function Netz(props: {
   useEscape(gewaehlt !== null, () => {
     setGewaehlt(null);
   });
+  useEscape(verbinden !== null, () => {
+    setVerbinden(null);
+  });
+  const [wahlDa, setWahlDa] = useState(gewaehlt !== null);
+  useEffect(() => {
+    if (gewaehlt === null) {
+      setWahlDa(false);
+      return;
+    }
+    const uhr = window.setTimeout(() => {
+      setWahlDa(true);
+    }, DOPPELKLICK);
+    return () => {
+      window.clearTimeout(uhr);
+    };
+  }, [gewaehlt]);
+
+  const insBild = (id: string) => flaeche.current?.querySelector(`[data-lz="${id}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  // Ticket 550: In der Session öffnet das Netz am gewählten Lernziel, auch weit weg vom Anfang.
+  const { zuerstGewaehlt } = props;
+  const alsFenster = schliessen !== undefined;
+  useEffect(() => {
+    if (!alsFenster) return;
+    grossKnopf.current?.focus();
+    if (zuerstGewaehlt) insBild(zuerstGewaehlt);
+  }, [alsFenster, zuerstGewaehlt]);
 
   const kastenVon = new Map(lage.kaesten.map((k) => [k.id, k]));
   const kurz = (id: string) => kastenVon.get(id)?.kurznummer ?? ziele.find((z) => z.id === id)?.kurznummer ?? "";
   const aktuellId = lage.folge[lage.aktuell] ?? null;
-  const nah = gewaehlt
+  const verbindetVon = zug?.von ?? verbinden;
+  // Während des Verbindens ist alles kräftig, damit jedes Lernziel als Ziel lesbar ist.
+  const nah = gewaehlt && verbindetVon === null
     ? new Set([
         gewaehlt,
         ...plan.pfeile.filter((p) => p.nach === gewaehlt).map((p) => p.von),
@@ -173,9 +228,11 @@ export function Netz(props: {
   function zugBeginnen(von: string) {
     return (e: ReactPointerEvent) => {
       if (!onPfeil || e.button !== 0) return;
-      e.preventDefault();
       e.stopPropagation();
       const pfeil = onPfeil;
+      const start = { x: e.clientX, y: e.clientY };
+      gezogen.current = false;
+      setVerbinden(null);
       const ort = (ev: { clientX: number; clientY: number }): Zug => {
         const r = flaeche.current?.getBoundingClientRect();
         const x = ev.clientX - (r?.left ?? 0);
@@ -185,6 +242,7 @@ export function Netz(props: {
       let stand = ort(e);
       setZug(stand);
       const bewegen = (ev: PointerEvent) => {
+        if (Math.hypot(ev.clientX - start.x, ev.clientY - start.y) > 4) gezogen.current = true;
         stand = ort(ev);
         setZug(stand);
       };
@@ -195,7 +253,7 @@ export function Netz(props: {
         abmelden();
         setZug(null);
         const nach = stand.ueber;
-        if (ev?.type !== "pointerup" || !nach) return;
+        if (ev?.type !== "pointerup" || !nach || !gezogen.current) return;
         if (plan.pfeile.some((p) => p.von === von && p.nach === nach)) return;
         pfeil(von, nach);
       };
@@ -207,6 +265,19 @@ export function Netz(props: {
         ende();
       });
     };
+  }
+
+  /** Klick oder Enter auf ein Lernziel: wählen oder, nach dem Klick auf einen Punkt, verbinden. */
+  function anklicken(id: string) {
+    if (verbinden === null) {
+      setGewaehlt(gewaehlt === id ? null : id);
+      return;
+    }
+    if (id !== verbinden) {
+      if (schonDa(verbinden, id)) return;
+      onPfeil?.(verbinden, id);
+    }
+    setVerbinden(null);
   }
 
   function schrittIcon(k: NetzKasten, i: number) {
@@ -233,12 +304,19 @@ export function Netz(props: {
     );
   }
 
+  const gewaehltKasten = gewaehlt === null ? undefined : kastenVon.get(gewaehlt);
+  const alsNaechstesWaehlbar = gewaehlt !== null && gewaehlt !== aktuellVorgabe && !status?.has(gewaehlt);
+  const nachbarn = (ids: string[]) =>
+    ids.flatMap((id) => kastenVon.get(id) ?? []).sort((a, b) => (a.schritt ?? Infinity) - (b.schritt ?? Infinity));
+  const gruppenTipp = (g: number) =>
+    [
+      t("netz.tipp_gruppe", { name: plan.gruppen[g]?.name ?? "", anzahl: String(plan.gruppen[g]?.lernziele.length ?? 0) }),
+      ...(onGruppe ? [t("netz.gruppe_oeffnen")] : []),
+    ].join("\n");
   const vonKasten = zug ? kastenVon.get(zug.von) : undefined;
   const zielKasten = zug?.ueber ? kastenVon.get(zug.ueber) : undefined;
   const { breite: B, hoehe: H } = NETZ;
   const unten = lage.richtung === "unten";
-  // Den Hinweis zu den Gesten zeigt, wer das Netz einbettet, etwa der Kopf des Plans auf der Themenseite.
-  const hinweis = zug ? t("netz.zieht", { kurz: kurz(zug.von) }) : "";
   const richtungText = richtung === "unten" ? t("netz.nach_rechts") : t("netz.nach_unten");
   return (
     <div className={`netz${gross ? " gross" : ""}`}>
@@ -258,11 +336,12 @@ export function Netz(props: {
         <button
           type="button"
           className={`plan-knopf netz-symbol${ganzerPfad ? " an" : ""}`}
-          title={t("netz.ganzer_pfad")}
+          title={t("netz.ganzer_pfad_hilfe")}
           aria-label={t("netz.ganzer_pfad")}
           aria-pressed={ganzerPfad}
           onClick={() => {
             setGanzerPfad(!ganzerPfad);
+            setPfadZeichnet(!ganzerPfad);
           }}
         >
           <Icon name="route" />
@@ -271,7 +350,7 @@ export function Netz(props: {
           <button
             type="button"
             className={`plan-knopf netz-symbol${alleGruppen ? " an" : ""}`}
-            title={t("netz.alle_gruppen")}
+            title={t("netz.alle_gruppen_hilfe")}
             aria-label={t("netz.alle_gruppen")}
             aria-pressed={alleGruppen}
             onClick={() => {
@@ -282,14 +361,13 @@ export function Netz(props: {
           </button>
         )}
         <button
+          ref={grossKnopf}
           type="button"
           className="plan-knopf netz-symbol netz-gross-knopf"
           title={gross ? t("netz.verkleinern") : t("netz.vergroessern")}
           aria-label={gross ? t("netz.verkleinern") : t("netz.vergroessern")}
           aria-pressed={gross}
-          onClick={() => {
-            setGross(!gross);
-          }}
+          onClick={grossUmschalten}
         >
           <Icon name={gross ? "close_fullscreen" : "open_in_full"} />
         </button>
@@ -305,10 +383,10 @@ export function Netz(props: {
             <button
               key={g.id}
               type="button"
-              className={`netz-gruppe${gerahmt.includes(i) ? " an" : ""}`}
-              style={{ "--f": gruppenFarbe(i) } as CSSProperties}
+              className={`netz-gruppe${!alleGruppen && gerahmt.includes(i) ? " an" : ""}`}
+              style={stilVon(i)}
               aria-pressed={tabelle === i}
-              title={onGruppe ? t("netz.gruppe_oeffnen", { name: g.name }) : g.name}
+              title={gruppenTipp(i)}
               onMouseEnter={() => {
                 zeigen(i);
               }}
@@ -335,21 +413,22 @@ export function Netz(props: {
           }}
         />
       )}
-      {onPfeil && (
-        <div className="netz-hinweis" role="status">
-          {hinweis}
-        </div>
-      )}
+      {/* Beide Sätze belegen denselben Platz. Sonst rückte das Netz beim Druck auf einen Punkt, und der Klick ginge daneben. */}
+      <div className="netz-hinweis" role="status">
+        <span className={verbindetVon === null ? "" : "weg"}>{t("netz.hinweis")}</span>
+        <span className={verbindetVon === null ? "weg" : ""}>{t("netz.zieht", { kurz: verbindetVon === null ? "" : kurz(verbindetVon) })}</span>
+      </div>
       <div className="netz-arbeit">
         <div
           className="netz-rolle"
           onClick={() => {
             setGewaehlt(null);
+            setVerbinden(null);
           }}
         >
           <div
             ref={flaeche}
-            className={`netz-flaeche${zug ? " zieht" : ""}`}
+            className={`netz-flaeche${verbindetVon !== null ? " zieht" : ""}`}
             role="group"
             aria-label={t("lernziele.plan")}
             style={{ width: lage.breite, height: lage.hoehe }}
@@ -359,8 +438,8 @@ export function Netz(props: {
                 <div
                   key={`${String(g)}-${String(j)}`}
                   className={`netz-rahmen${onGruppe ? " klickbar" : ""}`}
-                  title={onGruppe ? t("netz.gruppe_oeffnen", { name: plan.gruppen[g]?.name ?? "" }) : plan.gruppen[g]?.name}
-                  style={{ "--f": gruppenFarbe(g), left: r.l, top: r.o, width: r.r - r.l, height: r.u - r.o } as CSSProperties}
+                  title={gruppenTipp(g)}
+                  style={{ ...stilVon(g), left: r.l, top: r.o, width: r.r - r.l, height: r.u - r.o }}
                   onMouseEnter={() => {
                     zeigen(g);
                   }}
@@ -396,8 +475,27 @@ export function Netz(props: {
                   </marker>
                 ))}
               </defs>
-              {ganzerPfad &&
-                pfadStrecken(lage).map((d) => <path key={d} className="netz-weg" d={d} markerEnd="url(#netz-spitze-weg)" />)}
+              {ganzerPfad && (
+                <g
+                  className={pfadZeichnet ? "netz-zeichnet" : undefined}
+                  style={{ "--abschnitt": `${String(ABSCHNITT_DAUER)}ms` } as CSSProperties}
+                  onAnimationEnd={(e) => {
+                    if (e.target === e.currentTarget.lastElementChild && e.animationName === "netz-weg-ruht") setPfadZeichnet(false);
+                  }}
+                >
+                  {/* Der Schlüssel ist die Stelle im Pfad: Dreht die Person das Netz, läuft die Animation weiter. */}
+                  {pfadStrecken(lage).map((d, i) => (
+                    <path
+                      key={i}
+                      className="netz-weg"
+                      d={d}
+                      pathLength={1}
+                      markerEnd="url(#netz-spitze-weg)"
+                      style={{ "--stelle": i } as CSSProperties}
+                    />
+                  ))}
+                </g>
+              )}
               {lage.pfeile.map((p) => {
                 const stark = gewaehlt !== null && (p.von === gewaehlt || p.nach === gewaehlt);
                 const titel = `${kurz(p.von)} → ${kurz(p.nach)}${onPfeil ? ` · ${t("lernziele.plan_entfernen")}` : ""}`;
@@ -415,7 +513,8 @@ export function Netz(props: {
                         aria-label={titel}
                         onClick={(e) => {
                           e.stopPropagation();
-                          onPfeil(p.von, p.nach);
+                          // Der zweite Klick eines Doppelklicks träfe den Pfeil, der unter dem entfernten lag.
+                          if (e.detail < 2) onPfeil(p.von, p.nach);
                         }}
                         onKeyDown={(e) => {
                           if (e.key === "Enter" || e.key === " " || e.key === "Delete" || e.key === "Backspace") {
@@ -454,17 +553,19 @@ export function Netz(props: {
               const fest = status?.get(k.id);
               const zustand = `${k.gefestigt ? " gefestigt" : i === lage.aktuell ? " laeuft" : ""}${fest ? ` ${fest}` : ""}`;
               const naehe = nah ? (k.id === gewaehlt ? " gewaehlt" : nah.has(k.id) ? " nah" : " blass") : "";
-              const ziehen = zug
-                ? zug.von === k.id
+              const ziehen = verbindetVon !== null
+                ? verbindetVon === k.id
                   ? " zieht"
-                  : zug.ueber === k.id
+                  : zug?.ueber === k.id
                     ? " treffer"
-                    : schonDa(zug.von, k.id)
+                    : schonDa(verbindetVon, k.id)
                       ? " nein"
                       : ""
                 : "";
-              const icon = i >= 0 && lage.aktuell >= 0 && (ganzerPfad || Math.abs(i - lage.aktuell) <= 1);
-              const ganz = i >= 0 && lage.aktuell < 0 && ganzerPfad;
+              // Ticket 550: Das gewählte Lernziel und seine Nachbarn zeigen ihren Schritt auch weit weg vom aktuellen.
+              const beteiligt = k.id === gewaehlt || (nah?.has(k.id) ?? false);
+              const icon = i >= 0 && (ganzerPfad || beteiligt || (lage.aktuell >= 0 && Math.abs(i - lage.aktuell) <= 1));
+              const gruppenname = k.gruppe === null ? undefined : plan.gruppen[k.gruppe]?.name;
               const name = () => {
                 if (!onUmbenennen) return;
                 setGewaehlt(k.id);
@@ -477,7 +578,8 @@ export function Netz(props: {
                   className={`netz-ziel${zustand}${naehe}${ziehen}`}
                   style={{ left: k.x, top: k.y, width: B, height: H }}
                   title={[
-                    `${k.kurznummer} · ${k.wortlaut}`,
+                    t("netz.tipp_lernziel", { kurz: k.kurznummer, wortlaut: k.wortlaut }),
+                    ...(gruppenname === undefined ? [] : [t("netz.tipp_gehoert", { name: gruppenname })]),
                     ...(k.gefestigt ? [t("stand.retained")] : []),
                     ...(fest ? [t(fest === "erledigt" ? "netz.erledigt" : "netz.ausgelassen")] : []),
                   ].join("\n")}
@@ -486,7 +588,8 @@ export function Netz(props: {
                   aria-pressed={gewaehlt === k.id}
                   onClick={(e) => {
                     e.stopPropagation();
-                    setGewaehlt(gewaehlt === k.id ? null : k.id);
+                    // Der zweite Klick gehört zum Doppelklick, der den Namen ändert.
+                    if (e.detail < 2) anklicken(k.id);
                   }}
                   onDoubleClick={(e) => {
                     e.stopPropagation();
@@ -496,7 +599,7 @@ export function Netz(props: {
                     if (e.target !== e.currentTarget) return;
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
-                      setGewaehlt(gewaehlt === k.id ? null : k.id);
+                      anklicken(k.id);
                     }
                     if (e.key === "F2") {
                       e.preventDefault();
@@ -518,19 +621,26 @@ export function Netz(props: {
                   <span className="netz-text" lang="de">
                     <b>{k.kurznummer}</b> {k.wortlaut}
                   </span>
-                  {(icon || ganz) && schrittIcon(k, i)}
-                  {onPfeil && !zug && (
-                    <span
-                      className={`netz-plus${unten ? "" : " rechts"}`}
-                      title={t("netz.plus", { kurz: k.kurznummer })}
-                      data-plus={k.id}
+                  {icon && schrittIcon(k, i)}
+                  {onPfeil && (verbindetVon === null || verbindetVon === k.id) && (
+                    <button
+                      type="button"
+                      className={`netz-punkt${unten ? "" : " rechts"}`}
+                      title={t("netz.punkt", { kurz: k.kurznummer })}
+                      aria-label={t("netz.punkt", { kurz: k.kurznummer })}
+                      aria-pressed={verbinden === k.id}
+                      data-punkt={k.id}
                       onPointerDown={zugBeginnen(k.id)}
-                      onClick={(e) => {
+                      onDoubleClick={(e) => {
                         e.stopPropagation();
                       }}
-                    >
-                      <Icon name="add" />
-                    </span>
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        // Nach einem Ziehen folgt noch ein Klick. Von der Tastatur kommt er mit `detail` 0.
+                        if (e.detail !== 0 && gezogen.current) return;
+                        setVerbinden(verbinden === k.id ? null : k.id);
+                      }}
+                    />
                   )}
                   {umbenennen === k.id && onUmbenennen && (
                     <NameFeld
@@ -548,6 +658,7 @@ export function Netz(props: {
         </div>
         {liste && onPfad && (
           <PfadListe
+            stilVon={stilVon}
             folge={lage.folge}
             plan={plan}
             kurz={kurz}
@@ -565,6 +676,94 @@ export function Netz(props: {
           />
         )}
       </div>
+      {gewaehltKasten && wahlDa && umbenennen === null && alsFenster && alsNaechstesWaehlbar && props.alsNaechstes && (
+        <div className="netz-wahl" role="group" aria-label={t("netz.gewaehlt")}>
+          <span lang="de">
+            <b>{gewaehltKasten.kurznummer}</b> {gewaehltKasten.wortlaut}
+          </span>
+          <AlsNaechstesWahl
+            gewaehlt={gewaehltKasten}
+            fehlend={nachbarn(plan.pfeile.filter((p) => p.nach === gewaehlt).map((p) => p.von)).filter(
+              (k) => status?.get(k.id) !== "erledigt" && !props.alsNaechstes?.sitzt(k.id),
+            )}
+            lernbar={(k) => k.id !== aktuellVorgabe && !status?.has(k.id)}
+            alsNaechstes={props.alsNaechstes}
+            waehlen={(id) => {
+              setGewaehlt(id);
+              insBild(id);
+            }}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface AlsNaechstes {
+  lernziel: string | null;
+  setzen: (id: string | null) => void;
+  /** Ob das Lernziel ohne Hilfe sitzt. Eine Grundlage, die nicht sitzt, fehlt. */
+  sitzt: (id: string) => boolean;
+}
+
+/**
+ * Ticket 553: "Als Nächstes lernen" am gewählten Lernziel. `fehlend`: seine Grundlagen, die noch nicht sitzen. Die Zeile
+ * nennt sie und bietet an, die erste zuerst zu lernen, wenn sie noch offen im Plan steht.
+ */
+function AlsNaechstesWahl(props: {
+  gewaehlt: NetzKasten;
+  fehlend: NetzKasten[];
+  lernbar: (k: NetzKasten) => boolean;
+  alsNaechstes: AlsNaechstes;
+  waehlen: (id: string) => void;
+}) {
+  const t = useT();
+  const { gewaehlt, fehlend, alsNaechstes } = props;
+  const zuerst = fehlend.find(props.lernbar);
+  return (
+    <div className="netz-als-naechstes">
+      {alsNaechstes.lernziel === gewaehlt.id ? (
+        <p role="status">
+          {t("netz.kommt_danach")}{" "}
+          <button
+            type="button"
+            className="link"
+            onClick={() => {
+              alsNaechstes.setzen(null);
+            }}
+          >
+            {t("netz.wahl_zuruecknehmen")}
+          </button>
+        </p>
+      ) : (
+        <button
+          type="button"
+          className="plan-knopf"
+          title={t("netz.springen_hilfe", { kurz: gewaehlt.kurznummer, wortlaut: gewaehlt.wortlaut })}
+          onClick={() => {
+            alsNaechstes.setzen(gewaehlt.id);
+          }}
+        >
+          {t("netz.als_naechstes")}
+        </button>
+      )}
+      {fehlend.length > 0 && (
+        <p className="netz-warnung">
+          {t("netz.grundlage_fehlt", { grundlagen: fehlend.map((k) => `${k.kurznummer} ${k.wortlaut}`).join(", ") })}{" "}
+          {zuerst && (
+            <button
+              type="button"
+              className="link"
+              onClick={() => {
+                alsNaechstes.setzen(zuerst.id);
+                props.waehlen(zuerst.id);
+              }}
+            >
+              {t("netz.zuerst_lernen", { kurz: zuerst.kurznummer })}
+            </button>
+          )}
+        </p>
+      )}
     </div>
   );
 }
@@ -611,8 +810,8 @@ function NameFeld(props: { wortlaut: string; fertig: (neu: string | null) => voi
 }
 
 /**
- * Der Pfad als Liste. Ein Lernziel wandert durch Ziehen, mit den Pfeiltasten oder mit Klick erst auf seine Zeile und dann
- * auf die Zeile am neuen Platz. Kommt ein Schritt vor seiner Grundlage, warnt die Zeile und "Nach Grundlagen ordnen"
+ * Der Pfad als Liste. Ein Lernziel wandert durch Ziehen oder mit den Pfeiltasten, ein Klick verschiebt nichts (Ticket 550,
+ * entschieden am 27.12.2026 vom Gründer). Kommt ein Schritt vor seiner Grundlage, warnt die Zeile und "Nach Grundlagen ordnen"
  * erscheint. Auf der Themenseite ist kein Schritt fest, der Plan gilt für künftige Sessions. In der Session sind die
  * Lernziele erledigter und ausgelassener Stücke fest (Ticket 223), die übrigen lassen sich herausnehmen, und Lernziele des
  * Themas ausserhalb der Session stehen unter der Liste zum Hinzuholen.
@@ -620,6 +819,7 @@ function NameFeld(props: { wortlaut: string; fertig: (neu: string | null) => voi
 function PfadListe(props: {
   folge: string[];
   plan: Lernzielplan;
+  stilVon: (gruppe: number) => CSSProperties;
   kurz: (id: string) => string;
   wortlaut: (id: string) => string;
   aktuell: number;
@@ -637,7 +837,6 @@ function PfadListe(props: {
   const [entfernen, setEntfernen] = useState<{ id: string; rueckfrage: boolean } | null>(null);
   const fest = (id: string) => props.fest?.has(id) ?? false;
   const offen = folge.filter((id) => !fest(id)).length;
-  const [gepackt, setGepackt] = useState<string | null>(null);
   const [ziehen, setZiehen] = useState<string | null>(null);
   const [ablage, setAblage] = useState<{ id: string; nach: boolean } | null>(null);
   const gruppeVon = new Map<string, number>();
@@ -658,6 +857,13 @@ function PfadListe(props: {
       document.querySelector<HTMLElement>(`[data-reihe="${id}"]`)?.focus();
     }, 0);
   }
+  /** Legt `id` vor oder hinter ein anderes Lernziel. */
+  function ablegen(id: string, ziel: { id: string; nach: boolean }) {
+    const platz = folge.indexOf(ziel.id);
+    if (id !== ziel.id) setzen(id, platz + (ziel.nach ? 1 : 0) - (folge.indexOf(id) < platz ? 1 : 0));
+  }
+  const liste = useRef<HTMLDivElement>(null);
+  useHalten(liste, { darf: (id) => !fest(id), zeigen: setAblage, ablegen });
   const halb = (e: DragEvent<HTMLElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
     return e.clientY > r.top + r.height / 2;
@@ -683,14 +889,15 @@ function PfadListe(props: {
           <Icon name="close" />
         </button>
       </div>
-      <div className="netz-leise">{t("netz.pfad_hinweis")}</div>
+      <div className="netz-leise mit-maus">{t("netz.pfad_hinweis")}</div>
+      <div className="netz-leise mit-finger">{t("netz.pfad_hinweis_finger")}</div>
+      <div role="list" ref={liste}>
       {folge.map((id, i) => {
         const g = gruppeVon.get(id);
         const vorher = zuFrueh(folge, plan.pfeile, id);
         const klasse = [
           "netz-reihe",
           i === props.aktuell ? "jetzt" : "",
-          gepackt === id ? "gepackt" : "",
           ablage?.id === id ? (ablage.nach ? "nach" : "vor") : "",
           fest(id) ? "fest" : "",
         ]
@@ -701,32 +908,17 @@ function PfadListe(props: {
           <div
             data-reihe={id}
             className={klasse}
-            style={{ "--f": g === undefined ? "var(--rand)" : farbe(g) } as CSSProperties}
+            style={g === undefined ? undefined : props.stilVon(g)}
             title={g === undefined ? undefined : plan.gruppen[g]?.name}
             tabIndex={0}
-            role="button"
+            role="listitem"
             aria-label={`${String(i + 1)}. ${kurz(id)} ${props.wortlaut(id)}`}
-            aria-pressed={gepackt === id}
-            aria-disabled={fest(id) || undefined}
             draggable={!fest(id)}
-            onClick={() => {
-              if (gepackt === null) {
-                if (!fest(id)) setGepackt(id);
-              }
-              else {
-                if (gepackt !== id) setzen(gepackt, i);
-                setGepackt(null);
-              }
-            }}
             onKeyDown={(e) => {
               const d = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
-              if (d !== 0) {
-                e.preventDefault();
-                setzen(id, i + d);
-              } else if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                e.currentTarget.click();
-              }
+              if (d === 0) return;
+              e.preventDefault();
+              setzen(id, i + d);
             }}
             onDragStart={(e) => {
               setZiehen(id);
@@ -746,7 +938,7 @@ function PfadListe(props: {
               const s = ziehen;
               setZiehen(null);
               setAblage(null);
-              if (s && s !== id) setzen(s, i + (halb(e) ? 1 : 0) - (folge.indexOf(s) < i ? 1 : 0));
+              if (s) ablegen(s, { id, nach: halb(e) });
             }}
           >
             <span className="netz-reihe-nr">{String(i + 1)}</span>
@@ -800,6 +992,7 @@ function PfadListe(props: {
           </Fragment>
         );
       })}
+      </div>
       {onHinzuholen && props.hinzu.length > 0 && (
         <>
           <div className="netz-leise">{t("netz.hinzuholen")}</div>
@@ -883,7 +1076,7 @@ function Zuordnung(props: { ziele: Lernziel[]; plan: Lernzielplan; onGruppe: (id
           <div
             key={g.id}
             className={`netz-spalte${ablage === g.id ? " ablage" : ""}`}
-            style={{ "--f": farbe(i) } as CSSProperties}
+            style={gruppenStil(i)}
             role="list"
             aria-label={g.name}
             onDragOver={(e) => {

@@ -11,7 +11,6 @@ import {
 } from "./api";
 import { VerlinktVonAbschnitt } from "./Verlinkt";
 import { KASTEN, lernzielPlan, pfeilUmschalten, planStand, schrittSetzen, type PlanKasten } from "./lernzielplan";
-import { Info } from "./Rahmenfelder";
 import { Netz } from "./Netz";
 import { gruppeSetzen, pfadSetzen } from "./netzgesten";
 import { useRueckgaengig } from "./rueckgaengig";
@@ -24,6 +23,9 @@ import { Loeschen } from "./Loeschen";
 /** Ein Klick in der Spalte "Wichtig" schaltet zur nächsten Stufe, wie im Mockup: niedrig, normal, hoch, niedrig. */
 export const NAECHSTE: Record<Prioritaet, Prioritaet> = { niedrig: "normal", normal: "hoch", hoch: "niedrig" };
 
+/** Ticket 559: So viele Lernziele zeigt die Themenseite, bis die Person alle anzeigt. */
+const HOECHSTENS = 15;
+
 /**
  * Abschnitt "Lernziele" der Themenseite wie im Mockup (Ticket 35): pro Lernziel Kurznummer, Wortlaut mit "Daran
  * erkennst du es", Stand, Priorität in der Spalte "Wichtig" und der Haken "Kann ich". Der Knopf "Plan" klappt den
@@ -32,6 +34,8 @@ export const NAECHSTE: Record<Prioritaet, Prioritaet> = { niedrig: "normal", nor
  * erkennst du es". Ticket 245: Dort steht auch der Schalter "Aufgabe"; die Zeile zeigt eine eingestellte Aufgabe nur als
  * kleines Icon mit Tooltip, ohne eigene Spalte. `geaendert` meldet die Lernziele nach jedem Laden und jeder Änderung,
  * die Themenseite rechnet daraus die Minuten bis alles sitzt. Ticket 274: Das "+" im Kopf öffnet `LernzieleErgaenzen`.
+ * Ticket 551: Die Priorität steht als Wort wie in `GrosseListe`. Der Wortlaut ist auf zwei Zeilen gekürzt, ein Klick
+ * darauf zeigt ihn ganz und dazu "Daran erkennst du es". Ticket 559: Ab dem 16. Lernziel ist die Liste gekürzt, der Plan zeigt immer alle.
  */
 export function Lernziele(props: {
   themaId: string;
@@ -39,6 +43,10 @@ export function Lernziele(props: {
   melden?: (text: string, stoerung?: boolean) => void;
   /** Ticket 101: Ein Link zeigt auf dieses Lernziel. Die Liste scrollt dorthin und hebt die Zeile hervor. */
   gezeigt?: string;
+  /** Ticket 570: Mit diesem Lernziel beginnt der Startkasten, die Zeile sagt es. */
+  naechstes?: string | undefined;
+  /** Ticket 570: meldet den Plan nach dem Laden und jeder Änderung. */
+  planGeaendert?: (plan: Lernzielplan) => void;
 }) {
   const t = useT();
   const [ziele, setZiele] = useState<Lernziel[] | null>(null);
@@ -49,6 +57,11 @@ export function Lernziele(props: {
   const [planOffen, setPlanOffen] = useState(false);
   // Ticket 224: das Lernziel, dessen Wortlaut die Person gerade ändert.
   const [bearbeitet, setBearbeitet] = useState<string | null>(null);
+  // Ticket 551: die Lernziele, die ihren ganzen Wortlaut und "Daran erkennst du es" zeigen.
+  const [offen, setOffen] = useState<string[]>([]);
+  const [alleZeigen, setAlleZeigen] = useState(false);
+  // Ticket 559: neu angelegte und bearbeitete Lernziele, sie bleiben auch in der gekürzten Liste stehen.
+  const [festgehalten, setFestgehalten] = useState<string[]>([]);
   // Ticket 274: das Fenster hinter dem "+", in dem die Person Lernziele ergänzt.
   const [ergaenzen, setErgaenzen] = useState(false);
   const { geaendert } = props;
@@ -58,12 +71,15 @@ export function Lernziele(props: {
     void lernzieleLaden(props.themaId).then((ergebnis) => {
       if (!aktuell) return;
       if (ergebnis.ok) setZiele(ergebnis.wert);
-      else setFehler(true);
+      else {
+        setFehler(true);
+        geaendert?.([]);
+      }
     });
     return () => {
       aktuell = false;
     };
-  }, [props.themaId]);
+  }, [props.themaId, geaendert]);
 
   useEffect(() => {
     let aktuell = true;
@@ -94,6 +110,8 @@ export function Lernziele(props: {
     return true;
   }
 
+  const gekuerzt = (ziele ?? []).filter((l, i) => i < HOECHSTENS || l.id === props.gezeigt || festgehalten.includes(l.id));
+
   return (
     <>
     <section className="flaeche" aria-labelledby="lernziele-titel">
@@ -104,14 +122,14 @@ export function Lernziele(props: {
         {ziele && (
           <button
             type="button"
-            className="symbol"
+            className="kasten-plus"
             title={t("lernziele.ergaenzen")}
             aria-label={t("lernziele.ergaenzen")}
             onClick={() => {
               setErgaenzen(true);
             }}
           >
-            <Icon name="add" groesse={18} />
+            <Icon name="add" groesse={20} />
           </button>
         )}
         {ziele && ziele.length > 0 && (
@@ -139,6 +157,7 @@ export function Lernziele(props: {
           themaId={props.themaId}
           ziele={ziele}
           melden={props.melden}
+          geaendert={props.planGeaendert}
           umbenennen={(id, wortlaut) => {
             const z = ziele.find((l) => l.id === id);
             if (z) void aendern(id, { wortlaut, erkennbarAn: z.erkennbarAn });
@@ -157,7 +176,7 @@ export function Lernziele(props: {
             <span title={t("lernziele.kann_ich_hilfe")}>{t("lernziele.kann_ich")}</span>
           </div>
           <ol className="lernziel-liste">
-            {ziele.map((l) => (
+            {(alleZeigen ? ziele : gekuerzt).map((l) => (
               <li
                 key={l.id}
                 className={l.id === props.gezeigt ? "lernziel-reihe gezeigt" : "lernziel-reihe"}
@@ -179,8 +198,20 @@ export function Lernziele(props: {
                   />
                 ) : (
                   <div className="lernziel-inhalt">
-                    <span>
-                      {l.wortlaut}
+                    {l.id === props.naechstes && <span className="lernziel-dran">{t("start.als_naechstes")}</span>}
+                    <div className="lernziel-zeilenkopf">
+                      <button
+                        type="button"
+                        className="lernziel-klappe"
+                        aria-expanded={offen.includes(l.id)}
+                        aria-controls={`erkennbar-${l.id}`}
+                        onClick={() => {
+                          setOffen((alt) => (alt.includes(l.id) ? alt.filter((id) => id !== l.id) : [...alt, l.id]));
+                        }}
+                      >
+                        <span className="lernziel-titel">{l.wortlaut}</span>
+                        <Icon name="expand_more" groesse={16} />
+                      </button>
                       <span className="lernziel-marke">{t(`lernziele.denkstufe.${l.denkstufe}`)}</span>
                       {l.aufgabe && (
                         <span className="lernziel-aufgabe" role="img" title={t("lernziele.aufgabe_an")} aria-label={t("lernziele.aufgabe_an")}>
@@ -194,12 +225,13 @@ export function Lernziele(props: {
                         aria-label={t("lernziele.bearbeiten")}
                         onClick={() => {
                           setBearbeitet(l.id);
+                          setFestgehalten((alt) => [...alt, l.id]);
                         }}
                       >
                         <Icon name="edit" groesse={14} />
                       </button>
-                    </span>
-                    <span className="lernziel-erkennbar">
+                    </div>
+                    <span id={`erkennbar-${l.id}`} className="lernziel-erkennbar" hidden={!offen.includes(l.id)}>
                       {t("lernziele.erkennbar", {
                         text: l.erkennbarAn === "" ? t("lernziele.erkennbar_offen") : l.erkennbarAn,
                       })}
@@ -210,7 +242,7 @@ export function Lernziele(props: {
                 <span className={`stand stand-${l.stand}`}>{t(`stand.${l.stand}`)}</span>
                 <button
                   type="button"
-                  className={`prioritaet prioritaet-${l.prioritaet}`}
+                  className={`wort-prioritaet wort-${l.prioritaet}`}
                   title={t("lernziele.wichtig_knopf", { stufe: t(`prioritaet.${l.prioritaet}`) })}
                   aria-label={`${t("lernziele.wichtig")}: ${t(`prioritaet.${l.prioritaet}`)}`}
                   onClick={() => void aendern(l.id, { prioritaet: NAECHSTE[l.prioritaet] })}
@@ -230,6 +262,18 @@ export function Lernziele(props: {
           </ol>
         </div>
       )}
+      {ziele && gekuerzt.length < ziele.length && (
+        <button
+          type="button"
+          className="leiser-link"
+          aria-expanded={alleZeigen}
+          onClick={() => {
+            setAlleZeigen(!alleZeigen);
+          }}
+        >
+          {alleZeigen ? t("start.weniger") : t("lernziele.alle_anzeigen", { anzahl: String(ziele.length) })}
+        </button>
+      )}
     </section>
     {/* Ausserhalb des Abschnitts, damit die Liste des Fensters nicht zu den Lernzielen des Themas zählt. */}
     {ergaenzen && (
@@ -240,6 +284,8 @@ export function Lernziele(props: {
         }}
         gespeichert={(alle) => {
           setErgaenzen(false);
+          const bisher = new Set(ziele?.map((l) => l.id));
+          setFestgehalten((alt) => [...alt, ...alle.filter((l) => !bisher.has(l.id)).map((l) => l.id)]);
           setZiele(alle);
         }}
       />
@@ -365,9 +411,10 @@ function Plan(props: {
   melden?: ((text: string, stoerung?: boolean) => void) | undefined;
   /** Ticket 301: Doppelklick im Netz ändert den Namen eines Lernziels. */
   umbenennen: (id: string, wortlaut: string) => void;
+  geaendert: ((plan: Lernzielplan) => void) | undefined;
 }) {
   const t = useT();
-  const { themaId, ziele, melden } = props;
+  const { themaId, ziele, melden, geaendert } = props;
   // `undefined` bis geladen, `null` wenn das Laden scheiterte: Dann zeigt die Seite den Plan aus den Grundlagen.
   const [geladen, setGeladen] = useState<Themenplan | null | undefined>(undefined);
   // Ticket 301: die Stände vor den letzten Änderungen am Plan, für den Pfeil zurück. Nur in dieser Ansicht.
@@ -383,6 +430,10 @@ function Plan(props: {
     };
     // Neue Lernziele bringen neue Kästen und Pfeile mit, darum lädt der Plan mit der Liste neu.
   }, [themaId, ziele.length]);
+
+  useEffect(() => {
+    if (geladen) geaendert?.(geladen);
+  }, [geladen, geaendert]);
 
   if (geladen === undefined) return null;
   const plan = lernzielPlan(ziele, geladen, geladen ? !geladen.wieVorschlag : false);
@@ -440,16 +491,13 @@ function Plan(props: {
 
   return (
     <div className="lernziel-plan">
-      <div className="lernziel-plan-kopf">
-        <span>
-          {t("lernziele.plan_hinweis")} <Info text={t("lernziele.plan_titel")} />
-        </span>
-        {plan.bearbeitet && (
+      {plan.bearbeitet && (
+        <div className="lernziel-plan-kopf">
           <button type="button" onClick={() => void aendern(stand, zuruecksetzen)}>
             {t("lernziele.plan_zuruecksetzen")}
           </button>
-        )}
-      </div>
+        </div>
+      )}
       <Netz
         ziele={imNetz}
         plan={stand}

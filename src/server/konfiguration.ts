@@ -19,6 +19,11 @@ const umgebungSchema = z.object({
    */
   HOST: z.string().min(1).default("127.0.0.1"),
   /**
+   * Ticket 541: Name oder Adresse des einen Vermittlers (Reverse Proxy) vor dem Server, etwa `caddy`. Nur in Verbindungen
+   * von ihm zählt die Login-Bremse die Adresse aus `x-forwarded-for`. Ohne Angabe glaubt der Server diesem Kopf nie.
+   */
+  VERTRAUTER_VERMITTLER: z.string().optional(),
+  /**
    * Adresse, unter der ein Handy den Server erreicht, für den QR-Code von "Foto vom Handy" (Ticket 505). Im WLAN etwa
    * `http://192.168.1.20:3000`. Ohne Angabe gilt die Adresse, unter der die Person Turned am Computer geöffnet hat.
    */
@@ -90,6 +95,9 @@ const umgebungSchema = z.object({
     .default("Europe/Zurich")
     .refine(zeitzoneGueltig, { error: "KOSTENLIMIT_ZEITZONE ist keine IANA-Zeitzone wie Europe/Zurich" }),
 });
+
+/** Die Namen aller Einstellungen, die `konfigurationPruefen` kennt. */
+export const EINSTELLUNGEN = Object.keys(umgebungSchema.shape);
 
 function zeitzoneGueltig(zone: string): boolean {
   try {
@@ -250,25 +258,40 @@ export function cohereSchluessel(umgebung: Partial<Record<string, string>>): str
   return leerAlsFehlend(umgebung.COHERE_API_KEY) ?? null;
 }
 
+/** Geheimnisse, die turned beim ersten Start selbst erzeugt, mit dem, was ohne sie nicht mehr lesbar ist. */
+const GEHEIMNISSE = {
+  BETTER_AUTH_SECRET: "die in der Verwaltung eingetragenen API-Schlüssel",
+  SCHLUESSEL_GEHEIMNIS: "die eigenen API-Schlüssel der Personen",
+} as const;
+
 /**
  * Lädt `datei` in `umgebung`, ohne die übrigen Werte zu prüfen. Ein Wert aus der Umgebung gilt vor dem aus der Datei.
- * Fehlt `BETTER_AUTH_SECRET` in beiden, erzeugt turned ein zufälliges Geheimnis und hängt es an `datei` an, so bleibt es
- * nach einem Neustart gleich (Ticket 70). Es liegt also nur in `.env` oder in der Umgebung, nie in der Datenbank: Aus ihm
- * leitet turned den Schlüssel ab, mit dem die API-Schlüssel in der Datenbank verschlüsselt sind.
+ * Fehlt eines der `GEHEIMNISSE` in beiden, erzeugt turned ein zufälliges und hängt es an `datei` an, so bleibt es nach
+ * einem Neustart gleich (Ticket 70, für `SCHLUESSEL_GEHEIMNIS` Ticket 590). Es liegt also nur in `.env` oder in der
+ * Umgebung, nie in der Datenbank: Aus ihm leitet turned den Schlüssel ab, mit dem die API-Schlüssel in der Datenbank
+ * verschlüsselt sind.
  * `ENV_DATEI` nennt einen anderen Ort der Datei (Ticket 417): Im Container liegt sie im Volume der Daten, sonst ginge
  * das erzeugte Geheimnis mit dem Container verloren.
  */
 export function umgebungLaden(datei = process.env.ENV_DATEI ?? ".env", umgebung: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const vorhanden = existsSync(datei) ? readFileSync(datei, "utf8") : "";
-  for (const [name, wert] of Object.entries(parseEnv(vorhanden))) umgebung[name] ??= wert;
-  if (leerAlsFehlend(umgebung.BETTER_AUTH_SECRET) === undefined) {
+  const ausDatei: NodeJS.Dict<string> = existsSync(datei) ? parseEnv(readFileSync(datei, "utf8")) : {};
+  for (const [name, wert] of Object.entries(ausDatei)) umgebung[name] ??= wert;
+  for (const [name, brauchtEs] of Object.entries(GEHEIMNISSE)) {
+    if (leerAlsFehlend(umgebung[name]) !== undefined) continue;
+    // Eine leere Zeile in der .env neben compose.yaml verdeckte sonst das Geheimnis im Volume, und jeder Start erzeugte ein neues.
+    const gespeichert = leerAlsFehlend(ausDatei[name]);
+    if (gespeichert !== undefined) {
+      umgebung[name] = gespeichert;
+      continue;
+    }
     // 32 zufällige Byte, als base64url 43 Zeichen ohne Sonderzeichen, die in .env eine Bedeutung hätten.
     const geheimnis = randomBytes(32).toString("base64url");
+    const vorhanden = existsSync(datei) ? readFileSync(datei, "utf8") : "";
     const trenner = vorhanden === "" || vorhanden.endsWith("\n") ? "" : "\n";
-    appendFileSync(datei, `${trenner}BETTER_AUTH_SECRET=${geheimnis}\n`, { mode: 0o600 });
-    umgebung.BETTER_AUTH_SECRET = geheimnis;
+    appendFileSync(datei, `${trenner}${name}=${geheimnis}\n`, { mode: 0o600 });
+    umgebung[name] = geheimnis;
     console.log(
-      `BETTER_AUTH_SECRET fehlte: neu erzeugt und in ${datei} gespeichert. Sichere diese Datei, ohne das Geheimnis sind eingetragene API-Schlüssel nicht mehr lesbar.`,
+      `${name} fehlte: neu erzeugt und in ${datei} gespeichert. Sichere diese Datei, ohne das Geheimnis sind ${brauchtEs} nicht mehr lesbar. War vorher eines gesetzt, trag es dort wieder ein.`,
     );
   }
   return umgebung;

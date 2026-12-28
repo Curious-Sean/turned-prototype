@@ -240,7 +240,8 @@ export async function sessionUmziehen(tx: AppDb, personId: string, s: SessionMit
     }
     await konzepteUmziehen(tx, s, { themaId });
     await themaWechseln(tx, dokumente.map((d) => d.id), themaId);
-    await tx.update(session).set({ themaId }).where(eq(session.id, s.id));
+    // Ticket 577: Mit dem Thema verlässt sie auch dessen Ordner.
+    await tx.update(session).set({ themaId, ordnerId: null }).where(eq(session.id, s.id));
   });
   return true;
 }
@@ -275,7 +276,7 @@ export async function sessionHerausziehen(tx: AppDb, personId: string, s: Sessio
         .set(besitzerSpalten({ art: "session", sessionId: s.id }))
         .where(inArray(dokument.id, dokumente.map((d) => d.id)));
     }
-    await tx.update(session).set({ themaId: null }).where(eq(session.id, s.id));
+    await tx.update(session).set({ themaId: null, ordnerId: null }).where(eq(session.id, s.id));
   });
 }
 

@@ -45,6 +45,8 @@ export interface Einordnung {
   art: LernhandlungArt;
   /** Wie sicher der Entscheider ist, 0 bis 1. null: Die Umsetzung meldet keine Konfidenz, etwa das Lehrmodell. */
   konfidenz: number | null;
+  /** Ticket 557: was die Eingabe neben der Weiterleitung noch enthält. Der Code führt es danach aus, in dieser Reihenfolge. */
+  dazu?: ("plan" | "abweichung")[];
 }
 
 /** Eine Antwort in der Free-Recall-Schleife mit den Punkten, die vor ihr offen waren (03-lernablauf.md, "Hinweise"). */
@@ -148,20 +150,22 @@ Die Nachricht nennt Turnys offene Frage und die Eingabe der Person. Wähle in je
 - "frage_unklar": Sie versteht nicht, wonach die offene Frage fragt.
 - "plan": ein Wunsch, was sie lernt oder in welcher Reihenfolge, etwa ein anderes Thema zuerst, etwas weglassen oder etwas genauer. Auch der Wunsch, gerade anderen Stoff zu lernen, gehört hierher.
 - "pause": der Wunsch, aufzuhören oder Pause zu machen.
-- "abweichung": Sie geht nicht auf die Frage ein, und die Eingabe zeigt klar, dass ihr gerade die Motivation zum Lernen fehlt: Sie zweifelt am Sinn, hat keine Lust auf den Weg zum Ziel, spürt Angst oder Druck oder will statt zu lernen unterhalten werden. Wähle sie nur bei einer starken Vermutung.
-- "sonstiges": alles andere, etwa ein Gruss, eine Frage zur App oder Buchstaben ohne Sinn.
+- "abweichung": Sie geht nicht auf die Frage ein, und die Eingabe zeigt klar, dass ihr gerade die Motivation zum Lernen fehlt: Sie zweifelt am Sinn, hat keine Lust auf den Weg zum Ziel, spürt Angst oder Druck oder will statt zu lernen unterhalten werden. Wähle sie nur bei einer starken Vermutung. Müdigkeit ohne Unlust ist "sonstiges".
+- "sonstiges": alles andere, etwa ein Gruss, eine Frage zur App, Buchstaben ohne Sinn, Müdigkeit ohne Unlust oder der Wunsch nach einer leichteren Frage.
 
 "versuch", ob eine Antwort einen eigenen Versuch enthält. Nur ein eigener Versuch zählt als Anlauf, der nichts brachte. Ohne Versuch gibt Turny einen Hinweis und lädt zu einer Vermutung ein.
 - "ja": Die Antwort bringt eigenen Inhalt zur Frage, auch falsch, halb oder als Vermutung.
 - "nein": Die Antwort bringt keinen eigenen Inhalt, etwa nur "weiss nicht" oder nur die Bitte um einen Hinweis oder die Lösung. Ebenso jede Eingabe, die keine Antwort ist.
 
 "diagrammart", die Art Diagramm, die eine Bitte um Visualisierung nennt:
-- "ablauf": Schritte und Entscheidungen, etwa ein Flussdiagramm.
-- "mindmap": ein Überblick über Begriffe.
-- "sequenz": wer tut was mit wem, nacheinander.
-- "einordnen": zwei Achsen, vier Felder.
-- "zeitstrahl": Reihenfolge über die Zeit.
-- "zustaende": Phasen und Übergänge.
+- "ueberblick": ein Überblicksdiagramm, ein grosses Diagramm oder eine Karte über alles.
+- "ablauf": Schritte, Entscheidungen, Kreislauf oder wer wann was tut, etwa ein Flussdiagramm oder eine Sequenz.
+- "begriffe": Begriffe und Aufbau, etwa eine Mindmap, eine Hierarchie, Ebenen oder Teile.
+- "ursachen": Ursachen und Folgen, etwa ein Wirkungsnetz oder Ishikawa-Diagramm.
+- "vergleich": Vergleichen und Einordnen, etwa eine Gegenüberstellung, vier Felder oder ein Venn-Diagramm.
+- "zeit": Zeit und Zustände, etwa ein Zeitstrahl, Phasen oder Übergänge.
+- "mengen": Mengen und Verläufe aus Zahlen, etwa Balken, eine Kurve oder Anteile.
+- "eigene": Die Bitte nennt eine Form, die zu keiner anderen Art passt.
 - "keine": Die Bitte nennt keine Art, oder die Eingabe ist keine Visualisierung.
 
 "lernhandlung" und "art", wer bei der Eingabe denkt:
@@ -219,12 +223,12 @@ function auftrag(e: Eingabe): Auftrag {
 
 /**
  * Regeln für das Lehrmodell als Entscheider bei "Fundstelle prüfen" (01-architektur.md, "Entscheidungen und Klassen"),
- * Ticket 123. Der Code fragt nur bei unklarem Treffer, siehe `quellenPruefen`.
+ * Ticket 123. Der Code fragt bei unklarem Treffer und bei einer Seite in einer anderen Sprache (Ticket 507), siehe `quellenPruefen`.
  */
 export const REGELN_FUNDSTELLE = `Auftrag: prüfen, ob eine Seite eine Aussage stützt.
 Wozu: Eine Person lernt mit Turny, einem Lernbegleiter. Turny belegt Fakten mit einer Fundstelle im Material der Person, also Dokument und Seite oder Zeitmarke. Neben dem Beleg sieht die Person dein Urteil: Bei "andere_seite" öffnet ein Knopf die richtige Seite, bei "nicht_gestuetzt" steht eine Warnung. Eine Warnung an einer richtigen Fundstelle lässt sie am Material zweifeln, eine fehlende Warnung an einer falschen lässt sie einen ungestützten Fakt lernen.
 
-Die Nachricht nennt Turnys Aussage, den Text der genannten Seite und manchmal eine andere Seite, auf der mehr Wörter der Aussage stehen. Auf der genannten Seite steht nur ein Teil der Wörter der Aussage, darum entscheidest du.
+Die Nachricht nennt Turnys Aussage, den Text der genannten Seite und manchmal eine andere Seite, auf der viele Wörter der Aussage stehen. Der Code konnte die Wörter nicht klar vergleichen, weil auf der genannten Seite nur ein Teil davon steht oder weil sie eine andere Sprache hat als die Aussage. Darum entscheidest du.
 
 Lies die Seiten als Beleg: Gestützt ist eine Aussage, wenn jeder Fakt, den sie behauptet, auf der Seite steht. Dasselbe in anderen Worten zählt, ebenso gekürzt, zusammengefasst, übersetzt oder mit einem Fachwort statt der Umschreibung.
 
@@ -310,8 +314,8 @@ export const JEV_EINORDNUNG: Record<"weiterleitung" | "versuch" | "diagrammart" 
       plan: 'Ein Wunsch, was sie lernt oder in welcher Reihenfolge, etwa ein anderes Thema zuerst, etwas weglassen, etwas genauer oder gerade anderen Stoff. Beispiel: "Können wir Y weglassen?"',
       pause: 'Der Wunsch, aufzuhören oder Pause zu machen. Beispiel: "Ich hör auf."',
       abweichung:
-        'Sie geht nicht auf die Frage ein, und die Eingabe zeigt klar, dass ihr gerade die Motivation zum Lernen fehlt: Zweifel am Sinn, keine Lust auf den Weg zum Ziel, Angst oder Druck, oder sie will statt zu lernen unterhalten werden. Beispiel: "Wozu brauch ich das überhaupt?"',
-      sonstiges: 'Eine Eingabe ohne Bezug zum Stoff und ohne Wunsch zum Lernen, etwa ein Gruss, eine Frage zur App oder "asdf".',
+        'Sie geht nicht auf die Frage ein, und die Eingabe zeigt klar, dass ihr gerade die Motivation zum Lernen fehlt: Zweifel am Sinn, keine Lust auf den Weg zum Ziel, Angst oder Druck, oder sie will statt zu lernen unterhalten werden. Beispiel: "Wozu brauch ich das überhaupt?" Müdigkeit ohne Unlust gehört zu Sonstiges.',
+      sonstiges: 'Eine Eingabe, die zu keiner anderen Option passt, etwa ein Gruss, eine Frage zur App oder "asdf". Auch Müdigkeit ohne Unlust und der Wunsch nach einer leichteren Frage gehören hierher. Beispiel: "Bin müde, geht es auch einfacher?"',
     },
   },
   versuch: {
@@ -327,12 +331,14 @@ export const JEV_EINORDNUNG: Record<"weiterleitung" | "versuch" | "diagrammart" 
       "Eine Person lernt mit Turny, einem Lernbegleiter. Nennt ihre Eingabe die Art eines Diagramms, das sie sehen will? Dann zeichnet Turny gleich diese Art, sonst wählt die Person sie aus.",
     optionen: {
       keine: "Die Eingabe nennt keine Art eines Diagramms, oder sie bittet um gar kein Diagramm.",
-      ablauf: "Ein Ablauf: Schritte und Entscheidungen, etwa ein Flussdiagramm.",
-      mindmap: "Eine Mindmap: ein Überblick über Begriffe.",
-      sequenz: "Eine Sequenz: wer tut was mit wem, nacheinander.",
-      einordnen: "Eine Einordnung: zwei Achsen, vier Felder.",
-      zeitstrahl: "Ein Zeitstrahl: Reihenfolge über die Zeit.",
-      zustaende: "Zustände: Phasen und Übergänge.",
+      ueberblick: "Ein Überblicksdiagramm, ein grosses Diagramm oder eine Karte über alles.",
+      ablauf: "Ein Ablauf: Schritte, Entscheidungen, Kreislauf oder wer wann was tut, etwa ein Flussdiagramm oder eine Sequenz.",
+      begriffe: "Begriffe und Aufbau: etwa eine Mindmap, eine Hierarchie, Ebenen oder Teile.",
+      ursachen: "Ursachen und Folgen: etwa ein Wirkungsnetz oder ein Ishikawa-Diagramm.",
+      vergleich: "Vergleichen und Einordnen: etwa eine Gegenüberstellung, vier Felder oder ein Venn-Diagramm.",
+      zeit: "Zeit und Zustände: etwa ein Zeitstrahl, Phasen oder Übergänge.",
+      mengen: "Mengen und Verläufe aus Zahlen: etwa Balken, eine Kurve oder Anteile.",
+      eigene: "Die Eingabe nennt eine Form, die zu keiner anderen Art passt.",
     } satisfies Record<"keine" | DiagrammArt, string>,
   },
   art: {
@@ -475,6 +481,47 @@ function aussageZumZusammenhang(punkt: string): string {
   );
 }
 
+/** Die Absichten, die zusammen in einer Eingabe stehen können (Ticket 557). */
+export type Absicht = "antwort" | "plan" | "motivation";
+
+/** Ticket 557: die drei Ja-Nein-Aussagen an Jev zu einer Eingabe. Sie stehen für sich, mehrere können zutreffen. */
+export const JEV_ABSICHTEN: Record<Absicht, string> = {
+  antwort:
+    'Mindestens ein Satz der Eingabe beantwortet Turnys offene Frage oder versucht es, auch falsch, halb, unsicher oder am Kern vorbei. "Weiss nicht" und die Bitte um einen Hinweis zählen dazu. Eine eigene Frage nach einem Begriff, die Bitte um eine Websuche, ein Wunsch zum Lernplan und "zu schwer, geht es leichter?" ohne eigenen Inhalt zählen nicht.',
+  plan:
+    'Die Eingabe enthält einen Wunsch an Turny, den Lernplan zu ändern: einen bestimmten Lernstoff weglassen, streichen, dazunehmen, vorziehen, ans Ende schieben, als Nächstes oder genauer behandeln. Der Wunsch kann in einem einzelnen Satz nach einer Antwort stehen. Beispiele: "X brauche ich nicht, das kann weg.", "Y bitte vorziehen.", "Z möchte ich vor X üben.", "Danach lieber gleich Y." Unlust, Zweifel am Sinn und das Ende für heute sind kein solcher Wunsch.',
+  motivation:
+    "Ein Teil der Eingabe zeigt klar, dass der Person gerade die Motivation zum Lernen fehlt: Sie zweifelt am Sinn, hat keine Lust, spürt Angst oder Druck oder will statt zu lernen unterhalten werden. Der Wunsch nach einer Pause oder das Ende für heute allein zeigt das nicht, ebenso wenig Müdigkeit ohne Unlust.",
+};
+
+/** Ticket 557: ab welcher Wahrscheinlichkeit eine Absicht gilt, je Frage eigens gemessen (`npm run eval:entscheider`). */
+export const ABSICHT_AB: Record<Absicht, number> = { antwort: 0.5, plan: 0.7, motivation: 0.65 };
+
+/**
+ * Ticket 557: Jedes Ja gilt neben der Wahl. Die Antwort geht vor, dann der Plan, dann die Motivation. Ohne ein Ja bleibt
+ * die Wahl, etwa Websuche. `versuch`: Jevs Wahl, ob die Eingabe einen eigenen Versuch enthält.
+ */
+export function mitAbsichten(e: Einordnung, werte: Record<string, number>, versuch: string | undefined): Einordnung {
+  const ja = (a: Absicht) => (werte[a] ?? 0) >= ABSICHT_AB[a];
+  if (!ja("antwort") && !ja("plan") && !ja("motivation")) return e;
+  // "Keine Lust mehr, ich hör auf": Wer aufhören will, bekommt die Pause, nicht die Grobfrage.
+  if (e.weiterleitung === "pause" && !ja("antwort") && !ja("plan")) return e;
+  const alle = [
+    ...(ja("antwort") || e.weiterleitung === "antwort" ? ["antwort" as const] : []),
+    ...(ja("plan") || e.weiterleitung === "plan" ? ["plan" as const] : []),
+    ...(ja("motivation") || e.weiterleitung === "abweichung" ? ["abweichung" as const] : []),
+  ];
+  const [weiterleitung = e.weiterleitung, ...rest] = alle;
+  const dazu = rest.filter((x) => x !== "antwort");
+  return {
+    ...e,
+    weiterleitung,
+    eigenerVersuch: weiterleitung === "antwort" && (e.weiterleitung === "antwort" ? e.eigenerVersuch : versuch !== "nein"),
+    diagrammArt: null,
+    ...(dazu.length > 0 ? { dazu } : {}),
+  };
+}
+
 /** Zu welcher Lernhandlung eine Art gehört. */
 function lernhandlungDer(art: LernhandlungArt): Lernhandlung {
   const gefunden = lernhandlungSchema.options.find((l) => (ARTEN_DER_LERNHANDLUNG[l] as readonly string[]).includes(art));
@@ -484,7 +531,8 @@ function lernhandlungDer(art: LernhandlungArt): Lernhandlung {
 
 /**
  * Ticket 261: Jev, solange ein Jev-Schlüssel von turned eingerichtet ist, sonst das Lehrmodell allein. `jevAn` fragt bei
- * jedem Aufruf, so gilt ein Schlüssel, den der Administrator einträgt oder löscht, ohne Neustart.
+ * jedem Aufruf mit der Person, so gilt ein Schlüssel, den der Administrator einträgt oder löscht, ohne Neustart.
+ * Wer über das ChatGPT-Abo läuft, bekommt das Lehrmodell (Ticket 584).
  */
 export function entscheiderJeNachJev({
   mitJev,
@@ -493,16 +541,16 @@ export function entscheiderJeNachJev({
 }: {
   mitJev: Entscheider;
   lehrmodell: Entscheider;
-  jevAn: () => Promise<boolean>;
+  jevAn: (personId: string) => Promise<boolean>;
 }): Entscheider {
-  const dran = async () => ((await jevAn()) ? mitJev : lehrmodell);
+  const dran = async (personId: string) => ((await jevAn(personId)) ? mitJev : lehrmodell);
   return {
-    einordnen: async (e) => (await dran()).einordnen(e),
-    fortschrittBeurteilen: async (f) => (await dran()).fortschrittBeurteilen?.(f) ?? null,
+    einordnen: async (e) => (await dran(e.personId)).einordnen(e),
+    fortschrittBeurteilen: async (f) => (await dran(f.personId)).fortschrittBeurteilen?.(f) ?? null,
     punkteBeurteilen: async (lage, punkte, wer) =>
-      (await dran()).punkteBeurteilen?.(lage, punkte, wer) ?? { punkte: punkte.map(() => null), begruendung: null },
-    verratPruefen: async (f) => (await dran()).verratPruefen?.(f) ?? null,
-    zusammenhangVerlangt: async (frage, punkte, wer) => (await dran()).zusammenhangVerlangt?.(frage, punkte, wer) ?? punkte.map(() => true),
+      (await dran(wer.personId)).punkteBeurteilen?.(lage, punkte, wer) ?? { punkte: punkte.map(() => null), begruendung: null },
+    verratPruefen: async (f) => (await dran(f.personId)).verratPruefen?.(f) ?? null,
+    zusammenhangVerlangt: async (frage, punkte, wer) => (await dran(wer.personId)).zusammenhangVerlangt?.(frage, punkte, wer) ?? punkte.map(() => true),
   };
 }
 
@@ -519,8 +567,7 @@ function amLimitStoppen(fehler: unknown): void {
  * steht als Konfidenz an der Einordnung.
  */
 export function entscheiderMitJev({ jev, lehrmodell, schwelle }: { jev: Jev; lehrmodell: Entscheider; schwelle: number }): Entscheider {
-  const vonJev = async (e: Eingabe): Promise<Einordnung | null> => {
-    const w = await jev.waehlen(lageDerEingabe(e), JEV_EINORDNUNG, e);
+  const ausWahlen = (w: Record<string, Wahl>): Einordnung | null => {
     // "versuch" zählt nur bei einer Antwort, "diagrammart" nur bei einer Visualisierung. Ist Jev bei der Art des
     // Diagramms unsicher, wählt die Person sie selbst aus; das Lehrmodell braucht es dafür nicht.
     const weiterleitung = weiterleitungSchema.parse(w.weiterleitung?.wahl);
@@ -540,12 +587,22 @@ export function entscheiderMitJev({ jev, lehrmodell, schwelle }: { jev: Jev; leh
   };
   return {
     einordnen: async (e) => {
-      const eingeordnet = await vonJev(e).catch((fehler: unknown) => {
-        amLimitStoppen(fehler);
-        console.warn("Jev konnte die Eingabe nicht einordnen, das Lehrmodell übernimmt:", fehler);
-        return null;
-      });
-      return eingeordnet ?? lehrmodell.einordnen(e);
+      const lage = lageDerEingabe(e);
+      const [wahlen, absichten] = await Promise.all([
+        jev.waehlen(lage, JEV_EINORDNUNG, e).catch((fehler: unknown) => {
+          amLimitStoppen(fehler);
+          console.warn("Jev konnte die Eingabe nicht einordnen, das Lehrmodell übernimmt:", fehler);
+          return null;
+        }),
+        // Ticket 557: Fällt Jev hier aus, gilt nur die Wahl.
+        jev.bewerten(lage, JEV_ABSICHTEN, e).catch((fehler: unknown) => {
+          amLimitStoppen(fehler);
+          console.warn("Jev konnte nicht prüfen, ob mehrere Absichten in der Eingabe stehen, es gilt nur die Wahl:", fehler);
+          return {};
+        }),
+      ]);
+      const eingeordnet = (wahlen && ausWahlen(wahlen)) ?? (await lehrmodell.einordnen(e));
+      return mitAbsichten(eingeordnet, absichten, wahlen?.versuch?.wahl);
     },
     fortschrittBeurteilen: async (f) => {
       try {

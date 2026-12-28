@@ -9,7 +9,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import { schritt, schrittLernziel, session, sessionLernziel } from "./db/schema";
 import { type Angemeldet, eingabeLesen, idPflicht } from "./http";
-import { lageLesen, stueckeAusReihe } from "./plan";
+import { lageLesen, stueckeAusReihe, type Lage } from "./plan";
 import { lernzieleLesen } from "./lernziele";
 import { sessionLesen } from "./sessions";
 import { personOrdnet, themenplanLesen } from "./themenplan";
@@ -54,7 +54,15 @@ async function pfadSetzen(tx: AppDb, personId: string, sessionId: string, eingab
   }
   const stuecke = stueckeAusReihe(folge, themenplan, ersatzName);
 
-  await schritteSchreiben(tx, { personId, sessionId }, { vorn, offen, hinten }, stuecke, themenplan);
+  // Das laufende Stück behält seine Zeile, die Frage darin ist noch offen.
+  const neu = planAusStuecken(lage, { vorn, hinten }, stuecke, themenplan.pfeile, (i) => (i === 0 ? "laeuft" : "offen"));
+  const laufend = offen.find((p) => p.status === "laeuft")?.nr ?? null;
+  const vergeben = new Set(laufend === null ? [] : [laufend]);
+  await planSchreiben(tx, { personId, sessionId }, plan, [
+    ...neu.vorn.map((p, i) => ({ schritt: p, alt: vorn[i]?.nr ?? null })),
+    ...neu.mitte.map((p, i) => ({ schritt: p, alt: i === 0 ? laufend : zeileVon(p, offen, vergeben) })),
+    ...neu.hinten.map((p, i) => ({ schritt: p, alt: hinten[i]?.nr ?? null })),
+  ]);
 
   const heraus = [...bisher].filter((id) => !folge.includes(id));
   const hinzu = folge.filter((id) => !bisher.has(id));
@@ -69,62 +77,104 @@ async function pfadSetzen(tx: AppDb, personId: string, sessionId: string, eingab
   return (await sessionLesen(tx, sessionId)) ?? "nicht_gefunden";
 }
 
-/**
- * Schreibt die Stücke: erledigte vorn, die neuen offenen, ausgelassene hinten, wie im Planmodus. Die offenen Zeilen werden
- * der Reihe nach wiederverwendet, die laufende zuerst, so behalten Versuche und Gespräch ihren Schritt.
- */
-async function schritteSchreiben(
-  tx: AppDb,
-  ort: { personId: string; sessionId: string },
-  alt: { vorn: PlanSchritt[]; offen: PlanSchritt[]; hinten: PlanSchritt[] },
-  stuecke: ReturnType<typeof stueckeAusReihe>,
-  themenplan: Lernzielplan,
-): Promise<void> {
-  const { personId, sessionId } = ort;
-  const zeilen = await tx.select({ id: schritt.id, nr: schritt.nr }).from(schritt).where(eq(schritt.sessionId, sessionId));
-  const idVonNr = new Map(zeilen.map((z) => [z.nr, z.id]));
-  await tx.update(schritt).set({ nr: sql`-${schritt.nr}` }).where(eq(schritt.sessionId, sessionId));
+/** Eine Zeile des neuen Plans. */
+export interface Planzeile {
+  schritt: PlanSchritt;
+  /** Die Nummer des bisherigen Stücks, dessen Zeile mit Gespräch und Versuchen weiterläuft. null: eine neue Zeile. */
+  alt: number | null;
+  /** Bei einer neuen Zeile das bisherige Stück, dessen Antwort auf die Einstiegsfrage auch für sie gilt. */
+  einschaetzungVon?: number;
+}
 
+/**
+ * Der Plan aus erledigten Stücken `vorn`, den neu geschnittenen `stuecke` und ausgelassenen `hinten`, neu nummeriert.
+ * `status`: der Status des neuen Stücks an dieser Stelle.
+ */
+export function planAusStuecken(
+  lage: Lage,
+  { vorn, hinten }: { vorn: PlanSchritt[]; hinten: PlanSchritt[] },
+  stuecke: ReturnType<typeof stueckeAusReihe>,
+  pfeile: Lernzielplan["pfeile"],
+  status: (stelle: number) => PlanSchritt["status"],
+): { vorn: PlanSchritt[]; mitte: PlanSchritt[]; hinten: PlanSchritt[] } {
+  const ziele = new Set(lage.session.lernzielIds);
+  const lernziele = new Map((lage.session.plan ?? []).flatMap((p) => p.lernziele.map((l) => [l.id, l] as const)));
+  for (const { id, kurznummer, wortlaut } of lage.lernziele) {
+    if (!lernziele.has(id)) lernziele.set(id, { id, kurznummer, wortlaut, grundlage: !ziele.has(id) });
+  }
   const neuNr = new Map<number, number>();
-  alt.vorn.forEach((p, i) => neuNr.set(p.nr, i + 1));
-  const ab = alt.vorn.length + 1;
-  alt.hinten.forEach((p, i) => neuNr.set(p.nr, ab + stuecke.length + i));
-  for (const p of [...alt.vorn, ...alt.hinten]) {
+  vorn.forEach((p, i) => neuNr.set(p.nr, i + 1));
+  const ab = vorn.length + 1;
+  hinten.forEach((p, i) => neuNr.set(p.nr, ab + stuecke.length + i));
+  const fest = (p: PlanSchritt): PlanSchritt => {
     const nr = neuNr.get(p.nr) ?? 0;
     const voraussetzungen = p.voraussetzungen.flatMap((v) => {
       const n = neuNr.get(v);
       return n !== undefined && n < nr ? [n] : [];
     });
-    await tx.update(schritt).set({ nr, voraussetzungen }).where(eq(schritt.id, idVonNr.get(p.nr) ?? ""));
-  }
-
+    return { ...p, nr, voraussetzungen };
+  };
   // Ein offenes Stück setzt auch ein erledigtes voraus, aus dem ein Pfeil zu einem seiner Lernziele führt.
-  const vornVon = new Map(alt.vorn.flatMap((p) => p.lernziele.map((l) => [l.id, neuNr.get(p.nr) ?? 0] as const)));
-  const wiederverwendet = [...alt.offen].sort((a, b) => (a.status === "laeuft" ? -1 : b.status === "laeuft" ? 1 : a.nr - b.nr));
-  for (const [i, st] of stuecke.entries()) {
-    const nr = ab + i;
-    const ausVorn = themenplan.pfeile.flatMap((p) => (st.lernziele.includes(p.nach) && vornVon.has(p.von) ? [vornVon.get(p.von) ?? 0] : []));
-    const werte = {
-      nr,
+  const vornVon = new Map(vorn.flatMap((p) => p.lernziele.map((l) => [l.id, neuNr.get(p.nr) ?? 0] as const)));
+  const mitte = stuecke.map((st, i): PlanSchritt => {
+    const ausVorn = pfeile.flatMap((p) => (st.lernziele.includes(p.nach) && vornVon.has(p.von) ? [vornVon.get(p.von) ?? 0] : []));
+    return {
+      nr: ab + i,
       name: st.name,
-      status: i === 0 ? ("laeuft" as const) : ("offen" as const),
+      status: status(i),
       voraussetzungen: [...new Set([...ausVorn, ...st.voraussetzungen.map((v) => v + ab - 1)])].sort((a, b) => a - b),
-      gruppeId: st.gruppe,
+      gruppe: st.gruppe,
+      lernziele: st.lernziele.flatMap((id) => lernziele.get(id) ?? []),
     };
-    const zeile = wiederverwendet[i];
-    let id = zeile ? (idVonNr.get(zeile.nr) ?? "") : "";
-    if (zeile) {
+  });
+  return { vorn: vorn.map(fest), mitte, hinten: hinten.map(fest) };
+}
+
+/**
+ * Welche bisherige Zeile ein neues Stück weiterführt: die des Stücks, aus dem sein erstes Lernziel stammt, sofern sie noch
+ * frei ist. `vergeben` nennt die schon vergebenen Nummern und wächst mit. So bleibt das Gespräch bei seinen Lernzielen.
+ */
+export function zeileVon(neu: PlanSchritt, offen: readonly PlanSchritt[], vergeben: Set<number>): number | null {
+  const alt = offen.find((p) => p.lernziele.some((l) => l.id === neu.lernziele[0]?.id))?.nr;
+  if (alt === undefined || vergeben.has(alt)) return null;
+  vergeben.add(alt);
+  return alt;
+}
+
+/** Schreibt den Plan. Bisherige Zeilen, die `zeilen` nicht nennt, fallen weg. */
+export async function planSchreiben(
+  tx: AppDb,
+  { personId, sessionId }: { personId: string; sessionId: string },
+  bisher: readonly PlanSchritt[],
+  zeilen: readonly Planzeile[],
+): Promise<void> {
+  const alle = await tx.select({ id: schritt.id, nr: schritt.nr, einschaetzung: schritt.einschaetzung }).from(schritt).where(eq(schritt.sessionId, sessionId));
+  const vonNr = new Map(alle.map((z) => [z.nr, z]));
+  // Die Nummern sind pro Session eindeutig. Erst alle aus dem Weg, dann neu vergeben.
+  await tx.update(schritt).set({ nr: sql`-${schritt.nr}` }).where(eq(schritt.sessionId, sessionId));
+  const behalten = new Set(zeilen.map((z) => z.alt));
+  const uebrig = alle.filter((z) => !behalten.has(z.nr)).map((z) => z.id);
+  if (uebrig.length > 0) await tx.delete(schritt).where(inArray(schritt.id, uebrig));
+  for (const { schritt: neu, alt, einschaetzungVon } of zeilen) {
+    const werte = { nr: neu.nr, name: neu.name, status: neu.status, voraussetzungen: neu.voraussetzungen, gruppeId: neu.gruppe };
+    const lernziele = neu.lernziele.map((l) => l.id);
+    let id = alt === null ? undefined : vonNr.get(alt)?.id;
+    if (id) {
       await tx.update(schritt).set(werte).where(eq(schritt.id, id));
+      const vorher = bisher.find((p) => p.nr === alt)?.lernziele.map((l) => l.id) ?? [];
+      if (vorher.join() === lernziele.join()) continue;
       await tx.delete(schrittLernziel).where(eq(schrittLernziel.schrittId, id));
     } else {
-      const [neu] = await tx.insert(schritt).values({ personId, sessionId, ...werte }).returning({ id: schritt.id });
-      if (!neu) throw new Error("Schritt nicht gespeichert");
-      id = neu.id;
+      const einschaetzung = einschaetzungVon === undefined ? null : (vonNr.get(einschaetzungVon)?.einschaetzung ?? null);
+      const [angelegt] = await tx.insert(schritt).values({ personId, sessionId, ...werte, einschaetzung }).returning({ id: schritt.id });
+      if (!angelegt) throw new Error("Schritt nicht gespeichert");
+      id = angelegt.id;
     }
-    await tx.insert(schrittLernziel).values(st.lernziele.map((lernzielId, stelle) => ({ personId, schrittId: id, lernzielId, stelle })));
+    const schrittId = id;
+    if (lernziele.length > 0) {
+      await tx.insert(schrittLernziel).values(lernziele.map((lernzielId, stelle) => ({ personId, schrittId, lernzielId, stelle })));
+    }
   }
-  const uebrig = wiederverwendet.slice(stuecke.length).map((p) => idVonNr.get(p.nr) ?? "");
-  if (uebrig.length > 0) await tx.delete(schritt).where(inArray(schritt.id, uebrig));
 }
 
 /** Ticket 377: Die Pfeile einer Session ohne Thema. `null`: Die Session fehlt oder hat ein Thema, dann gilt dessen Plan. */

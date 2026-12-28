@@ -1,5 +1,6 @@
 import { streamText } from "ai";
 import { eq, sql } from "drizzle-orm";
+import type { ClaudeCodeDesktop } from "./claude-code-desktop";
 import type { ClaudeCodeCli, ClaudeCodeSpeichern, ModellzugangStand } from "../shared/schemas";
 import { istAdministrator } from "./administrator";
 import { alsPerson, type Datenbank } from "./db/client";
@@ -17,6 +18,8 @@ import type { Modellart } from "./gateway/katalog";
 type Stand = Extract<ModellzugangStand, { modus: "claudeCode" }>;
 
 export interface ClaudeCodeZugang {
+  /** Ticket 618: Holen und Anmelden in der Desktop-App, für ein Konto mit der Rolle Administrator. Sonst null. */
+  desktop: ((personId: string) => Promise<ClaudeCodeDesktop | null>) | null;
   /** Die CLI und die Wahl der Person. Sucht die CLI jedes Mal neu. Ohne die Rolle Administrator beides null. */
   lesen: (personId: string) => Promise<{ cli: ClaudeCodeCli | null; stand: Stand | null }>;
   /** Schickt jedem Modell einen festen Satz und speichert erst dann. Wirft `SchluesselAbgelehnt`, ohne etwas zu ändern. */
@@ -39,9 +42,12 @@ const MELDUNG: Record<ClaudeCodeCli["stand"], (cli: ClaudeCodeCli) => string> = 
 
 export function claudeCodeZugangErstellen({
   db,
-  suchen = () => cliSuchen(),
+  desktop = null,
+  suchen = desktop?.suchen ?? (() => cliSuchen()),
 }: {
   db: Datenbank;
+  /** Ticket 618: nur in der Desktop-App. */
+  desktop?: ClaudeCodeDesktop | null;
   /** Ohne Angabe die Suche auf diesem Rechner. Tests geben eine nachgestellte CLI. */
   suchen?: () => Promise<GefundeneCli>;
 }): ClaudeCodeZugang {
@@ -60,9 +66,15 @@ export function claudeCodeZugangErstellen({
   }
 
   return {
+    desktop: desktop && (async (personId) => ((await istAdministrator(db, personId)) ? desktop : null)),
+
     lesen: async (personId) => {
       if (!(await istAdministrator(db, personId))) return { cli: null, stand: null };
-      const [{ cli }, z] = await Promise.all([programmFinden(), zeile(personId)]);
+      const [gefunden, z] = await Promise.all([programmFinden(), zeile(personId)]);
+      const { programm } = gefunden;
+      const cli = desktop
+        ? { ...gefunden.cli, desktop: { angemeldet: programm !== null && (await desktop.angemeldet(programm)), mb: desktop.mb, vorgang: desktop.vorgang() } }
+        : gefunden.cli;
       return { cli, stand: z ? { modus: "claudeCode", gut: z.modellGut, guenstig: z.modellGuenstig } : null };
     },
 

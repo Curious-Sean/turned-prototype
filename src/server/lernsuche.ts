@@ -213,12 +213,13 @@ export function trefferOrdnen(kandidaten: Kandidat[], wert: (k: Kandidat) => num
   return treffer.slice(0, LERNSUCHE_HOECHSTENS);
 }
 
-/** Alle Sessions der Person, neueste zuerst. Row-Level Security lässt nur eigene Zeilen durch. */
-async function kandidatenLesen(tx: AppDb): Promise<Kandidat[]> {
+/** Alle Sessions der Person oder eines ihrer Themen, neueste zuerst. Row-Level Security lässt nur eigene Zeilen durch. */
+async function kandidatenLesen(tx: AppDb, themaId: string | undefined): Promise<Kandidat[]> {
   const sessions = await tx
     .select({ id: session.id, name: session.name, status: session.status, thema: thema.name, faktor: thema.lernzeitFaktor, angelegtAm: session.angelegtAm })
     .from(session)
     .leftJoin(thema, eq(thema.id, session.themaId))
+    .where(themaId === undefined ? undefined : eq(session.themaId, themaId))
     .orderBy(desc(session.angelegtAm), desc(session.id));
   const ziele = await tx
     .select({ sessionId: sessionLernziel.sessionId, wortlaut: lernziel.wortlaut, stand: lernziel.stand })
@@ -264,10 +265,11 @@ async function kandidatenLesen(tx: AppDb): Promise<Kandidat[]> {
   });
 }
 
-const anfrageSchema = z.object({ q: z.string().trim().min(1).max(500) });
+const anfrageSchema = z.object({ q: z.string().trim().min(1).max(500), thema: z.uuid().optional() });
 
 /**
- * GET /api/lernsuche?q=…: die Sessions und Kartendecks der Person, die zur Eingabe passen. `jev` null: Der Server hat
+ * GET /api/lernsuche?q=…: die Sessions und Kartendecks der Person, die zur Eingabe passen, mit `thema` nur die dieses Themas
+ * (Ticket 570). `jev` null: Der Server hat
  * kein Jev. Ohne eingetragenen Schlüssel (Ticket 261) ordnet ebenfalls die Stichwortsuche.
  */
 export function lernsucheRouten(db: Datenbank, jev: Jev | null, kostenlimit: Kostenlimit | null, jetzt: () => Date = () => new Date()) {
@@ -275,12 +277,12 @@ export function lernsucheRouten(db: Datenbank, jev: Jev | null, kostenlimit: Kos
   routen.get("/lernsuche", async (c) => {
     const anfrage = anfrageSchema.safeParse(c.req.query());
     if (!anfrage.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
-    const { q } = anfrage.data;
+    const { q, thema: themaId } = anfrage.data;
     const personId = c.var.personId;
     // Ticket 323: Wortfolgen in Anführungszeichen müssen genau so in Name, Thema oder Lernzielen stehen. Nur diese
     // Sessions gehen an Jev; passt keine, geht nichts hinaus.
     const { genau } = anfrageZerlegen(q);
-    const kandidaten = (await alsPerson(db, personId, kandidatenLesen)).filter((k) => genau.every((p) => genauMuster(p).test(kandidatText(k))));
+    const kandidaten = (await alsPerson(db, personId, (tx) => kandidatenLesen(tx, themaId))).filter((k) => genau.every((p) => genauMuster(p).test(kandidatText(k))));
     if (kandidaten.length === 0) return c.json<Lernsuche>({ geordnetVon: "stichwort", treffer: [] });
 
     const mitJev = async (): Promise<Lernsuche | null> => {

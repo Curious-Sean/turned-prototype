@@ -31,7 +31,7 @@ test("Thema mit Rahmen und Hintergrund anlegen, nach Neuladen sichtbar", async (
   const nav = await leisteOeffnen(page);
   await nav.getByRole("button", { name: "Kardiologie", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Kardiologie" })).toBeVisible();
-  await page.getByRole("button", { name: de["rahmen.titel"], exact: true }).click();
+  await page.getByRole("button", { name: de["rahmen.aendern"] }).click();
   await expect(page.getByRole("textbox", { name: de["rahmen.setting"] })).toHaveValue("mündliche Prüfung, 15 Min");
   await expect(page.getByRole("textbox", { name: de["rahmen.exaktWerte"] })).toBeVisible();
   for (const feld of [de["rahmen.weglassen"], de["rahmen.tiefenfilter"]]) await expect(page.getByRole("textbox", { name: feld })).toHaveCount(0);
@@ -43,7 +43,7 @@ test("Rahmen auf der Themenseite speichert beim Verlassen des Felds", async ({ p
   await themaVorbereiten(page, "Statistik");
   const nav = await leisteOeffnen(page);
   await nav.getByRole("button", { name: "Statistik", exact: true }).click();
-  await page.getByRole("button", { name: de["rahmen.titel"], exact: true }).click();
+  await page.getByRole("button", { name: de["rahmen.aendern"] }).click();
 
   const setting = page.getByRole("textbox", { name: de["rahmen.setting"] });
   await setting.fill("schriftliche Prüfung");
@@ -52,7 +52,7 @@ test("Rahmen auf der Themenseite speichert beim Verlassen des Felds", async ({ p
 
   await page.reload();
   await (await leisteOeffnen(page)).getByRole("button", { name: "Statistik", exact: true }).click();
-  await page.getByRole("button", { name: de["rahmen.titel"], exact: true }).click();
+  await page.getByRole("button", { name: de["rahmen.aendern"] }).click();
   await expect(page.getByRole("textbox", { name: de["rahmen.setting"] })).toHaveValue("schriftliche Prüfung");
 });
 

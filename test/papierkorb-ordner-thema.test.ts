@@ -69,7 +69,7 @@ describe("Ordner", () => {
 
     expect((await u.anfrage(`/api/ordner/${kardio}`, { cookie, methode: "DELETE" })).status).toBe(204);
 
-    expect(await uebersicht(cookie)).toEqual({ ordner: [{ id: bleibt, name: "Bleibt", oberordnerId: null }], themen: [] });
+    expect(await uebersicht(cookie)).toEqual({ ordner: [{ id: bleibt, name: "Bleibt", oberordnerId: null }], themenOrdner: [], themen: [] });
     expect(await notizen(cookie)).toEqual([]);
     expect(await dokumenteInOrdnern(cookie)).toEqual([]);
     expect((await u.anfrage(`/api/themen/${thema.id}`, { cookie })).status).toBe(404);

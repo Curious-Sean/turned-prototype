@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { de, expect, kartenEinfuegen, leisteOeffnen, test } from "./fixtures";
+import { de, expect, imThemaGross, kartenEinfuegen, leisteOeffnen, test } from "./fixtures";
 
 // Ticket 25: Karten auf der Themenseite. Turny ist im Browser-Test nicht erreichbar: "Karten erstellen" fängt der Test
 // ab und legt die Karten selbst in der Datenbank an. Alles danach, Ändern und Export, läuft über den echten Server.
@@ -33,12 +33,8 @@ test("Karten erstellen, bearbeiten, markieren, entsperren und nach Anki exportie
   await page.reload();
   const nav = await leisteOeffnen(page);
   await nav.getByRole("button", { name: "Herz", exact: true }).click();
-  // Ticket 167: Die Karten stehen hinter dem Umschalter "Karten | Sessions", Sessions ist vorgewählt.
-  await page.getByRole("group", { name: de["thema.umschalter"] }).getByRole("button", { name: de["wiederholen.art.karten"], exact: true }).click();
   const bereich = page.getByRole("region", { name: de["karten.titel"] });
-  await expect(bereich.getByText(de["karten.keine"])).toBeVisible();
-
-  await bereich.getByRole("button", { name: de["karten.erstellen"] }).click();
+  await page.getByRole("main").getByRole("button", { name: de["karten.erstellen"] }).click();
   const dialog = page.getByRole("dialog", { name: de["karten.erstellen"] });
   await expect(dialog.getByText(de["karten.grundlage_themen"])).toBeVisible();
   await dialog.getByRole("checkbox", { name: /die Ursachen der Herzinsuffizienz nennen/ }).uncheck();
@@ -66,7 +62,7 @@ test("Karten erstellen, bearbeiten, markieren, entsperren und nach Anki exportie
   // Nach dem Neuladen zeigt die Seite, was der Server gespeichert hat.
   await page.reload();
   await (await leisteOeffnen(page)).getByRole("button", { name: "Herz", exact: true }).click();
-  await page.getByRole("group", { name: de["thema.umschalter"] }).getByRole("button", { name: de["wiederholen.art.karten"], exact: true }).click();
+  await imThemaGross(page, "karten");
   await expect(karte.getByRole("button", { name: de["karten.unklar"] })).toHaveAttribute("aria-pressed", "true");
   await expect(karte.getByRole("button", { name: de["karten.sperren"] })).toHaveAttribute("aria-pressed", "false");
 
@@ -102,8 +98,7 @@ test("eine Karte nach Rückfrage löschen, Abbrechen lässt sie stehen", async (
   ]);
   await page.reload();
   await (await leisteOeffnen(page)).getByRole("button", { name: "Niere", exact: true }).click();
-  // Ticket 167: Die Karten stehen hinter dem Umschalter "Karten | Sessions", Sessions ist vorgewählt.
-  await page.getByRole("group", { name: de["thema.umschalter"] }).getByRole("button", { name: de["wiederholen.art.karten"], exact: true }).click();
+  await imThemaGross(page, "karten");
   const bereich = page.getByRole("region", { name: de["karten.titel"] });
   const karte = bereich.getByRole("listitem").filter({ hasText: "Was treibt die glomeruläre Filtration an?" });
   await expect(bereich.getByRole("listitem")).toHaveCount(2);
@@ -122,7 +117,7 @@ test("eine Karte nach Rückfrage löschen, Abbrechen lässt sie stehen", async (
   // Nach dem Neuladen fehlt die Karte weiterhin: Der Server hat sie gelöscht.
   await page.reload();
   await (await leisteOeffnen(page)).getByRole("button", { name: "Niere", exact: true }).click();
-  await page.getByRole("group", { name: de["thema.umschalter"] }).getByRole("button", { name: de["wiederholen.art.karten"], exact: true }).click();
+  await imThemaGross(page, "karten");
   await expect(bereich.getByRole("listitem")).toHaveCount(1);
   await expect(bereich).toContainText("Wie berechnest du die Clearance?");
 });
@@ -145,8 +140,7 @@ test("Fehlermeldung mit Knopf Melden: Fenster ohne Kategorien, Absenden mit Text
   });
   await page.reload();
   await (await leisteOeffnen(page)).getByRole("button", { name: "Lunge", exact: true }).click();
-  // Ticket 167: Die Karten stehen hinter dem Umschalter "Karten | Sessions", Sessions ist vorgewählt.
-  await page.getByRole("group", { name: de["thema.umschalter"] }).getByRole("button", { name: de["wiederholen.art.karten"], exact: true }).click();
+  await imThemaGross(page, "karten");
   const bereich = page.getByRole("region", { name: de["karten.titel"] });
   const fehler = bereich.getByRole("alert").filter({ hasText: de["fehler.allgemein"] });
   // Ticket 333: unter dem ersten Satz Herkunft mit Wortlaut, was hilft, und die ID.
@@ -196,5 +190,6 @@ test("Karte selbst schreiben und dabei ein neues Lernziel anlegen (Ticket 490)",
   await expect(dialog).toBeHidden();
   await expect(page.getByRole("region", { name: de["karten.titel"] }).getByRole("listitem")).toContainText("Was hemmt Aspirin?");
   // Das neue Lernziel steht ohne Neuladen in der Liste des Themas.
+  await page.getByRole("button", { name: de["leiste.suche.klein"] }).click();
   await expect(page.getByText("die Wirkung von Aspirin erklären").first()).toBeVisible();
 });

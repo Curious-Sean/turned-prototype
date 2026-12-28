@@ -23,6 +23,7 @@ export const BLOCKARTEN = [
   "diagrammEinbettung",
   "mitschriftAbschnitt",
   "diagramm",
+  "fachzeichen",
 ] as const;
 
 /** Adresse der Bilder, die turned selbst ablegt. Bilder von anderswo lädt der Editor nicht (Ticket 112). */
@@ -76,8 +77,8 @@ function block(b: NotizBlock): NotizBlock {
     const diagrammId = alsDiagrammEinbettung(b);
     return diagrammId ? { id: b.id, type: b.type, props: { diagrammId }, children: [] } : { id: b.id, type: "paragraph", props: {}, content: [], children: b.children.map(block) };
   }
-  // Ticket 204: Abschnitt und Diagramm der Mitschrift haben keinen Text und keine Kinder.
-  if (b.type === "mitschriftAbschnitt" || b.type === "diagramm") return { id: b.id, type: b.type, props, children: [] };
+  // Ticket 204: Abschnitt, Diagramm und Fachzeichen (Ticket 555) haben keinen Text und keine Kinder.
+  if (b.type === "mitschriftAbschnitt" || b.type === "diagramm" || b.type === "fachzeichen") return { id: b.id, type: b.type, props, children: [] };
   if ((BLOCKARTEN as readonly string[]).includes(b.type)) {
     if (b.type === "image" || b.type === "divider") return { ...b, props, children: b.children.map(block) };
     const content = b.type === "table" ? tabelle(b.content) : inline(b.content);

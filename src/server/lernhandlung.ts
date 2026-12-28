@@ -16,12 +16,12 @@ export type NebenDerFrage = "visualisierung" | "frage_unklar" | "sonstiges";
  * Wohin der Code eine Eingabe nach der Einordnung leitet, 03-lernablauf.md, Tabelle "Weiterleitung". Nur eine Antwort
  * wird bewertet. Bei einer Abweichung zeigt der Code die Grobfrage, bei der Pause sagt er selbst etwas, beides ohne das
  * Lehrmodell. Eine Nebenfrage öffnet das Feld der Nebenfrage, eine Visualisierung ohne genannte Art die Auswahl
- * "Visualisieren als …", ein Wunsch zum Plan den Planmodus (Ticket 121). Nach der Wahl in der
+ * "Visualisieren als …", ein Wunsch zum Plan ändert ihn sofort (Ticket 554). Nach der Wahl in der
  * Grobfrage stellt Turny die Feinfrage (Ticket 110). Auf alles andere antwortet Turny eigens.
  */
 export function wegDerEingabe(
   e: Einordnung,
-): "antwort" | "grobfrage" | "pause" | "nebenfrage_feld" | "auswahl" | "websuche_fenster" | "planmodus" | NebenDerFrage {
+): "antwort" | "grobfrage" | "pause" | "nebenfrage_feld" | "auswahl" | "websuche_fenster" | "planwunsch" | NebenDerFrage {
   switch (e.weiterleitung) {
     case "antwort":
     case "pause":
@@ -36,7 +36,7 @@ export function wegDerEingabe(
       // Ticket 303: Turny sucht nie selbst, die Oberfläche öffnet das Fenster "Externe Evidenz suchen".
       return "websuche_fenster";
     case "plan":
-      return "planmodus";
+      return "planwunsch";
     case "abweichung":
       return "grobfrage";
   }
@@ -63,6 +63,21 @@ export async function einordnungFesthalten(
     eingeordnetVon: "entscheider",
     konfidenz: e.einordnung.konfidenz,
   });
+}
+
+/**
+ * Ticket 557: Fehlt neben der Antwort oder dem Planwunsch die Motivation, steht die Eingabe noch einmal im Nebenkontext,
+ * und die Grobfrage hängt an ihr. So bleibt die Antwort im Lerngespräch. Gibt die ID der Nachricht zurück.
+ */
+export async function motivationNachtragen(
+  tx: AppDb,
+  e: { personId: string; sessionId: string; text: string; einordnung: Einordnung },
+): Promise<string> {
+  const { personId, sessionId, text } = e;
+  const [n] = await tx.insert(nachricht).values({ personId, sessionId, schrittId: null, rolle: "person", text, art: null, neben: "abweichung" }).returning({ id: nachricht.id });
+  if (!n) throw new Error("Nachricht nicht gespeichert");
+  await einordnungFesthalten(tx, { personId, sessionId, nachrichtId: n.id, versuchId: null, einordnung: { ...e.einordnung, weiterleitung: "abweichung" } });
+  return n.id;
 }
 
 /** Die Grobfragen einer Session, in der Reihenfolge der Nachrichten. */
@@ -144,13 +159,20 @@ export async function grobfrageVerwerfen(
   tx: AppDb,
   sessionId: string,
   nachrichtId: string,
-): Promise<VerworfeneEingabe | "nicht_gefunden" | "bereits_erledigt"> {
+): Promise<VerworfeneEingabe | "nur_verworfen" | "nicht_gefunden" | "bereits_erledigt"> {
   const frage = (await grobfragenIn(tx, sessionId)).find((g) => g.nachrichtId === nachrichtId);
   if (!frage) {
     const [zeile] = await tx.select({ id: lernhandlung.nachrichtId }).from(lernhandlung).where(and(eq(lernhandlung.sessionId, sessionId), eq(lernhandlung.nachrichtId, nachrichtId)));
     return zeile ? "bereits_erledigt" : "nicht_gefunden";
   }
   if (frage.gewaehlt !== null || frage.feinfrage !== null || frage.laeuft) return "bereits_erledigt";
+  const verwerfen = () => tx.update(lernhandlung).set({ abweichungStand: "verworfen" }).where(eq(lernhandlung.nachrichtId, nachrichtId));
+  // Ticket 557: Diese Grobfrage folgte auf eine Antwort, die schon bewertet ist, oder auf einen Wunsch zum Plan.
+  const [eigene] = await tx.select({ neben: nachricht.neben }).from(nachricht).where(eq(nachricht.id, nachrichtId));
+  if (eigene?.neben === "abweichung") {
+    await verwerfen();
+    return "nur_verworfen";
+  }
   const [letzte] = await tx
     .select({ id: nachricht.id, text: nachricht.text, sicherheit: nachricht.sicherheit, skizzeId: nachricht.skizzeId, weitereSkizzen: nachricht.weitereSkizzen, zitate: nachricht.zitate })
     .from(nachricht)
@@ -158,7 +180,7 @@ export async function grobfrageVerwerfen(
     .orderBy(desc(nachricht.nr))
     .limit(1);
   if (letzte?.id !== nachrichtId) return "bereits_erledigt";
-  await tx.update(lernhandlung).set({ abweichungStand: "verworfen" }).where(eq(lernhandlung.nachrichtId, nachrichtId));
+  await verwerfen();
   return { text: letzte.text, sicherheit: sicherheitSchema.nullable().catch(null).parse(letzte.sicherheit), skizzeId: letzte.skizzeId, weitereSkizzen: letzte.weitereSkizzen, zitate: letzte.zitate };
 }
 

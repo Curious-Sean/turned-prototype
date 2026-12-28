@@ -15,8 +15,8 @@ export interface AbfrageVersuch {
   /** Kurznummer des Lernziels, etwa L2. */
   lernziel: string | null;
   frage: string;
-  /** Nr des Schritts im Plan, in dem der Versuch liegt. */
-  schritt: number;
+  /** Nr des Schritts im Plan, in dem der Versuch liegt. null: Der Schritt fiel beim Ordnen des Plans weg (Ticket 553). */
+  schritt: number | null;
   beantwortet: boolean;
   abgeschlossen: boolean;
   /** Stand des Lernziels nach dem Versuch. */
@@ -205,7 +205,7 @@ export async function abfrageVersucheIn(tx: AppDb, sessionId: string): Promise<A
       stand: versuch.standDanach,
     })
     .from(versuch)
-    .innerJoin(schritt, eq(schritt.id, versuch.schrittId))
+    .leftJoin(schritt, eq(schritt.id, versuch.schrittId))
     .leftJoin(lernziel, eq(lernziel.id, versuch.lernzielId))
     .where(and(eq(versuch.sessionId, sessionId), or(notInArray(versuch.art, [...SEITENZWEIG]), isNotNull(versuch.beantwortetAm))))
     .orderBy(asc(versuch.gestelltAm), asc(versuch.id));

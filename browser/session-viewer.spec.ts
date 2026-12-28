@@ -1,7 +1,7 @@
 import { notizSchema } from "../src/shared/schemas";
 import { de, expect, sessionMitAntwort, test, zurSessionHolen } from "./fixtures";
 
-// Ticket 217: Rechts neben dem Gespräch stehen nur "Deine Antwort" und "Viewer". Der Viewer ersetzt die Reiter
+// Ticket 217: Rechts neben dem Gespräch stehen nur "Frage" und "Viewer". Der Viewer ersetzt die Reiter
 // "Mitschrift", "Dokumente" und "Notizen": zuerst eine Übersicht, ein Klick öffnet den Eintrag im ganzen Feld.
 
 const ursprung = { origin: process.env.TURNED_BROWSER_URL ?? "" };
@@ -14,7 +14,7 @@ test("zwei Reiter; der Viewer zeigt Mitschrift, Dokumente und Notizen untereinan
   await sessionMitAntwort(page, "Die Nachlast ist der Widerstand.");
 
   const reiter = page.getByRole("tablist", { name: de["schritt.reiter"] }).getByRole("tab");
-  await expect(reiter).toHaveText([de["schritt.reiter.antwort"], de["schritt.reiter.viewer"]]);
+  await expect(reiter).toHaveText([de["schritt.reiter.antwort"], de["schritt.reiter.viewer"], de["schritt.reiter.plan"]]);
   await zurSessionHolen(page, "Vorlast");
 
   const viewer = page.getByRole("tabpanel");

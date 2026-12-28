@@ -73,9 +73,9 @@ async function dialogOeffnen(page: Page) {
   return page.getByRole("dialog", { name: de["neue_session.titel"] });
 }
 
-/** Der Plan ist geliefert, wenn der Knopf "Plan" im Kopf der Session steht. Der Plan selbst startet eingeklappt (Ticket 195). */
+/** Der Plan ist geliefert, wenn der Reiter "Plan" da ist. Offen ist zuerst "Frage" (Ticket 195, 550). */
 async function planGeliefert(page: Page) {
-  await expect(page.getByRole("button", { name: de["session.plan"], exact: true })).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByRole("tab", { name: de["schritt.reiter.plan"], exact: true })).toHaveAttribute("aria-selected", "false");
 }
 
 test("Zusätzliche Lernziele im Dialog: Sie gehören zur Session und stehen danach am Ende des Plans auf der Themenseite, Ticket 237", async ({
@@ -177,49 +177,26 @@ test("Fokus, Tiefe, Abfrage-Abstand, Weglassen und Filter werden gespeichert, de
   const { rahmen } = themaSchema.parse(await (await page.request.get(`/api/themen/${thema.id}`)).json());
   expect(rahmen).toMatchObject({ weglassen: "Kinderkardiologie", tiefenfilter: "" });
 
-  // Ticket 195: Der Plan startet eingeklappt, Turnys erste Frage steht im Blick. Ein Klick auf "Plan" klappt ihn auf.
-  const planKnopf = page.getByRole("button", { name: de["session.plan"], exact: true });
-  await expect(planKnopf).toHaveAttribute("aria-expanded", "false");
-  // Ticket 302: aufgeklappt ist der Plan das Netz der Themenseite, das laufende Lernziel hervorgehoben.
+  // Ticket 195, 550: Zuerst steht Turnys erste Frage im Blick, der Plan liegt im Reiter "Plan".
+  const planKnopf = page.getByRole("tab", { name: de["schritt.reiter.plan"], exact: true });
+  await expect(planKnopf).toHaveAttribute("aria-selected", "false");
+  // Ticket 302: vergrössert ist der Plan das Netz der Themenseite, das laufende Lernziel hervorgehoben.
   const netz = page.getByRole("group", { name: de["lernziele.plan"], exact: true });
   await expect(netz).toHaveCount(0);
   await planKnopf.click();
-  await expect(planKnopf).toHaveAttribute("aria-expanded", "true");
+  await expect(planKnopf).toHaveAttribute("aria-selected", "true");
+  // Ticket 550: Der Reiter zeigt den Pfad vereinfacht. Ein Schritt weit hinten öffnet das Netz mit seinen Zusammenhängen.
+  await page.getByRole("tabpanel").getByRole("button", { name: "Wie ACE-Hemmer wirken", exact: true }).click();
+  await expect(page.getByRole("group", { name: de["netz.gewaehlt"] })).toContainText("wie ACE-Hemmer wirken");
+  await expect(netz.locator(".netz-ziel.gewaehlt .netz-icon")).toHaveText("2");
+  // Ticket 605: ohne Stift lässt sich verbinden, der Punkt steht zuerst nur am gewählten Lernziel.
+  await expect(netz.locator(".netz-ziel.gewaehlt [data-punkt]")).toHaveCSS("opacity", "1");
+  await expect(netz.locator(".netz-ziel:not(.gewaehlt) [data-punkt]").first()).toHaveCSS("opacity", "0");
   await expect(netz.locator(".netz-ziel.laeuft")).toContainText("L1");
   await expect(netz).toContainText("L2");
 });
 
-test("Die Karte von Plan ändern öffnet am gedrückten Symbol und liegt ganz im Fenster (Ticket 376)", async ({ person: { page } }) => {
-  await page.route("**/api/sessions/*/planmodus", async (route) => {
-    const { an } = route.request().postDataJSON() as { an: boolean };
-    const gelesen = sessionSchema.parse(
-      await (await route.fetch({ method: "GET", url: route.request().url().replace(/\/planmodus$/, "") })).json(),
-    );
-    const plan: PlanSchritt[] = [{ nr: 1, name: "Nachlast", status: "laeuft", voraussetzungen: [], gruppe: null, lernziele: [] }];
-    await route.fulfill({ json: { ...gelesen, plan, planmodus: an } });
-  });
-  await sessionMitAntwort(page, "Die Nachlast ist der Widerstand.");
-  await page.getByRole("button", { name: de["session.plan"], exact: true }).click();
-  const aendern = page.getByRole("button", { name: de["planmodus.knopf_hilfe"], exact: true });
-  await aendern.click();
-  const karte = page.getByRole("region", { name: de["planmodus.knopf"] });
-  await expect(karte).toBeVisible();
-  const symbol = await aendern.boundingBox();
-  const k = await karte.boundingBox();
-  const fenster = page.viewportSize();
-  if (!symbol || !k || !fenster) throw new Error("keine Masse");
-  // Die Karte beginnt am Symbol: knapp darunter, und das Symbol liegt über ihrer Breite.
-  expect(Math.abs(k.y - (symbol.y + symbol.height))).toBeLessThan(40);
-  expect(symbol.x + symbol.width / 2).toBeGreaterThanOrEqual(k.x);
-  expect(symbol.x + symbol.width / 2).toBeLessThanOrEqual(k.x + k.width);
-  // Sie bleibt ganz im Fenster.
-  expect(k.x).toBeGreaterThanOrEqual(0);
-  expect(k.y).toBeGreaterThanOrEqual(0);
-  expect(k.x + k.width).toBeLessThanOrEqual(fenster.width);
-  expect(k.y + k.height).toBeLessThanOrEqual(fenster.height);
-});
-
-test("Plan ändern steht nur im aufgeklappten Plan und schaltet dort den Planmodus an und aus (Ticket 243, 346)", async ({ person: { page } }) => {
+test("Plan ändern steht nur im Reiter Plan und schaltet dort den Planmodus an und aus (Ticket 243, 346)", async ({ person: { page } }) => {
   // Der Plan ist nachgestellt, der Server kennt ihn nicht und lehnt den Planmodus ab. Darum antwortet auch hier der Test.
   await page.route("**/api/sessions/*/planmodus", async (route) => {
     const { an } = route.request().postDataJSON() as { an: boolean };
@@ -230,43 +207,37 @@ test("Plan ändern steht nur im aufgeklappten Plan und schaltet dort den Planmod
     await route.fulfill({ json: { ...gelesen, plan, planmodus: an } });
   });
   await sessionMitAntwort(page, "Die Nachlast ist der Widerstand.");
-  const planKnopf = page.getByRole("button", { name: de["session.plan"], exact: true });
+  const planKnopf = page.getByRole("tab", { name: de["schritt.reiter.plan"], exact: true });
   // Ticket 347: "Plan ändern" ist im Plan ein Symbolknopf auf der Leiste der Karte, Name und Tooltip "Plan ändern mit Turny".
   const aendern = page.getByRole("button", { name: de["planmodus.knopf_hilfe"], exact: true });
-  await expect(planKnopf).toHaveAttribute("aria-expanded", "false");
+  await expect(planKnopf).toHaveAttribute("aria-selected", "false");
   await expect(aendern).toHaveCount(0);
 
   await planKnopf.click();
   await expect(aendern).toHaveAttribute("title", de["planmodus.knopf_hilfe"]);
   await aendern.click();
-  // Ticket 321: Der Planmodus läuft in der Karte unter der Nachricht mit Turnys Frage. "Deine Antwort" ist solange gesperrt.
-  const fenster = page.getByRole("region", { name: de["planmodus.knopf"] });
+  // Ticket 554: Der Planmodus läuft in einem grauen Block am Ende des Verlaufs. Der Reiter "Plan" bleibt offen (Ticket 550).
+  const fenster = page.getByRole("region", { name: de["neben.art.plan"] });
   await expect(fenster.getByText(de["planmodus.frage"])).toBeVisible();
   await expect(fenster.getByRole("textbox", { name: de["planmodus.eingabe"] })).toBeVisible();
   await expect(fenster.getByRole("button", { name: de["planmodus.knopf"] })).toBeVisible();
-  // Ticket 346: kein Banner über dem Gespräch, der Hinweis steht als Platzhalter im Feld der Karte.
+  // Ticket 346: kein Banner über dem Gespräch, der Hinweis steht als Platzhalter im Feld.
   await expect(page.locator(".hinweis.planmodus")).toHaveCount(0);
   await expect(fenster.getByRole("textbox", { name: de["planmodus.eingabe"] })).toHaveAttribute("placeholder", de["planmodus.text"]);
-  await expect(page.getByRole("tabpanel").getByText(de["neben.sperre"])).toBeVisible();
-  await expect(page.getByRole("tabpanel").getByRole("textbox")).toHaveCount(0);
   await page.screenshot({ path: `${process.env.TURNED_BILDER ?? "browser/ergebnisse/bilder-222"}/6-planmodus.png` });
   await expect(aendern).toHaveAttribute("aria-pressed", "true");
   await aendern.click();
   await expect(page.getByRole("textbox", { name: de["planmodus.eingabe"] })).toHaveCount(0);
+  await expect(aendern).toHaveAttribute("aria-pressed", "false");
 
-  // Ticket 346: "Weiter lernen" in der Karte und das Schliessen der Karte beenden den Planmodus.
+  // Ticket 346: "Weiter lernen" im Block beendet den Planmodus. Ohne Gespräch darin verschwindet der Block.
   await aendern.click();
   await fenster.getByRole("button", { name: de["planmodus.weiter"] }).click();
   await expect(fenster).toHaveCount(0);
   await expect(aendern).toHaveAttribute("aria-pressed", "false");
-  await aendern.click();
-  await expect(fenster).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(fenster).toHaveCount(0);
-  await expect(aendern).toHaveAttribute("aria-pressed", "false");
 
-  await planKnopf.click();
-  await expect(planKnopf).toHaveAttribute("aria-expanded", "false");
+  await page.getByRole("tab", { name: de["schritt.reiter.antwort"], exact: true }).click();
+  await expect(planKnopf).toHaveAttribute("aria-selected", "false");
   await expect(aendern).toHaveCount(0);
 });
 

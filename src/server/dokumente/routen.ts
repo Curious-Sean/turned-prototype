@@ -6,7 +6,7 @@ import { alsPerson, type Datenbank } from "../db/client";
 import { dokument, person, seite, thema } from "../db/schema";
 import { zustimmungenSpeichern } from "../einwilligung";
 import { idAusPfad, istFremdschluesselFehler, type Angemeldet, eingabeLesen, idPflicht } from "../http";
-import { loeschenAntwort } from "../papierkorb";
+import { loeschenAntwort, mitPapierkorb } from "../papierkorb";
 import {
   dokumentEinordnenSchema,
   zeitstempelformatSchema,
@@ -143,11 +143,17 @@ export function dokumentRouten({
       gestartet = false;
     }
     // Hat "Konto löschen" in einem anderen Tab den Upload überholt, räumt er Datei und Auftrag selbst weg (Ticket 166).
-    // Gibt es die Person hier noch, kommt das Löschen erst danach und findet beide selbst.
-    const [nochDa] = await alsPerson(db, personId, (tx) => tx.select({ id: person.id }).from(person).where(eq(person.id, personId)));
+    // Gibt es die Person hier noch, kommt das Löschen erst danach und findet beide selbst. Nach "Turned zurücksetzen"
+    // (Ticket 623) fehlt nur das Dokument, dann geht nur seine Datei. Sein Auftrag endet ohne Dokument von selbst.
+    const { nochDa, dokumentDa } = await alsPerson(db, personId, async (tx) => ({
+      nochDa: (await tx.select({ id: person.id }).from(person).where(eq(person.id, personId))).length > 0,
+      dokumentDa: (await mitPapierkorb(tx, () => tx.select({ id: dokument.id }).from(dokument).where(eq(dokument.id, ergebnis.id)))).length > 0,
+    }));
     if (!nochDa) {
       await warteschlange.personEntfernen(personId);
       await ablage.allesLoeschen(personId);
+    } else if (!dokumentDa) {
+      await ablage.loeschen(personId, ergebnis.id);
     }
     if (!gestartet) return c.json<DokumentHochgeladen>({ ...ergebnis, status: "fehlgeschlagen", ohneZeitmarken }, 201);
     return c.json<DokumentHochgeladen>({ ...ergebnis, ohneZeitmarken }, 201);

@@ -1,0 +1,43 @@
+/* Ticket 585: Startfenster der Windows-App. Farben wie src/web/stil.css. */
+body { margin: 0; font: 15px/1.5 "Segoe UI", sans-serif; background: #fff; color: #1f2933; }
+main { min-height: 100vh; box-sizing: border-box; padding: 24px 32px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
+form, section { width: 100%; display: flex; flex-direction: column; gap: 10px; }
+[hidden] { display: none; }
+h1 { font-size: 20px; margin: 0; }
+p { margin: 0; }
+#stand { text-align: center; }
+label { display: flex; flex-direction: column; gap: 4px; }
+input { font: inherit; padding: 7px 9px; border: 1px solid #9aa5b1; border-radius: 4px; }
+small { color: #52606d; }
+#ablehnung, #kopierfehler { color: #b42318; }
+#ablehnung:empty, #kopierfehler:empty { display: none; }
+button { font: inherit; padding: 8px 14px; border: 0; border-radius: 4px; background: #1f3a5f; color: #fff; cursor: pointer; }
+button:disabled { opacity: 0.5; cursor: default; }
+#kopieren { background: #e4e7eb; color: #1f2933; }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 0; }
+dt { color: #52606d; }
+dd { margin: 0; font-family: Consolas, monospace; user-select: all; }
+/* Ticket 609: Turny tanzt, solange das Fenster wartet. Bewegung wie `.ladebild` in src/web/stil.css. */
+#warten { margin-bottom: 10px; }
+#warten svg { display: block; overflow: visible; }
+/* Ohne "weniger Bewegung" tanzt Turny. Mit wiegt er sich langsam, siehe unten. */
+@media (prefers-reduced-motion: no-preference) {
+  #warten { animation: turny-wippen 0.5s ease-in-out infinite; }
+  #warten .kopf { transform-origin: 60px 0; animation: turny-nicken 0.9s ease-in-out infinite; }
+  #warten .augen { transform-origin: 60px 22px; animation: turny-blinzeln 3s 1s infinite; }
+  #warten .arme { transform-origin: 60px 120px; animation: turny-tanzen 0.5s ease-in-out infinite; }
+  #warten .fuesse { transform-origin: 60px 182px; animation: turny-schritt 0.5s ease-in-out infinite; }
+}
+@keyframes turny-wippen { 0%, 100% { transform: translateY(0) rotate(0); } 25% { transform: translateY(-5px) rotate(-4deg); } 75% { transform: translateY(-5px) rotate(4deg); } }
+@keyframes turny-nicken { 0%, 100% { transform: rotate(0); } 30% { transform: rotate(-5deg); } 70% { transform: rotate(5deg); } }
+@keyframes turny-blinzeln { 0%, 92%, 100% { transform: scaleY(1); } 96% { transform: scaleY(0.1); } }
+@keyframes turny-tanzen { 0%, 100% { transform: scaleX(1); } 50% { transform: scaleX(0.55) scaleY(1.1); } }
+@keyframes turny-schritt { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-10deg); } 75% { transform: rotate(10deg); } }
+/* Ticket 265: Mit "weniger Bewegung" hebt und senkt sich Turny langsam, die Arme atmen mit. Ohne Sprung, Drehung und
+   Blinzeln, weil diese Personen mit Schwindel belasten. */
+@media (prefers-reduced-motion: reduce) {
+  #warten { animation: turny-wiegen 2.8s ease-in-out infinite; }
+  #warten .arme { transform-origin: 60px 120px; animation: turny-atmen 2.8s ease-in-out infinite; }
+}
+@keyframes turny-wiegen { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
+@keyframes turny-atmen { 0%, 100% { transform: scaleX(1); } 50% { transform: scaleX(0.88); } }

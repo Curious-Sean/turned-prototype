@@ -62,7 +62,7 @@ describe("CLI finden", () => {
   });
 
   test("nennt Stand und Version, ohne CLI den Stand fehlt", async () => {
-    expect(await cliSuchen(["/gibt/es/nicht", programm])).toEqual({ stand: { stand: "bereit", version: "2.1.352", mindestens: MINDESTVERSION }, programm });
+    expect(await cliSuchen(["/gibt/es/nicht", programm])).toEqual({ stand: { stand: "bereit", version: "2.1.352", mindestens: MINDESTVERSION, desktop: null }, programm });
     expect((await cliSuchen(["/gibt/es/nicht"])).stand.stand).toBe("fehlt");
   });
 });

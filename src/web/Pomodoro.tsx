@@ -19,6 +19,7 @@ import {
   PLAN_START,
   raetZurPause,
   sekundeWeiter,
+  sessionVerlassen,
   standVon,
   UHR_START,
   umschalten,
@@ -121,7 +122,8 @@ function energieFarbe(energie: number): string {
  * im Fenster neben "Anhalten", mit Rückfrage. Steht der Timer in einer laufenden Session, pausiert "Session pausieren".
  *
  * Pomodoro mit Lernzeit-Batterie in der oberen Leiste, Ticket 37 (04-oberflaeche.md, "Timer und Energie"). Der Timer
- * startet, sobald die Person in einer Session lernt (`lernt`), und stoppt beim Verlassen oder Unterbrechen. Solange er
+ * startet, sobald die Person in einer Session lernt (`lernt`), und stoppt beim Verlassen oder Unterbrechen, ausser in
+ * der Pause: Sie läuft weiter bis zu ihrem Ende (Ticket 547). Solange er
  * nicht läuft, tippt sie die Minuten direkt in den Timer. Ein Klick auf Turnys Kopf öffnet das Fenster wie im Mockup:
  * Energie zum Antippen, Lernblock und Pause mit − und +, Zurücksetzen, Starten. Die Pausenlänge ist eine Einstellung
  * und wird gespeichert. Den Countdown pro Frage schaltet die Person in den Einstellungen (Ticket 40), wie im Mockup.
@@ -168,7 +170,8 @@ export function Pomodoro(props: {
   const [uhr, setUhr] = useState(UHR_START);
   const [strickstand, setStrickstand] = useState<Strickstand>(null);
   // Ticket 227: Turny strickt, solange der Pomodoro in einer Session im Lernblock läuft und das Stricken an ist.
-  const strickt = props.einstellungen.stricken && props.lernt;
+  const { lernt } = props;
+  const strickt = props.einstellungen.stricken && lernt;
   const [offen, setOffen] = useState(false);
   const [zeitSichtbar, setZeitSichtbar] = useState(() => localStorage.getItem(ZEIT_SPEICHER) !== "aus");
   /** Der getippte Text im Timer, solange die Person tippt. */
@@ -242,7 +245,7 @@ export function Pomodoro(props: {
   useEffect(() => {
     if (props.lernt === bisher.current) return;
     bisher.current = props.lernt;
-    setUhr((u) => (props.lernt ? losgehen(u, plan) : { ...u, laeuft: false }));
+    setUhr((u) => (props.lernt ? losgehen(u, plan) : sessionVerlassen(u, plan)));
     // Nur der Wechsel von `lernt` zählt.
   }, [props.lernt]);
 
@@ -256,14 +259,14 @@ export function Pomodoro(props: {
       letzter = jetzt - letzter > (sekunden + 1) * 1000 ? jetzt : letzter + sekunden * 1000;
       setUhr((u) => {
         let neu = u;
-        for (let i = 0; i < sekunden; i++) neu = sekundeWeiter(neu, { lernzeit, lernblock, pause }, strickt);
+        for (let i = 0; i < sekunden && neu.laeuft; i++) neu = sekundeWeiter(neu, { lernzeit, lernblock, pause }, strickt, lernt);
         return neu;
       });
     }, 1000);
     return () => {
       window.clearInterval(takt);
     };
-  }, [uhr.laeuft, lernzeit, lernblock, pause, strickt]);
+  }, [uhr.laeuft, lernzeit, lernblock, pause, strickt, lernt]);
 
   /** Ticket 205: Die Atemübung bleibt offen, wenn die Pause endet, und meldet es. */
   const [atmen, setAtmen] = useState(false);
@@ -286,15 +289,26 @@ export function Pomodoro(props: {
     const vorher = phaseVorher.current;
     if (phase === vorher) return;
     phaseVorher.current = phase;
-    // Ticket 470: Setzt die Person die Uhr selbst zurück, steht sie, und es bleibt still.
-    if (ton.current && (laeuft.current || phase === "um")) {
-      if (phase === "pause") void signaltonSpielen("pause");
-      else if (vorher === "pause") void signaltonSpielen("lernen");
+    // Ticket 470: Setzt die Person die Uhr selbst zurück, steht sie, und es bleibt still. Das Ende der Pause meldet der
+    // Effekt darunter.
+    if (phase === "pause" && laeuft.current) {
+      if (ton.current) void signaltonSpielen("pause");
+      setOffen(true);
     }
     if (phase === "um") melden(t("pomodoro.lernzeit_um_meldung"));
     else if (phase === "pause") melden(t("pomodoro.zeit_fuer_pause", { minuten: String(Math.round(stand.abschnitt.laenge / 60)) }));
-    else if (vorher === "pause") melden(t("pomodoro.pause_vorbei"));
   }, [phase, stand.abschnitt.laenge, melden, t]);
+  // Ticket 547, entschieden am 27.12.2026 vom Gründer: Am Anfang und am Ende der Pause klappt das Fenster auf, auch wenn
+  // die Person die Session verlassen hat. Der Fokus bleibt, wo er ist. Gezählt wird das Ende, weil ein Tab im Hintergrund
+  // eine kurze Pause in einem Takt überspringen kann.
+  const pausenVorher = useRef(uhr.pausenVorbei);
+  useEffect(() => {
+    if (uhr.pausenVorbei === pausenVorher.current) return;
+    pausenVorher.current = uhr.pausenVorbei;
+    if (ton.current) void signaltonSpielen("lernen");
+    setOffen(true);
+    if (!stand.um) melden(t("pomodoro.pause_vorbei"));
+  }, [uhr.pausenVorbei, stand.um, melden, t]);
   // Ticket 227: Ein fertiges Stück zählt der Server für das Profil. Turny meldet es wie den Wechsel der Phase.
   const fertigeVorher = useRef(uhr.fertige);
   useEffect(() => {
@@ -396,8 +410,13 @@ export function Pomodoro(props: {
     setUhr((u) => umschalten(u, plan));
   }
 
+  /** Ticket 547, entschieden am 27.12.2026 vom Gründer: zurück zum Standard, 90 Minuten Lernzeit, 25 Lernblock, 5 Pause. */
   function zuruecksetzen() {
     stueckVerlieren(true);
+    setGetippt(null);
+    setLernzeit(PLAN_START.lernzeit);
+    setLernblock(PLAN_START.lernblock);
+    if (pause !== PLAN_START.pause) props.aendern({ pomodoroPause: PLAN_START.pause });
     setUhr((u) => ({ ...vonVorn(u), laeuft: false }));
   }
 
@@ -686,7 +705,7 @@ export function Pomodoro(props: {
                   type="button"
                   className="pomodoro-zuruecksetzen"
                   aria-label={t("pomodoro.zuruecksetzen")}
-                  title={t("pomodoro.zuruecksetzen")}
+                  title={t("pomodoro.zuruecksetzen_hilfe")}
                   onClick={zuruecksetzen}
                 >
                   <span aria-hidden="true">↺</span>

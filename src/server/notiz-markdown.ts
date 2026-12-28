@@ -15,7 +15,9 @@ import {
   zielSchluessel,
   type NotizLinkZiel,
 } from "../shared/notiz-links";
-import { ABSCHNITT_BLOCK, ABSCHNITT_NAMEN, abschnittVon, DIAGRAMM_BLOCK } from "../shared/mitschrift-inhalt";
+import { FACHZEICHEN_ARTEN, fachzeichenMarkdown } from "../shared/fachzeichen";
+import { ABSCHNITT_BLOCK, ABSCHNITT_NAMEN, abschnittVon, DIAGRAMM_BLOCK, FACHZEICHEN_BLOCK } from "../shared/mitschrift-inhalt";
+import { diagrammMarkdown } from "../shared/svg-diagramm";
 import type { NotizBlock } from "../shared/schemas";
 
 /**
@@ -181,7 +183,9 @@ function blockMarkdown(b: NotizBlock, nummer: number, einb: Einbettungen): strin
         return a === null ? "" : `## ${ABSCHNITT_NAMEN.de[a]}`;
       }
       case DIAGRAMM_BLOCK:
-        return `\`\`\`mermaid\n${z.string().catch("").parse(b.props.mermaid)}\n\`\`\``;
+        return diagrammMarkdown(z.string().catch("").parse(b.props.mermaid));
+      case FACHZEICHEN_BLOCK:
+        return fachzeichenMarkdown({ art: z.enum(FACHZEICHEN_ARTEN).catch("formel").parse(b.props.art), quelltext: z.string().catch("").parse(b.props.quelltext) });
       default:
         return zeile;
     }
