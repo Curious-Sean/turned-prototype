@@ -16,9 +16,10 @@ import {
   type Ergebnis,
 } from "./api";
 import { DeinHintergrund } from "./DeinHintergrund";
-import { DateiWahl, dokumentIcon, hochgeladen, HochladenDialog, hochladenMeldungen, META, NichtVertraulich } from "./Dokumente";
+import { artAusName, ausschnittBilden, DateiWahl, dokumentIcon, hochgeladen, HochladenDialog, hochladenMeldungen, META, NichtVertraulich } from "./Dokumente";
 import { DokumentLoeschen } from "./DokumentLoeschen";
 import type { Auswahl } from "./hochladeauswahl";
+import { Seitenwahl } from "./Seitenwahl";
 import { ProbePdfWahl } from "./ProbePdfs";
 import { demoLaeuft } from "./Demo";
 import { LernzielWahl, mitVorschlag, zumSpeichern, type ZielEntwurf } from "./LernzielWahl";
@@ -69,8 +70,8 @@ export const ZWECK: Record<Zweck, Schluessel> = {
  * Turny braucht für den Vorschlag das Thema und sein Material. Deshalb legt "Weiter" nach dem Material das Thema an,
  * mit Termin und Dokument. Ab dann behält Schliessen das Thema ohne Lernziele. Ticket 561, entschieden am 27.12.2026 vom
  * Gründer: "Zurück" geht in jedem Schritt. Steht das Thema schon, ändert "Weiter" dieses Thema und legt kein zweites an.
- * Ticket 515, entschieden am 26.12.2026 vom Gründer: Die Probe-PDFs zum Brotbacken, in der Oberfläche "Beispiel-PDFs",
- * gibt es nur während der Demo. Dann stehen sie in Schritt 3 vorgewählt, ein eigenes PDF geht auch. Ohne Demo fehlen sie.
+ * Ticket 681, entschieden am 29.12.2026 vom Gründer: Die Probe-PDFs zum Brotbacken, in der Oberfläche "Beispiel-PDFs",
+ * stehen immer in Schritt 3, zum Ausprobieren ohne eigenes Material. Nur in der Demo sind sie vorgewählt.
  * "Thema anlegen" speichert die gewählten Lernziele, Turny schreibt danach die Kurzbeschreibung. `angelegt` bekommt
  * die Meldung des Uploads und, falls der erste Termin scheitert, einen Hinweis darauf.
  */
@@ -105,8 +106,18 @@ export function NeuesThema(props: {
   /** Ticket 395: eine Datei oder ein Ordner, dessen Dateien flach ins neue Thema gehen. */
   const [auswahl, setAuswahl] = useState<Auswahl | null>(null);
   const datei = (auswahl?.dateien.length ?? 0) > 0;
+  /** Ticket 681: Seiten eines einzelnen PDFs, wie in "Dokument hinzufügen". Leer heisst das ganze PDF. */
+  const [seitentext, setSeitentext] = useState("");
+  const [seitenfehler, setSeitenfehler] = useState<string | null>(null);
+  const einzeln = auswahl && !auswahl.ordner ? (auswahl.dateien[0]?.datei ?? null) : null;
+  const pdf = einzeln !== null && artAusName(einzeln.name) === "pdf" ? einzeln : null;
+  function dateiWaehlen(neu: Auswahl | null) {
+    setAuswahl(neu);
+    setSeitentext("");
+    setSeitenfehler(null);
+  }
   const [nichtVertraulich, setNichtVertraulich] = useState(false);
-  /** Ticket 515: Die Probe-PDFs gibt es nur in der Demo, dort sind sie vorgewählt. */
+  /** Ticket 515: In der Demo sind die Probe-PDFs vorgewählt. */
   const [demo] = useState(demoLaeuft);
   const [probe, setProbe] = useState(demo);
   /** Das angelegte Thema, seit dem ersten "Weiter" nach dem Material. */
@@ -189,20 +200,21 @@ export function NeuesThema(props: {
     setVorschlag({ art: "laedt" });
     const stand = { gelesen: material };
     // Ticket 650: Auch das Warten aufs Einlesen läuft nach dem Schliessen weiter. Nur ein neuerer Lauf beendet es.
-    const aufruf = async (): Promise<Ergebnis<LernzielVorschlag[]>> => {
+    const aufruf = async (signal: AbortSignal): Promise<Ergebnis<LernzielVorschlag[]>> => {
       let ergebnis: Ergebnis<LernzielVorschlag[]> = { ok: false, status: 0, code: null };
-      for (let versuch = 0; versuch < VERSUCHE && lauf.current === dieser; versuch++) {
+      const vorbei = () => lauf.current !== dieser || signal.aborted;
+      for (let versuch = 0; versuch < VERSUCHE && !vorbei(); versuch++) {
         if (versuch > 0) await new Promise((fertig) => setTimeout(fertig, WARTEN_MS));
         if (material.length > 0) {
           const liste = await dokumenteLaden(themaId);
-          if (lauf.current !== dieser) break;
+          if (vorbei()) break;
           const neuste = new Map(liste.ok ? liste.wert.map((d) => [d.id, d]) : []);
           setDokumente((alt) => alt.map((d) => neuste.get(d.id) ?? d));
           stand.gelesen = material.map((d) => neuste.get(d.id) ?? d).filter((d) => einlesestand(d.status) !== "gescheitert");
           // Ohne lesbaren Text schlüge der Server aus Name, Zweck und Rahmen vor, und hier stünde "aus dem Dokument".
           if (stand.gelesen.length === 0) break;
         }
-        ergebnis = await lernzielVorschlagHolen(themaId, { entwuerfe: zieleJetzt.current.map((z) => z.wortlaut) });
+        ergebnis = await lernzielVorschlagHolen(themaId, { entwuerfe: zieleJetzt.current.map((z) => z.wortlaut) }, signal);
         if (ergebnis.ok || ergebnis.code !== "material_wird_eingelesen") break;
       }
       return ergebnis;
@@ -258,6 +270,15 @@ export function NeuesThema(props: {
       return;
     }
     setSendet(true);
+    setSeitenfehler(null);
+    // Vor dem Anlegen: Mit falschen Seiten soll noch kein Thema entstehen.
+    const geschnitten = pdf ? await ausschnittBilden(pdf, seitentext, t) : null;
+    if (geschnitten && !geschnitten.ok) {
+      setSendet(false);
+      setMeldung(null);
+      setSeitenfehler(geschnitten.text);
+      return;
+    }
     const eingabe = { name, ordnerId, zweck, rahmen };
     let jetzt = thema;
     if (!jetzt || gesendet.current !== JSON.stringify(eingabe)) {
@@ -283,10 +304,11 @@ export function NeuesThema(props: {
         setProbe(false);
       } else uploads.push(probePdfs);
     }
-    for (const { datei: d } of auswahl?.dateien ?? []) uploads.push(await dokumentHochladen(jetzt.id, d, true));
+    if (geschnitten) uploads.push(await dokumentHochladen(jetzt.id, geschnitten.datei, true, null, geschnitten.ausschnitt));
+    else for (const { datei: d } of auswahl?.dateien ?? []) uploads.push(await dokumentHochladen(jetzt.id, d, true));
     setSendet(false);
     // Was hochgeladen ist, steht jetzt in der Liste. Das Häkchen gilt für den nächsten Upload neu.
-    setAuswahl(null);
+    dateiWaehlen(null);
     setNichtVertraulich(false);
     setHinweise({ termin: terminOk ? "" : t("neues_thema.termin_fehler"), upload: uploads.length > 0 ? hochladenMeldungen(uploads, t).text : "" });
     setMeldung(null);
@@ -312,7 +334,13 @@ export function NeuesThema(props: {
       if (vorschlag.art === "laedt") void vorschlagHolen(themaId, uebrig);
       return;
     }
+    vorschlagAbbrechen();
+  }
+
+  /** Ticket 681: Turny hört auf. Was schon in der Liste steht, bleibt. */
+  function vorschlagAbbrechen() {
     lauf.current++;
+    hintergrund.abbrechen();
     setVorschlag({ art: "ruht" });
   }
 
@@ -348,6 +376,8 @@ export function NeuesThema(props: {
     const heute = heuteIso();
     return tageBis(iso, heute) < 0 ? t("neues_thema.termin_vorbei") : abstandText(iso, heute, t);
   }
+
+  const probeWahl = dokumente.some((d) => probeIds.includes(d.id)) ? null : <ProbePdfWahl an={probe} aendern={setProbe} />;
 
   return (
     <DialogHintergrund>
@@ -531,14 +561,17 @@ export function NeuesThema(props: {
                 ))}
               </ul>
             )}
-            {demo && !dokumente.some((d) => probeIds.includes(d.id)) && (
+            {demo && probeWahl && (
               <>
-                <ProbePdfWahl an={probe} aendern={setProbe} />
+                {probeWahl}
                 <span className="feldname">{t("probe.oder_eigenes")}</span>
               </>
             )}
             <span className="erklaerung">{t("upload.erklaerung")}</span>
-            <DateiWahl auswahl={auswahl} waehlen={setAuswahl} text={t("neues_thema.material_datei")} />
+            <DateiWahl auswahl={auswahl} waehlen={dateiWaehlen} text={t("neues_thema.material_datei")} />
+            {pdf && <Seitenwahl datei={pdf} text={seitentext} aendern={(text) => { setSeitentext(text); setSeitenfehler(null); }} />}
+            {seitenfehler && <Fehlermeldung text={seitenfehler} meldbar={false} />}
+            {!demo && probeWahl}
             {/* Die Probe-PDFs kommen von Turned. Das Häkchen braucht es nur für eine eigene Datei. */}
             {(datei || (!probe && dokumente.length === 0)) && <NichtVertraulich an={nichtVertraulich} aendern={setNichtVertraulich} />}
           </>
@@ -559,6 +592,7 @@ export function NeuesThema(props: {
               setHochladenOffen(true);
             }}
             vorschlagHolen={() => void vorschlagHolen(thema.id)}
+            vorschlagAbbrechen={vorschlagAbbrechen}
           />
         )}
         {/* Ticket 420: Erst hier gibt es Material, darum sucht Turny die Zahlen zur Umschreibung in diesem Schritt. */}

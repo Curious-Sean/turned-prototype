@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { asc, eq } from "drizzle-orm";
 import { AUSZUEGE, auszugDateiname } from "../shared/probe-pdfs";
@@ -106,9 +106,12 @@ export async function probeLernziele(dokumente: { probeAuszug: string | null }[]
 export function probePdfRouten({ db, ablage, bedeutung }: { db: Datenbank; ablage: Ablage; bedeutung: Bedeutung | null }) {
   const routen = new Hono<Angemeldet>();
 
-  routen.post("/themen/:id/probe-pdfs", async (c) => {
+  routen.post("/themen/:id/probe-pdfs", (c) => hinzufuegen(c, { art: "thema", themaId: idPflicht(c) }));
+  // Ticket 681: aus "Neue Session" ohne Thema.
+  routen.post("/probe-pdfs", (c) => hinzufuegen(c, { art: "nichtZugeordnet" }));
+
+  async function hinzufuegen(c: Context<Angemeldet>, besitzer: Besitzer) {
     const { personId } = c.var;
-    const besitzer: Besitzer = { art: "thema", themaId: idPflicht(c) };
     const auszuege = await Promise.all(
       AUSZUEGE.map(async (auszug) => ({
         auszug,
@@ -158,7 +161,7 @@ export function probePdfRouten({ db, ablage, bedeutung }: { db: Datenbank; ablag
     if (!neue) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
     void einbetten(personId, neue.map((d) => d.id));
     return c.json<DokumentHochgeladen[]>(neue, 201);
-  });
+  }
 
   /** Für die Suche nach Bedeutung, im Hintergrund wie beim Einlesen. Scheitert es, sucht die Suche nach Wortlaut. */
   async function einbetten(personId: string, dokumentIds: string[]): Promise<void> {

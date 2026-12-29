@@ -19,7 +19,7 @@ export function BuchAngaben() {
   );
 }
 
-/** Ticket 492 und 515: die Probe-PDFs, in der Oberfläche "Beispiel-PDFs", im Schritt "Material" von "Neues Thema", nur während der Demo. */
+/** Ticket 492 und 515: die Probe-PDFs, in der Oberfläche "Beispiel-PDFs", im Schritt "Material" von "Neues Thema". */
 export function ProbePdfWahl(props: { an: boolean; aendern: (an: boolean) => void }) {
   const t = useT();
   const { sprache } = useSprache();

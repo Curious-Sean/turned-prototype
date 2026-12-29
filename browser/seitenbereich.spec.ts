@@ -48,6 +48,53 @@ test("Seiten lassen sich tippen und in der Vorschau anklicken, beide zeigen dies
   await expect(feld).toBeHidden();
 });
 
+// Tickets 682 und 685
+test("Ziehen mit der Maus wählt einen Bereich dazu oder ab und rollt am Rand mit", async ({ person: { page } }) => {
+  const { dialog } = await dialogOeffnen(page, "Histologie");
+  const feld = dialog.getByRole("textbox", { name: de["upload.seiten"] });
+  const seite = (n: number) => dialog.getByRole("button", { name: `Seite ${String(n)}`, exact: true });
+  const mitte = async (n: number) => {
+    const k = await seite(n).boundingBox();
+    if (!k) throw new Error(`Seite ${String(n)} fehlt`);
+    return [k.x + k.width / 2, k.y + k.height / 2] as const;
+  };
+  await dialog.getByLabel(de["upload.datei_waehlen"]).setInputFiles({
+    ...FUENF_SEITEN,
+    buffer: Buffer.from(pdfBauen(Array.from({ length: 40 }, (_, i) => ({ zeilen: [`Kapitel ${String(i + 1)}`] })))),
+  });
+  await expect(seite(40)).toBeAttached();
+  await seite(1).scrollIntoViewIfNeeded();
+
+  await seite(1).click();
+  await page.mouse.move(...(await mitte(2)));
+  await page.mouse.down();
+  await page.mouse.move(...(await mitte(3)), { steps: 4 });
+  await expect(feld).toHaveValue("1-3");
+  // Zurück zum Anfang: Der Bereich schrumpft, und das Loslassen wählt Seite 2 nicht wieder ab.
+  await page.mouse.move(...(await mitte(2)), { steps: 4 });
+  await page.mouse.up();
+  await expect(feld).toHaveValue("1-2");
+  await seite(2).click();
+  await expect(feld).toHaveValue("1");
+
+  const kasten = await dialog.getByRole("group", { name: de["upload.seiten_vorschau"] }).boundingBox();
+  if (!kasten) throw new Error("Vorschau fehlt");
+  await page.mouse.move(...(await mitte(3)));
+  await page.mouse.down();
+  await page.mouse.move(kasten.x + kasten.width / 2, kasten.y + kasten.height + 5, { steps: 5 });
+  await expect(seite(40)).toHaveAttribute("aria-pressed", "true");
+  await page.mouse.up();
+  await expect(feld).toHaveValue("1, 3-40");
+
+  // Auf einer gewählten Seite begonnen, wählt das Ziehen ab, auch rückwärts.
+  await seite(1).scrollIntoViewIfNeeded();
+  await page.mouse.move(...(await mitte(4)));
+  await page.mouse.down();
+  await page.mouse.move(...(await mitte(3)), { steps: 4 });
+  await page.mouse.up();
+  await expect(feld).toHaveValue("1, 5-40");
+});
+
 test("eine Seite, die es im PDF nicht gibt, ist vor dem Upload abgelehnt", async ({ person: { page } }) => {
   const { dialog, dokumente } = await dialogOeffnen(page, "Anatomie");
   await dialog.getByLabel(de["upload.datei_waehlen"]).setInputFiles(FUENF_SEITEN);
@@ -166,4 +213,32 @@ test("der Viewer zählt auch bei Seiten mit Lücken wie das Original", async ({ 
   await expect(treffer).toContainText("S. 5");
   await treffer.click();
   await expect(page.getByText("skript.pdf · S. 5 (1 bis 2, 5) · Fundstellen gelb")).toBeVisible();
+});
+
+// Ticket 681
+test("auch in Neues Thema gehen nur die gewählten Seiten hoch, falsche Seiten legen kein Thema an", async ({ person: { page } }) => {
+  await page.getByRole("button", { name: de["kopf.neu"] }).click();
+  await page.getByRole("menuitem", { name: de["kopf.neu.thema"] }).click();
+  const dialog = page.getByRole("dialog", { name: de["neues_thema.titel"] });
+  await dialog.getByRole("textbox", { name: de["neues_thema.name"] }).fill("Botanik");
+  const weiter = dialog.getByRole("button", { name: de["neues_thema.weiter"] });
+  await weiter.click();
+  await weiter.click();
+  await dialog.getByLabel(de["neues_thema.material_datei"]).setInputFiles(FUENF_SEITEN);
+  await dialog.getByRole("checkbox", { name: de["zustimmung.nicht_vertraulich.text"] }).check();
+  const feld = dialog.getByRole("textbox", { name: de["upload.seiten"] });
+  await feld.fill("9");
+  await weiter.click();
+  await expect(dialog.getByRole("alert")).toContainText("Das PDF hat 5 Seiten.");
+  await feld.fill("");
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Seite 2", exact: true }).click();
+  await dialog.getByRole("button", { name: "Seite 4", exact: true }).click();
+  await expect(feld).toHaveValue("2, 4");
+  if (process.env.TURNED_BILDER) await page.screenshot({ path: `${process.env.TURNED_BILDER}/681-seiten.png` });
+  const hochgeladen = page.waitForResponse((r) => r.request().method() === "POST" && /\/dokumente$/.test(r.url()));
+  await weiter.click();
+  const { id } = dokumentSchema.parse(await (await hochgeladen).json());
+  const datei = await page.request.get(`/api/dokumente/${id}/datei`);
+  expect(await pdfSeitenzahl(new Uint8Array(await datei.body()))).toBe(2);
 });

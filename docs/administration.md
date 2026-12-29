@@ -11,7 +11,7 @@ Sign in with an administrator account and open "Administration" at the top right
 - create an account. Turned shows its starter password once. Pass it on to the person, who chooses their own password at the first sign-in.
 - reset a forgotten password. The person sees at the next sign-in when an administrator reset it.
 - lock an account. The person is signed out everywhere and can no longer sign in. Their data stays.
-- make a person an administrator or remove the role. Administrators can also change models and API keys, read the reports and use Claude Code on the computer Turned runs on.
+- make a person an administrator or remove the role. Administrators can also change models and API keys, read the reports and use Claude Code on a server. In the Windows or Mac app, every account can use Claude Code.
 
 You cannot lock your own account or remove your own role, so one administrator always remains. If the only administrator forgets their password, reset it with `npm run passwort:zuruecksetzen -- <username>`. In the Windows and Mac app, use "Help", "Forgotten password".
 

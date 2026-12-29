@@ -17,14 +17,15 @@ Bau das Schaufenster neu, wenn sich die Oberfläche, die Landingpage oder die Au
 | Teil | Ort |
 |---|---|
 | Landingpage, Texte deutsch und englisch | `src/schaufenster/landingpage/` |
-| Adressen und Version der Programmdateien | `DOWNLOAD` oben in `src/schaufenster/landingpage/texte.js` |
+| Neuste Version der Programmdateien | GitHub, gefragt von `src/schaufenster/landingpage/neuste-version.php` |
+| Version, falls das Skript nicht antwortet | `DOWNLOAD` oben in `src/schaufenster/landingpage/texte.js` |
 | Ersatz für den Server | `src/schaufenster/nachbau.ts` |
 | Vorbereitete Antworten der Person | `src/schaufenster/antworten.de.json`, `antworten.en.json` |
 | Aufnahme von Turnys Antworten | `src/schaufenster/aufnahme.de.json`, `aufnahme.en.json` |
 
 ## Auf ein Webhosting laden
 
-Das Webhosting muss nur Dateien ausliefern. Node.js, Docker und eine Datenbank braucht es nicht.
+Das Webhosting muss nur Dateien ausliefern. Node.js, Docker und eine Datenbank braucht es nicht. Mit PHP ab 7.4 zeigt die Landingpage von selbst die neuste Version.
 
 1. Lade den heutigen Inhalt des Webordners auf deinen Computer herunter. Das ist die Sicherung.
 2. Lade die Dateien der fertigen ZIP-Datei in den Webordner hoch. Beim Gründer baut `python3 work/landingpage.py` sie nach `landingpage-hochladen/turned-landingpage.zip`, sonst nimm den Inhalt von `dist/schaufenster/`, mit allen Unterordnern.
@@ -45,8 +46,10 @@ Zurück geht es, indem du die Sicherung wieder hochlädst.
 Im Archiv der Landingpage liegen die Programme für Windows und Mac.
 
 1. Veröffentliche die Dateien, siehe [windows.md](windows.md) und [mac.md](mac.md).
-2. Trag in `DOWNLOAD` die Version und die Adresse jeder Datei ein. Solange eine Adresse leer ist, steht auf ihrem Knopf "Folgt bald".
-3. Bau das Schaufenster neu und lade es hoch.
+2. Warte 15 Minuten. Danach zeigt die Landingpage die neue Version und verlinkt ihre Dateien. Neu hochladen musst du sie nicht.
+3. Prüfe es unter `https://turned.ch/neuste-version.php`. Dort steht die Version, die der Server kennt.
+
+Der Server fragt GitHub höchstens alle 15 Minuten. Er nimmt eine Version erst, wenn alle drei Programmdateien hochgeladen sind, und behält sonst die vorherige. Steht dort nur `""`, erreicht der Server GitHub nicht: Dann gilt die Version, die in `DOWNLOAD` steht. Trag dort bei Gelegenheit die neuste ein.
 
 Hinweise, die für alle gelten, stehen in den Schubladen (`faecher`), was nur ein Gerät betrifft, in seiner Box (`boxen`). Ändert sich etwas daran in `README.md`, `language-model.md`, `windows.md` oder `mac.md`, passe beide Sprachen in `texte.js` an.
 

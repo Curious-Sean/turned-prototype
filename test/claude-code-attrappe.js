@@ -9,6 +9,8 @@ if (argv.includes("--version")) {
   console.log("2.1.352 (Claude Code)");
   process.exit(0);
 }
+// Ticket 684: In der Desktop-App fragt Turned "auth status". Die Attrappe ist immer angemeldet.
+if (argv[0] === "auth") process.exit(0);
 const nach = (name) => argv[argv.indexOf(name) + 1];
 const eingabe = JSON.parse(readFileSync(0, "utf8"));
 const text = eingabe.message.content.map((b) => b.text ?? `[${b.type}]`).join("\n");

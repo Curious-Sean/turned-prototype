@@ -108,6 +108,7 @@ import type { LokalerZugang } from "./lokaler-zugang";
 import { mikrofonRouten, umschreiberNachWahl } from "./mikrofon";
 import type { LokaleUmschrift } from "./umschrift-lokal";
 import { dienstschluesselRouten, type Dienstschluessel } from "./dienstschluessel";
+import { entscheidermodelleRouten } from "./entscheidermodelle";
 import { umschriftRouten } from "./umschrift";
 import { anweisungenRouten } from "./anweisungen-routen";
 import { vorlagenLesen, vorlagenRouten } from "./vorlagen";
@@ -682,6 +683,7 @@ export function appErstellen({
   }
   if (eigenerSchluessel) geschuetzt.route("/", modellzugangRouten(eigenerSchluessel, modellwahl, claudeCode, chatgpt, lokal));
   if (dienstschluessel) geschuetzt.route("/", dienstschluesselRouten(dienstschluessel));
+  if (dienstschluessel) geschuetzt.route("/", entscheidermodelleRouten());
 
   app.route("/api", geschuetzt);
   return app;

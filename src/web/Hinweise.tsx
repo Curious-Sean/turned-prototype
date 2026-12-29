@@ -41,6 +41,11 @@ interface Hinweis {
   ziel: string[];
   /** Ticket 647: Fehlt die Stelle auf dieser Seite, umrandet der Durchgang, worüber die Person zu ihr kommt. */
   weg?: string[];
+  /**
+   * Ticket 681, gemeldet am 29.12.2026 vom Gründer: Der Durchgang umrandete das Logo als Weg zur Übersicht, das wirkte wie
+   * die falsche Stelle. Jetzt wechselt er für diese Hinweise zur Übersicht.
+   */
+  uebersicht?: true;
   /** Erst wenn diese Hinweise gesehen sind. So kommt nicht alles am ersten Tag. */
   nach?: Hinweis["id"][];
   /** Nur wenn das zusätzlich stimmt, etwa nur in einer Session. */
@@ -62,10 +67,9 @@ const leerImFokus = (sel: string) => () => {
 };
 
 const PLUS = '[data-tour="neu"]';
-const MENUE = '.kopf [data-demo="leiste"]';
+/** Das Symbol, nicht der breitere Knopf: Dessen Rahmen ragte ins Logo daneben. */
+const MENUE = '.kopf [data-demo="leiste"] svg';
 const KASTEN = "main:not(.themenseite) .startkasten";
-/** Von einer anderen Seite zur Übersicht. */
-const LOGO = `body:not(:has(${UEBERSICHT})) .kopf .marke`;
 /** Ticket 647: der Weg in eine Session, auf der Übersicht wie auf der Themenseite. */
 const IN_SESSION = [".startkasten .start-haupt", ".startkasten .start-neue-session", ".startkasten .rund", PLUS];
 
@@ -78,20 +82,20 @@ export const HINWEISE: Hinweis[] = [
     wenn: () => da(UEBERSICHT),
   },
   { id: "lernziele", ziel: ['[data-tour="lernziele"]'], weg: [PLUS] },
-  { id: "plan", ablauf: "plan", ziel: ['[data-tour="plan"]'], weg: [".themenkarte", PLUS] },
+  { id: "plan", ablauf: "plan", ziel: ['[data-tour="plan"]'], weg: ['.themenseite [aria-labelledby="lernziele-titel"]', ".themenkarte", PLUS] },
   { id: "session", ablauf: "kurz", ziel: ['[data-tour="neue-session"]'], weg: IN_SESSION },
   { id: "antwort", ziel: [".schritt .zug-form .sicher-regler"], weg: IN_SESSION },
   { id: "beleg", ziel: ["button.beleg:not([disabled])"], weg: IN_SESSION },
-  { id: "abschliessen", ziel: [".pomodoro-kopf"], weg: IN_SESSION, nach: ["antwort"], wenn: () => da(".schritt") },
-  { id: "wiederholen", ablauf: "morgen", ziel: ['[data-hinweis="wiederholen"]'], weg: [KASTEN, LOGO] },
-  { id: "gross", ziel: ['main:not(.themenseite) .startkasten [data-tour="gross"]'], weg: [KASTEN, LOGO], wenn: () => da("[data-nur-spaeter]") },
-  { id: "filter", ziel: ['[data-hinweis="filter"]'], weg: [`${KASTEN} .liste-knoepfe`, KASTEN, LOGO] },
+  { id: "abschliessen", ziel: ["body:has(.schritt) .pomodoro-kopf"], weg: [".pomodoro-kopf"], nach: ["antwort"], wenn: () => da(".schritt") },
+  { id: "wiederholen", ablauf: "morgen", ziel: ['[data-hinweis="wiederholen"]'], weg: [KASTEN], uebersicht: true },
+  { id: "gross", ziel: ['main:not(.themenseite) .startkasten [data-tour="gross"]'], weg: [KASTEN], uebersicht: true, wenn: () => da("[data-nur-spaeter]") },
+  { id: "filter", ziel: ['[data-hinweis="filter"]'], weg: [`${KASTEN} .liste-knoepfe`, KASTEN], uebersicht: true },
   { id: "termin", ziel: ['[data-hinweis="termin"]'], weg: [".termine .kasten-plus", ".themenkarte", PLUS] },
   { id: "ordner", ziel: ['[data-hinweis="ordner"]'], weg: [MENUE] },
-  { id: "elearning", ziel: [".gemeinsam-knopf"], weg: [LOGO], wenn: () => da("[data-eigenes-thema-gelernt]") },
+  { id: "elearning", ziel: [".gemeinsam-knopf"], uebersicht: true, wenn: () => da("[data-eigenes-thema-gelernt]") },
   // Ticket 564: Ohne Socke ist das Symbol grau (`leer`), ist "Turny strickt" aus, fehlt es.
-  { id: "gluecksrad", ziel: ["main:not(.themenseite) .rad-knopf:not(.leer)"], weg: [".rad-knopf", LOGO] },
-  { id: "lernsuche", ablauf: "unterwegs", ziel: [SUCHE_UEBERSICHT], weg: [LOGO], wenn: leerImFokus(SUCHE_UEBERSICHT), leise: true },
+  { id: "gluecksrad", ziel: ["main:not(.themenseite) .rad-knopf:not(.leer)"], weg: [".rad-knopf"], uebersicht: true },
+  { id: "lernsuche", ablauf: "unterwegs", ziel: [SUCHE_UEBERSICHT], uebersicht: true, wenn: leerImFokus(SUCHE_UEBERSICHT), leise: true },
   { id: "suche", ablauf: "nachschlagen", ziel: [SUCHE_LEISTE], weg: [MENUE], wenn: leerImFokus(SUCHE_LEISTE), leise: true },
 ];
 
@@ -294,7 +298,8 @@ function naechster(): Hinweis | null {
   return null;
 }
 
-export function Hinweise() {
+/** `zurUebersicht` fehlt in einer Session: Aus ihr führt der Durchgang nicht heraus, die Karte steht dann in der Mitte. */
+export function Hinweise(props: { zurUebersicht?: () => void }) {
   const t = useT();
   const [hinweis, setHinweis] = useState<Hinweis | null>(null);
   const [ziel, setZiel] = useState<Rechteck | null>(null);
@@ -307,7 +312,10 @@ export function Hinweise() {
 
   useEffect(() => {
     const starten = () => {
-      const ids = restliche();
+      // Zuerst, was zur offenen Seite gehört, dann die Übersicht.
+      const aufUebersicht = (id: HinweisId) => HINWEISE.some((h) => h.id === id && h.uebersicht);
+      const alle = restliche();
+      const ids = da(UEBERSICHT) ? alle : [...alle.filter((id) => !aufUebersicht(id)), ...alle.filter(aufUebersicht)];
       setHinweis(null);
       kandidat.current = null;
       setDurchgang(ids.length > 0 ? { ids, i: 0 } : null);
@@ -429,6 +437,7 @@ export function Hinweise() {
         <Durchgang
           key={h.id}
           hinweis={h}
+          zurUebersicht={props.zurUebersicht}
           letzter={durchgang.i === durchgang.ids.length - 1}
           weiter={() => {
             setDurchgang({ ...durchgang, i: durchgang.i + 1 });
@@ -526,14 +535,15 @@ function sichtbarerOrt(h: Hinweis): Ort | null {
 }
 
 /** Ticket 647: Liegt die Stelle ausserhalb des Fensters, rollt die Seite zu ihr. */
-function hinrollen(h: Hinweis) {
+function hinrollen(h: Hinweis): boolean {
   for (const sel of [...h.ziel, ...(h.weg ?? [])]) {
     const el = [...document.querySelectorAll(sel)].reverse().find((e) => e.getClientRects().length > 0);
     if (!el) continue;
     const r = el.getBoundingClientRect();
     if (r.top < 60 || r.bottom > window.innerHeight) el.scrollIntoView({ block: r.height < window.innerHeight / 2 ? "center" : "start" });
-    return;
+    return true;
   }
+  return false;
 }
 
 /**
@@ -541,7 +551,7 @@ function hinrollen(h: Hinweis) {
  * Sonst ist der Weg dorthin umrandet, und die Karte sagt, wo oder ab wann es die Funktion gibt (Ticket 647). Gibt es auf
  * dieser Seite auch den Weg nicht, steht sie in der Mitte. Gezeigt heisst gesehen.
  */
-function Durchgang(props: { hinweis: Hinweis; letzter: boolean; weiter: () => void; schliessen: () => void }) {
+function Durchgang(props: { hinweis: Hinweis; zurUebersicht: (() => void) | undefined; letzter: boolean; weiter: () => void; schliessen: () => void }) {
   const t = useT();
   const { hinweis } = props;
   const [ort, setOrt] = useState<Ort | null>(() => sichtbarerOrt(hinweis));
@@ -549,12 +559,17 @@ function Durchgang(props: { hinweis: Hinweis; letzter: boolean; weiter: () => vo
   const karte = useRef<HTMLDivElement>(null);
   const schliessen = useRef(props.schliessen);
   schliessen.current = props.schliessen;
+  const zurUebersicht = useRef(props.zurUebersicht);
+  zurUebersicht.current = props.zurUebersicht;
 
   useEffect(() => {
     alsGesehen(hinweis.id);
-    hinrollen(hinweis);
+    let gerollt = hinrollen(hinweis);
+    if (hinweis.uebersicht && !da(UEBERSICHT)) zurUebersicht.current?.();
     // Die Seitenleiste schliesst eben erst, und die Seite kann scrollen: Die Stelle folgt.
     const takt = window.setInterval(() => {
+      // Nach dem Wechsel zur Übersicht lädt die Stelle erst.
+      if (!gerollt) gerollt = hinrollen(hinweis);
       const r = sichtbarerOrt(hinweis);
       setOrt((alt) => (JSON.stringify(alt) === JSON.stringify(r) ? alt : r));
     }, 150);
@@ -607,7 +622,12 @@ function Durchgang(props: { hinweis: Hinweis; letzter: boolean; weiter: () => vo
             <b>{titel}: </b>
             {t(`hinweis.${hinweis.id}.text` as Schluessel)}
           </p>
-          {!ort?.selbst && <p className="hinweis-wo">{t(`hinweis.${hinweis.id}.wo` as Schluessel)}</p>}
+          {!ort?.selbst && (
+            <p className="hinweis-wo">
+              <Icon name="signpost" groesse={18} />
+              <span>{t(`hinweis.${hinweis.id}.wo` as Schluessel)}</span>
+            </p>
+          )}
         </div>
         {hinweis.ablauf && <AblaufLink ablauf={hinweis.ablauf} text="ablauf.ansehen" className="link hinweis-ablauf" />}
         <div className="hinweis-fuss">

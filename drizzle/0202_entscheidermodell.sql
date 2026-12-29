@@ -1,0 +1,1 @@
+ALTER TABLE "dienstschluessel" ADD COLUMN "modell" text;

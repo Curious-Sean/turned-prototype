@@ -220,6 +220,9 @@ import {
   chatgptAdresseSchema,
   modellzugangSchema,
   dienstschluesselSchema,
+  entscheidermodelleSchema,
+  type DienstschluesselSpeichern,
+  type Entscheidermodelle,
   type Dienst,
   type DienstschluesselStand,
   lokaleModelleSchema,
@@ -297,6 +300,8 @@ import {
   type ThemaUmfang,
   type PapierkorbEintragArt,
   type PapierkorbEintrag,
+  vorgangslisteSchema,
+  type Vorgangsliste,
   vorgangsstandSchema,
 } from "../shared/schemas";
 import { sseLesen } from "../shared/sse";
@@ -686,9 +691,14 @@ export async function dienstschluesselLaden(): Promise<Ergebnis<Dienstschluessel
   return lesen(await holen("/api/dienstschluessel"), dienstschluesselSchema);
 }
 
-/** Speichert einen Jev-Schlüssel nach dem Prüfaufruf. Lehnt TypeSafe ab, steht der Grund in `meldung`. */
-export async function dienstschluesselSpeichern(dienst: Dienst, schluessel: string): Promise<Ergebnis<DienstschluesselStand>> {
-  return lesen(await senden(`/api/dienstschluessel/${dienst}`, { schluessel }, "PUT"), dienstschluesselSchema);
+/** Speichert einen Schlüssel nach dem Prüfaufruf, beim Entscheider auch das Modell (Ticket 683). Lehnt der Dienst ab, steht der Grund in `meldung`. */
+export async function dienstschluesselSpeichern(dienst: Dienst, neu: DienstschluesselSpeichern): Promise<Ergebnis<DienstschluesselStand>> {
+  return lesen(await senden(`/api/dienstschluessel/${dienst}`, neu, "PUT"), dienstschluesselSchema);
+}
+
+/** Ticket 683: die Entscheidungsmodelle, die OpenRouter anbietet. */
+export async function entscheidermodelleLaden(): Promise<Ergebnis<Entscheidermodelle>> {
+  return lesen(await holen("/api/entscheidermodelle"), entscheidermodelleSchema);
 }
 
 /** Löscht den Jev-Schlüssel. Danach läuft Jev wieder über turned. */
@@ -1305,9 +1315,9 @@ export interface TranskriptAngabe {
   zeitstempelPosition: ZeitstempelPosition;
 }
 
-/** Ticket 492: legt die drei Probe-PDFs zum Brotbacken ins Thema. Sie kommen vom Server, nicht vom Rechner der Person. */
-export async function probePdfsHinzufuegen(themaId: string): Promise<Ergebnis<DokumentHochgeladen[]>> {
-  return lesen(await senden(`/api/themen/${encodeURIComponent(themaId)}/probe-pdfs`, {}), dokumentHochgeladenSchema.array());
+/** Ticket 492: legt die drei Probe-PDFs zum Brotbacken ins Thema, mit null ohne Thema (Ticket 681). Sie kommen vom Server, nicht vom Rechner der Person. */
+export async function probePdfsHinzufuegen(themaId: string | null): Promise<Ergebnis<DokumentHochgeladen[]>> {
+  return lesen(await senden(themaId === null ? "/api/probe-pdfs" : `/api/themen/${encodeURIComponent(themaId)}/probe-pdfs`, {}), dokumentHochgeladenSchema.array());
 }
 
 /**
@@ -1348,9 +1358,9 @@ export async function dokumentHochladen(
 }
 
 /** Turny schlägt Lernziele vor, aus dem Material des Themas oder ohne Material aus dem Namen. Speichert nichts. */
-export async function lernzielVorschlagHolen(themaId: string, eingabe: VorschlagImThema = {}): Promise<Ergebnis<LernzielVorschlag[]>> {
+export async function lernzielVorschlagHolen(themaId: string, eingabe: VorschlagImThema = {}, signal?: AbortSignal): Promise<Ergebnis<LernzielVorschlag[]>> {
   return lesen(
-    await senden(`/api/themen/${encodeURIComponent(themaId)}/lernziele/vorschlag`, eingabe),
+    await senden(`/api/themen/${encodeURIComponent(themaId)}/lernziele/vorschlag`, eingabe, "POST", signal),
     lernzielVorschlagListeSchema,
   );
 }
@@ -1364,8 +1374,8 @@ export async function exaktWerteVorschlagenOhneThema(eingabe: ExaktVorschlagOhne
 }
 
 /** Ticket 294: Turnys Vorschlag für eine neue Session ohne Thema aus dem gewählten Material und dem Schwerpunkt. */
-export async function lernzielVorschlagOhneThema(eingabe: VorschlagOhneThema): Promise<Ergebnis<LernzielVorschlag[]>> {
-  return lesen(await senden("/api/lernziele/vorschlag", eingabe), lernzielVorschlagListeSchema);
+export async function lernzielVorschlagOhneThema(eingabe: VorschlagOhneThema, signal?: AbortSignal): Promise<Ergebnis<LernzielVorschlag[]>> {
+  return lesen(await senden("/api/lernziele/vorschlag", eingabe, "POST", signal), lernzielVorschlagListeSchema);
 }
 
 export async function lernzieleLaden(themaId: string): Promise<Ergebnis<Lernziel[]>> {
@@ -2104,4 +2114,16 @@ export async function vorgangsstandLesen<T>(weg: string, schema: z.ZodType<T>): 
   if (stand.art !== "fertig") return stand.art;
   const ursprung = new Response(JSON.stringify(stand.antwort), { status: stand.status, headers: { "content-type": "application/json" } });
   return lesen(ursprung, schema);
+}
+
+/** Ticket 681: woran der Server für die Person arbeitet und was nicht abgeholt ist. Leer, wenn er es nicht sagt. */
+export async function vorgaengeLaden(): Promise<Vorgangsliste> {
+  const antwort = await holen("/api/vorgaenge");
+  const liste = antwort.ok ? vorgangslisteSchema.safeParse(await antwort.json().catch(() => null)) : null;
+  return liste?.success ? liste.data : [];
+}
+
+/** Ticket 681: bricht einen laufenden Vorschlag ab oder vergisst ein fertiges Ergebnis. */
+export async function vorgangVergessen(weg: string): Promise<void> {
+  await senden(`/api/vorgaenge?weg=${encodeURIComponent(weg)}`, null, "DELETE");
 }

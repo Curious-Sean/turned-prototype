@@ -58,7 +58,7 @@ export function LernzieleErgaenzen(props: {
   /** Ein neuer Vorschlag ersetzt den alten, eigene Lernziele bleiben darunter stehen. */
   async function vorschlagen() {
     setVorschlag({ art: "laedt" });
-    const ergebnis = await hintergrund.starten(() => lernzielVorschlagHolen(props.themaId), {
+    const ergebnis = await hintergrund.starten((signal) => lernzielVorschlagHolen(props.themaId, {}, signal), {
       fertig: "hintergrund.lernziele_da",
       fehler: "lernziele.weitere_fehler",
       aufheben: true,
@@ -135,10 +135,13 @@ export function LernzieleErgaenzen(props: {
           </button>
         </div>
         {laedt && (
-          <>
-            <Wartehinweis satz={t("lernziele.weitere_laedt")} />
-            <p className="leise klein">{t("hintergrund.fenster_schliessen")}</p>
-          </>
+          <Wartehinweis
+            satz={t("lernziele.weitere_laedt")}
+            abbrechen={() => {
+              hintergrund.abbrechen();
+              setVorschlag({ art: "ruht" });
+            }}
+          />
         )}
         {vorschlag.art === "keine" && (
           <span className="erklaerung" role="status">

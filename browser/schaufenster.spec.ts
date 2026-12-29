@@ -22,6 +22,8 @@ const ARTEN: Record<string, string> = { ".html": "text/html", ".js": "text/javas
 
 let server: Server;
 let webserver = "";
+/** Was neuste-version.php antwortet, siehe Ticket 680. Leer heisst: Der Server kennt keine Version. */
+let neusteVersion = "";
 test.describe.configure({ mode: "serial" });
 // Ein englischer Browser: Ohne Wahl steht trotzdem Deutsch da.
 test.use({ locale: "en-US", viewport: { width: BREITE, height: BREITE < 600 ? 844 : 800 } });
@@ -33,6 +35,10 @@ test.beforeAll(async () => {
     const pfad = join(ORDNER, decodeURIComponent(new URL(anfrage.url ?? "/", "http://x").pathname));
     if (!extname(pfad) || !existsSync(pfad)) {
       antwort.writeHead(404).end();
+      return;
+    }
+    if (extname(pfad) === ".php") {
+      antwort.setHeader("content-type", "text/javascript").end(`window.NEUSTE_VERSION = ${JSON.stringify(neusteVersion)};`);
       return;
     }
     antwort.setHeader("content-type", ARTEN[extname(pfad)] ?? "application/octet-stream");
@@ -300,5 +306,19 @@ test("Jeder Knopf lädt die Datei, die neben ihm beschrieben ist", async ({ page
     for (const [name, datei] of Object.entries(namen)) await expect(page.getByRole("dialog").getByRole("link", { name })).toHaveAttribute("href", datei);
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toHaveCount(0);
+  }
+});
+
+test("Die Landingpage bietet die Version an, die der Server nennt", async ({ page }) => {
+  neusteVersion = "7.8.9";
+  try {
+    await page.goto(`${webserver}index.html`);
+    await page.locator(".paket").click();
+    await page.locator('[data-box="win"]').click();
+    const akte = page.getByRole("dialog");
+    await expect(akte.locator(".stempel")).toContainText("7.8.9");
+    await expect(akte.getByRole("link", { name: "Herunterladen" })).toHaveAttribute("href", /\/v7\.8\.9\/Turned-Setup-7\.8\.9\.exe$/);
+  } finally {
+    neusteVersion = "";
   }
 });

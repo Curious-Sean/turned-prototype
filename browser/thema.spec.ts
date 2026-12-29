@@ -56,14 +56,19 @@ test("Rahmen auf der Themenseite speichert beim Verlassen des Felds", async ({ p
   await expect(page.getByRole("textbox", { name: de["rahmen.setting"] })).toHaveValue("schriftliche Prüfung");
 });
 
-// Ticket 515, entschieden am 26.12.2026 vom Gründer: Ohne Demo zeigt "Neues Thema" keine Beispiel-PDFs.
-test("Neues Thema zeigt ohne Demo keine Beispiel-PDFs", async ({ person: { page } }) => {
+// Ticket 681, entschieden am 29.12.2026 vom Gründer: Beispiel-PDFs auch ohne Demo, dort nicht vorgewählt.
+test("Neues Thema bietet die Beispiel-PDFs auch ohne Demo an, ihre Lernziele liegen bei", async ({ person: { page } }) => {
   await page.getByRole("button", { name: de["kopf.neu"] }).click();
   await page.getByRole("menuitem", { name: de["kopf.neu.thema"] }).click();
   const dialog = page.getByRole("dialog", { name: de["neues_thema.titel"] });
-  await dialog.getByRole("textbox", { name: de["neues_thema.name"] }).fill("Pharmakologie");
-  await dialog.getByRole("button", { name: de["neues_thema.weiter"] }).click();
-  await dialog.getByRole("button", { name: de["neues_thema.weiter"] }).click();
-  await expect(dialog.getByRole("button", { name: de["neues_thema.weiter"] })).toBeVisible();
-  await expect(dialog.getByText(de["probe.waehlen"])).toHaveCount(0);
+  await dialog.getByRole("textbox", { name: de["neues_thema.name"] }).fill("Brot");
+  const weiter = dialog.getByRole("button", { name: de["neues_thema.weiter"] });
+  await weiter.click();
+  await weiter.click();
+  const beispiele = dialog.getByRole("checkbox", { name: de["probe.waehlen"] });
+  await expect(beispiele).not.toBeChecked();
+  await beispiele.check();
+  await weiter.click();
+  await dialog.getByRole("button", { name: de["neue_session.vorschlagen"] }).click();
+  await expect(dialog.getByText("Erklären, warum Brot austrocknet oder schimmelt.")).toBeVisible();
 });

@@ -278,17 +278,18 @@ describe("Anmelden", () => {
 describe("Schnittstelle", () => {
   const WEGE = [["vorgang", "GET"], ["holen", "POST"], ["anmelden", "POST"], ["fenster", "POST"], ["abbrechen", "POST"]] as const;
 
-  test("nur in der Desktop-App und nur für Administratoren", async () => {
+  // Ticket 684: In der Desktop-App betreibt und nutzt dieselbe Person Turned, darum darf dort jedes Konto.
+  test("nur in der Desktop-App, dort für jedes Konto", async () => {
     const d = erstellen(quelle("2.1.400"));
     const [mit, ohne] = await Promise.all([umgebungErstellen([], undefined, { claudeCodeDesktop: d }), umgebungErstellen([], undefined, {})]);
     try {
       for (const [u, name] of [[mit, "a"], [ohne, "b"]] as const) {
         const cookie = await personAnmelden(u, `person${name}`);
         const status = async () => Promise.all(WEGE.map(async ([w, methode]) => (await u.anfrage(`/api/modellzugang/claude-code/${w}`, { cookie, methode, ...(methode === "POST" ? { body: { konsole: false } } : {}) })).status));
-        expect(await status()).toEqual(u === mit ? [403, 403, 403, 403, 403] : [404, 404, 404, 404, 404]);
-        if (u === mit) expect(d.vorgang()).toEqual({ art: "ruht", ergebnis: null });
-        await administratorMachen(u.auth, `person${name}`);
-        if (u === ohne) expect(await status()).toEqual([404, 404, 404, 404, 404]);
+        if (u === ohne) {
+          await administratorMachen(u.auth, `person${name}`);
+          expect(await status()).toEqual([404, 404, 404, 404, 404]);
+        }
         const { claudeCode } = modellzugangSchema.parse(await (await u.anfrage("/api/modellzugang", { cookie })).json());
         expect(claudeCode).toMatchObject({ stand: "fehlt", desktop: u === mit ? { angemeldet: false, vorgang: { art: "ruht" } } : null });
         if (u === mit) {

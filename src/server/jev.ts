@@ -17,6 +17,14 @@ export const JEV_MODELL = "jev-latest";
  * docs.typesafe.ai, Quickstart, gelesen 15.12.2026). Jev steht nicht in models.dev, darum steht der Preis hier.
  */
 export const JEV_PREIS: Preis = { eingabe: 0.042, ausgabe: 0, cacheGelesen: 0.042, cacheGeschrieben: 0.042, stufen: [] };
+/**
+ * Ticket 683, Wunsch des Gründers vom 29.12.2026: Eine Person kann statt Jev ein Entscheidungsmodell bei OpenRouter nutzen,
+ * mit eigenem Schlüssel. Die Schnittstelle nimmt dieselben Felder wie Jev (openrouter.ai/docs/guides/features/decisions,
+ * gelesen am 29.12.2026). `usage.cost` nennt die Kosten.
+ */
+export const OPENROUTER_URL = "https://openrouter.ai/api/v1/decisions";
+/** Schliesst Anbieter aus, die Eingaben speichern könnten (openrouter.ai/docs/guides/routing/provider-selection, gelesen am 29.12.2026). */
+const OPENROUTER_ANBIETER = { data_collection: "deny" } as const;
 /** Antwortzeit laut Hersteller 70 bis 500 ms. Was länger braucht, gilt als Ausfall, und das Lehrmodell entscheidet. */
 const ZEITGRENZE_MS = 5000;
 /**
@@ -52,6 +60,12 @@ export interface Aufrufer {
   sessionId: string | null;
 }
 
+/** Der eigene Schlüssel einer Person. `modell` nennt ein Modell bei OpenRouter, null: Jev bei TypeSafe. */
+export interface EigenerEntscheider {
+  schluessel: string;
+  modell: string | null;
+}
+
 export interface Jev {
   /** Stellt alle Fragen zur selben Lage in einer Anfrage. Wirft bei einem Fehler der API oder einer fremden Wahl. */
   waehlen: (lage: string, fragen: Record<string, Wahlfrage>, wer: Aufrufer) => Promise<Record<string, Wahl>>;
@@ -75,7 +89,7 @@ export interface Jev {
 const verbrauchSchema = z.object({
   model: z.string().catch(JEV_MODELL),
   usage: z
-    .object({ input_tokens: z.number().int().nullish().catch(null), output_tokens: z.number().int().nullish().catch(null) })
+    .object({ input_tokens: z.number().int().nullish().catch(null), output_tokens: z.number().int().nullish().catch(null), cost: z.number().nonnegative().nullish().catch(null) })
     .nullish()
     .catch(null),
 });
@@ -83,7 +97,8 @@ const verbrauchSchema = z.object({
 const antwortSchema = z.object({
   answers: z.record(
     z.string(),
-    z.object({ choice: z.string(), probabilities: z.record(z.string(), z.number()), confidence: z.number() }),
+    // Bei OpenRouter sind Wahrscheinlichkeiten und Konfidenz freiwillig. Ohne sie zählt eine Wahl als unsicher.
+    z.object({ choice: z.string(), probabilities: z.record(z.string(), z.number()).default({}), confidence: z.number().default(0) }),
   ),
 });
 
@@ -96,31 +111,61 @@ function wahlfragen(fragen: Record<string, Wahlfrage>): Record<string, unknown> 
   );
 }
 
-/** Schickt eine Anfrage an Jev und gibt die Antwort ungeprüft zurück. Wirft bei einer Antwort ausser HTTP 200. */
+/** Ein Bild zur Anfrage. TypeSafe und OpenRouter nehmen es an verschiedenen Stellen. */
+interface Bild {
+  name: string;
+  png: Uint8Array;
+}
+
+/** Schickt eine Anfrage an Jev oder das Modell bei OpenRouter und gibt die Antwort ungeprüft zurück. Wirft bei einer Antwort ausser HTTP 200. */
 async function anfragen(
   fetch: typeof globalThis.fetch,
-  schluessel: string,
-  lage: string | Record<string, string>,
+  { schluessel, modell }: EigenerEntscheider,
+  lage: string,
   questions: Record<string, unknown>,
-  assets?: Record<string, unknown>,
+  bild?: Bild,
 ): Promise<unknown> {
-  const antwort = await fetch(JEV_URL, {
+  const wer = modell === null ? "Jev" : "OpenRouter";
+  const base64 = bild ? Buffer.from(bild.png).toString("base64") : "";
+  // Raven beurteilt Gespräche und nimmt nur eine Liste von Nachrichten (HTTP 422 am 29.12.2026).
+  const lageFuerModell = modell?.startsWith("langchain/raven") ? [{ role: "user", content: lage }] : lage;
+  // Bei OpenRouter lesen die meisten Modelle ein Bild nur als Eintrag zuoberst in `state`.
+  const body =
+    modell === null
+      ? {
+          state: bild ? { [bild.name]: "bild-1" } : lage,
+          model: JEV_MODELL,
+          questions,
+          ...(bild ? { assets: { "bild-1": { type: "image", format: "png", data_base64: base64 } } } : {}),
+        }
+      : {
+          state: bild ? [`${bild.name}:`, { type: "image_url", image_url: { url: `data:image/png;base64,${base64}` } }] : lageFuerModell,
+          model: modell,
+          questions,
+          provider: OPENROUTER_ANBIETER,
+        };
+  const antwort = await fetch(modell === null ? JEV_URL : OPENROUTER_URL, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${schluessel}`,
       "Content-Type": "application/json",
-      ...(assets ? { "TypeSafe-Danger-Zone-Images": "true" } : {}),
+      ...(bild && modell === null ? { "TypeSafe-Danger-Zone-Images": "true" } : {}),
     },
-    body: JSON.stringify({ state: lage, model: JEV_MODELL, questions, ...(assets ? { assets } : {}) }),
-    signal: AbortSignal.timeout(assets ? ZEITGRENZE_BILD_MS : ZEITGRENZE_MS),
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(bild ? ZEITGRENZE_BILD_MS : ZEITGRENZE_MS),
   }).catch((fehler: unknown) => {
     // Ohne `cause`: Der ursprüngliche Fehler kann den Schlüssel nennen und stünde sonst im Protokoll.
-    throw new Error(`Jev nicht erreichbar: ${schluesselSchwaerzen(fehler instanceof Error ? fehler.message : String(fehler), schluessel)}`);
+    throw new Error(`${wer} nicht erreichbar: ${schluesselSchwaerzen(fehler instanceof Error ? fehler.message : String(fehler), schluessel)}`);
   });
   const text = schluesselSchwaerzen(await antwort.text(), schluessel);
-  if (antwort.status !== 200) throw new Error(`Jev antwortete mit HTTP ${String(antwort.status)}: ${text.slice(0, 300)}`);
+  if (antwort.status !== 200) throw new Error(`${wer} antwortete mit HTTP ${String(antwort.status)}: ${text.slice(0, 300)}`);
   return JSON.parse(text);
 }
+
+const PRUEFLAGE = "Prüfaufruf von turned.";
+const PRUEFFRAGE: Record<string, Wahlfrage> = {
+  pruefung: { anweisung: "Antworte mit ok.", optionen: { ok: "Immer diese Option.", nein: "Nie diese Option." } },
+};
 
 /**
  * Der Prüfaufruf beim Speichern eines Jev-Schlüssels der Person (Ticket 202): eine feste Frage ohne Inhalte der Person.
@@ -129,10 +174,26 @@ async function anfragen(
 export async function jevPruefen(schluessel: string, fetch: typeof globalThis.fetch = globalThis.fetch): Promise<void> {
   await anfragen(
     fetch,
-    schluessel,
-    "Prüfaufruf von turned.",
-    wahlfragen({ pruefung: { anweisung: "Antworte mit ok.", optionen: { ok: "Immer diese Option.", nein: "Nie diese Option." } } }),
+    { schluessel, modell: null },
+    PRUEFLAGE,
+    wahlfragen(PRUEFFRAGE),
   );
+}
+
+/**
+ * Ticket 683: Der Prüfaufruf für ein Modell bei OpenRouter, ohne Inhalte der Person. Er stellt beide Arten von Fragen, die
+ * turned braucht. Wirft bei falschem Schlüssel, und wenn das Modell eine Art nicht beantwortet oder keine
+ * Wahrscheinlichkeiten nennt: Dann läge jede Wahl unter der Schwelle, und das Modell entschiede nie.
+ */
+export async function entscheidermodellPruefen(schluessel: string, modell: string, fetch: typeof globalThis.fetch = globalThis.fetch): Promise<void> {
+  const roh = await anfragen(fetch, { schluessel, modell }, PRUEFLAGE, { ...wahlfragen(PRUEFFRAGE), aussage: { type: "noul", instructions: "Dies ist ein Prüfaufruf." } });
+  const { answers } = z.object({ answers: z.record(z.string(), z.unknown()) }).parse(roh);
+  const wahl = antwortSchema.shape.answers.safeParse({ pruefung: answers.pruefung });
+  const aussage = bewertungSchema.shape.answers.safeParse({ aussage: answers.aussage });
+  const w = wahl.success ? wahl.data.pruefung : undefined;
+  if (!w || !aussage.success || w.probabilities[w.choice] === undefined) {
+    throw new Error("Es beantwortet nicht alle Fragen, die Turned einem Entscheider stellt.");
+  }
 }
 
 /**
@@ -142,6 +203,8 @@ export async function jevPruefen(schluessel: string, fetch: typeof globalThis.fe
  * und zählt zum Kostenlimit (entschieden 13.12.2026, eingeschränkt am 16.12.2026). Ist das Limit erreicht, wirft der
  * Aufruf `KostenlimitErreicht`, ohne Jev zu rufen (Ticket 436, entschieden am 23.12.2026 vom Gründer). Meldet Jev keine
  * Tokens, bleiben Tokens und Kosten leer.
+ * Ticket 683: Nennt der eigene Schlüssel ein Modell, läuft der Aufruf dort, als Anbieter "openrouter" mit den Kosten, die
+ * OpenRouter meldet.
  */
 export function jevErstellen({
   schluessel,
@@ -154,10 +217,10 @@ export function jevErstellen({
   /** Der Schlüssel von turned, fest oder bei jedem Aufruf neu gelesen (Ticket 261). null: keiner eingerichtet. */
   schluessel: string | (() => Promise<string | null>);
   /**
-   * Der Jev-Schlüssel der Person, null ohne eigenen. Wirft er, etwa weil das Geheimnis fehlt, wirft der Aufruf: Er läuft
+   * Der Schlüssel der Person für Jev oder ein Modell bei OpenRouter, null ohne eigenen. Wirft er, etwa weil das Geheimnis fehlt, wirft der Aufruf: Er läuft
    * dann nicht still über turned, und der Entscheider fällt aufs Lehrmodell zurück.
    */
-  eigenerSchluessel?: (personId: string) => Promise<string | null>;
+  eigenerSchluessel?: (personId: string) => Promise<EigenerEntscheider | null>;
   fetch?: typeof globalThis.fetch;
   protokoll?: Verbrauchsprotokoll;
   kostenlimit?: Kostenlimit | null;
@@ -167,21 +230,23 @@ export function jevErstellen({
   const abrechnung = abrechnungErstellen({ protokoll, kostenlimit, jetzt });
   /** Fragt Jev und schreibt den Verbrauch fest. Gibt die Antwort ungeprüft zurück. */
   async function fragen(
-    lage: string | Record<string, string>,
+    lage: string,
     questions: Record<string, unknown>,
     wer: Aufrufer,
-    assets?: Record<string, unknown>,
+    bild?: Bild,
   ): Promise<unknown> {
     const eigen = eigenerSchluessel ? await eigenerSchluessel(wer.personId) : null;
-    const zugang = eigen ?? (await vonTurned());
+    const turned = eigen === null ? await vonTurned() : null;
+    const zugang = eigen ?? (turned === null ? null : { schluessel: turned, modell: null });
     if (zugang === null) throw new Error("Kein Jev-Schlüssel eingerichtet");
     return abrechnung.aufrufen(
       { personId: wer.personId, eigen: eigen !== null },
-      () => anfragen(fetch, zugang, lage, questions, assets),
+      () => anfragen(fetch, zugang, lage, questions, bild),
       (roh) => {
         const { model, usage } = verbrauchSchema.parse(roh);
         const tokens = { eingabeTokens: usage?.input_tokens ?? null, cacheGelesenTokens: null, cacheGeschriebenTokens: null, ausgabeTokens: usage?.output_tokens ?? null };
         const gemeldet = tokens.eingabeTokens !== null || tokens.ausgabeTokens !== null;
+        if (zugang.modell !== null) return { anbieter: "openrouter", modell: zugang.modell, zweck: "entscheider", sessionId: wer.sessionId, ...tokens, kostenDollar: usage?.cost ?? null };
         return { anbieter: "typesafe", modell: model, zweck: "entscheider", sessionId: wer.sessionId, ...tokens, kostenDollar: gemeldet ? kostenBerechnen(tokens, JEV_PREIS) : null };
       },
     );
@@ -201,9 +266,7 @@ export function jevErstellen({
       return werte;
     },
     bildWaehlen: async (png, frage, wer) => {
-      const roh = await fragen({ bild: "bild-1" }, wahlfragen({ frage }), wer, {
-        "bild-1": { type: "image", format: "png", data_base64: Buffer.from(png).toString("base64") },
-      });
+      const roh = await fragen("", wahlfragen({ frage }), wer, { name: "bild", png });
       const a = antwortSchema.parse(roh).answers.frage;
       if (!a || !(a.choice in frage.optionen)) throw new Error(`Jev wählte keine der Optionen: ${a?.choice ?? "keine Antwort"}`);
       return { wahl: a.choice, wahrscheinlichkeiten: a.probabilities, konfidenz: a.confidence };

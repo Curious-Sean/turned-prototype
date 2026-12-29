@@ -40,6 +40,7 @@ import { ExaktListe } from "./ExaktVorschlaege";
 import { Steuerwahl, Wahl } from "./Steuerfelder";
 import { useT } from "./sprache";
 import { useImHintergrund } from "./hintergrund";
+import { AUSZUEGE, auszugDateiname } from "../shared/probe-pdfs";
 import type { Ergebnis } from "./api";
 import { useEinstellungen } from "./Einstellungen";
 import { demoLaeuft, demoVorwahl } from "./Demo";
@@ -332,7 +333,7 @@ export function NeueSession(props: {
   /** Ticket 294: Ein neuer Vorschlag ersetzt den alten, eigene Lernziele bleiben darunter stehen. */
   async function vorschlagen() {
     setVorschlag({ laedt: true, text: null });
-    const ergebnis = await hintergrund.starten(() => lernzielVorschlagOhneThema({ dokumentIds: gewaehlteDokumente, schwerpunkt: schwerpunkt.trim() }), {
+    const ergebnis = await hintergrund.starten((signal) => lernzielVorschlagOhneThema({ dokumentIds: gewaehlteDokumente, schwerpunkt: schwerpunkt.trim() }, signal), {
       fertig: "hintergrund.lernziele_da",
       fehler: "lernziele.weitere_fehler",
       aufheben: true,
@@ -550,15 +551,16 @@ export function NeueSession(props: {
                         </button>
                       </div>
                       {vorschlagLaedt && (
-                        <>
                           <Wartehinweis
+                            abbrechen={() => {
+                              hintergrund.abbrechen();
+                              setVorschlag({ laedt: false, text: null });
+                            }}
                             satz={t("neue_session.vorschlag_laedt")}
                             atmen={() => {
                               setAtmen(true);
                             }}
                           />
-                          <p className="leise klein">{t("hintergrund.fenster_schliessen")}</p>
-                        </>
                       )}
                       {vorschlag.text === "lernziele.weitere_keine" && (
                         <span className="leise klein" role="status">
@@ -734,6 +736,8 @@ export function NeueSession(props: {
       {hochladenOffen && (
         <HochladenDialog
           themaId={themaId}
+          // Ticket 681: Liegen die Beispiel-PDFs schon da, wählt die Person sie im Material.
+          beispiele={!(daten?.dokumente ?? []).some((d) => AUSZUEGE.some((a) => auszugDateiname(a, "de") === d.dateiname || auszugDateiname(a, "en") === d.dateiname))}
           schliessen={() => {
             setHochladenOffen(false);
           }}

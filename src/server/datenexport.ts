@@ -215,6 +215,7 @@ async function dienstAngaben(tx: AppDb, stand: DienstschluesselStand | undefined
   const zeilen = await tx.select().from(dienstschluesselTabelle);
   return zeilen.map((z) => ({
     dienst: z.dienst,
+    ...(z.modell === null ? {} : { modell: z.modell }),
     endung: stand?.[z.dienst]?.endung || null,
     geaendert_am: z.geaendertAm.toISOString(),
   }));

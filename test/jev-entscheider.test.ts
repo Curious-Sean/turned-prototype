@@ -343,7 +343,7 @@ describe("Jev am Kostenlimit", () => {
     const zaehler = { jev: 0, lehrmodell: 0 };
     const jev = jevErstellen({
       schluessel: "ts-turned",
-      ...(eigenerSchluessel ? { eigenerSchluessel: () => Promise.resolve(eigenerSchluessel) } : {}),
+      ...(eigenerSchluessel ? { eigenerSchluessel: () => Promise.resolve({ schluessel: eigenerSchluessel, modell: null }) } : {}),
       kostenlimit: { pruefen: () => Promise.resolve({ erreicht: true, bis: BIS }) },
       fetch: (_url, init) => {
         zaehler.jev += 1;

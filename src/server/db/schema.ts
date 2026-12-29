@@ -1992,6 +1992,8 @@ export const dienstschluessel = pgTable(
       .references(() => person.id, { onDelete: "cascade" }),
     dienst: text("dienst", { enum: werteliste(dienstSchema.options) }).notNull(),
     schluessel: text("schluessel").notNull(),
+    /** Ticket 683: nur beim Dienst "typesafe", dem Entscheider. Ein Modell bei OpenRouter, dann gilt `schluessel` dort. null: Jev. */
+    modell: text("modell"),
     geaendertAm: timestamp("geaendert_am", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [primaryKey({ name: "dienstschluessel_pk", columns: [t.personId, t.dienst] })],

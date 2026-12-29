@@ -530,7 +530,8 @@ function lernhandlungDer(art: LernhandlungArt): Lernhandlung {
 }
 
 /**
- * Ticket 261: Jev, solange ein Jev-Schlüssel von turned eingerichtet ist, sonst das Lehrmodell allein. `jevAn` fragt bei
+ * Ticket 261: Jev, solange ein Jev-Schlüssel von turned oder ein eigener der Person (Ticket 683) eingerichtet ist, sonst
+ * das Lehrmodell allein. `jevAn` fragt bei
  * jedem Aufruf mit der Person, so gilt ein Schlüssel, den der Administrator einträgt oder löscht, ohne Neustart.
  * Wer über das ChatGPT-Abo läuft, bekommt das Lehrmodell (Ticket 584).
  */

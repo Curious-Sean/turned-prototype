@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import type { Modellzugang } from "../src/shared/schemas";
+import type { DienstschluesselStand, Entscheidermodelle, Modellzugang } from "../src/shared/schemas";
 import { de, expect, leisteOeffnen, test } from "./fixtures";
 
 // Ticket 51: eigener Schlüssel für die Sprachmodelle, ADR 0007. Seit Ticket 332 in der Tafel "Sprachmodell" unter dem Weg
@@ -136,4 +136,43 @@ test("ein neuer eigener Schlüssel ersetzt den gespeicherten erst nach der Rück
 
   await expect(fenster.getByText(de["modellzugang.gespeichert_endung"].replace("{endung}", "bbbb"))).toBeVisible();
   expect(gesendet).toHaveLength(2);
+});
+
+// Ticket 683. OpenRouter ist nachgestellt, der Weg vom Server dorthin steht in test/jev-schluessel.test.ts.
+test("Entscheider: über OpenRouter ein kostenloses Modell wählen und speichern", async ({ person: { page } }) => {
+  await page.route("/api/entscheidermodelle", (route) =>
+    route.fulfill({
+      json: {
+        modelle: [
+          { id: "perplexity/pplx-decider-v1.3:free", name: "Perplexity: pplx-decider v1.3 (free)", eingabeDollar: 0, gratis: true, bilder: true },
+          { id: "liquid/d1.3", name: "Liquid: D1.3", eingabeDollar: 0.02, gratis: false, bilder: true },
+        ],
+      } satisfies Entscheidermodelle,
+    }),
+  );
+  let gesendet: unknown = null;
+  await page.route("/api/dienstschluessel/typesafe", async (route) => {
+    gesendet = route.request().postDataJSON();
+    const echt = (await (await page.request.get("/api/dienstschluessel")).json()) as DienstschluesselStand;
+    return route.fulfill({ json: { ...echt, typesafe: { endung: "1234", modell: "perplexity/pplx-decider-v1.3:free" } } });
+  });
+  const fenster = await oeffnen(page);
+  await fenster.getByRole("group", { name: de["modelle.weg.titel"] }).getByRole("button", { name: de["modelle.station.typesafe.name"] }).click();
+  const entscheider = fenster.getByRole("region", { name: de["modelle.station.typesafe.name"] });
+  await entscheider.getByRole("combobox", { name: de["modelle.anbieter"] }).selectOption("openrouter");
+  const speichern = entscheider.getByRole("button", { name: de["modellzugang.speichern"] });
+  await entscheider.getByLabel(de["openrouterentscheider.schluessel"]).fill("sk-or-geheim-1234");
+  await expect(speichern).toBeDisabled();
+  await entscheider.getByRole("button", { name: de["openrouterentscheider.modell"] }).click();
+  await page.screenshot({ path: test.info().outputPath("entscheider-liste.png") });
+  await fenster.getByRole("option", { name: /pplx-decider/ }).click();
+  await expect(entscheider.getByText(de["openrouterentscheider.gratis_grenze"])).toBeVisible();
+  await entscheider.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: test.info().outputPath("entscheider-gewaehlt.png") });
+  await speichern.click();
+  await expect(entscheider.getByText(de["openrouterentscheider.gespeichert"])).toBeVisible();
+  expect(gesendet).toEqual({ schluessel: "sk-or-geheim-1234", modell: "perplexity/pplx-decider-v1.3:free" });
+  // Danach genügt das Modell, der Schlüssel ist gespeichert.
+  await expect(speichern).toBeEnabled();
+  await page.screenshot({ path: test.info().outputPath("entscheider-gespeichert.png") });
 });

@@ -45,6 +45,9 @@ export function Themenseite(props: Parameters<typeof Seite>[0]) {
 
 function Seite(props: {
   id: string;
+  /** Ticket 681: öffnet "Lernziele ergänzen", einmal. */
+  ergaenzen: boolean;
+  ergaenzenGeoeffnet: () => void;
   zurueck: () => void;
   melden: (text: string, stoerung?: boolean) => void;
   hintergrund: string;
@@ -396,6 +399,8 @@ function Seite(props: {
               naechstes={naechstes?.id}
               melden={props.melden}
               {...(props.lernzielId ? { gezeigt: props.lernzielId } : {})}
+              ergaenzen={props.ergaenzen}
+              ergaenzenGeoeffnet={props.ergaenzenGeoeffnet}
             />
           </div>
           <div className="start-spalte">

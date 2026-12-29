@@ -6,7 +6,7 @@ import { vorgaenge } from "../src/server/vorgaenge";
 // Ticket 650: Lange Vorgänge laufen weiter, wenn die Verbindung abbricht. Ohne Datenbank, das Modell ist ein Versprechen.
 
 function aufbau() {
-  const lauf: { aufrufe: number; fertig: (wert: string) => void } = { aufrufe: 0, fertig: () => undefined };
+  const lauf: { aufrufe: number; fertig: (wert: string) => void; abbruch?: AbortSignal | undefined } = { aufrufe: 0, fertig: () => undefined };
   const lange = vorgaenge();
   const app = new Hono<Angemeldet>();
   app.use(async (c, next) => {
@@ -17,6 +17,7 @@ function aufbau() {
     app.use(weg, lange.imHintergrund);
     app.post(weg, async (c) => {
       lauf.aufrufe++;
+      lauf.abbruch = c.var.abbruch;
       const wert = await new Promise<string>((weiter) => {
         lauf.fertig = weiter;
       });
@@ -55,4 +56,29 @@ test("nach einem Abbruch liegt das Ergebnis genau einmal bereit, nur für diesel
   expect(await stand("/lernziele/vorschlag", "mara")).toEqual({ art: "keiner" });
   expect(await stand("/lernziele/vorschlag")).toEqual({ art: "fertig", status: 201, antwort: { wert: "L1" } });
   expect(await stand("/lernziele/vorschlag")).toEqual({ art: "keiner" });
+});
+
+// Ticket 681
+test("abbrechen beendet einen Vorschlag für Lernziele, aber keine Karten, und nur für dieselbe Person", async () => {
+  const { app, lauf, stand } = aufbau();
+  const loeschen = (weg: string, person = "lena") => app.request(`/vorgaenge?weg=${encodeURIComponent(weg)}`, { method: "DELETE", headers: { person } });
+  const liste = async (): Promise<unknown> => (await app.request("/vorgaenge")).json();
+
+  const vorschlag = app.request("/lernziele/vorschlag", { method: "POST" });
+  await expect.poll(liste).toEqual([{ weg: "/lernziele/vorschlag", stand: "laeuft" }]);
+  await loeschen("/lernziele/vorschlag", "mara");
+  expect(lauf.abbruch?.aborted).toBe(false);
+  expect((await loeschen("/lernziele/vorschlag")).status).toBe(204);
+  expect(lauf.abbruch?.aborted).toBe(true);
+  expect(await liste()).toEqual([]);
+  lauf.fertig("L1");
+  await vorschlag;
+  expect(await stand("/lernziele/vorschlag")).toEqual({ art: "keiner" });
+
+  const karten = app.request("/themen/1/karten", { method: "POST" });
+  await expect.poll(liste).toHaveLength(1);
+  expect((await loeschen("/themen/1/karten")).status).toBe(409);
+  expect(await liste()).toHaveLength(1);
+  lauf.fertig("K1");
+  await karten;
 });

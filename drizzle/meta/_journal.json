@@ -1408,6 +1408,20 @@
       "when": 1798558843289,
       "tag": "0200_aspiring_mandrill",
       "breakpoints": true
+    },
+    {
+      "idx": 201,
+      "version": "7",
+      "when": 1798581127076,
+      "tag": "0201_claude_code_jedes_konto",
+      "breakpoints": true
+    },
+    {
+      "idx": 202,
+      "version": "7",
+      "when": 1798584299171,
+      "tag": "0202_entscheidermodell",
+      "breakpoints": true
     }
   ]
 }

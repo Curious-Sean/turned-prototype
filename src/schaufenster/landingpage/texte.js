@@ -2,9 +2,14 @@
 // buecher: t steht auf dem Rücken, k sind die Kapitel: z ist das Lesezeichen, t der Titel, a die linke und b die rechte Seite.
 // blasen: Titel und Rest der Sprechblase je Stockwerk. Der Rest klappt hinter "Mehr" auf, nur vor der Tür steht er offen da. werk: Pflichtnennung nach CC BY 4.0.
 
-// Ticket 625: die veröffentlichten Programmdateien, nur hier einzutragen. Ist eine Adresse leer, steht auf ihrem Knopf "Folgt bald".
-const RELEASE = 'https://github.com/Curious-Sean/turned-prototype/releases/download/v0.5.0/';
-const DOWNLOAD = { version: '0.5.0', win: RELEASE + 'Turned-Setup-0.5.0.exe', mac: RELEASE + 'Turned-0.5.0-Mac-Apple-Chip.zip', intel: RELEASE + 'Turned-0.5.0-Mac-Intel.zip' };
+// Ticket 625, 680: die Programmdateien auf GitHub. neuste-version.php nennt die neuste Version. Antwortet es nicht, etwa per
+// Doppelklick oder ohne PHP, gilt die hier eingetragene. Ist eine Adresse leer, steht auf ihrem Knopf "Folgt bald".
+const DOWNLOAD = { version: '0.6.0' };
+if (/^\d+\.\d+\.\d+$/.test(window.NEUSTE_VERSION)) DOWNLOAD.version = window.NEUSTE_VERSION;
+const RELEASE = `https://github.com/Curious-Sean/turned-prototype/releases/download/v${DOWNLOAD.version}/`;
+DOWNLOAD.win = `${RELEASE}Turned-Setup-${DOWNLOAD.version}.exe`;
+DOWNLOAD.mac = `${RELEASE}Turned-${DOWNLOAD.version}-Mac-Apple-Chip.zip`;
+DOWNLOAD.intel = `${RELEASE}Turned-${DOWNLOAD.version}-Mac-Intel.zip`;
 
 window.TEXTE = {
 de: {

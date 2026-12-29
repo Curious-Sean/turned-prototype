@@ -289,7 +289,7 @@ export function lernsucheRouten(db: Datenbank, jev: Jev | null, kostenlimit: Kos
       if (!jev) return null;
       try {
         // Ticket 261: Der Administrator kann den Schlüssel im laufenden Betrieb eintragen oder löschen.
-        if (!(await jev.eingerichtet())) return null;
+        if (!(await jev.eingerichtet()) && !(await jev.eigener(personId))) return null;
         // Das Kostenlimit gilt nur für Aufrufe über den Schlüssel von turned, wie bei Jev sonst (Ticket 202).
         if (kostenlimit && !(await jev.eigener(personId)) && (await kostenlimit.pruefen(personId, jetzt())).erreicht) return null;
         const werte = await jev.bewerten(lageDerLernsuche(q), aussagenWaehlen(kandidaten, jetzt().getTime()), { personId, sessionId: null });

@@ -366,6 +366,7 @@ export function lernzielRouten({
     vorlage: Vorlage,
     vorhanden: string[],
     gruppen: string[],
+    abbruch: AbortSignal | undefined,
   ): Promise<{ ok: true; vorschlaege: LernzielVorschlag[]; fachzeichen: string[] } | { ok: false; fehler: Fehler; status: 409 | 429 | 502 | 503 }> {
     if (vorlage.liestEin) return { ok: false, fehler: { code: "material_wird_eingelesen" }, status: 409 };
     const gelesen = new Map<string, Set<number>>();
@@ -381,12 +382,14 @@ export function lernzielRouten({
       : null;
     try {
       const antwort = await gateway.geformt(
-        vorschlagAuftrag(personId, vorlage, werkzeuge, vorhanden, gruppen),
+        { ...vorschlagAuftrag(personId, vorlage, werkzeuge, vorhanden, gruppen), ...(abbruch ? { abbruch } : {}) },
         vorhanden.length === 0 ? vorschlagAntwortSchema : weitereAntwortSchema,
       );
       const vorschlaege = ohneVorhandene(alsVorschlaege(antwort, vorlage.material), vorhanden);
       return { ok: true, fachzeichen: antwort.fachzeichen ?? [], vorschlaege: werkzeuge ? nurGelesene(vorschlaege, gelesen) : vorschlaege.map(ohneKurz) };
     } catch (fehler) {
+      // Ticket 681: Die Person brach ab. Niemand wartet auf die Antwort, und es ist keine Störung fürs Protokoll.
+      if (abbruch?.aborted) return { ok: false, fehler: { code: "turny_fehler" }, status: 409 };
       const { code, status, grund } = modellFehler(fehler);
       return { ok: false, fehler: { code, grund }, status };
     }
@@ -414,7 +417,7 @@ export function lernzielRouten({
     const { lage, vorhanden, gruppen, mitgeliefert } = gelesenes;
     if (mitgeliefert) return c.json<LernzielVorschlag[]>(ohneVorhandene(mitgeliefert, entwuerfe));
     const rahmen = rahmenZumThema(lage.sprache, lage.hintergrundPerson, lage.art, lage.thema);
-    const e = await vorschlagen(personId, { rahmen, anweisungen: lage.anweisungen, ohneThema: false, material: lage.material, liestEin: lage.liestEin }, vorhanden, gruppen);
+    const e = await vorschlagen(personId, { rahmen, anweisungen: lage.anweisungen, ohneThema: false, material: lage.material, liestEin: lage.liestEin }, vorhanden, gruppen, c.var.abbruch);
     if (!e.ok) return c.json<Fehler>(e.fehler, e.status);
     if (e.fachzeichen.length > 0) await alsPerson(db, personId, (tx) => fachzeichenVorschlagSpeichern(tx, themaId, e.fachzeichen));
     return c.json<LernzielVorschlag[]>(e.vorschlaege);
@@ -426,7 +429,7 @@ export function lernzielRouten({
     const { personId } = c.var;
     const eingabe = await eingabeLesen(c, vorschlagOhneThemaSchema);
     const ids = [...new Set(eingabe.dokumentIds)];
-    const vorlage = await alsPerson(db, personId, async (tx): Promise<Vorlage | null> => {
+    const vorlage = await alsPerson(db, personId, async (tx): Promise<(Vorlage & { mitgeliefert: LernzielVorschlag[] | null }) | null> => {
       if ((await waehlbareDokumente(tx, null, ids)).length !== ids.length) return null;
       const p = await personLesen(tx, personId);
       const leerOder = (text: string) => (text === "" ? "(leer)" : text);
@@ -437,10 +440,15 @@ export function lernzielRouten({
         `Schwerpunkt der Session: ${leerOder(eingabe.schwerpunkt)}`,
       ].join("\n");
       const material = ids.length === 0 ? { material: [], liestEin: false } : await materialLesen(tx, inArray(dokument.id, ids));
-      return { rahmen, anweisungen: p.anweisungen, ohneThema: true, ...material };
+      // Ticket 681: Nur Probe-PDFs ohne Schwerpunkt, dann liegen die Lernziele fertig bei wie in einem Thema.
+      const auszuege = await tx.select({ probeAuszug: dokument.probeAuszug }).from(dokument).where(inArray(dokument.id, ids)).orderBy(asc(dokument.hochgeladenAm), asc(dokument.id));
+      const mitgeliefert = eingabe.schwerpunkt === "" ? await probeLernziele(auszuege, p.sprache) : null;
+      return { rahmen, anweisungen: p.anweisungen, ohneThema: true, ...material, mitgeliefert };
     });
     if (!vorlage) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
-    const e = await vorschlagen(personId, vorlage, [], []);
+    // Eine Session ohne Thema hat keine Lernzielgruppen.
+    if (vorlage.mitgeliefert) return c.json<LernzielVorschlag[]>(vorlage.mitgeliefert.map((v) => ohneKurz({ ...v, kurz: null })));
+    const e = await vorschlagen(personId, vorlage, [], [], c.var.abbruch);
     if (!e.ok) return c.json<Fehler>(e.fehler, e.status);
     return c.json<LernzielVorschlag[]>(e.vorschlaege);
   });

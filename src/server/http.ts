@@ -5,7 +5,8 @@ import type { Fehler } from "../shared/schemas";
 
 /** Variablen einer angemeldeten Anfrage: `personId` setzt die Prüfung der Sitzung in `appErstellen`. */
 export interface Angemeldet {
-  Variables: { personId: string };
+  /** Ticket 681: `abbruch` nur auf den langen Wegen aus vorgaenge.ts. Es endet, wenn die Person den Vorgang abbricht. */
+  Variables: { personId: string; abbruch?: AbortSignal };
 }
 
 /** Die ID im Pfad, falls sie eine UUID ist. Sonst gibt es das Gesuchte nicht. */

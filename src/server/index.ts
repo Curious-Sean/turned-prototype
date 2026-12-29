@@ -75,6 +75,7 @@ if (!eigenerSchluessel.verfuegbar) {
 }
 // Ticket 466, ADR 0012: Ein Administrator kann Turny über die Claude Code CLI auf diesem Rechner laufen lassen.
 // Ticket 618: In der Desktop-App holt Turned es auf Klick, aber nur, wenn der Server allein auf diesem Rechner antwortet.
+// Ticket 684: Dann darf auch jedes Konto Claude Code nutzen, nicht nur ein Administrator.
 const nurDieserRechner = k.HOST === "127.0.0.1" && lokalerRuecksprung(k.BASE_URL, k.vertrauteUrspruenge) !== null;
 const claudeCodeDesktop = desktopApp.claudeCodeOrdner !== null && nurDieserRechner ? claudeCodeDesktopErstellen({ ordner: desktopApp.claudeCodeOrdner }) : null;
 if (claudeCodeDesktop) aktualisierungPlanen(claudeCodeDesktop, k.DATABASE_URL);
@@ -136,15 +137,15 @@ const aufraeumen = await aufraeumenStarten(verbindungen.app, () => Promise.all([
 // Jev entscheidet, sobald turned einen Jev-Schlüssel hat, unter der Schwelle das Lehrmodell (Ticket 20).
 const jevAn = async () => (await dienste.schluessel("typesafe")) !== null;
 // Tickets 202 und 203: Eine Person kann eigene Schlüssel für Jev und Deepgram speichern, sobald SCHLUESSEL_GEHEIMNIS
-// gesetzt ist, für Jev nur, wenn turned Jev nutzt. Ihre Aufrufe laufen dann darüber und zählen nicht zum Kostenlimit,
+// gesetzt ist, seit Ticket 683 auch für ein Entscheidungsmodell bei OpenRouter. Ihre Aufrufe laufen dann darüber und zählen nicht zum Kostenlimit,
 // unabhängig vom Modus.
 const dienstschluessel = dienstschluesselErstellen({
   db,
   geheimnis: k.SCHLUESSEL_GEHEIMNIS,
-  angeboten: { typesafe: jevAn, deepgram: true, tavily: true, mistral: true, cohere: true },
+  angeboten: { typesafe: true, deepgram: true, tavily: true, mistral: true, cohere: true },
   // Ticket 344: Die Vorgabe für Mistral OCR ist der Schlüssel des Anbieters Mistral, aus MISTRAL_API_KEY oder von der Seite "Verwaltung".
   vorgabe: async (dienst) => (dienst === "mistral" ? await modellwahl.anbieterSchluessel("mistral") : await dienste.schluessel(dienst)) !== null,
-  pruefaufruf: schluesselPruefen,
+  pruefaufruf: (dienst, schluessel, modell) => schluesselPruefen(dienst, schluessel, undefined, modell),
 });
 // Ticket 344: Mistral OCR liest die Seiten mit Wahl "mistral", mit dem Schlüssel der Person oder dem von turned.
 const mistral = mistralLeserErstellen({
@@ -177,7 +178,7 @@ const lokaleUmschrift = laeuftLokal ? lokaleUmschriftErstellen({ ordner: join(di
 const schwelle = jevSchwelle(process.env);
 const jev = jevErstellen({
   schluessel: () => dienste.schluessel("typesafe"),
-  eigenerSchluessel: (personId) => dienstschluessel.schluessel(personId, "typesafe"),
+  eigenerSchluessel: (personId) => dienstschluessel.entscheider(personId),
   protokoll,
   kostenlimit,
 });
@@ -188,7 +189,8 @@ const warteschlange = await warteschlangeStarten(
 );
 // Ticket 584: Mit ChatGPT angemeldet entscheidet das Lehrmodell über das Abo, mit eigener Adresse (Ticket 634) das Modell dort, ausser die Person hat einen eigenen Jev-Schlüssel.
 const entscheider = entscheiderJeNachJev({
-  jevAn: async (personId) => (await jevAn()) && (!((await chatgpt.aktiv(personId)) || (await lokal.aktiv(personId))) || (await dienstschluessel.schluessel(personId, "typesafe")) !== null),
+  // Ticket 683: Der eigene Schlüssel genügt, auch ohne Jev-Schlüssel von turned.
+  jevAn: async (personId) => ((await jevAn()) && !((await chatgpt.aktiv(personId)) || (await lokal.aktiv(personId)))) || (await dienstschluessel.hat(personId, "typesafe")),
   mitJev: entscheiderMitJev({ jev, lehrmodell: entscheiderMitLehrmodell(gateway), schwelle }),
   lehrmodell: entscheiderMitLehrmodell(gateway),
 });

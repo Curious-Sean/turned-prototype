@@ -3341,7 +3341,8 @@ export const dienstschluesselSchema = z.object({
    * Schlüssel oder seine Endung. Ohne eigenen Schlüssel der Person gilt die Vorgabe.
    */
   vorgabe: z.object({ typesafe: z.boolean(), deepgram: z.boolean(), tavily: z.boolean(), mistral: z.boolean(), cohere: z.boolean() }),
-  typesafe: z.object({ endung: z.string() }).nullable(),
+  /** Ticket 683: `modell` ist ein Entscheidungsmodell bei OpenRouter, dann gehört der Schlüssel dorthin. null: Jev bei TypeSafe. */
+  typesafe: z.object({ endung: z.string(), modell: z.string().nullable() }).nullable(),
   deepgram: z.object({ endung: z.string() }).nullable(),
   tavily: z.object({ endung: z.string() }).nullable(),
   mistral: z.object({ endung: z.string() }).nullable(),
@@ -3349,8 +3350,21 @@ export const dienstschluesselSchema = z.object({
 });
 export type DienstschluesselStand = z.infer<typeof dienstschluesselSchema>;
 
-/** Anfrage an PUT /api/dienstschluessel/<dienst>. */
-export const dienstschluesselSpeichernSchema = z.object({ schluessel: z.string().trim().min(1).max(1000) });
+/**
+ * Anfrage an PUT /api/dienstschluessel/<dienst>. `modell` nur beim Entscheider (Ticket 683): ein Entscheidungsmodell bei
+ * OpenRouter. Mit `modell` darf `schluessel` fehlen, wenn schon einer von OpenRouter gespeichert ist, dann wechselt nur das Modell.
+ */
+export const dienstschluesselSpeichernSchema = z
+  .object({ schluessel: z.string().trim().min(1).max(1000).optional(), modell: z.string().trim().min(1).max(200).nullable().default(null) })
+  .refine((e) => e.schluessel !== undefined || e.modell !== null, { error: "Ohne Modell braucht es einen Schlüssel" });
+export type DienstschluesselSpeichern = z.input<typeof dienstschluesselSpeichernSchema>;
+
+/** Ein Entscheidungsmodell bei OpenRouter (Ticket 683). `eingabeDollar`: Preis pro Million Tokens Eingabe. `bilder`: Es liest Bilder. */
+export const entscheidermodellSchema = z.object({ id: z.string(), name: z.string(), eingabeDollar: z.number(), gratis: z.boolean(), bilder: z.boolean() });
+export type Entscheidermodell = z.infer<typeof entscheidermodellSchema>;
+/** Antwort von GET /api/entscheidermodelle, Gratismodelle zuerst. */
+export const entscheidermodelleSchema = z.object({ modelle: z.array(entscheidermodellSchema) });
+export type Entscheidermodelle = z.infer<typeof entscheidermodelleSchema>;
 
 /**
  * Ein Block von BlockNote, so wie der Editor ihn speichert (Ticket 96). Der Server prüft nur die Form, nicht die
@@ -4431,3 +4445,7 @@ export const vorgangsstandSchema = z.discriminatedUnion("art", [
   z.object({ art: z.literal("fertig"), status: z.number(), antwort: z.unknown() }),
 ]);
 export type Vorgangsstand = z.infer<typeof vorgangsstandSchema>;
+
+/** Ticket 681: alle laufenden und nicht abgeholten Vorgänge der Person, GET /api/vorgaenge ohne `weg`. */
+export const vorgangslisteSchema = z.array(z.object({ weg: z.string(), stand: z.enum(["laeuft", "fertig", "fehler"]) }));
+export type Vorgangsliste = z.infer<typeof vorgangslisteSchema>;

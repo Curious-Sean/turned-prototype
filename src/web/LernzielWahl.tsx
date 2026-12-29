@@ -151,6 +151,7 @@ export function LernzielWahl(props: {
   hochladen: () => void;
   /** Holt den Vorschlag, mit Material aus dem Material, sonst aus Name, Zweck und Rahmen. */
   vorschlagHolen: () => void;
+  vorschlagAbbrechen: () => void;
 }) {
   const t = useT();
   const lesbar = props.dokumente.filter((d) => einlesestand(d.status) !== "gescheitert");
@@ -212,13 +213,11 @@ export function LernzielWahl(props: {
         </div>
       )}
       {props.laedt && (
-        <>
+        /* Ticket 650: Was Turny vorschlägt, steht danach unter "+" bei den Lernzielen des Themas. */
           <Wartehinweis
+            abbrechen={props.vorschlagAbbrechen}
             satz={t(mitMaterial ? (wartet ? "lernziele.wird_eingelesen" : "lernziele.wird_extrahiert") : "lernziele.ohne_dokument_laedt", { datei: namen })}
           />
-          {/* Ticket 650: Was Turny vorschlägt, steht danach unter "+" bei den Lernzielen des Themas. */}
-          <p className="leise klein">{t("hintergrund.fenster_schliessen")}</p>
-        </>
       )}
       <EigenesZielFeld wert={props.eigenes} setWert={props.setEigenes} anfuegen={eigenesAnfuegen} beimVerlassen />
     </>

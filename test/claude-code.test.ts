@@ -4,6 +4,7 @@ import pg from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { z } from "zod";
 import { gatewayErstellen, verbrauchLesen, type Auftrag, type Verbrauch } from "../src/server/gateway";
+import { claudeCodeDesktopErstellen } from "../src/server/claude-code-desktop";
 import { cliSuchen, MINDESTVERSION, neuGenug, orte, versionLesen } from "../src/server/gateway/claude-code-cli";
 import { administratorMachen } from "../src/server/konto";
 import { fehlerSchema, modellzugangSchema } from "../src/shared/schemas";
@@ -223,5 +224,23 @@ describe("Einstellungen", () => {
 
     const aus = await lesen(await u.anfrage("/api/modellzugang/claude-code", { cookie, methode: "DELETE" }));
     expect(aus.stand).toEqual({ modus: "turned" });
+  });
+
+  // Ticket 684: In der Desktop-App betreibt und nutzt dieselbe Person Turned, dort darf jedes Konto.
+  test("in der Desktop-App schaltet auch ein Konto ohne die Rolle Administrator Claude Code ein", async () => {
+    const desktop = claudeCodeDesktopErstellen({ ordner: path.join(ordner, "desktop"), kandidaten: () => [] });
+    if (!desktop) throw new Error("Für dieses System gibt es keine Desktop-App");
+    const app = await umgebungErstellen([], undefined, { claudeCode: () => cliSuchen([programm]), claudeCodeDesktop: desktop });
+    try {
+      const cookie = await personAnmelden(app, "bea");
+      const an = await lesen(await app.anfrage("/api/modellzugang/claude-code", { cookie, methode: "PUT", body: wahl }));
+      expect(an.stand).toEqual({ modus: "claudeCode", ...wahl });
+
+      const personId = await personIdVon(app, "bea");
+      const text = await app.gateway.antworten({ personId, zweck: "gespraech", regeln: "R", rahmen: "", verlauf: [{ rolle: "person", text: "Hallo" }] }, () => Promise.resolve());
+      expect(text).toBe("Hallo zusammen");
+    } finally {
+      await app.schliessen();
+    }
   });
 });

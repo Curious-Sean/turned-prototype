@@ -48,6 +48,9 @@ export function Lernziele(props: {
   naechstes?: string | undefined;
   /** Ticket 570: meldet den Plan nach dem Laden und jeder Änderung. */
   planGeaendert?: (plan: Lernzielplan) => void;
+  /** Ticket 681: Die Person kommt aus der Anzeige der Hintergrundarbeit, das Fenster "Lernziele ergänzen" geht auf. */
+  ergaenzen?: boolean;
+  ergaenzenGeoeffnet?: () => void;
 }) {
   const t = useT();
   const [ziele, setZiele] = useState<Lernziel[] | null>(null);
@@ -65,6 +68,12 @@ export function Lernziele(props: {
   const [festgehalten, setFestgehalten] = useState<string[]>([]);
   // Ticket 274: das Fenster hinter dem "+", in dem die Person Lernziele ergänzt.
   const [ergaenzen, setErgaenzen] = useState(false);
+  const { ergaenzen: gewuenscht, ergaenzenGeoeffnet } = props;
+  useEffect(() => {
+    if (!gewuenscht) return;
+    setErgaenzen(true);
+    ergaenzenGeoeffnet?.();
+  }, [gewuenscht, ergaenzenGeoeffnet]);
   const { geaendert } = props;
   // Ticket 490: Mit einer eigenen Karte kann ein Lernziel entstehen.
   const kartenstand = useStand("karten");

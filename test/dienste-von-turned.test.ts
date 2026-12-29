@@ -179,20 +179,19 @@ describe("Deepgram", () => {
 });
 
 describe("Jev", () => {
-  test("nach dem Eintragen wählt Jev mit dem Schlüssel, und Personen dürfen einen eigenen Jev-Schlüssel speichern", async () => {
+  test("nach dem Eintragen wählt Jev mit dem Schlüssel; einen eigenen Entscheider dürfen Personen auch vorher eintragen (Ticket 683)", async () => {
     const jev = jevAttrappe();
     u = await umgebungErstellen([], undefined, { jev: jev.fetch, dienstUmgebung: {} });
     const ada = await administrator();
     const mia = await personAnmelden(u, "mia");
     const angeboten = async () =>
       dienstschluesselSchema.parse(await (await u.anfrage("/api/dienstschluessel", { cookie: mia })).json()).verfuegbar.typesafe;
-    expect(await angeboten()).toBe(false);
+    expect(await angeboten()).toBe(true);
 
     const antwort = await speichern(ada, "typesafe", JEV);
 
     expect(antwort.status).toBe(200);
     expect(jev.schluessel).toEqual([JEV]);
-    expect(await angeboten()).toBe(true);
     const personId = (await u.auth.api.getSession({ headers: new Headers({ cookie: mia }) }))?.user.id ?? "";
     await u.jev.waehlen("Lage", { f: { anweisung: "Wähle.", optionen: { a: "A", b: "B" } } }, { personId, sessionId: randomUUID() });
     expect(jev.schluessel.at(-1)).toBe(JEV);

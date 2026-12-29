@@ -1,4 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
+import { setTimeout as warten } from "node:timers/promises";
+import { deflateSync, crc32 } from "node:zlib";
 import { z } from "zod";
 import { antwortBewerten, bewertungLage } from "../src/server/bewertung";
 import {
@@ -28,7 +30,10 @@ import { weiterleitungSchema, lernhandlungArtSchema, urteilSchema } from "../src
 // darum kein Teil von `npm run pruefen`. Läuft nach jeder Änderung einer Beschreibung oder Schwelle.
 //
 //   npm run eval:entscheider -- [sammlung.json] [--laeufe 3] [--nur-absichten] [--nur-weg]
+//   npm run eval:entscheider -- --nur-entscheider [--openrouter <modell>] [--jeder 4]
 //
+// Ticket 683: --nur-entscheider misst Jev allein, ohne Lehrmodell, mit --openrouter ein Entscheidungsmodell bei OpenRouter
+// (OPENROUTER_API_KEY). Es hält 20 Anfragen pro Minute ein. --jeder 4 nimmt nur jeden vierten Fall, für die Tagesgrenze.
 // Schlüssel und Modelle aus der Umgebung und `.env`: TYPESAFE_API_KEY für Jev, TURNY_* für das Lehrmodell. Gesetzte
 // Umgebungsvariablen gehen `.env` vor. Ohne Datenbank, ohne Person, ohne Kostenlimit.
 
@@ -100,13 +105,19 @@ const sammlungSchema = z.object({
 
 const SCHWELLEN = [0.5, 0.6, 0.7, 0.8, 0.9, 0.95];
 
-function argumente(): { pfad: string; laeufe: number; nurAbsichten: boolean; nurWeg: boolean } {
+function argumente(): { pfad: string; laeufe: number; nurAbsichten: boolean; nurWeg: boolean; nurEntscheider: boolean; openrouter: string | null; jeder: number } {
   const roh = process.argv.slice(2);
   const i = roh.indexOf("--laeufe");
   const laeufe = i >= 0 ? Number(roh[i + 1]) : 1;
   if (!Number.isInteger(laeufe) || laeufe < 1) throw new Error("--laeufe braucht eine ganze Zahl ab 1");
-  const pfad = roh.find((a, j) => !a.startsWith("--") && (i < 0 || j !== i + 1)) ?? "eval/entscheider/sammlung.json";
-  return { pfad, laeufe, nurAbsichten: roh.includes("--nur-absichten"), nurWeg: roh.includes("--nur-weg") };
+  const o = roh.indexOf("--openrouter");
+  const openrouter = o >= 0 ? (roh[o + 1] ?? null) : null;
+  const n = roh.indexOf("--jeder");
+  const jeder = n >= 0 ? Number(roh[n + 1]) : 1;
+  if (!Number.isInteger(jeder) || jeder < 1) throw new Error("--jeder braucht eine ganze Zahl ab 1");
+  const werte = [i, o, n].filter((x) => x >= 0).map((x) => x + 1);
+  const pfad = roh.find((a, j) => !a.startsWith("--") && !werte.includes(j)) ?? "eval/entscheider/sammlung.json";
+  return { pfad, laeufe, nurAbsichten: roh.includes("--nur-absichten"), nurWeg: roh.includes("--nur-weg"), nurEntscheider: roh.includes("--nur-entscheider"), openrouter, jeder };
 }
 
 /** Jevs Wahl oder null, wenn der Aufruf scheiterte. */
@@ -191,11 +202,121 @@ async function wegMessen(entscheider: Entscheider, faelle: z.infer<typeof sammlu
   console.log(`\n## Weiterleitung in der App (Ticket 612): ${String(alle - falsch.length)} von ${String(alle)} richtig\n${falsch.map((x) => `- ${x}`).join("\n")}`);
 }
 
+/** Ein einfarbig rotes PNG, 300 mal 300 Pixel. */
+function rotesBild(): Uint8Array {
+  const teil = (art: string, daten: Buffer) => {
+    const inhalt = Buffer.concat([Buffer.from(art), daten]);
+    const rahmen = Buffer.alloc(8);
+    rahmen.writeUInt32BE(daten.length, 0);
+    rahmen.writeUInt32BE(crc32(inhalt), 4);
+    return Buffer.concat([rahmen.subarray(0, 4), inhalt, rahmen.subarray(4)]);
+  };
+  const kopf = Buffer.from([0, 0, 1, 44, 0, 0, 1, 44, 8, 2, 0, 0, 0]);
+  const zeile = Buffer.concat([Buffer.from([0]), Buffer.alloc(900, Buffer.from([220, 20, 20]))]);
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    teil("IHDR", kopf),
+    teil("IDAT", deflateSync(Buffer.concat(Array.from({ length: 300 }, () => zeile)))),
+    teil("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+/** Ticket 683: das Entscheidungsmodell allein. Nach drei Ausfällen in Folge hört die Messung auf, etwa an der Tagesgrenze. */
+async function entscheiderMessen(jev: Jev, sammlung: z.infer<typeof sammlungSchema>, schwelle: number, jeder: number, pauseMs: number): Promise<void> {
+  const ort = { personId: "eval", sessionId: "eval" };
+  const treffer = new Map<string, { richtig: boolean; p: number }[]>();
+  const zeiten: number[] = [];
+  const merken = (art: string, richtig: boolean, p: number) => treffer.set(art, [...(treffer.get(art) ?? []), { richtig, p }]);
+  const wahlMerken = (art: string, w: Wahl | undefined, soll: string) => {
+    if (w) merken(art, w.wahl === soll, w.wahrscheinlichkeit);
+  };
+  const auszug = <T>(faelle: T[]) => faelle.filter((_, i) => i % jeder === 0);
+  const aufrufe: (() => Promise<void>)[] = [
+    ...auszug(sammlung.einordnung).map((f) => async () => {
+      const w = await jev.waehlen(lageDerEingabe({ ...ort, frage: f.frage, text: f.text }), JEV_EINORDNUNG, ort);
+      for (const feld of ["weiterleitung", "versuch", "art"] as const) wahlMerken(feld, w[feld], f.erwartet[feld]);
+    }),
+    ...auszug(sammlung.punkte).map((f) => async () => {
+      const lage = bewertungLage({ ...ort, frage: f.frage, punkte: f.punkte, antwort: f.antwort, sicherheit: null, hinweise: 0, frageArt: "lernzielfrage", erklaert: true });
+      const w = await jev.waehlen(lage, jevBewertungsfragen(f.punkte), ort);
+      for (const [i, soll] of f.erwartet.entries()) wahlMerken("urteil", w[`punkt_${String(i + 1)}`], soll);
+      wahlMerken("begruendung", w.begruendung, f.begruendungGanzFalsch ? "ganz_falsch" : "nicht_ganz_falsch");
+    }),
+    ...auszug(sammlung.fortschritt).map((f) => async () => {
+      const w = await jev.waehlen(lageDerSchleife({ ...ort, frage: f.frage, offen: f.offen, antwort: f.antwort }), JEV_FORTSCHRITT, ort);
+      wahlMerken("fortschritt", w.fortschritt, f.erwartet);
+    }),
+    ...auszug(sammlung.verraten).map((f) => async () => {
+      const w = await jev.waehlen(lageDesVerrats({ ...ort, frage: f.frage, antwort: f.antwort, offen: f.offen, turny: f.turny }), JEV_VERRATEN, ort);
+      wahlMerken("verraten", w.verraten, f.verraten ? "verraten" : "nicht_verraten");
+    }),
+    ...auszug(sammlung.absichten).map((f) => async () => {
+      const w = await jev.bewerten(lageDerEingabe({ ...ort, frage: f.frage, text: f.text }), JEV_ABSICHTEN, ort);
+      for (const a of ["antwort", "plan", "motivation"] as const) merken(`absicht ${a}`, (w[a] ?? 0) >= ABSICHT_AB[a] === f.erwartet[a], 1);
+    }),
+    async () => {
+      const w = await jev.bildWaehlen(rotesBild(), { anweisung: "Welche Farbe hat `bild`?", optionen: { blau: "Das Bild ist blau.", gruen: "Das Bild ist grün.", rot: "Das Bild ist rot." } }, ort);
+      merken("bild", Object.entries(w.wahrscheinlichkeiten).sort((a, b) => b[1] - a[1])[0]?.[0] === "rot", w.wahrscheinlichkeiten.rot ?? 0);
+    },
+  ];
+  let ausfaelle = 0;
+  let inFolge = 0;
+  let gemacht = 0;
+  let gedrosselt = 0;
+  for (const aufruf of aufrufe) {
+    if (inFolge === 3) break;
+    const start = performance.now();
+    gemacht += 1;
+    try {
+      // Drosselt der Anbieter (HTTP 429), wartet die Messung und versucht es bis zu fünfmal erneut.
+      for (let versuch = 1; ; versuch++) {
+        const beginn = performance.now();
+        try {
+          await aufruf();
+          zeiten.push(performance.now() - beginn);
+          break;
+        } catch (fehler) {
+          if (versuch === 6 || !(fehler instanceof Error) || !fehler.message.includes("HTTP 429")) throw fehler;
+          gedrosselt += 1;
+          await warten(20_000);
+        }
+      }
+      inFolge = 0;
+    } catch (fehler) {
+      ausfaelle += 1;
+      inFolge += 1;
+      console.warn("Ausfall:", fehler instanceof Error ? fehler.message : fehler);
+    }
+    await warten(Math.max(0, pauseMs - (performance.now() - start)));
+  }
+  zeiten.sort((a, b) => a - b);
+  console.log(`${String(gemacht)} von ${String(aufrufe.length)} Aufrufen, ${String(ausfaelle)} Ausfälle, ${String(gedrosselt)}-mal gedrosselt (HTTP 429), Antwortzeit im Median ${String(Math.round(zeiten[Math.floor(zeiten.length / 2)] ?? 0))} ms, längste ${String(Math.round(zeiten.at(-1) ?? 0))} ms`);
+  console.log(`| Aufgabe | richtig | ab ${String(schwelle)} entschieden | davon richtig |\n|---|---|---|---|`);
+  for (const [art, liste] of treffer) {
+    const sicher = liste.filter((x) => x.p >= schwelle);
+    const richtig = (l: typeof liste) => l.filter((x) => x.richtig).length;
+    console.log(`| ${art} | ${String(richtig(liste))} von ${String(liste.length)} (${prozent(richtig(liste), liste.length)}) | ${String(sicher.length)} | ${String(richtig(sicher))} (${prozent(richtig(sicher), sicher.length)}) |`);
+  }
+}
+
 async function main(): Promise<void> {
   if (existsSync(".env")) process.loadEnvFile(".env");
-  const { pfad, laeufe, nurAbsichten, nurWeg } = argumente();
+  const { pfad, laeufe, nurAbsichten, nurWeg, nurEntscheider, openrouter, jeder } = argumente();
   const sammlung = sammlungSchema.parse(JSON.parse(readFileSync(pfad, "utf8")));
   const einstellung = jevEinstellung(process.env);
+  if (nurEntscheider) {
+    const schluessel = openrouter === null ? einstellung?.schluessel : process.env.OPENROUTER_API_KEY;
+    if (!schluessel) throw new Error(openrouter === null ? "TYPESAFE_API_KEY fehlt." : "OPENROUTER_API_KEY fehlt.");
+    console.log(`\n# ${openrouter ?? "Jev"}, ${new Date().toISOString()}, jeder ${String(jeder)}. Fall`);
+    if (openrouter !== null) {
+      const konto = await fetch("https://openrouter.ai/api/v1/key", { headers: { Authorization: `Bearer ${schluessel}` } });
+      const { data } = z.object({ data: z.object({ is_free_tier: z.boolean() }) }).parse(await konto.json());
+      console.log(`Tagesgrenze für kostenlose Modelle: ${data.is_free_tier ? "50" : "1000"} Anfragen`);
+    }
+    const allein = jevErstellen({ schluessel, eigenerSchluessel: () => Promise.resolve({ schluessel, modell: openrouter }) });
+    await entscheiderMessen(allein, sammlung, einstellung?.schwelle ?? 0.7, jeder, openrouter === null ? 0 : 3100);
+    return;
+  }
   if (!einstellung) throw new Error("TYPESAFE_API_KEY fehlt. Ohne Jev gibt es nichts zu vergleichen.");
   let jevTokens = 0;
   const jevProtokoll: Verbrauchsprotokoll = (_personId, v) => {

@@ -6,7 +6,7 @@ Turny, the tutor, needs a language model. There are three ways to connect one:
 |---|---|---|
 | [API key](#entering-api-keys) from Anthropic, OpenAI, Google, Mistral or OpenRouter | The provider charges for usage | Everyone in this Turned |
 | [ChatGPT plan](#chatgpt-plan-instead-of-an-api-key) | Counts towards your plan | Each person with their own plan, only if Turned runs on their own computer |
-| [Claude Code](#claude-code-instead-of-an-api-key) | Counts towards your Claude subscription | Administrators only |
+| [Claude Code](#claude-code-instead-of-an-api-key) | Counts towards your Claude subscription | Every account in the Windows or Mac app, otherwise administrators only |
 
 An API key is a password that Turned uses to call a service. You create it in your account with the provider.
 
@@ -48,7 +48,7 @@ The sign-in follows the code of [LearnHarness](https://github.com/amosblomqvist/
 
 ## Claude Code instead of an API key
 
-Turny can run through Claude Code, Anthropic's program for the command line. It then uses the Claude subscription that Claude Code is signed in with. This works only for accounts with the administrator role.
+Turny can run through Claude Code, Anthropic's program for the command line. It then uses the Claude subscription that Claude Code is signed in with. In the Windows or Mac app, every account can switch it on. On a server or in Docker, only accounts with the administrator role can.
 
 In the Windows or Mac app, Turned finds Claude Code or downloads it for you, see [Windows](windows.md#claude-code) and [Mac](mac.md#claude-code). Otherwise:
 

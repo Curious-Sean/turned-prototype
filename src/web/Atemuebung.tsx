@@ -153,9 +153,10 @@ const PLATZ = ["mitteilungen", "handy", "wasser", "lueften"] as const;
 /**
  * Der Hinweis im Dialog, solange Turny Lernziele sucht (Ticket 474). Ticket 645: überall derselbe, mit einem Balken, der
  * sich bewegt. Er nennt keine Prozente, denn die Suche ist eine einzige Anfrage an das Modell und meldet keinen Stand.
- * `atmen` bringt zwei Vorschläge für die Wartezeit dazu.
+ * `atmen` bringt zwei Vorschläge für die Wartezeit dazu. Tickets 650 und 681: Darunter steht, dass man das Fenster
+ * schliessen darf, und der Knopf zum Abbrechen.
  */
-export function Wartehinweis({ satz, atmen }: { satz: string; atmen?: () => void }) {
+export function Wartehinweis({ satz, atmen, abbrechen }: { satz: string; atmen?: () => void; abbrechen: () => void }) {
   const t = useT();
   const kasten = useRef<HTMLDivElement>(null);
   // Der Knopf steht oft am unteren Rand des Dialogs, der Hinweis läge sonst darunter.
@@ -198,6 +199,12 @@ export function Wartehinweis({ satz, atmen }: { satz: string; atmen?: () => void
           </ul>
         </>
       )}
+      <div className="wartehinweis-ende">
+        <span className="leise klein">{t("hintergrund.fenster_schliessen")}</span>
+        <button type="button" className="neben klein-knopf" onClick={abbrechen}>
+          {t("hintergrund.abbrechen")}
+        </button>
+      </div>
     </div>
   );
 }

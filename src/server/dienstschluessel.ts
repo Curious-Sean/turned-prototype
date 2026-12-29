@@ -4,6 +4,7 @@ import { dienstSchema, dienstschluesselSpeichernSchema, type Dienst, type Dienst
 import { alsPerson, type Datenbank } from "./db/client";
 import { dienstschluessel as tabelle } from "./db/schema";
 import { OhneGeheimnis, SchluesselAbgelehnt } from "./eigener-schluessel";
+import type { EigenerEntscheider } from "./jev";
 import type { Angemeldet } from "./http";
 import { entschluesseln, schluesselAbleiten, Unlesbar, verschluesseln } from "./verschluesselung";
 
@@ -15,12 +16,12 @@ import { entschluesseln, schluesselAbleiten, Unlesbar, verschluesseln } from "./
 // Speicherung, Prüfaufruf, Anzeige, Löschen und Herausgabe wie beim eigenen Schlüssel (Ticket 51).
 
 /** Der kleine Aufruf beim Speichern. Er wirft, wenn der Dienst den Schlüssel ablehnt, und schickt keine Daten über Personen. */
-export type DienstPruefaufruf = (dienst: Dienst, schluessel: string) => Promise<void>;
+export type DienstPruefaufruf = (dienst: Dienst, schluessel: string, modell: string | null) => Promise<void>;
 
 export interface Dienstschluessel {
   lesen: (personId: string) => Promise<DienstschluesselStand>;
   /** Prüft den Schlüssel mit einem Aufruf und speichert ihn erst dann, verschlüsselt. Wirft `SchluesselAbgelehnt`, ohne etwas zu ändern. */
-  speichern: (personId: string, dienst: Dienst, schluessel: string) => Promise<DienstschluesselStand>;
+  speichern: (personId: string, dienst: Dienst, neu: { schluessel?: string | undefined; modell: string | null }) => Promise<DienstschluesselStand>;
   /** Löscht den Schlüssel. Geht auch ohne Geheimnis. */
   loeschen: (personId: string, dienst: Dienst) => Promise<DienstschluesselStand>;
   /**
@@ -28,6 +29,10 @@ export interface Dienstschluessel {
    * ist, aber das Geheimnis fehlt oder nicht passt: Der Aufruf läuft dann nicht still über turned.
    */
   schluessel: (personId: string, dienst: Dienst) => Promise<string | null>;
+  /** Ticket 683: Schlüssel und Modell des eigenen Entscheiders. Wirft wie `schluessel`. */
+  entscheider: (personId: string) => Promise<EigenerEntscheider | null>;
+  /** Ob die Person einen Schlüssel für `dienst` gespeichert hat, auch einen unlesbaren. Wirft nicht. */
+  hat: (personId: string, dienst: Dienst) => Promise<boolean>;
 }
 
 /** Name des Dienstes und seines Anbieters in Meldungen. */
@@ -48,7 +53,7 @@ export function dienstschluesselErstellen({
   /** SCHLUESSEL_GEHEIMNIS aus `.env`. Ohne Angabe lässt sich kein Schlüssel speichern. */
   geheimnis: string | undefined;
   /**
-   * Pro Dienst, ob turned ihn anbietet. Jev nur, wenn turned selbst einen Jev-Schlüssel hat, sonst ginge ein Schlüssel der Person nie an Jev.
+   * Pro Dienst, ob turned ihn anbietet. Der Entscheider immer: Mit eigenem Schlüssel entscheidet er auch ohne den von turned (Ticket 683).
    * Deepgram immer: Das Mikrofon geht stets an Deepgram, mit eigenem Schlüssel auch ohne DEEPGRAM_API_KEY.
    */
   angeboten: Record<Dienst, boolean | (() => Promise<boolean>)>;
@@ -103,28 +108,40 @@ export function dienstschluesselErstellen({
       } catch (fehler) {
         if (!(fehler instanceof OhneGeheimnis)) throw fehler;
       }
-      stand[z.dienst] = { endung };
+      if (z.dienst === "typesafe") stand.typesafe = { endung, modell: z.modell };
+      else stand[z.dienst] = { endung };
     }
     return stand;
+  }
+
+  async function zeile(personId: string, dienst: Dienst) {
+    const [z] = await alsPerson(db, personId, (tx) =>
+      tx.select().from(tabelle).where(and(eq(tabelle.personId, personId), eq(tabelle.dienst, dienst))),
+    );
+    return z ?? null;
   }
 
   return {
     lesen,
 
-    speichern: async (personId, dienst, neu) => {
+    speichern: async (personId, dienst, { schluessel, modell }) => {
       if (!geheim || !(await verfuegbar())[dienst]) throw new SchluesselAbgelehnt(`Auf diesem Server lässt sich kein Schlüssel für ${DIENSTNAME[dienst]} speichern.`);
+      const alt = schluessel === undefined ? await zeile(personId, dienst) : null;
+      // Ein Schlüssel von TypeSafe geht nie an OpenRouter.
+      const neu = schluessel ?? (alt !== null && alt.modell !== null ? klartext(personId, dienst, alt.schluessel) : null);
+      if (neu === null) throw new SchluesselAbgelehnt("Für OpenRouter ist noch kein Schlüssel gespeichert.");
       try {
-        await pruefaufruf(dienst, neu);
+        await pruefaufruf(dienst, neu, modell);
       } catch (fehler) {
         const grund = fehler instanceof Error ? fehler.message : String(fehler);
-        throw new SchluesselAbgelehnt(`${ANBIETERNAME[dienst]} lehnt den Schlüssel ab: ${grund}`);
+        throw new SchluesselAbgelehnt(modell === null ? `${ANBIETERNAME[dienst]} lehnt den Schlüssel ab: ${grund}` : `Das Modell ${modell} lässt sich nicht nutzen. ${grund}`);
       }
       const verschluesselt = verschluesseln(geheim, bindung(personId, dienst), neu);
       await alsPerson(db, personId, (tx) =>
         tx
           .insert(tabelle)
-          .values({ personId, dienst, schluessel: verschluesselt })
-          .onConflictDoUpdate({ target: [tabelle.personId, tabelle.dienst], set: { schluessel: verschluesselt, geaendertAm: sql`now()` } }),
+          .values({ personId, dienst, schluessel: verschluesselt, modell })
+          .onConflictDoUpdate({ target: [tabelle.personId, tabelle.dienst], set: { schluessel: verschluesselt, modell, geaendertAm: sql`now()` } }),
       );
       return lesen(personId);
     },
@@ -137,11 +154,16 @@ export function dienstschluesselErstellen({
     },
 
     schluessel: async (personId, dienst) => {
-      const [z] = await alsPerson(db, personId, (tx) =>
-        tx.select().from(tabelle).where(and(eq(tabelle.personId, personId), eq(tabelle.dienst, dienst))),
-      );
+      const z = await zeile(personId, dienst);
       return z ? klartext(personId, dienst, z.schluessel) : null;
     },
+
+    entscheider: async (personId) => {
+      const z = await zeile(personId, "typesafe");
+      return z ? { schluessel: klartext(personId, "typesafe", z.schluessel), modell: z.modell } : null;
+    },
+
+    hat: async (personId, dienst) => (await zeile(personId, dienst)) !== null,
   };
 }
 
@@ -154,9 +176,9 @@ export function dienstschluesselRouten(dienste: Dienstschluessel) {
   routen.put("/dienstschluessel/:dienst", async (c) => {
     const dienst = dienstSchema.safeParse(c.req.param("dienst"));
     const eingabe = dienstschluesselSpeichernSchema.safeParse(await c.req.json().catch(() => null));
-    if (!dienst.success || !eingabe.success) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
+    if (!dienst.success || !eingabe.success || (dienst.data !== "typesafe" && eingabe.data.modell !== null)) return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
     try {
-      return c.json<DienstschluesselStand>(await dienste.speichern(c.var.personId, dienst.data, eingabe.data.schluessel));
+      return c.json<DienstschluesselStand>(await dienste.speichern(c.var.personId, dienst.data, eingabe.data));
     } catch (fehler) {
       if (fehler instanceof SchluesselAbgelehnt) return c.json<Fehler>({ code: "schluessel_abgelehnt", meldung: fehler.message }, 400);
       throw fehler;

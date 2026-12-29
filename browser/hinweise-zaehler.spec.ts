@@ -90,6 +90,9 @@ test("auf der Themenseite umrandet der Durchgang jeden Hinweis, „Termin“ auc
     const name = (await k.getAttribute("aria-label")) ?? "";
     await page.waitForTimeout(400);
     if ((await page.locator(".tour-ring").count()) === 0) ohne.push(name);
+    // Ticket 681: nie das Logo, dafür wechselt der Durchgang zur Übersicht.
+    const [r, logo] = [await page.locator(".tour-ring").boundingBox(), await page.locator(".kopf .marke").boundingBox()];
+    if (r && logo && Math.abs(r.x + 4 - logo.x) < 2 && Math.abs(r.y + 4 - logo.y) < 2) ohne.push(`${name}: Logo`);
     if (process.env["TURNED_BILDER_647"]) await page.screenshot({ path: `${process.env["TURNED_BILDER_647"]}/${String(n).padStart(2, "0")}.png` });
     if (name === de["hinweis.termin.titel"]) {
       const [ring, plus] = [await page.locator(".tour-ring").boundingBox(), await page.locator(".termine .kasten-plus").boundingBox()];
@@ -98,6 +101,7 @@ test("auf der Themenseite umrandet der Durchgang jeden Hinweis, „Termin“ auc
     if (n < 15) await k.getByRole("button", { name: de["hinweis.weiter"] }).click();
   }
   expect(ohne).toEqual([]);
+  await expect(page.locator("main:not(.themenseite) .startkasten")).toBeVisible();
 });
 
 async function hilfeHinweise(page: Page) {

@@ -332,6 +332,10 @@ body.handy .reiter{font-size:14px;padding:7px 14px 5px}body.handy #akte .kreuz{t
   <span role="group" aria-label="Sprache / Language"><button type="button" data-sprache="de" lang="de" title="Deutsch">DE</button><button type="button" data-sprache="en" lang="en" title="English">EN</button></span>
 </nav>
 
+<script>
+// Ticket 680: Per Doppelklick gibt es kein PHP. Das Skript muss vor texte.js fertig sein, darum schreibt es sich hier hinein.
+if (location.protocol !== 'file:') document.write('<script src="neuste-version.php"><\/script>');
+</script>
 <script src="texte.js"></script>
 <script>
 /* ---------- Zeichenhilfen ---------- */

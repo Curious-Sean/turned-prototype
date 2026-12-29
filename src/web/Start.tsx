@@ -84,6 +84,7 @@ import { MeineFehler } from "./Fehler";
 import { Transparenzseite } from "./Transparenz";
 import { Impressum } from "./Impressum";
 import { hintergrundMelder } from "./hintergrund";
+import { Hintergrundarbeit } from "./Hintergrundarbeit";
 import { useT } from "./sprache";
 import { TermineAnbieter } from "./Termine";
 import { Themenseite } from "./Themenseite";
@@ -386,6 +387,12 @@ export function Start(props: {
       }),
     [melden],
   );
+
+  /** Ticket 681: Zu diesem Thema soll "Lernziele ergänzen" aufgehen, sobald seine Seite steht. */
+  const [ergaenzenIn, setErgaenzenIn] = useState<string | null>(null);
+  const ergaenzenGeoeffnet = useCallback(() => {
+    setErgaenzenIn(null);
+  }, []);
 
   /**
    * Ticket 258: Ein Treffer der Lernsuche. Eine Session geht auf, eine pausierte läuft dabei weiter wie über
@@ -822,6 +829,22 @@ export function Start(props: {
                   <Icon name="add" groesse={20} />
                 </button>
                 <span className="luecke" />
+                <Hintergrundarbeit
+                  themen={uebersicht.themen}
+                  lernzieleOeffnen={(themaId) => {
+                    if (themaId === null) {
+                      setSessionVorwahl({ themaId: null });
+                      setSessionOffen(true);
+                      return;
+                    }
+                    setErgaenzenIn(themaId);
+                    oeffnen(themaId);
+                  }}
+                  themaOeffnen={oeffnen}
+                  sessionOeffnen={(id) => {
+                    setAnsicht({ art: "session", id });
+                  }}
+                />
                 <Pomodoro
                   lernt={(ansicht.art === "session" && !sessionRuht) || kartenLaufen}
                   sessionId={ansicht.art === "session" ? ansicht.id : null}
@@ -1247,6 +1270,8 @@ export function Start(props: {
                 <Themenseite
                   key={ansicht.id}
                   id={ansicht.id}
+                  ergaenzen={ergaenzenIn === ansicht.id}
+                  ergaenzenGeoeffnet={ergaenzenGeoeffnet}
                   {...(ansicht.lernzielId
                     ? { lernzielId: ansicht.lernzielId }
                     : {})}
@@ -1541,7 +1566,7 @@ export function Start(props: {
                 />
               )}
               {/* Ticket 315: Hinweise beim ersten Anblick einer Stelle, statt der Tour aus Ticket 226. */}
-              <Hinweise />
+              <Hinweise zurUebersicht={ansicht.art === "session" ? undefined : () => { setAnsicht({ art: "heute" }); }} />
               {/* Ticket 493: die Demo des Hauptablaufs, aus der Begrüssung oder der Hilfe gestartet. */}
               <Demo
                 uebersichtOeffnen={() => {

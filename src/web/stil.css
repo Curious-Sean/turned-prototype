@@ -286,7 +286,9 @@ button.start-haupt:hover, .rund.riesig:hover:enabled { background: var(--kopf-he
   .startkasten .reiter-plus { opacity: 0; transition: opacity .12s; }
   .startkasten:hover .reiter-plus, .startkasten:focus-within .reiter-plus, .startkasten .reiter-plus[aria-expanded="true"] { opacity: 1; }
   /* Zeigt der Hinweis "Thema und Session" darauf, ist es zu sehen. */
-  body:has(.tour-ring) .startkasten .reiter-plus, body:has(.tour-ring) main.start .kasten-plus[data-hinweis] { opacity: 1; }
+  body:has(.tour-ring) .startkasten .reiter-plus, body:has(.tour-ring) main.start .kasten-plus[data-hinweis],
+  /* Ticket 681: Der Durchgang umrandet das Plus auch ohne fehlenden Termin, sonst wäre der Rahmen leer. */
+  body:has(.hinweis-durchgang) .termine .kasten-plus { opacity: 1; }
 }
 .liste-symbol { position: relative; width: 38px; height: 36px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--tinte-leise); display: grid; place-items: center; cursor: pointer; }
 .lernphase-knopf { display: inline-flex; align-items: center; gap: 2px; height: 32px; padding: 0 8px; border: 0; border-radius: 6px; background: none; font-size: var(--s-neben); color: var(--tinte-leise); white-space: nowrap; cursor: pointer; }
@@ -1007,7 +1009,7 @@ label.dateiwahl.darueber { border-color: var(--gruen-hell); background: var(--fl
 /* Ticket 629: Seiten eines PDFs wählen, als Text oder in der Vorschau. */
 .seitenwahl { display: flex; flex-direction: column; gap: 10px; }
 .seitenwahl-vorschau { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; max-height: 42vh; overflow-y: auto; padding: 3px; }
-.seitenwahl-vorschau button { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 5px; border: 2px solid transparent; border-radius: 6px; background: var(--flaeche-tief); color: var(--tinte-leise); font-size: var(--s-neben); cursor: pointer; }
+.seitenwahl-vorschau button { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 5px; border: 2px solid transparent; border-radius: 6px; background: var(--flaeche-tief); color: var(--tinte-leise); font-size: var(--s-neben); cursor: pointer; user-select: none; }
 .seitenwahl-vorschau button[aria-pressed="true"] { border-color: var(--gruen); color: var(--tinte); font-weight: 600; }
 .seitenwahl-vorschau canvas { width: 100% !important; aspect-ratio: 210 / 297; background: #fff; }
 .datei-gewaehlt { font-size: var(--s-text); display: flex; flex-direction: column; gap: 2px; }
@@ -2421,7 +2423,8 @@ button.plan-knopf.an { background: var(--kopf); color: var(--weiss); }
 .leiste-fuss .hinweis-zaehler .hinweis-zaehler-aus { width: auto; flex: none; padding: 6px; color: var(--tinte-leise); }
 .tour-inhalt.hinweis-durchgang { flex-direction: column; align-items: stretch; gap: 6px; }
 .hinweis-fuss .hinweis-verstanden { margin-left: auto; }
-.tour-inhalt p.hinweis-wo { color: var(--tinte-mittel); font-size: var(--s-text); }
+.tour-inhalt p.hinweis-wo { display: flex; gap: 6px; color: var(--kopf); font-size: var(--s-text); }
+.hinweis-wo svg { flex: none; color: var(--gruen); }
 /* Ticket 283: Einstellungen im Vollbild, links das Menü der Bereiche, rechts der gewählte Bereich. */
 .einstellungen {
   position: fixed; inset: 0; z-index: 80; box-sizing: border-box; background: var(--flaeche);
@@ -3828,6 +3831,19 @@ main.session-seite .abschnitt-titel { font-size: var(--s-neben); font-weight: va
 @keyframes ladebalken { from { left: 0; } to { left: 65%; } }
 /* Mittig statt voll, ein voller Balken hiesse "fertig". */
 @media (prefers-reduced-motion: reduce) { .ladebalken::after { left: 32.5%; animation: tour-puls 2.4s ease-in-out infinite; } }
+.wartehinweis-ende { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+/* Ticket 681: Turnys Arbeit ohne offenes Fenster, Knopf in der Kopfleiste und Liste darunter. */
+.hintergrundarbeit { flex: none; display: flex; align-items: center; gap: 7px; border: 0; border-radius: 5px; padding: 6px 10px; margin-right: 4px; background: var(--kopf-hell); color: var(--kopf-text); font-family: inherit; font-size: var(--s-neben); cursor: pointer; }
+.hintergrundarbeit-kreis { flex: none; box-sizing: border-box; width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: hintergrundarbeit 1s linear infinite; }
+@keyframes hintergrundarbeit { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .hintergrundarbeit-kreis { animation: tour-puls 2.4s ease-in-out infinite; } }
+@media (max-width: 720px) { .hintergrundarbeit { padding: 6px; } .hintergrundarbeit-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
+.hintergrundarbeit-liste { position: fixed; z-index: 69; width: 340px; max-width: calc(100vw - 16px); box-sizing: border-box; padding: 6px; background: var(--flaeche); color: var(--tinte); border: 1px solid var(--rand-karte); border-radius: 6px; box-shadow: 0 14px 34px rgba(0, 0, 0, .18); white-space: normal; font-size: var(--s-text); }
+.hintergrundarbeit-liste > div { display: flex; align-items: center; gap: 8px; padding: 6px 8px; }
+.hintergrundarbeit-liste > div > :first-child { color: var(--gruen); }
+.hintergrundarbeit-liste > div[data-stand="fehler"] > :first-child { color: var(--fehler); }
+.hintergrundarbeit-name { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; text-align: left; overflow-wrap: anywhere; border: 0; border-radius: 4px; padding: 4px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.hintergrundarbeit-name:hover { background: var(--flaeche-tief); }
 .wartehinweis-wahl { display: flex; flex-wrap: wrap; gap: 8px; }
 .wartehinweis ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .wartehinweis ul[hidden] { display: none; }
@@ -4021,3 +4037,4 @@ main.session-seite .abschnitt-titel { font-size: var(--s-neben); font-weight: va
   .schach-tisch { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .schach-seite { order: -1; }
 }
+.entscheider-modell { display: block; overflow-wrap: anywhere; }

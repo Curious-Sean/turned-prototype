@@ -11,6 +11,17 @@ export interface Neuerung {
 
 export const NEUERUNGEN: Neuerung[] = [
   {
+    version: "0.7.0",
+    datum: "2026-12-29",
+    punkte: [
+      { de: "Du wählst die Seiten eines PDFs auch durch Ziehen mit der Maus und wählst sie so wieder ab, jetzt auch beim Erstellen eines neuen Themas.", en: "You can select the pages of a PDF by dragging with the mouse and deselect them the same way, now also when you create a new topic." },
+      { de: "Du brichst einen Vorschlag für Lernziele ab und siehst, woran Turny im Hintergrund noch arbeitet.", en: "You can cancel a suggestion for learning goals and see what Turny is still working on in the background." },
+      { de: "Zum Ausprobieren stehen Beispiel-PDFs zum Brotbacken in \"Neues Thema\" und \"Neue Session\".", en: "Sample PDFs about baking bread are available in \"New topic\" and \"New session\" for trying Turned out." },
+      { de: "Statt Jev entscheidet auf Wunsch ein Modell von OpenRouter mit deinem eigenen Schlüssel, auch ein kostenloses.", en: "If you like, a model from OpenRouter with your own key makes the decisions instead of Jev, also a free one." },
+      { de: "In der Windows- und Mac-App kann jedes Konto Turny über Claude Code laufen lassen.", en: "In the Windows and Mac app, every account can run Turny through Claude Code." },
+    ],
+  },
+  {
     version: "0.6.0",
     datum: "2026-12-29",
     punkte: [

@@ -314,7 +314,7 @@ function umgebungAuf(
   const mistralFetch = limit.mistral ?? (() => Promise.reject(new Error("Keine Attrappe für Mistral in dieser Umgebung")));
   const cohereFetch = limit.cohere?.fetch ?? (() => Promise.reject(new Error("Keine Attrappe für Cohere in dieser Umgebung")));
   const netz: Record<Dienst, typeof fetch> = { typesafe: jevFetch, deepgram: deepgramFetch, tavily: tavilyFetch, mistral: mistralFetch, cohere: cohereFetch };
-  const pruefen = (dienst: Dienst, schluessel: string) => schluesselPruefen(dienst, schluessel, netz[dienst]);
+  const pruefen = (dienst: Dienst, schluessel: string, modell: string | null = null) => schluesselPruefen(dienst, schluessel, netz[dienst], modell);
   const mistralVonTurned = () => Promise.resolve(limit.mistral ? "mistral-turned" : null);
   // Ticket 261: wie im Server, ohne `dienstUmgebung` mit den Schlüsseln, die die Tests schon immer hatten.
   const dienste = diensteVonTurnedErstellen({
@@ -333,13 +333,13 @@ function umgebungAuf(
   const dienstschluessel = dienstschluesselErstellen({
     db,
     geheimnis: limit.ohneSchluesselGeheimnis ? undefined : SCHLUESSEL_GEHEIMNIS,
-    angeboten: { typesafe: async () => (await dienste.schluessel("typesafe")) !== null, deepgram: true, tavily: true, mistral: true, cohere: true },
+    angeboten: { typesafe: true, deepgram: true, tavily: true, mistral: true, cohere: true },
     vorgabe: async (dienst) => (dienst === "mistral" ? await mistralVonTurned() : await dienste.schluessel(dienst)) !== null,
     pruefaufruf: pruefen,
   });
   const jev = jevErstellen({
     schluessel: () => dienste.schluessel("typesafe"),
-    eigenerSchluessel: (personId) => dienstschluessel.schluessel(personId, "typesafe"),
+    eigenerSchluessel: (personId) => dienstschluessel.entscheider(personId),
     fetch: jevFetch,
     protokoll: verbrauchInDatenbank(db),
     kostenlimit,

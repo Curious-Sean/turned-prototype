@@ -111,3 +111,20 @@ test("Neue Session ohne Thema: eigenes Lernziel und Turnys Vorschlag gehören na
   const gespeichert = lernzielSchema.parse(await (await page.request.patch(`/api/lernziele/${l2}`, { headers: ursprung, data: { selbst: false } })).json());
   expect(gespeichert).toMatchObject({ erkennbarAn: "Du beschreibst einen Herzton.", prioritaet: "hoch", aufgabe: true });
 });
+
+// Ticket 681, entschieden am 29.12.2026 vom Gründer: die Beispiel-PDFs auch für Sessions, hier ohne Thema.
+test("Neue Session ohne Thema: Beispiel-PDFs hinzufügen, ihre Lernziele liegen ohne Modell bei", async ({ person: { page } }) => {
+  await page.getByRole("button", { name: de["kopf.neu"] }).click();
+  await page.getByRole("menuitem", { name: de["kopf.neu.session"] }).click();
+  const dialog = page.getByRole("dialog", { name: de["neue_session.titel"] });
+  await dialog.getByRole("combobox", { name: de["neue_session.thema"] }).selectOption({ label: de["neue_session.thema_keine"] });
+  await dialog.getByRole("button", { name: de["neue_session.hochladen"] }).click();
+  await page.getByRole("checkbox", { name: de["probe.waehlen"] }).check();
+  if (process.env.TURNED_BILDER) await page.screenshot({ path: `${process.env.TURNED_BILDER}/681-session.png` });
+  const angelegt = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/api/probe-pdfs"));
+  await page.getByRole("dialog", { name: de["upload.titel"] }).getByRole("button", { name: de["upload.hochladen"], exact: true }).click();
+  expect((await angelegt).status()).toBe(201);
+  await expect(dialog.getByText(/Brot backen/).first()).toBeVisible();
+  await dialog.getByRole("button", { name: de["neue_session.vorschlagen"] }).click();
+  await expect(dialog.getByText("Erklären, warum Brot austrocknet oder schimmelt.")).toBeVisible();
+});

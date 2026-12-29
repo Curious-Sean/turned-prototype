@@ -2,12 +2,13 @@ import { useEffect, useState, type DragEvent } from "react";
 import { zeitstempelformatSchema, zeitstempelPositionSchema, type Dokument, type Dokumentart, type DokumentHochgeladen } from "../shared/schemas";
 import type { Schluessel } from "../shared/woerterbuch";
 import { useStand } from "./aenderungen";
-import { dokumentEinordnen, dokumentHochladen, dokumenteLaden, ordnerAnlegen, type Ergebnis, type TranskriptAngabe } from "./api";
+import { dokumentEinordnen, dokumentHochladen, probePdfsHinzufuegen, dokumenteLaden, ordnerAnlegen, type Ergebnis, type TranskriptAngabe } from "./api";
 import { ausGezogenem, ausOrdnerwahl, einzelneDatei, seitenzahl, type Auswahl } from "./hochladeauswahl";
 import { DokumentLoeschen } from "./DokumentLoeschen";
 import { useT } from "./sprache";
 import { eigeneBildseiten, pdfSchneiden, pdfSeitenzahl } from "../shared/pdf-schneiden";
 import { lageAus, seitenLesen } from "../shared/seitenbereich";
+import { ProbePdfWahl } from "./ProbePdfs";
 import { Seitenwahl } from "./Seitenwahl";
 import { Fehlermeldung } from "./Meldefenster";
 import { Icon, type IconName } from "./Icon";
@@ -82,7 +83,7 @@ export function hochgeladen(ergebnisse: readonly Ergebnis<DokumentHochgeladen>[]
 }
 
 /** Art der Datei nach ihrer Endung, wie der Server sie ohne Angabe bestimmt. */
-function artAusName(name: string): Dokumentart {
+export function artAusName(name: string): Dokumentart {
   const klein = name.toLowerCase();
   if (klein.endsWith(".pdf")) return "pdf";
   return klein.endsWith(".txt") || klein.endsWith(".md") ? "text" : "transkript";
@@ -279,6 +280,34 @@ function angabeVollstaendig(angabe: TranskriptAngabe | null): boolean {
 }
 
 /**
+ * Tickets 66 und 629: das PDF mit den Seiten aus dem Feld "Seiten", dazu ihre Lage im Original. Leer oder alle Seiten ist
+ * das ganze PDF. `text` sagt, warum es nicht geht, etwa eine Seite, die es im PDF nicht gibt.
+ */
+export async function ausschnittBilden(
+  datei: File,
+  seitentext: string,
+  t: ReturnType<typeof useT>,
+): Promise<{ ok: true; datei: File; ausschnitt: Parameters<typeof dokumentHochladen>[4] } | { ok: false; text: string }> {
+  const ganz = { ok: true as const, datei, ausschnitt: null };
+  if (seitentext.trim() === "") return ganz;
+  const daten = new Uint8Array(await datei.arrayBuffer());
+  const seitenzahl = await pdfSeitenzahl(daten);
+  if (seitenzahl === null) return { ok: false, text: t("upload.fehler.datei_unlesbar") };
+  const gewaehlt = seitenLesen(seitentext, seitenzahl);
+  if (gewaehlt === null) return { ok: false, text: t("upload.fehler.seiten", { n: String(seitenzahl) }) };
+  if (gewaehlt.length === 0 || gewaehlt.length === seitenzahl) return ganz;
+  // Nur die gewählten Seiten verlassen den Rechner. Die Seiten mit eigenem Bild bestimmt der Browser am ganzen PDF, nur
+  // er sieht, ob ein Logo auch auf den übrigen Seiten wiederkehrt.
+  try {
+    const [geschnitten, bildseiten] = await Promise.all([pdfSchneiden(daten, gewaehlt), eigeneBildseiten(daten, gewaehlt)]);
+    const neu = new File([new Uint8Array(geschnitten)], datei.name, { type: datei.type });
+    return { ok: true, datei: neu, ausschnitt: { ...lageAus(gewaehlt), bildseiten } };
+  } catch {
+    return { ok: false, text: t("upload.fehler.datei_unlesbar") };
+  }
+}
+
+/**
  * Dialog "Dokument hinzufügen". "Hochladen" geht erst mit Datei und Häkchen. Lädt ins Thema `themaId` und gibt die
  * Ergebnisse an `fertig`, je hochgeladene Datei eines. Die Themenseite und "Neue Session" (Ticket 60) öffnen ihn.
  * Ticket 395: Ein Ordner geht flach ins Thema oder in die Session. Mit `ordnerstruktur` legt der Dialog die Ordner des
@@ -289,6 +318,8 @@ export function HochladenDialog(props: {
   themaId: string | null;
   /** Ohne Thema und Session: Ordner und Unterordner entstehen in der Seitenleiste. */
   ordnerstruktur?: boolean;
+  /** Ticket 681: bietet auch die Beispiel-PDFs zum Brotbacken an. */
+  beispiele?: boolean;
   schliessen: () => void;
   fertig: (ergebnisse: Ergebnis<DokumentHochgeladen>[]) => void;
 }) {
@@ -306,13 +337,21 @@ export function HochladenDialog(props: {
   /** Nur .txt und .md lassen sich als Transkript angeben. */
   const textdatei = datei !== null && artAusName(datei.name) === "text";
   const pdf = datei !== null && artAusName(datei.name) === "pdf";
-  const bereit =
-    (auswahl?.dateien.length ?? 0) > 0 && nichtVertraulich && !sendet && angabeVollstaendig(textdatei ? transkript : null);
+  const [probe, setProbe] = useState(false);
+  const eigene = (auswahl?.dateien.length ?? 0) > 0;
+  // Die Beispiel-PDFs kommen von Turned. Das Häkchen braucht es nur für eigene Dateien.
+  const bereit = (eigene ? nichtVertraulich : probe) && !sendet && angabeVollstaendig(textdatei ? transkript : null);
+
+  async function beispieleHinzufuegen(): Promise<Ergebnis<DokumentHochgeladen>[]> {
+    if (!probe) return [];
+    const e = await probePdfsHinzufuegen(props.themaId);
+    return e.ok ? e.wert.map((wert) => ({ ok: true as const, wert })) : [e];
+  }
 
   /** Ticket 395: lädt die Dateien eines Ordners nacheinander hoch. Ordner entstehen erst mit ihrem ersten Dokument. */
   async function ordnerHochladen(gewaehlt: Auswahl) {
     setSendet(true);
-    const ergebnisse: Ergebnis<DokumentHochgeladen>[] = [];
+    const ergebnisse = await beispieleHinzufuegen();
     /** Angelegte Ordner nach ihrem Pfad, etwa "Skripte/Teil 2". */
     const angelegt = new Map<string, string>();
     async function ordnerFuer(pfad: string[]): Promise<string | null> {
@@ -348,37 +387,25 @@ export function HochladenDialog(props: {
       await ordnerHochladen(auswahl);
       return;
     }
-    if (!datei || !bereit) return;
+    if (!bereit) return;
     setSendet(true);
-    setAbgelehnt(null);
-    let senden: File = datei;
-    let ausschnitt: Parameters<typeof dokumentHochladen>[4] = null;
-    if (pdf && seitentext.trim() !== "") {
-      const daten = new Uint8Array(await datei.arrayBuffer());
-      const seitenzahl = await pdfSeitenzahl(daten);
-      const gewaehlt = seitenzahl === null ? null : seitenLesen(seitentext, seitenzahl);
-      if (seitenzahl === null || gewaehlt === null) {
-        setSendet(false);
-        setAbgelehnt(seitenzahl === null ? t("upload.fehler.datei_unlesbar") : t("upload.fehler.seiten", { n: String(seitenzahl) }));
-        return;
-      }
-      // Nur die gewählten Seiten verlassen den Rechner. Die Seiten mit eigenem Bild bestimmt der Browser am ganzen PDF, nur
-      // er sieht, ob ein Logo auch auf den übrigen Seiten wiederkehrt. Alle Seiten gewählt ist das ganze PDF.
-      if (gewaehlt.length > 0 && gewaehlt.length < seitenzahl) {
-        try {
-          const [geschnitten, bildseiten] = await Promise.all([pdfSchneiden(daten, gewaehlt), eigeneBildseiten(daten, gewaehlt)]);
-          senden = new File([new Uint8Array(geschnitten)], datei.name, { type: datei.type });
-          ausschnitt = { ...lageAus(gewaehlt), bildseiten };
-        } catch {
-          setSendet(false);
-          setAbgelehnt(t("upload.fehler.datei_unlesbar"));
-          return;
-        }
-      }
+    if (!datei) {
+      const ergebnisse = await beispieleHinzufuegen();
+      setSendet(false);
+      props.fertig(ergebnisse);
+      return;
     }
-    const ergebnis = await dokumentHochladen(props.themaId, senden, true, textdatei ? transkript : null, ausschnitt);
+    setAbgelehnt(null);
+    const geschnitten = pdf ? await ausschnittBilden(datei, seitentext, t) : { ok: true as const, datei, ausschnitt: null };
+    if (!geschnitten.ok) {
+      setSendet(false);
+      setAbgelehnt(geschnitten.text);
+      return;
+    }
+    const beispiele = await beispieleHinzufuegen();
+    const ergebnis = await dokumentHochladen(props.themaId, geschnitten.datei, true, textdatei ? transkript : null, geschnitten.ausschnitt);
     setSendet(false);
-    props.fertig([ergebnis]);
+    props.fertig([...beispiele, ergebnis]);
   }
 
   return (
@@ -401,7 +428,8 @@ export function HochladenDialog(props: {
         />
         {pdf && <Seitenwahl datei={datei} text={seitentext} aendern={setSeitentext} />}
         {textdatei && <TranskriptWahl angabe={transkript} aendern={setTranskript} />}
-        <NichtVertraulich an={nichtVertraulich} aendern={setNichtVertraulich} />
+        {(eigene || !probe) && <NichtVertraulich an={nichtVertraulich} aendern={setNichtVertraulich} />}
+        {props.beispiele && <ProbePdfWahl an={probe} aendern={setProbe} />}
         {abgelehnt && (
           <p className="fehler" role="alert">
             {abgelehnt}
