@@ -1,6 +1,6 @@
 /**
  * Ticket 585: was jede Version bringt, die neueste zuerst. Die Versionsnummer pflegt nur `package.json`; ein Test prüft,
- * dass der oberste Eintrag dazu passt. Was die drei Zahlen heissen, steht in der README unter "Versions".
+ * dass der oberste Eintrag dazu passt. Was die drei Zahlen heissen, steht in docs/development.md unter "Versions".
  */
 export interface Neuerung {
   version: string;
@@ -10,6 +10,20 @@ export interface Neuerung {
 }
 
 export const NEUERUNGEN: Neuerung[] = [
+  {
+    version: "0.6.0",
+    datum: "2026-12-29",
+    punkte: [
+      { de: "Du sicherst alles verschlüsselt in einen Ordner deiner Wahl und stellst es wieder her.", en: "You can back up everything, encrypted, to a folder of your choice and restore it." },
+      { de: "Turned bietet nur noch Updates an, die unterschrieben sind.", en: "Turned only offers updates that are signed." },
+      { de: "Karten, Lernziele und Pläne entstehen im Hintergrund weiter, wenn du das Fenster schliesst.", en: "Cards, learning goals and plans keep being created in the background when you close the window." },
+      { de: "Du importierst Karten aus Anki als Textdatei.", en: "You can import cards from Anki as a text file." },
+      { de: "Für neue Karten wählst du Fragearten, Tiefe und Schwerpunkt.", en: "For new cards, you choose question types, depth and focus." },
+      { de: "Die Planung kennt ein Routineziel und ein Planungsziel und verteilt die Zeit auf Wunsch am Anfang stärker.", en: "Planning has a routine goal and a planning goal and can put more study time at the start." },
+      { de: "Das Mikrofon läuft über Deepgram, dein Sprachmodell oder deinen Computer.", en: "The microphone runs through Deepgram, your language model or your own computer." },
+      { de: "Schach hat neue Figuren, einen Rückblick auf frühere Züge und eine Revanche.", en: "Chess has new pieces, a look back at earlier moves and a rematch." },
+    ],
+  },
   {
     version: "0.5.0",
     datum: "2026-12-28",

@@ -28,13 +28,16 @@ import { schachkarteSchema, type Fehler, type SchachAntwort, type Schachstand, t
 /** Die Person spielt gegen den Bot immer mit Weiss. */
 const PERSON = "w";
 
+/** So lange scheint der Bot zu überlegen, 1 bis 3 Sekunden (Ticket 651). */
+const bedenkzeitMs = () => 1000 + Math.random() * 2000;
+
 /** Führt die Partie weiter, bis die Person wieder etwas tun muss oder die Partie zu Ende ist: Karte stellen, Bot ziehen. */
 function weiterfuehren(p: Partie, karten: WiederholKarte[], jetzt: number): Partie {
   // Liegt die offene Karte inzwischen im Papierkorb, kommt eine andere.
   const offen = p.karte;
   let partie = offen && !karten.some((k) => k.id === offen.id) ? { ...p, karte: null } : p;
   if (brauchtKarte(partie)) partie = karteStellen(partie, karten.map((k) => k.id), jetzt);
-  while (!partie.ende && amZug(partie) !== PERSON) partie = freierZug(partie, botZug(partie.fen, partie.wahl.staerke), jetzt);
+  while (!partie.ende && amZug(partie) !== PERSON) partie = freierZug(partie, botZug(partie.fen, partie.wahl.staerke), jetzt + bedenkzeitMs());
   return partie;
 }
 
@@ -45,12 +48,14 @@ function alsStand(p: Partie, karten: WiederholKarte[], jetzt: number): Schachsta
   return {
     wahl: p.wahl,
     fen: p.fen,
+    stellungen: p.stellungen,
     letzterZug: p.letzterZug,
     vorgemerkt: p.vorgemerkt,
     karte: p.karte && inhalt ? { nr: seite.gestellt.length, wiederholt: p.karte.wiederholt, inhalt } : null,
     frei: seite.frei,
     falsche: p.falsche,
     ausgesetzt: p.ausgesetzt === PERSON,
+    botDenktMs: p.karte || p.ende?.art === "aufgabe" ? 0 : pauseMs(p, jetzt),
     uhr: rest === null ? null : { restMs: rest, pauseMs: pauseMs(p, jetzt) },
     ende: p.ende,
   };

@@ -21,6 +21,7 @@ import { benutzernameSchema } from "../../src/shared/schemas";
 import { datenbankAnlegen, datenbankStarten, datenbankSteht, datenbankStoppen, datenbankVorhanden, juengsteMigration, standMerken, vorMigrationSichern, type Ort } from "./datenbank";
 import { lernstandHinterlegen } from "./lernstand";
 import { Startfehler, type Ablehnung, type AnDienst, type VomDienst } from "./nachrichten";
+import { aufraeumen } from "./wiederherstellen";
 
 /**
  * Turned bleibt möglichst auf demselben Port: Der Browser-Speicher des Fensters und die Anmeldung bei ChatGPT hängen an
@@ -103,10 +104,12 @@ function geheimnisseLaden(): string {
 let lernstand: () => Promise<{ sessionOffen: boolean } | null> = () => Promise.resolve(null);
 
 async function starten(): Promise<void> {
-  for (const ordner of ["ablage", "protokoll"]) mkdirSync(join(ort.daten, ordner), { recursive: true });
   // Nach einem Absturz kann die Datenbank noch laufen.
   datenbankStoppen(ort);
   if (!datenbankSteht(ort)) throw new Startfehler("datenbank", "Postgres");
+  // Vor allem anderen: Endete ein Wiederherstellen mittendrin, liegen die bisherigen Daten noch daneben (Ticket 660).
+  await aufraeumen(ort);
+  for (const ordner of ["ablage", "protokoll"]) mkdirSync(join(ort.daten, ordner), { recursive: true });
   await senden({ art: "schritt", schritt: "datenbank" });
   const passwort = geheimnisseLaden();
   const migration = await juengsteMigration(MIGRATIONEN);
@@ -141,7 +144,7 @@ async function starten(): Promise<void> {
 
   const verwaltung = new pg.Client({ connectionString: url });
   await verwaltung.connect();
-  const { rows } = await verwaltung.query<{ da: boolean }>("SELECT EXISTS (SELECT 1 FROM person) AS da");
+  const { rows } = await verwaltung.query<{ da: boolean; startpasswort: boolean }>("SELECT count(*) > 0 AS da, coalesce(bool_and(muss_passwort_wechseln), false) AS startpasswort FROM person");
   await verwaltung.end();
 
   const { auth } = authErstellen(verbindungenAbleiten(url, ausUmgebung("BETTER_AUTH_SECRET")).auth, {
@@ -160,7 +163,7 @@ async function starten(): Promise<void> {
   });
   void lernstand();
   setInterval(() => void lernstand(), LERNSTAND_MS).unref();
-  await senden({ art: "bereit", adresse, kontoFehlt: !rows[0]?.da });
+  await senden({ art: "bereit", adresse, kontoFehlt: !rows[0]?.da, startpasswortGilt: rows[0]?.startpasswort ?? false });
 }
 
 /** Das erste Konto und das vergessene Passwort, wie im Startskript für Docker. Weitere Konten legt die Verwaltung an. */

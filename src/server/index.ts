@@ -1,3 +1,4 @@
+import { dirname, join } from "node:path";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { appErstellen } from "./app";
@@ -28,6 +29,7 @@ import { meldungAnhaengeAufraeumen } from "./meldungen";
 import { aufraeumenStarten, papierkorbAufraeumen } from "./papierkorb";
 import { chatgptZugangErstellen, lokalerRuecksprung } from "./chatgpt-zugang";
 import { lokalerZugangErstellen } from "./lokaler-zugang";
+import { lokaleUmschriftErstellen } from "./umschrift-lokal";
 import { aktualisierungPlanen, claudeCodeDesktopErstellen } from "./claude-code-desktop";
 import { desktopApp } from "./desktop";
 import { claudeCodeZugangErstellen } from "./claude-code-zugang";
@@ -80,7 +82,8 @@ const claudeCode = claudeCodeZugangErstellen({ db, desktop: claudeCodeDesktop })
 // Ticket 584, ADR 0014: "Sign in with ChatGPT", nur wenn BASE_URL und VERTRAUTE_URSPRUENGE auf diesen Rechner zeigen.
 const chatgpt = chatgptZugangErstellen({ db, geheimnis: k.BETTER_AUTH_SECRET, ruecksprung: lokalerRuecksprung(k.BASE_URL, k.vertrauteUrspruenge) });
 // Ticket 634: ein Modellserver unter eigener Adresse, unter derselben Bedingung.
-const lokal = lokalerZugangErstellen({ db, geheimnis: k.BETTER_AUTH_SECRET, nutzbar: lokalerRuecksprung(k.BASE_URL, k.vertrauteUrspruenge) !== null });
+const laeuftLokal = lokalerRuecksprung(k.BASE_URL, k.vertrauteUrspruenge) !== null;
+const lokal = lokalerZugangErstellen({ db, geheimnis: k.BETTER_AUTH_SECRET, nutzbar: laeuftLokal });
 // Beide Gateways lesen vor jedem Aufruf den Modus der Person und die Wahl, so gilt eine neue Wahl ohne Neustart.
 const gateway = gatewayMitWahl({
   zugang: zugangNachModus(eigenerSchluessel, "gut", () => modellwahl.zugang("gut"), claudeCode, chatgpt, lokal),
@@ -169,6 +172,8 @@ const umschreiber = deepgramErstellen({
   protokoll,
   kostenlimit,
 });
+// Ticket 662: Modelle für die Umschrift auf diesem Rechner liegen neben der Ablage, damit die Sicherung sie nicht mitnimmt.
+const lokaleUmschrift = laeuftLokal ? lokaleUmschriftErstellen({ ordner: join(dirname(k.ABLAGE_ORDNER), "umschrift-modelle") }) : null;
 const schwelle = jevSchwelle(process.env);
 const jev = jevErstellen({
   schluessel: () => dienste.schluessel("typesafe"),
@@ -190,7 +195,7 @@ const entscheider = entscheiderJeNachJev({
 console.log((await jevAn()) ? `Entscheider: Jev, unter Schwelle ${String(schwelle)} das Lehrmodell` : "Entscheider: Lehrmodell, bis ein Jev-Schlüssel eingetragen ist");
 const handyfotos = handyfotosErstellen();
 const handyweg = k.HANDY_TUNNEL ? wegPerTunnel(k.HANDY_TUNNEL) : () => Promise.resolve({ adresse: k.HANDY_ADRESSE ?? null, ueberCloudflare: false });
-const app = appErstellen({ db, auth, gateway, guenstig: guenstigesGateway, dokumente: { ablage, warteschlange }, modellwahl, eigenerSchluessel, claudeCode, chatgpt, lokal, dienstschluessel, diensteVonTurned: dienste, einbettenNachholen: einbettenNachholenErstellen({ db, bedeutung, verwaltungUrl: k.DATABASE_URL }), umschreiber, websuche, entscheider, bedeutung, handyfotos, handyweg, vertrauterVermittler: k.VERTRAUTER_VERMITTLER, betreiber, zeitzone: k.KOSTENLIMIT_ZEITZONE, wochenkosten: kostenlimit.woche, jev, kostenlimit });
+const app = appErstellen({ db, auth, gateway, guenstig: guenstigesGateway, dokumente: { ablage, warteschlange }, modellwahl, eigenerSchluessel, claudeCode, chatgpt, lokal, dienstschluessel, diensteVonTurned: dienste, einbettenNachholen: einbettenNachholenErstellen({ db, bedeutung, verwaltungUrl: k.DATABASE_URL }), umschreiber, lokaleUmschrift, websuche, entscheider, bedeutung, handyfotos, handyweg, vertrauterVermittler: k.VERTRAUTER_VERMITTLER, betreiber, zeitzone: k.KOSTENLIMIT_ZEITZONE, wochenkosten: kostenlimit.woche, jev, kostenlimit });
 
 // Gebaute Oberfläche aus `npm run build`. In der Entwicklung liefert Vite sie aus.
 // Ticket 621: Ohne diese Angabe hält der Browser die Seite eine Weile für aktuell und zeigt nach einer neuen Version die alte.
@@ -216,6 +221,7 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.once(signal, () => {
     server.close();
     handyServer?.close();
+    lokaleUmschrift?.beenden();
     void Promise.all([warteschlange.stoppen(), aufraeumen.stoppen()]).finally(() => process.exit(0));
   });
 }

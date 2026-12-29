@@ -12,7 +12,7 @@ type Stand = { art: "bereit" } | { art: "nimmt_auf"; sekunden: number } | { art:
 
 /**
  * Ticket 79: Mikrofon-Knopf im Eingabefeld. Erster Klick fragt den Browser nach dem Mikrofon und nimmt auf, zweiter Klick
- * beendet die Aufnahme. Deepgram schreibt sie um (Ticket 203), der Text geht an `beiText`. Die Aufnahme bleibt nur im Speicher,
+ * beendet die Aufnahme. Der gewählte Weg schreibt sie um (Ticket 662), der Text geht an `beiText`. Die Aufnahme bleibt nur im Speicher,
  * bis der Text da ist. Scheitert etwas, erscheint eine Meldung, und `beiText` wird nicht gerufen.
  */
 export function Mikrofon({
@@ -99,8 +99,8 @@ export function Mikrofon({
     try {
       const ergebnis = await umschreiben(await alsWav(aufnahme));
       if (!ergebnis.ok) {
-        // Ticket 203: Scheitert Deepgram, sieht die Person den Grund.
-        setMelden(ergebnis.code !== "kostenlimit_erreicht" && ergebnis.code !== "kein_schluessel");
+        // Tickets 203 und 662: Scheitert der gewählte Weg, sieht die Person den Grund.
+        setMelden(ergebnis.code !== "kostenlimit_erreicht" && ergebnis.code !== "kein_schluessel" && ergebnis.code !== "kein_audio");
         setMeldung(
           ergebnis.code === "umschrift_fehler" && ergebnis.meldung
             ? t("mikrofon.fehler_grund", { grund: ergebnis.meldung })
@@ -109,7 +109,9 @@ export function Mikrofon({
                   ? "mikrofon.kostenlimit"
                   : ergebnis.code === "kein_schluessel"
                     ? "mikrofon.kein_schluessel"
-                    : "mikrofon.fehler",
+                    : ergebnis.code === "kein_audio"
+                      ? "mikrofon.kein_audio"
+                      : "mikrofon.fehler",
               ),
         );
       } else if (ergebnis.wert.text === "") {

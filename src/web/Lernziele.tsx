@@ -9,6 +9,7 @@ import {
   lernzielplanZuruecksetzen,
   verlinktVonLernzielen,
 } from "./api";
+import { useStand } from "./aenderungen";
 import { VerlinktVonAbschnitt } from "./Verlinkt";
 import { KASTEN, lernzielPlan, pfeilUmschalten, planStand, schrittSetzen, type PlanKasten } from "./lernzielplan";
 import { Netz } from "./Netz";
@@ -65,6 +66,8 @@ export function Lernziele(props: {
   // Ticket 274: das Fenster hinter dem "+", in dem die Person Lernziele ergänzt.
   const [ergaenzen, setErgaenzen] = useState(false);
   const { geaendert } = props;
+  // Ticket 490: Mit einer eigenen Karte kann ein Lernziel entstehen.
+  const kartenstand = useStand("karten");
 
   useEffect(() => {
     let aktuell = true;
@@ -79,7 +82,7 @@ export function Lernziele(props: {
     return () => {
       aktuell = false;
     };
-  }, [props.themaId, geaendert]);
+  }, [props.themaId, geaendert, kartenstand]);
 
   useEffect(() => {
     let aktuell = true;

@@ -75,19 +75,19 @@ test("Der Erklärfilm läuft erst nach Klick, behält im Vollbild seine Stelle u
   await film.getByRole("button", { name: de["film.titel"] }).click();
   const zeit = film.getByRole("slider", { name: de["film.zeit"] });
   const stelle = async () => Number(await zeit.inputValue());
-  await expect(film).toContainText("Du liest ein Kapitel zweimal");
+  await expect(film).toContainText("Bekannt heisst nicht gekonnt");
   await expect.poll(stelle).toBeGreaterThan(0.5);
   await expect(dialog.getByRole("button", { name: de["begruessung.starten"] })).toBeInViewport({ ratio: 1 });
 
-  await zeit.fill("180");
-  await expect(film).toContainText("Was lerne ich jetzt?");
+  await zeit.fill("81");
+  await expect(film).toContainText("was du lernen willst");
   await film.getByRole("button", { name: de["film.vollbild"] }).click();
   await expect.poll(() => page.evaluate(() => document.fullscreenElement !== null)).toBe(true);
   await film.getByRole("button", { name: de["film.vollbild_aus"] }).click();
   await expect.poll(() => page.evaluate(() => document.fullscreenElement !== null)).toBe(false);
   const danach = await stelle();
-  expect(danach).toBeGreaterThanOrEqual(180);
-  expect(danach).toBeLessThan(193);
+  expect(danach).toBeGreaterThanOrEqual(81);
+  expect(danach).toBeLessThan(94);
 
   // Nach dem Ende verlässt der Film das Vollbild, "Demo starten" ist hervorgehoben.
   await film.getByRole("button", { name: de["film.vollbild"] }).click();

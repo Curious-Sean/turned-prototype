@@ -4,6 +4,7 @@ import { einlesestand } from "../shared/einlesestand";
 import { freitextFiltern } from "../shared/inhalte-suche";
 import { imNamen } from "../shared/freitext";
 import type { Schluessel } from "../shared/woerterbuch";
+import { aenderungMelden } from "./aenderungen";
 import { dokumentEinordnen, dokumenteLaden, dokumentLoeschen, inhalteLaden, notizenLaden, notizVerschieben, offeneSessionsLaden, suchen } from "./api";
 import { lesbar } from "./Dokumente";
 import { SUCHE_WARTET_MS, useZurSession, type ZurSession } from "./Leistensuche";
@@ -173,6 +174,7 @@ function NotizZeile(props: {
     setOffen(false);
     const ergebnis = await notizVerschieben(n.id, ort);
     if (!ergebnis.ok) props.melden(t("fehler.allgemein"), true);
+    aenderungMelden("notizen");
     props.geaendert();
   }
 
@@ -259,6 +261,7 @@ export function DokumentZeile(props: {
     }
     const meldung = "sessionId" in ziel ? "leiste.nicht_zugeordnet.in_session" : "leiste.nicht_zugeordnet.im_thema";
     melden(t(meldung, { name: d.dateiname, ziel: zielName }));
+    aenderungMelden("quellen");
     props.geaendert();
   }
 
@@ -266,6 +269,7 @@ export function DokumentZeile(props: {
     setLoeschenOffen(false);
     const ergebnis = await dokumentLoeschen(d.id);
     melden(ergebnis.ok ? t("leiste.nicht_zugeordnet.geloescht", { name: d.dateiname }) : t("fehler.allgemein"), !ergebnis.ok);
+    aenderungMelden("quellen");
     props.geaendert();
   }
 

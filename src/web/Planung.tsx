@@ -3,6 +3,7 @@ import {
   PLANUNG_UMSETZUNGSFRAGEN,
   PLANUNG_ZIELFRAGEN,
   type Dokument,
+  type Lernzeitziel,
   type Planung,
   type PlanungFrage,
   type PlanungLerntermin,
@@ -14,15 +15,18 @@ import {
   type Themenkarte,
   type ThemaKurz,
   type ZielGenauer,
+  verteilungSchema,
 } from "../shared/schemas";
 import {
   etwasFrei,
   inGesperrterZeit,
   lernende,
   PLANUNG_TERMINARTEN,
+  nachholenRechnen,
   planungRechnen,
   STANDARD_ZEIT,
   todoBelegungen,
+  verteilungWaehlbar,
   zieltermin,
   type Belegung,
   type PlanungBilanz,
@@ -35,6 +39,7 @@ import {
   dokumentEinordnen,
   inhalteLaden,
   lerntermineBestaetigen,
+  lernzeitzielAendern,
   ordnerDokumenteLaden,
   planungAbbrechen,
   planungLaden,
@@ -42,6 +47,7 @@ import {
   planungTeilSpeichern,
   planungThemaWaehlen,
   planungZeitSpeichern,
+  profilLaden,
   terminAnlegen,
   themenkartenLaden,
   zielGenauer,
@@ -51,6 +57,7 @@ import { Dokumente } from "./Dokumente";
 import { Icon } from "./Icon";
 import { useExterneKalender } from "./KalenderExtern";
 import { Fehlermeldung } from "./Meldefenster";
+import { ZielFenster } from "./Profil";
 import { useSelbstspeicher } from "./selbstspeicher";
 import { useSprache, useT } from "./sprache";
 import { TerminEintrag, TerminFormular, TerminPopup, useTermine } from "./Termine";
@@ -68,6 +75,9 @@ const HILFE: Partial<Record<PlanungFrage, Schluessel>> = {
   ausloeser: "planung.hilfe.ausloeser",
   naechsterSchritt: "planung.hilfe.naechsterSchritt",
 };
+
+/** Ticket 648, entschieden am 29.12.2026 vom Gründer: Diese Fragen tragen den Stern, die übrigen sind eingeklappt. */
+const WICHTIG: ReadonlySet<PlanungFrage> = new Set<PlanungFrage>(["zielErkennbar", "zielNutzen", "ausloeser", "naechsterSchritt", "hindernisse"]);
 
 type Melden = (text: string, stoerung?: boolean) => void;
 
@@ -112,7 +122,7 @@ function schritttermine(p: Planung, termine: Termin[], hier: string[]): Termin[]
 /** Wovon der Vorschlag abhängt. Ändert es sich, rechnet der letzte Schritt die Lerntermine neu. */
 function grundlage(p: Planung, termine: Termin[]): string {
   // Die Reserve ändert keinen Lerntermin.
-  return JSON.stringify([p.zeit && { ...p.zeit, reserve: null }, p.teile.map((x) => [x.themaId, x.stunden]), plantermine(p, termine).map((x) => [x.id, x.themaId, x.datum, x.endeDatum])]);
+  return JSON.stringify([p.zeit && { ...p.zeit, reserve: null }, p.teile.map((x) => [x.themaId, x.stunden, x.verteilung]), plantermine(p, termine).map((x) => [x.id, x.themaId, x.datum, x.endeDatum])]);
 }
 
 function useDatum(): (iso: string, mitWochentag?: boolean) => string {
@@ -180,6 +190,8 @@ export function Planungsseite(props: SeiteProps) {
   const [planung, setPlanung] = useState<Planung | null>(null);
   const [schritt, setSchritt] = useState<Schritt>("themen");
   const [stand, setStand] = useState<"ruhig" | "gespeichert" | "fehler" | "lade_fehler">("ruhig");
+  /** Ticket 661: Das Fenster zum Ziel steht offen, mit dem bisherigen Ziel. */
+  const [zielFrage, setZielFrage] = useState<Lernzeitziel | null>(null);
   /** Die Grundlage, zu der die Lerntermine im Kalender passen. */
   const [basis, setBasis] = useState<string | null>(null);
   const [themaWahl, setThemaWahl] = useState<string | null>(null);
@@ -246,7 +258,7 @@ export function Planungsseite(props: SeiteProps) {
   const abgleichen = (neu: Planung) => {
     const alt = new Map(aktuell.current?.teile.map((x) => [x.id, x]));
     const zeit = aktuell.current?.zeit;
-    setzen({ zeit: zeit ? { ...zeit, reserve: neu.zeit?.reserve ?? zeit.reserve } : neu.zeit, lerntermine: neu.lerntermine, teile: neu.teile.map((x) => alt.get(x.id) ?? x) });
+    setzen({ zeit: zeit ? { ...zeit, reserve: neu.zeit?.reserve ?? zeit.reserve } : neu.zeit, lerntermine: neu.lerntermine, nachholen: neu.nachholen, teile: neu.teile.map((x) => alt.get(x.id) ?? x) });
   };
   const waehlen = async (themaId: string) => {
     await speicher.speichern();
@@ -421,10 +433,12 @@ export function Planungsseite(props: SeiteProps) {
             termine={termine}
             belegt={belegt}
             geaendert={grundlage(planung, termine) !== basis}
+            teilAendern={teilAendern}
             gehen={gehen}
-            bestaetigen={async (lerntermine) => {
+            verlassen={props.verlassen}
+            bestaetigen={async (lerntermine, dazu) => {
               await speicher.speichern();
-              const e = await lerntermineBestaetigen(lerntermine);
+              const e = await lerntermineBestaetigen(lerntermine, dazu);
               const neu = e.ok ? await planungLaden() : e;
               if (!neu.ok) {
                 props.melden(t("fehler.allgemein"), true);
@@ -433,7 +447,10 @@ export function Planungsseite(props: SeiteProps) {
               abgleichen(neu.wert);
               setBasis(grundlage(planung, termine));
               await neuLaden();
-              props.melden(t("planung.uebernommen"));
+              if (lerntermine.length === 0) return true;
+              // Ticket 661: einmal fragen, was neben dem Plan gilt.
+              const profil = await profilLaden();
+              if (profil.ok && profil.wert.zielWahl === null) setZielFrage(profil.wert.ziel);
               return true;
             }}
           />
@@ -466,6 +483,22 @@ export function Planungsseite(props: SeiteProps) {
       </div>
       {!frei && <p className="klein leise">{t("planung.stunden_fehlt")}</p>}
       {planung.teile.length > 0 && <Abbrechen abbrechen={abbrechen} />}
+      {zielFrage && (
+        <ZielFenster
+          ziel={zielFrage}
+          wahl="routine"
+          schliessen={() => {
+            // Ohne Antwort bleibt es beim Routineziel, damit Turned nur einmal fragt.
+            void lernzeitzielAendern(zielFrage, "routine");
+            setZielFrage(null);
+          }}
+          gespeichert={(text) => {
+            setZielFrage(null);
+            props.melden(text);
+          }}
+          melden={props.melden}
+        />
+      )}
     </main>
   );
 }
@@ -688,36 +721,52 @@ function TermineSchritt(props: { planung: Planung; melden: Melden }) {
 
 function Fragen(props: { teil: PlanungTeil; fragen: readonly PlanungFrage[]; aendern: (a: PlanungTeilAendern) => void }) {
   const t = useT();
+  const { teil } = props;
+  const uebrige = props.fragen.filter((f) => !WICHTIG.has(f));
+  // Schon Geschriebenes bleibt sichtbar. Der Wert gilt beim Öffnen des Schritts, danach klappt nur die Person.
+  const [offen] = useState(() => uebrige.some((f) => teil[f].trim() !== ""));
+  const eine = (frage: PlanungFrage) => {
+    const hilfe = HILFE[frage];
+    return (
+      <div key={frage} className="planung-frage">
+        <label className="feld">
+          <span className="feldname">
+            {WICHTIG.has(frage) && (
+              <span className="planung-stern" role="img" aria-label={t("planung.wichtig")} title={t("planung.wichtig")}>
+                <Icon name="star" groesse={18} />
+              </span>
+            )}
+            {t(`planung.frage.${frage}`)}
+          </span>
+          {hilfe && <span className="klein leise">{t(hilfe)}</span>}
+          <textarea
+            rows={2}
+            maxLength={4000}
+            value={teil[frage]}
+            onChange={(e) => {
+              props.aendern({ [frage]: e.target.value });
+            }}
+          />
+        </label>
+        {frage === "zielErkennbar" && (
+          <Genauer
+            teil={teil}
+            uebernehmen={(zielErkennbar) => {
+              props.aendern({ zielErkennbar });
+            }}
+          />
+        )}
+      </div>
+    );
+  };
   return (
     <>
       <p className="klein leise">{t("planung.freiwillig")}</p>
-      {props.fragen.map((frage) => {
-        const hilfe = HILFE[frage];
-        return (
-          <div key={frage} className="planung-frage">
-            <label className="feld">
-              <span className="feldname">{t(`planung.frage.${frage}`)}</span>
-              {hilfe && <span className="klein leise">{t(hilfe)}</span>}
-              <textarea
-                rows={2}
-                maxLength={4000}
-                value={props.teil[frage]}
-                onChange={(e) => {
-                  props.aendern({ [frage]: e.target.value });
-                }}
-              />
-            </label>
-            {frage === "zielErkennbar" && (
-              <Genauer
-                teil={props.teil}
-                uebernehmen={(zielErkennbar) => {
-                  props.aendern({ zielErkennbar });
-                }}
-              />
-            )}
-          </div>
-        );
-      })}
+      {props.fragen.filter((f) => WICHTIG.has(f)).map(eine)}
+      <details className="planung-uebrige" open={offen}>
+        <summary>{t("planung.weitere_fragen", { n: String(uebrige.length) })}</summary>
+        <div>{uebrige.map(eine)}</div>
+      </details>
     </>
   );
 }
@@ -872,6 +921,7 @@ function ZeitSchritt(props: { zeit: PlanungZeit; aendern: (a: PlanungZeitAendern
               aendern({ maxStunden: n === "" ? null : Number(n) });
             }}
           />
+          {props.lage.schnitt > 0 && <span className="klein leise">{t("planung.im_schnitt", { n: String(props.lage.schnitt) })}</span>}
         </label>
         {(["von", "bis"] as const).map((was) => (
           <label key={was} className="feld">
@@ -1190,8 +1240,11 @@ function PlanSchritt(props: {
   termine: Termin[];
   belegt: Belegt;
   geaendert: boolean;
+  teilAendern: (id: string, a: PlanungTeilAendern) => void;
   gehen: (s: Schritt) => void;
-  bestaetigen: (l: PlanungLerntermin[]) => Promise<boolean>;
+  verlassen: () => void;
+  /** `dazu`: zusätzlich zu den künftigen Lernterminen, statt sie zu ersetzen (Ticket 661). */
+  bestaetigen: (l: PlanungLerntermin[], dazu: boolean) => Promise<boolean>;
 }) {
   const t = useT();
   const datum = useDatum();
@@ -1202,12 +1255,31 @@ function PlanSchritt(props: {
   const name = (themaId: string) => planung.teile.find((x) => x.themaId === themaId)?.themaName ?? "";
   /** "gerechnet" folgt der Rechnung, bis die Person etwas ändert: Ein externer Kalender kann später eintreffen. */
   const [wahl, setEntwurf] = useState<PlanungLerntermin[] | "gerechnet" | null>(planung.lerntermine.length === 0 || props.geaendert ? "gerechnet" : null);
+  /** Ticket 661: Der Entwurf verteilt nur die nicht gelernte Planzeit. */
+  const [dazu, setDazu] = useState(false);
+  const waehlbar = useMemo(() => verteilungWaehlbar(planung, termine, belegungen, new Date()), [planung, termine, belegungen]);
+  const { nachholen } = planung;
+  const nachholLage = useMemo(() => nachholenRechnen(planung, termine, belegungen, new Date()), [planung, termine, belegungen]);
   const entwurf =
     wahl === "gerechnet"
-      ? lage.vorschlag.map((l) => ({ ...l, name: t("planung.lerntermin_name", { thema: name(l.themaId) }).slice(0, 200) }))
+      ? (dazu ? nachholLage : lage).vorschlag.map((l) => ({ ...l, name: t("planung.lerntermin_name", { thema: name(l.themaId) }).slice(0, 200) }))
       : wahl;
+  const senden = (lerntermine: PlanungLerntermin[], zusaetzlich: boolean) => {
+    setSendet(true);
+    void props.bestaetigen(lerntermine, zusaetzlich).then((ok) => {
+      setSendet(false);
+      if (!ok) return;
+      setEntwurf(null);
+      setDazu(false);
+      if (zusaetzlich) return;
+      setErster([...lerntermine].sort((a, b) => `${a.datum} ${a.uhrzeit}`.localeCompare(`${b.datum} ${b.uhrzeit}`))[0] ?? null);
+      window.scrollTo(0, 0);
+    });
+  };
   const [offen, setOffen] = useState<number | null>(null);
   const [sendet, setSendet] = useState(false);
+  /** Ticket 648: der erste der eben übernommenen Lerntermine. Dann zeigt die Planung ihren Abschluss. */
+  const [erster, setErster] = useState<PlanungLerntermin | null>(null);
   const eingetragen = planung.lerntermine.length;
   const heute = heuteIso();
 
@@ -1228,11 +1300,39 @@ function PlanSchritt(props: {
       "zeit",
       [
         `${datum(lage.von)} – ${datum(lage.bis)}`,
-        `${t("planung.hoechstens")}: ${zeit.maxStunden === null ? t("planung.keine_grenze") : t("planung.stunden_kurz", { n: String(zeit.maxStunden) })}`,
+        `${t("planung.hoechstens")}: ${zeit.maxStunden === null ? t("planung.keine_grenze") : t("planung.stunden_kurz", { n: String(zeit.maxStunden) })}${lage.schnitt > 0 ? `, ${t("planung.im_schnitt", { n: String(lage.schnitt) })}` : ""}`,
       ],
     ],
     ["umsetzung", planung.teile.flatMap((x) => (x.naechsterSchritt.trim() ? [`${x.themaName}: ${x.naechsterSchritt}`] : []))],
   ];
+
+  const fertig = (
+    <button type="button" className="haupt" onClick={props.verlassen}>
+      {t("planung.fertig")}
+    </button>
+  );
+  if (erster) {
+    const anfang = planung.teile.find((x) => x.themaId === erster.themaId)?.naechsterSchritt.trim();
+    return (
+      <div className="planung-steht" role="status">
+        <h3>{t("planung.steht")}</h3>
+        <p>
+          {t("planung.erster_lerntermin")} <b>{`${datum(erster.datum, true)}, ${erster.uhrzeit}, ${name(erster.themaId)}`}</b>
+        </p>
+        {anfang && (
+          <p>
+            {t("planung.anfang")} <b>{anfang}</b>
+          </p>
+        )}
+        <div className="planung-knoepfe">
+          {fertig}
+          <button type="button" className="neben" onClick={() => { setErster(null); }}>
+            {t("planung.ansehen")}
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <>
@@ -1261,6 +1361,58 @@ function PlanSchritt(props: {
       {etwasFrei(zeit) && <Vergleich lage={lage} hinweise={hinweise} reserve={zeit.reserve} aendern={props.zeitAendern} />}
       <div className="planung-lerntermine">
         <h3>{t("planung.lerntermine")}</h3>
+        {waehlbar.map((teil) => (
+          <div key={teil.id} className="planung-verteilung" role="group" aria-label={`${t("planung.verteilung")}: ${teil.themaName}`}>
+            <span>{teil.themaName}</span>
+            <div className="ziel-art">
+              {verteilungSchema.options.map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  aria-pressed={teil.verteilung === v}
+                  onClick={() => {
+                    if (teil.verteilung === v) return;
+                    props.teilAendern(teil.id, { verteilung: v });
+                    setDazu(false);
+                    setOffen(null);
+                    setEntwurf("gerechnet");
+                  }}
+                >
+                  {t(`planung.verteilung.${v}`)}
+                </button>
+              ))}
+            </div>
+          </div>
+        ))}
+        {nachholen.length > 0 && !dazu && etwasFrei(zeit) && (
+          <div className="planung-nachholen">
+            <span>
+              {t("planung.nachholen", { liste: nachholen.map((n) => `${name(n.themaId)} ${t("planung.stunden_kurz", { n: String(n.minuten / 60) })}`).join(", ") })}
+            </span>
+            <button
+              type="button"
+              className="haupt"
+              disabled={sendet}
+              onClick={() => {
+                setDazu(true);
+                setOffen(null);
+                setEntwurf("gerechnet");
+              }}
+            >
+              {t("planung.nachholen_knopf")}
+            </button>
+            <button
+              type="button"
+              className="neben"
+              disabled={sendet}
+              onClick={() => {
+                senden([], true);
+              }}
+            >
+              {t("planung.nachholen_nein")}
+            </button>
+          </div>
+        )}
         {eingetragen > 0 && <p>{eingetragen === 1 ? t("planung.eingetragen_eins") : t("planung.eingetragen", { n: String(eingetragen) })}</p>}
         {!etwasFrei(zeit) ? (
           <>
@@ -1276,22 +1428,30 @@ function PlanSchritt(props: {
             </button>
           </>
         ) : entwurf === null ? (
-          <button
-            type="button"
-            className="neben planung-links"
-            onClick={() => {
-              setEntwurf("gerechnet");
-            }}
-          >
-            {t("planung.neu_rechnen")}
-          </button>
+          <div className="planung-knoepfe">
+            {fertig}
+            <button
+              type="button"
+              className="neben"
+              onClick={() => {
+                setEntwurf("gerechnet");
+              }}
+            >
+              {t("planung.neu_rechnen")}
+            </button>
+          </div>
         ) : entwurf.length === 0 ? (
-          <p>{t("planung.vorschlag_leer")}</p>
+          <>
+            <p>{t("planung.vorschlag_leer")}</p>
+            <div className="planung-knoepfe">{fertig}</div>
+          </>
         ) : (
           <>
             <p className="klein leise">
               {t("planung.vorschlag_hinweis")}
-              {eingetragen > 0 && ` ${t("planung.vorschlag_ersetzt")}`}
+              {dazu
+                ? nachholLage.fehlt > 0 && ` ${t("planung.nachholen_kein_platz", { n: String(nachholLage.fehlt) })}`
+                : eingetragen > 0 && ` ${t("planung.vorschlag_ersetzt")}`}
             </p>
             <ul>
               {entwurf.map((l, i) => {
@@ -1347,11 +1507,7 @@ function PlanSchritt(props: {
                 className="haupt"
                 disabled={sendet || offen !== null}
                 onClick={() => {
-                  setSendet(true);
-                  void props.bestaetigen(entwurf).then((ok) => {
-                    setSendet(false);
-                    if (ok) setEntwurf(null);
-                  });
+                  senden(entwurf, dazu);
                 }}
               >
                 {t("planung.in_kalender")}
@@ -1361,6 +1517,7 @@ function PlanSchritt(props: {
                 className="neben"
                 onClick={() => {
                   setEntwurf(null);
+                  setDazu(false);
                   setOffen(null);
                 }}
               >

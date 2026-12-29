@@ -4,7 +4,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { expect, test, type FrameLocator, type Page } from "@playwright/test";
+import { expect, test, type FrameLocator, type Locator, type Page } from "@playwright/test";
 import { de as deBuch } from "../src/shared/woerterbuch/de";
 import { en as enBuch } from "../src/shared/woerterbuch/en";
 import { TEXTE } from "../src/schaufenster/texte";
@@ -79,12 +79,25 @@ async function demoDurchspielen(page: Page, app: FrameLocator, sprache: "de" | "
   await knipsen("begruessung");
   await app.getByRole("button", { name: buch["begruessung.starten"] }).click();
   await station("start");
+  // Ticket 643: Die Hand zeigt auf den Knopf, den die Karte nennt.
+  const zeigtAuf = async (ziel: Locator) => {
+    await expect(async () => {
+      const ring = await app.locator(".demo-druck").boundingBox();
+      const knopf = await ziel.boundingBox();
+      expect(Math.abs((ring?.x ?? 0) + (ring?.width ?? 0) / 2 - (knopf?.x ?? -99) - (knopf?.width ?? 0) / 2)).toBeLessThan(6);
+      expect(Math.abs((ring?.y ?? 0) + (ring?.height ?? 0) / 2 - (knopf?.y ?? -99) - (knopf?.height ?? 0) / 2)).toBeLessThan(6);
+    }).toPass({ timeout: 10_000 });
+    await expect(app.locator(".demo-hand svg")).toBeVisible();
+  };
+  await zeigtAuf(app.getByRole("button", { name: buch["kopf.neu"] }));
   await app.getByRole("button", { name: buch["kopf.neu"] }).click();
   await station("neuesThema");
   await app.getByRole("menuitem", { name: buch["kopf.neu.thema"] }).click();
   await station("thema");
   const thema = app.getByRole("dialog", { name: buch["neues_thema.titel"] });
+  await zeigtAuf(thema.getByRole("textbox", { name: buch["neues_thema.name"] }));
   await thema.getByRole("textbox", { name: buch["neues_thema.name"] }).fill(buch["probe.thema"]);
+  await zeigtAuf(thema.getByRole("button", { name: buch["neues_thema.weiter"] }));
   await thema.getByRole("button", { name: buch["neues_thema.weiter"] }).click();
   await station("rahmen");
   await thema.getByRole("button", { name: buch["neues_thema.weiter"] }).click();
@@ -130,6 +143,7 @@ async function demoDurchspielen(page: Page, app: FrameLocator, sprache: "de" | "
   await expect(feld).toHaveValue(antworten.w ?? "", { timeout: 30_000 });
   await expect(feld).toHaveAttribute("readonly", "");
   await form.getByRole("slider", { name: buch["schritt.sicherheit"] }).fill("70");
+  await zeigtAuf(form.getByRole("button", { name: buch["schritt.senden"] }));
   await knipsen("zweite-antwort");
   await form.getByRole("button", { name: buch["schritt.senden"] }).click();
   await station("beleg");
@@ -268,26 +282,22 @@ for (const [geraet, viewport] of [
     await expect(akte).toHaveCount(0);
     await page.locator('[data-box="win"]').click();
     if (geraet === "Handy") await expect(akte.getByRole("button", { name: "Send myself the link" })).toBeVisible();
-    else await expect(akte.getByRole("button", { name: "Coming soon" })).toBeDisabled();
+    else await expect(akte.getByRole("link", { name: "Download", exact: true })).toBeVisible();
     await akte.getByRole("button", { name: "Open the demo" }).click();
     await expect(page).toHaveURL(/schaufenster\.html\?sprache=en/);
     expect(fremd).toEqual([]);
   });
 }
 
-test("Mit eingetragener Adresse lädt jeder Knopf seine Datei", async ({ page }) => {
-  await page.route("**/texte.js", async (weg) => {
-    const text = await (await weg.fetch()).text();
-    await weg.fulfill({ contentType: "text/javascript", body: text.replace("win: '', mac: '', intel: ''", "win: 'https://example.org/w.exe', mac: 'https://example.org/m.zip', intel: 'https://example.org/i.zip'") });
-  });
+test("Jeder Knopf lädt die Datei, die neben ihm beschrieben ist", async ({ page }) => {
   await page.goto(`${webserver}index.html`);
   await page.locator(".paket").click();
   for (const [box, namen] of [
-    ["win", { Herunterladen: "w.exe" }],
-    ["mac", { "Herunterladen für Apple-Chip": "m.zip", "Für Intel-Prozessor": "i.zip" }],
+    ["win", { Herunterladen: /Turned-Setup-[\d.]+\.exe$/ }],
+    ["mac", { "Herunterladen für Apple-Chip": /-Mac-Apple-Chip\.zip$/, "Herunterladen für Intel": /-Mac-Intel\.zip$/ }],
   ] as const) {
     await page.locator(`[data-box="${box}"]`).click();
-    for (const [name, datei] of Object.entries(namen)) await expect(page.getByRole("dialog").getByRole("link", { name })).toHaveAttribute("href", `https://example.org/${datei}`);
+    for (const [name, datei] of Object.entries(namen)) await expect(page.getByRole("dialog").getByRole("link", { name })).toHaveAttribute("href", datei);
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toHaveCount(0);
   }

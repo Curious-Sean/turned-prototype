@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { useStand } from "./aenderungen";
 import type { Kartenthema, Lernziel, Ordner, Themenkarte, UebersichtKasten, Weitermachen, WiederholSessionEintrag } from "../shared/schemas";
 import { abstandAb, heuteIso, tageBis } from "../shared/termine";
 import { KARTEN_NACH_UHR, MINUTEN_JE_KARTE, uebersichtZeilen } from "../shared/wiederhol-filter";
@@ -53,8 +54,15 @@ function useUntereinander(): boolean {
   return untereinander;
 }
 
-/** Die Kästen der Übersicht: links Startkasten und Themen, rechts Termine und Todos. */
-export function Uebersichtskaesten(
+/**
+ * Die Kästen der Übersicht: links Startkasten und Themen, rechts Termine und Todos. Sie bauen sich neu auf nach einer
+ * Änderung in der Seitenleiste (Ticket 516) und nach "Karten erstellen" am Plus der Liste (Ticket 569).
+ */
+export function Uebersichtskaesten(props: Parameters<typeof Kaesten>[0]) {
+  return <Kaesten key={useStand("sessions", "themen", "karten")} {...props} />;
+}
+
+function Kaesten(
   props: Wege & {
     sichtbar: (k: UebersichtKasten) => boolean;
     ordner: Ordner[];
@@ -137,6 +145,7 @@ export function StartkastenImThema(
 ) {
   const { themaId } = props;
   const [geladen, setGeladen] = useState<{ sessions: Weitermachen; nacherzaehlungen: WiederholSessionEintrag[]; kartenthemen: Kartenthema[]; leer: boolean } | null>(null);
+  const kartenstand = useStand("karten");
   useEffect(() => {
     let aktuell = true;
     void Promise.all([weitermachenLaden(), wiederholSessionsLaden(), kartenthemenLaden(), themenSessionsLaden(themaId), kartenLaden(themaId)]).then(
@@ -154,7 +163,7 @@ export function StartkastenImThema(
     return () => {
       aktuell = false;
     };
-  }, [themaId]);
+  }, [themaId, kartenstand]);
   return (
     <Startkasten
       {...props}

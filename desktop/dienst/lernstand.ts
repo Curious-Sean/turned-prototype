@@ -20,6 +20,17 @@ export function zielErreichtBis(ziel: { art: "tag" | "woche"; minuten: number },
   return gelernt.heute >= (ziel.art === "tag" ? ziel.minuten : 1) ? alsTag(jetzt) : null;
 }
 
+/**
+ * Ticket 661: dasselbe, wenn nur der Plan zählt. An Tagen ohne Lerntermin ist nichts offen. Der Stand gilt darum bis zum Tag
+ * vor dem nächsten Lerntermin, auch wenn Turned dazwischen nicht läuft.
+ */
+export function planErreichtBis(plan: { offen: boolean; naechster: string | null }): string | null {
+  if (plan.offen) return null;
+  if (plan.naechster === null) return "9999-12-31";
+  const [jahr = 0, monat = 1, tag = 1] = plan.naechster.split("-").map(Number);
+  return alsTag(new Date(jahr, monat - 1, tag - 1));
+}
+
 /** Montag 00:00 nach der Uhr dieses Computers. */
 function wochenbeginn(jetzt: Date): Date {
   return new Date(jetzt.getFullYear(), jetzt.getMonth(), jetzt.getDate() - ((jetzt.getDay() + 6) % 7));
@@ -34,15 +45,25 @@ export async function lernstandHinterlegen(url: string, daten: string, jetzt = n
   const db = new pg.Client({ connectionString: url, connectionTimeoutMillis: 3000, query_timeout: 3000 });
   await db.connect();
   try {
-    const { rows } = await db.query<{ sprache: "de" | "en"; art: "tag" | "woche"; minuten: number; heute: number; woche: number }>(
-      `SELECT p.sprache, p.lernzeitziel_art AS art, p.lernzeitziel_minuten AS minuten,
+    const { rows } = await db.query<{ id: string; sprache: "de" | "en"; art: "tag" | "woche"; minuten: number; heute: number; woche: number; wahl: "routine" | "plan" | null }>(
+      `SELECT p.sprache, p.lernzeitziel_art AS art, p.lernzeitziel_minuten AS minuten, p.ziel_wahl AS wahl, p.id,
          (SELECT count(*)::int FROM aktivitaet a WHERE a.person_id = p.id AND a.minute >= $1) AS heute,
          (SELECT count(*)::int FROM aktivitaet a WHERE a.person_id = p.id AND a.minute >= $2) AS woche
        FROM person p ORDER BY (SELECT max(minute) FROM aktivitaet a WHERE a.person_id = p.id) DESC NULLS LAST LIMIT 1`,
       [new Date(jetzt.getFullYear(), jetzt.getMonth(), jetzt.getDate()), wochenbeginn(jetzt)],
     );
     const p = rows[0];
-    const stand: Lernstand = p ? { zielErreichtBis: zielErreichtBis(p, p, jetzt), sprache: p.sprache } : { zielErreichtBis: null, sprache: null };
+    const bis = async (person: NonNullable<typeof p>) => {
+      if (person.wahl !== "plan") return zielErreichtBis(person, person, jetzt);
+      const plan = await db.query<{ offen: boolean; naechster: string | null }>(
+        `SELECT coalesce(bool_or(tag = $3::date AND gelernt < geplant), false) AS offen,
+           to_char(min(tag) FILTER (WHERE tag > $3::date), 'YYYY-MM-DD') AS naechster
+         FROM plantage($1, $2, $3::date, $3::date + 730)`,
+        [person.id, Intl.DateTimeFormat().resolvedOptions().timeZone, alsTag(jetzt)],
+      );
+      return plan.rows[0] ? planErreichtBis(plan.rows[0]) : null;
+    };
+    const stand: Lernstand = p ? { zielErreichtBis: await bis(p), sprache: p.sprache } : { zielErreichtBis: null, sprache: null };
     const datei = join(daten, LERNSTAND_DATEI);
     writeFileSync(`${datei}.neu`, JSON.stringify(stand));
     renameSync(`${datei}.neu`, datei);

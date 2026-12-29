@@ -39,6 +39,9 @@ function Ansicht(props: { geladen: () => void }) {
   // zurück auf "/", der Link steht im Dialog "Link öffnen".
   const [eLearningLink] = useState(() => (window.location.pathname.startsWith("/e/") ? window.location.href : null));
 
+  // Ticket 678: Die Desktop-App öffnet Turned so nach dem Anlegen des Kontos und nach "Passwort vergessen".
+  const [startpasswort, setStartpasswort] = useState(() => new URLSearchParams(window.location.search).has("startpasswort"));
+
   const neuLaden = useCallback(async () => {
     const ergebnis = await ichLaden();
     if (ergebnis.ok) {
@@ -64,10 +67,20 @@ function Ansicht(props: { geladen: () => void }) {
     case "fehler":
       return <p className="mitte fehler">{t("fehler.allgemein")}</p>;
     case "abgemeldet":
-      return <Login angemeldet={() => void neuLaden()} />;
+      return <Login startpasswort={startpasswort} angemeldet={() => void neuLaden()} />;
     case "angemeldet":
       if (zustand.ich.mussPasswortWechseln) {
-        return <ErsterLogin offen={zustand.ich.offeneZustimmungen} zurueckgesetztAm={zustand.ich.passwortZurueckgesetztAm} erledigt={() => void neuLaden()} />;
+        return (
+          <ErsterLogin
+            offen={zustand.ich.offeneZustimmungen}
+            zurueckgesetztAm={zustand.ich.passwortZurueckgesetztAm}
+            erledigt={() => {
+              setStartpasswort(false);
+              if (startpasswort) window.history.replaceState(null, "", "/");
+              void neuLaden();
+            }}
+          />
+        );
       }
       // Neue Textfassung: nur zustimmen, das eigene Passwort bleibt.
       if (zustand.ich.offeneZustimmungen.length > 0) {
@@ -110,6 +123,11 @@ function Ansicht(props: { geladen: () => void }) {
           {/* Ticket 41: Turnys Begrüssung, ohne Modell zuerst das Verbinden (Ticket 610), bis die Person sie gesehen oder geschlossen hat. Gespeichert wird auf dem Server. */}
           {!zustand.ich.begruessungGesehen && (
             <Einrichten
+              administrator={zustand.ich.administrator}
+              verwaltungGewaehlt={(anzeigen) => {
+                setZustand({ art: "angemeldet", ich: { ...zustand.ich, verwaltungAnzeigen: anzeigen } });
+                void einstellungenAendern({ verwaltungAnzeigen: anzeigen });
+              }}
               gesehen={() => {
                 setZustand({ art: "angemeldet", ich: { ...zustand.ich, begruessungGesehen: true } });
                 void einstellungenAendern({ begruessungGesehen: true });

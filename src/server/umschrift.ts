@@ -1,14 +1,14 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { DeepgramFehler, KeinDeepgramSchluessel, type Umschreiber } from "./deepgram";
+import { KeinDeepgramSchluessel, type Umschreiber } from "./deepgram";
 import { OhneGeheimnis } from "./eigener-schluessel";
-import { KostenlimitErreicht } from "./gateway";
+import { KeinAudio, KostenlimitErreicht } from "./gateway";
 import type { Angemeldet } from "./http";
 import { fehlerMelden } from "./fehlergrund";
 import type { Fehler, Umschrift } from "../shared/schemas";
 
-// Ticket 79: Mikrofon im Eingabefeld. Die Person spricht, Deepgram schreibt das Gesprochene um (Ticket 203), der Text
-// landet im Eingabefeld, und die Person schickt ihn selbst ab. Die Route kennt keine Datenbank und keine Ablage: Die
+// Ticket 79: Mikrofon im Eingabefeld. Die Person spricht, der gewählte Weg schreibt das Gesprochene um (Ticket
+// 662), der Text landet im Eingabefeld, und die Person schickt ihn selbst ab. Die Route kennt keine Ablage: Die
 // Aufnahme lebt nur im Speicher dieser Anfrage und ist mit ihr verworfen. In den Verlauf der Session kommt nur, was die
 // Person abschickt.
 
@@ -34,12 +34,9 @@ export function umschriftRouten({ umschreiber }: { umschreiber: Umschreiber }) {
       return c.json<Umschrift>({ text });
     } catch (fehler) {
       if (fehler instanceof KostenlimitErreicht) return c.json<Fehler>({ code: "kostenlimit_erreicht" }, 429);
+      if (fehler instanceof KeinAudio) return c.json<Fehler>({ code: "kein_audio" }, 422);
       // Ohne Schlüssel nimmt der Server keinen anderen Anbieter, das Mikrofon zeigt den Fehler.
       if (fehler instanceof KeinDeepgramSchluessel) return c.json<Fehler>({ code: "kein_schluessel" }, 503);
-      if (fehler instanceof DeepgramFehler) {
-        const grund = fehlerMelden("Deepgram konnte die Aufnahme nicht umschreiben", fehler);
-        return c.json<Fehler>({ code: "umschrift_fehler", meldung: grund.wortlaut, grund }, 502);
-      }
       // Ein gespeicherter Schlüssel der Person ist nicht lesbar: kein stiller Rückfall auf den Schlüssel von turned.
       if (fehler instanceof OhneGeheimnis) {
         console.error("Eigener Deepgram-Schlüssel nicht lesbar:", fehler.message);
@@ -48,7 +45,9 @@ export function umschriftRouten({ umschreiber }: { umschreiber: Umschreiber }) {
           meldung: "Dein Deepgram-Schlüssel ist auf dem Server nicht lesbar. Lösch ihn in den Einstellungen und gib ihn neu ein.",
         }, 502);
       }
-      throw fehler;
+      // Ticket 662: Deepgram, das angebundene Modell oder dieser Computer. Der Grund nennt, wer es war.
+      const grund = fehlerMelden("Die Aufnahme liess sich nicht umschreiben", fehler);
+      return c.json<Fehler>({ code: "umschrift_fehler", meldung: grund.wortlaut, grund }, 502);
     }
   });
 

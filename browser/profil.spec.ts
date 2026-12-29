@@ -28,6 +28,9 @@ const PROFIL: Profil = {
   xpTage: [40, 85, 0, 120, 64, 90, 30, 0, 110, 75, 140, 60, 95, 164],
   ziel: { art: "tag", minuten: 20 },
   zielStand: 12,
+  zielWahl: null,
+  plan: null,
+  nachholen: false,
   verbrauch: { dollarMonat: 3.9, kwhMonat: 0.84, limitWoche: 5, restWoche: 3.25, bisWoche: new Date(Date.now() + 4.5 * 24 * 60 * 60 * 1000).toISOString() },
   anlaesse: { letztesThema: null, pruefung: null, sicherstesThema: null },
 };
@@ -103,16 +106,35 @@ test("die eigene Zeile unter Freunde öffnet den XP-Verlauf der letzten 14 Tage"
   await expect(page.getByRole("region", { name: de["profil.ziel"] })).toBeVisible();
 });
 
+// Ticket 661, entschieden am 29.12.2026 vom Gründer: zuerst das Routineziel, danach der Plan.
+test("nach dem Routineziel steht der Plan da, mit \"Nur der Plan zählt\" nur er", async ({ person: { page } }) => {
+  const karte = page.locator(".ziel-karte");
+  const oeffnen = async (profil: Partial<Profil>) => {
+    await page.unroute("**/api/profil");
+    await profilAbfangen(page, { ...PROFIL, ...profil });
+    await page.getByRole("button", { name: de["profil.oeffnen"] }).click();
+  };
+  await oeffnen({ zielWahl: "routine", plan: { geplant: 90, gelernt: 10 } });
+  await expect(karte).toContainText("12 / 20 Min heute");
+  await expect(karte).not.toContainText("Plan");
+  await oeffnen({ zielWahl: "routine", zielStand: 25, plan: { geplant: 90, gelernt: 20 } });
+  await expect(karte).toContainText("Routineziel erreicht. Plan: 20 von 90 Min");
+  if (process.env["BILDER"]) await page.screenshot({ path: `${process.env["BILDER"]}/661-ziel.png` });
+  await oeffnen({ zielWahl: "plan", zielStand: 25, plan: null });
+  await expect(karte).toContainText(de["profil.plan_keiner"]);
+  await expect(karte.getByRole("progressbar")).toHaveCount(0);
+});
+
 test("das Ziel lässt sich auf Stunden pro Woche setzen und bleibt gespeichert", async ({ person: { page } }) => {
   await page.getByRole("button", { name: de["profil.oeffnen"] }).click();
   const ziel = page.getByRole("region", { name: de["profil.ziel"] });
-  await expect(ziel).toContainText("20 Min pro Tag");
+  await expect(ziel).toContainText("15 Min pro Tag");
 
   await ziel.getByRole("button", { name: de["profil.ziel_setzen"] }).click();
   const fenster = page.getByRole("dialog", { name: de["profil.ziel_setzen"] });
   await expect(fenster.getByRole("heading", { name: de["profil.ziel_frage"] })).toBeVisible();
   await fenster.getByRole("button", { name: de["profil.ziel_woche"] }).click();
-  // Wie im Mockup: 20 Minuten pro Tag werden 5 × 20 = 100 Minuten, gerundet auf eine halbe Stunde 1,5 Stunden pro
+  // Wie im Mockup: 15 Minuten pro Tag werden 5 × 15 = 75 Minuten, gerundet auf eine halbe Stunde 1,5 Stunden pro
   // Woche. "Mehr" gibt eine halbe Stunde dazu.
   const wert = fenster.getByTestId("ziel-wert");
   await expect(wert).toHaveText("1,5");
@@ -155,7 +177,8 @@ test("Einstellungen, Konto zeigt Hintergrund und den Verbrauch der Woche als Bal
   );
 });
 
-test("Vorbilder: anlegen wie im Mockup, erfundene als erfunden gekennzeichnet, Entfernen", async ({ person: { page } }) => {
+// Ticket 675: Der Abschnitt ist ausgeblendet. Der Test gilt wieder, sobald Profil.tsx ihn zeigt.
+test.skip("Vorbilder: anlegen wie im Mockup, erfundene als erfunden gekennzeichnet, Entfernen", async ({ person: { page } }) => {
   await themaVorbereiten(page, "Kardiologie");
   await page.getByRole("button", { name: de["profil.oeffnen"] }).click();
   const vorbilder = page.getByRole("region", { name: de["vorbilder.titel"] });

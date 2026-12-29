@@ -33,6 +33,7 @@ import {
 } from "drizzle-orm/pg-core";
 import {
   abfrageAbstandSchema,
+  verteilungSchema,
   anbieterSchema,
   chatgptSchema,
   type ChatGptErgebnis,
@@ -45,6 +46,7 @@ import {
   bildartSchema,
   leserSchema,
   denkstufeSchema,
+  mikrofonWegSchema,
   modusSchema,
   meldeortSchema,
   type Meldekategorie,
@@ -82,6 +84,7 @@ import {
   type TagebuchStufe,
   terminArtSchema,
   todoPrioritaetSchema,
+  zielWahlSchema,
   todoZustandSchema,
   proTextfeld,
   type Regler,
@@ -157,7 +160,7 @@ export const person = pgTable("person", {
   /** Dauer des Countdowns in Sekunden. Startwert wie im Mockup. */
   countdownSekunden: integer("countdown_sekunden").notNull().default(90),
   /** Ticket 28: Turny führt die Mitschrift während der Session selbst nach. Standard aus (03-lernablauf.md, "Mitschrift"). */
-  mitschriftAutomatisch: boolean("mitschrift_automatisch").notNull().default(false),
+  mitschriftAutomatisch: boolean("mitschrift_automatisch").notNull().default(true),
   /** Ticket 40: "Zwischenfrage beim Warten" an oder aus, wie im Mockup. Standard an (03-lernablauf.md, "Zwischenfrage"). */
   zwischenfrage: boolean("zwischenfrage").notNull().default(true),
   /** Ticket 40: "Erscheint nach", Sekunden bis zur Zwischenfrage. Standard 5 (04-oberflaeche.md, "Einstellungen"). */
@@ -231,6 +234,13 @@ export const person = pgTable("person", {
    */
   mistralOcr: boolean("mistral_ocr").notNull().default(true),
   /**
+   * Ticket 662: worüber das Mikrofon umschreibt. Sprache und Modell gelten nur für "rechner". Leer: die Sprache der
+   * Oberfläche und das empfohlene Modell.
+   */
+  mikrofonWeg: text("mikrofon_weg", { enum: werteliste(mikrofonWegSchema.options) }).notNull().default("deepgram"),
+  mikrofonSprache: text("mikrofon_sprache").notNull().default(""),
+  mikrofonModell: text("mikrofon_modell").notNull().default(""),
+  /**
    * Ticket 359, entschieden am 22.12.2026 vom Gründer: "Tag endet um", Ortszeit. Bis dahin gelten Tages-Todos, siehe
    * src/server/tages-todos.ts. Standard Mitternacht.
    */
@@ -248,9 +258,16 @@ export const person = pgTable("person", {
   feiern: text("feiern").array().notNull().default(sql`'{}'::text[]`),
   /** Ticket 41: Die Person hat Turnys Begrüssung mit "Demo ansehen" gesehen oder geschlossen. Danach erscheint sie nicht mehr. */
   begruessungGesehen: boolean("begruessung_gesehen").notNull().default(false),
+  /**
+   * Ticket 649, entschieden am 29.12.2026 vom Gründer: In der Desktop-App wählt die Person beim Einrichten Benutzer oder
+   * Administrator. Die Wahl blendet nur das Symbol "Verwaltung" aus, die Rolle bleibt (ADR 0012).
+   */
+  verwaltungAnzeigen: boolean("verwaltung_anzeigen").notNull().default(true),
   /** Ticket 38: Lernzeitziel in Minuten pro Tag oder pro Woche. Startwert 20 Minuten pro Tag wie im Mockup. */
   lernzeitzielArt: text("lernzeitziel_art", { enum: ["tag", "woche"] }).notNull().default("tag"),
-  lernzeitzielMinuten: integer("lernzeitziel_minuten").notNull().default(20),
+  lernzeitzielMinuten: integer("lernzeitziel_minuten").notNull().default(15),
+  /** Ticket 661: gilt das Routineziel oder nur der Plan? Leer: noch nicht gefragt, es gilt das Routineziel. */
+  zielWahl: text("ziel_wahl", { enum: werteliste(zielWahlSchema.options) }),
   /**
    * Kostenlimit in Dollar pro Woche, siehe 01-architektur.md, "Modell-Gateway". Leer heisst: Startwert aus der
    * Konfiguration (KOSTENLIMIT_DOLLAR_WOCHE). Nur der Gründer setzt es, über `kostenlimit:setzen`. turned_app darf es
@@ -868,6 +885,8 @@ export const planung = pgTable("planung", {
   ausnahmen: jsonb("ausnahmen").$type<PlanungZeit["ausnahmen"]>().notNull(),
   /** Reserve von 20 Prozent der Lernzeit, zu Beginn an (Ticket 598). */
   reserve: boolean("reserve").notNull().default(true),
+  /** Ticket 661: ab diesem Tag zählt nicht gelernte Planzeit für "Neu verteilen". Leer: noch kein bestätigter Plan. */
+  offenAb: date("offen_ab", { mode: "string" }),
 });
 
 /**
@@ -884,6 +903,8 @@ export const planungThema = pgTable(
     themaId: uuid("thema_id").notNull(),
     /** Schätzung der Person. Leer: noch nicht eingegeben. */
     stunden: real("stunden"),
+    /** Wie sich die Lernzeit über die Tage verteilt (Ticket 670). */
+    verteilung: text("verteilung", { enum: werteliste(verteilungSchema.options) }).notNull().default("anfang"),
     zielErkennbar: text("ziel_erkennbar").notNull().default(""),
     zielWichtig: text("ziel_wichtig").notNull().default(""),
     zielNutzen: text("ziel_nutzen").notNull().default(""),
@@ -913,6 +934,31 @@ export const planungThema = pgTable(
       name: "planung_thema_thema_fk",
       columns: [t.themaId, t.personId],
       foreignColumns: [thema.id, thema.personId],
+    }).onDelete("cascade"),
+  ],
+);
+
+/**
+ * Ticket 669, entschieden am 29.12.2026 vom Gründer: die geplanten Minuten eines Lerntermins der Planung, den die Person
+ * mit "Erledigt" abhakte. Der Termin selbst ist gelöscht, für das Planungsziel seines Tages zählt er weiter.
+ */
+export const planErledigt = pgTable(
+  "plan_erledigt",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    personId: text("person_id")
+      .notNull()
+      .references(() => person.id, { onDelete: "cascade" }),
+    planungThemaId: uuid("planung_thema_id").notNull(),
+    datum: date("datum", { mode: "string" }).notNull(),
+    minuten: integer("minuten").notNull(),
+  },
+  (t) => [
+    index("plan_erledigt_person_idx").on(t.personId, t.datum),
+    foreignKey({
+      name: "plan_erledigt_planung_fk",
+      columns: [t.planungThemaId, t.personId],
+      foreignColumns: [planungThema.id, planungThema.personId],
     }).onDelete("cascade"),
   ],
 );
@@ -2484,6 +2530,8 @@ export const aktivitaet = pgTable(
      * je Session. Ohne Fremdschlüssel, damit Minuten für Heatmap und Streak bleiben, wenn die Session verschwindet.
      */
     sessionId: uuid("session_id"),
+    /** Ticket 661: das Thema der Karte beim Wiederholen. In einer Session leer, dort gilt ihr Thema. Ohne Fremdschlüssel wie `sessionId`. */
+    themaId: uuid("thema_id"),
   },
   (t) => [primaryKey({ name: "aktivitaet_pk", columns: [t.personId, t.minute] })],
 );

@@ -108,7 +108,7 @@ export interface NebenfrageLaufend {
 /**
  * Das Eingabefeld der Nebenfrage, ausserhalb des Hauptchats. Ticket 222: Es steht unten im Nebenfenster, die Zeilen
  * der Nebenfrage stehen darüber im Verlauf des Fensters. Turny fragt einmal zurück, was die Person selbst denkt, dann
- * antwortet er. `text`: vorausgefüllt, etwa aus "Turny fragen" von aussen. `geschickt`: lädt das Gespräch neu.
+ * antwortet er. `text`: was im Feld steht, auch vorausgefüllt aus dem Hauptchat. `geschickt`: lädt das Gespräch neu.
  * `laufend` hält das Fenster, damit es die Zeilen zeigt, solange Turny schreibt.
  * Ticket 263: `zitate` liegen als Kärtchen über dem Feld und gehen mit der nächsten Frage mit.
  * Ticket 264: ebenso `bild`, das eingefügte Bild. `ohneBilder`: Das gewählte Modell liest keine Bilder.
@@ -116,6 +116,8 @@ export interface NebenfrageLaufend {
 export function Nebenfrageform(props: {
   sessionId: string;
   text: string;
+  /** Ticket 668: Der Text liegt bei der Ansicht. So überlebt er Schliessen und Andocken, und Tippen zählt nicht als Stille. */
+  textSetzen: (neu: string) => void;
   zitate: Zitat[];
   zitateSetzen: (neu: (alt: Zitat[]) => Zitat[]) => void;
   bild: Bildstand;
@@ -130,7 +132,7 @@ export function Nebenfrageform(props: {
   abgebrochen: (teil: string) => Promise<void>;
 }) {
   const t = useT();
-  const [eingabe, setEingabe] = useState(props.text);
+  const { text: eingabe, textSetzen: setEingabe } = props;
   const [fehler, setFehler] = useState<boolean | "kein_schluessel" | "bilder_abgelehnt" | "diagramm_unbrauchbar">(false);
   /** Ticket 602: die letzte Bitte um ein Diagramm, für "Nochmal versuchen". */
   const [letztesDiagramm, setLetztesDiagramm] = useState<DiagrammEingabe | null>(null);

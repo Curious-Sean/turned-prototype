@@ -35,7 +35,13 @@ function imFensterHalten(tipp: HTMLElement | null) {
   if (versatz !== 0) tipp.style.transform = `translateY(${String(versatz)}px)`;
 }
 
-export function Fragearten(props: { fokus: Fokus; regler: Regler; aendern: (neu: { fokus: Fokus; regler: Regler }) => void }) {
+export function Fragearten(props: {
+  fokus: Fokus;
+  regler: Regler;
+  aendern: (neu: { fokus: Fokus; regler: Regler }) => void;
+  /** Ticket 657: Eine Karteikarte beantwortet man immer frei. Der Regler dafür und der Satz über Sessions fehlen dort. */
+  fuerKarten?: boolean;
+}) {
   const t = useT();
   const { fokus, regler, aendern } = props;
   const [offen, setOffen] = useState<ReadonlySet<Zeile["name"]>>(new Set());
@@ -44,6 +50,7 @@ export function Fragearten(props: { fokus: Fokus; regler: Regler; aendern: (neu:
   const erklaerung = unterMaus ?? imFokus;
 
   const soll = startregler(fokus);
+  const bau = props.fuerKarten ? { ...BAU, regler: BAU.regler.filter((r) => r !== "freieAntwort") } : BAU;
   const geaendert = ALLE.filter((r) => regler[r] !== soll[r]);
   const stufe = (r: ReglerName) => t(`neue_session.stufe.${regler[r]}`);
   const tipp = (e: MouseEvent | FocusEvent) => (e.target as Element).closest<HTMLElement>("[data-tipp]")?.dataset.tipp ?? null;
@@ -162,15 +169,17 @@ export function Fragearten(props: { fokus: Fokus; regler: Regler; aendern: (neu:
         setImFokus(null);
       }}
     >
-      <div className="fragearten-ort">
-        <span className="feldname">
-          {t("anpassen.fragearten")}
-          <span className="fragearten-hinweis" tabIndex={0} role="img" aria-label={t("fragearten.hinweis")} data-tipp="fragearten">
-            <Icon name="info" groesse={15} />
+      {!props.fuerKarten && (
+        <div className="fragearten-ort">
+          <span className="feldname">
+            {t("anpassen.fragearten")}
+            <span className="fragearten-hinweis" tabIndex={0} role="img" aria-label={t("fragearten.hinweis")} data-tipp="fragearten">
+              <Icon name="info" groesse={15} />
+            </span>
           </span>
-        </span>
-        {erklaert("fragearten", t("anpassen.fragearten_hilfe"))}
-      </div>
+          {erklaert("fragearten", t("anpassen.fragearten_hilfe"))}
+        </div>
+      )}
       <div className="fragearten-ziel">
         <span className="feldname">{t("neue_session.ziel")}</span>
         <Wahl
@@ -214,7 +223,7 @@ export function Fragearten(props: { fokus: Fokus; regler: Regler; aendern: (neu:
         </div>
         {DENKEN.map(zeile)}
       </div>
-      <div className="fragearten-block">{zeile(BAU)}</div>
+      <div className="fragearten-block">{zeile(bau)}</div>
     </div>
   );
 }

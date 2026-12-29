@@ -15,16 +15,27 @@ export const SCHAUFENSTER = import.meta.env.VITE_APP_FASSUNG === "Schaufenster";
  * ChatGPT oder einem API-Schlüssel, danach kommen Film und Demo. Hat Turny schon ein Modell oder geht für sie kein Weg,
  * beginnt es mit der Begrüssung.
  */
-export function Einrichten(props: { gesehen: () => void }) {
-  const [schritt, setSchritt] = useState<"laedt" | "verbinden" | "begruessung">(SCHAUFENSTER ? "begruessung" : "laedt");
+export function Einrichten(props: { gesehen: () => void; administrator: boolean; verwaltungGewaehlt: (anzeigen: boolean) => void }) {
+  const [schritt, setSchritt] = useState<"laedt" | "verbinden" | "rolle" | "begruessung">(SCHAUFENSTER ? "begruessung" : "laedt");
   /** null: nicht geladen. */
   const [zugang, setZugang] = useState<Modellzugang | null>(null);
+
+  /**
+   * Ticket 649, entschieden am 29.12.2026 vom Gründer: Nach dem Verbinden fragt die Desktop-App, ob die Person Benutzer
+   * oder Administrator ist. Ihr Konto ist dort immer Administrator, die Wahl blendet nur das Symbol "Verwaltung" aus.
+   */
+  const fragtRolle = useRef(false);
+  const nachVerbinden = () => {
+    setSchritt(fragtRolle.current ? "rolle" : "begruessung");
+  };
 
   const laden = useCallback(async () => {
     const ergebnis = await modellzugangLaden();
     setZugang(ergebnis.ok ? ergebnis.wert : null);
-    setSchritt(ergebnis.ok && !turnyVerbunden(ergebnis.wert) && verbindungswege(ergebnis.wert).length > 0 ? "verbinden" : "begruessung");
-  }, []);
+    if (ergebnis.ok && ergebnis.wert.claudeCode?.desktop && props.administrator) fragtRolle.current = true;
+    const verbinden = ergebnis.ok && !turnyVerbunden(ergebnis.wert) && verbindungswege(ergebnis.wert).length > 0;
+    setSchritt(verbinden ? "verbinden" : fragtRolle.current ? "rolle" : "begruessung");
+  }, [props.administrator]);
   useEffect(() => {
     if (!SCHAUFENSTER) void laden();
   }, [laden]);
@@ -36,9 +47,18 @@ export function Einrichten(props: { gesehen: () => void }) {
         zugang={zugang}
         geaendert={(neu) => {
           setZugang(neu);
-          if (geprueftVerbunden(neu)) setSchritt("begruessung");
+          if (geprueftVerbunden(neu)) nachVerbinden();
         }}
-        weiter={() => {
+        weiter={nachVerbinden}
+      />
+    );
+  }
+  if (schritt === "rolle") {
+    return (
+      <Rolle
+        weiter={(administrator) => {
+          fragtRolle.current = false;
+          props.verwaltungGewaehlt(administrator);
           setSchritt("begruessung");
         }}
       />
@@ -99,6 +119,57 @@ function Verbinden(props: { zugang: Modellzugang; geaendert: (neu: Modellzugang)
         <div className="begruessung-fuss">
           <button type="button" className="begruessung-selbst" onClick={props.weiter}>
             {t(turnyVerbunden(zugang) ? "verbinden.weiter" : "verbinden.spaeter")}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Ticket 649: Benutzer ist vorausgewählt, ein Satz je Wahl sagt, für wen sie ist. */
+function Rolle(props: { weiter: (administrator: boolean) => void }) {
+  const t = useT();
+  const [administrator, setAdministrator] = useState(false);
+  const fenster = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    fenster.current?.focus();
+  }, []);
+  useEscape(true, () => undefined);
+  return (
+    <div className="begruessung-hintergrund">
+      <div ref={fenster} tabIndex={-1} className="begruessung verbinden" role="dialog" aria-modal="true" aria-label={t("rolle.titel")}>
+        <div className="begruessung-turny">
+          <Turny hoehe={71} />
+          <span className="begruessung-blase">{t("rolle.turny")}</span>
+        </div>
+        <div className="rolle-wahl" role="radiogroup" aria-label={t("rolle.titel")}>
+          {([false, true] as const).map((admin) => (
+            <label key={String(admin)} className={admin === administrator ? "gewaehlt" : ""}>
+              <input
+                type="radio"
+                name="rolle"
+                checked={admin === administrator}
+                onChange={() => {
+                  setAdministrator(admin);
+                }}
+              />
+              <span>
+                <strong>{t(admin ? "rolle.administrator" : "rolle.benutzer")}</strong>
+                <span>{t(admin ? "rolle.administrator_hilfe" : "rolle.benutzer_hilfe")}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+        <div className="begruessung-fuss">
+          <span>{t("rolle.spaeter")}</span>
+          <button
+            type="button"
+            className="begruessung-selbst"
+            onClick={() => {
+              props.weiter(administrator);
+            }}
+          >
+            {t("verbinden.weiter")}
           </button>
         </div>
       </div>

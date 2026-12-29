@@ -1,7 +1,12 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Fehlermeldung, fehlercodeAus } from "./Meldefenster";
-import type { KarteAendern, Karteikarte, Lernziel } from "../shared/schemas";
-import { ankiExportPfad, karteAendern, karteLoeschen, eigeneKarteAnlegen, kartenErstellen, kartenLaden, lernzieleLaden, themenLaden } from "./api";
+import { MEISTE_ANKI_KARTEN } from "../shared/anki";
+import { karteikarteListeSchema, startregler, tiefeSchema, type AnkiImportAntwort, type Fokus, type KarteAendern, type Karteikarte, type Lernziel, type Regler, type Tiefe } from "../shared/schemas";
+import { useImHintergrund } from "./hintergrund";
+import { Fragearten } from "./Fragearten";
+import { Wahl } from "./Steuerfelder";
+import { useStand } from "./aenderungen";
+import { type Ergebnis, ankiExportPfad, ankiImportieren, karteAendern, karteLoeschen, eigeneKarteAnlegen, kartenErstellen, kartenLaden, lernzieleLaden, themenLaden } from "./api";
 import { useSprache, useT } from "./sprache";
 import { Icon } from "./Icon";
 import { DialogHintergrund } from "./DialogHintergrund";
@@ -24,6 +29,7 @@ export function Karteikarten(props: {
   const [karten, setKarten] = useState<Karteikarte[] | null>(null);
   // Ticket 72: der Fehlercode des gescheiterten Ladens, für den Knopf "Melden". null: kein Fehler.
   const [fehler, setFehler] = useState<string | null>(null);
+  const kartenstand = useStand("karten");
 
   useEffect(() => {
     let aktuell = true;
@@ -35,7 +41,7 @@ export function Karteikarten(props: {
     return () => {
       aktuell = false;
     };
-  }, [props.themaId]);
+  }, [props.themaId, kartenstand]);
 
   async function aendern(karte: Karteikarte, aenderung: KarteAendern): Promise<boolean> {
     const ergebnis = await karteAendern(karte.id, aenderung);
@@ -277,7 +283,12 @@ export function KartenErstellen(props: {
   const [ziele, setZiele] = useState<Lernziel[] | null>(null);
   const [gewaehlt, setGewaehlt] = useState<ReadonlySet<string>>(new Set());
   const [wunsch, setWunsch] = useState("");
-  const [selbst, setSelbst] = useState(false);
+  const [schwerpunkt, setSchwerpunkt] = useState("");
+  const [tiefe, setTiefe] = useState<Tiefe>("standard");
+  /** Ticket 657: null heisst, jede Karte prüft ihr Lernziel auf dessen Denkstufe. */
+  const [fragearten, setFragearten] = useState<{ fokus: Fokus; regler: Regler } | null>(null);
+  const [weg, setWeg] = useState<"turny" | "selbst" | "anki">("turny");
+  const selbst = weg === "selbst";
   const [frage, setFrage] = useState("");
   const [antwort, setAntwort] = useState("");
   /** Das Lernziel der eigenen Karte: seine Id, "neu" oder null vor der Wahl. */
@@ -303,11 +314,22 @@ export function KartenErstellen(props: {
     };
   }, [props.themaId]);
 
+  // Ticket 650: Turny schreibt weiter, wenn das Fenster zugeht. Ein späteres Öffnen sieht den laufenden Vorgang.
+  const hintergrund = useImHintergrund(`/themen/${props.themaId}/karten`, karteikarteListeSchema, (e) => {
+    kartenAngekommen(e);
+  });
   async function erstellen() {
-    setLaeuft(true);
     setFehler(null);
-    const ergebnis = await kartenErstellen(props.themaId, { lernzielIds: [...gewaehlt], wunsch });
-    setLaeuft(false);
+    const eingabe = { lernzielIds: [...gewaehlt], wunsch, schwerpunkt: schwerpunkt.trim(), tiefe, ...(fragearten ? { regler: fragearten.regler } : {}) };
+    const ergebnis = await hintergrund.starten(() => kartenErstellen(props.themaId, eingabe), {
+      zuEnde: props.erstellt,
+      fertig: "hintergrund.karten_da",
+      fehler: "karten.turny_fehler",
+      aufheben: false,
+    });
+    if (ergebnis) kartenAngekommen(ergebnis);
+  }
+  function kartenAngekommen(ergebnis: Ergebnis<Karteikarte[]>) {
     if (ergebnis.ok) {
       props.erstellt(ergebnis.wert);
       return;
@@ -339,18 +361,18 @@ export function KartenErstellen(props: {
           </button>
         </div>
         <div className="wieder-art karten-wer" role="group" aria-label={t("karten.wer")}>
-          {([false, true] as const).map((s) => (
+          {(["turny", "selbst", "anki"] as const).map((w) => (
             <button
-              key={String(s)}
+              key={w}
               type="button"
-              className={s === selbst ? "an" : undefined}
-              aria-pressed={s === selbst}
+              className={w === weg ? "an" : undefined}
+              aria-pressed={w === weg}
               onClick={() => {
-                setSelbst(s);
+                setWeg(w);
                 setFehler(null);
               }}
             >
-              {t(s ? "karten.wer.selbst" : "karten.wer.turny")}
+              {t(`karten.wer.${w}`)}
             </button>
           ))}
         </div>
@@ -372,7 +394,9 @@ export function KartenErstellen(props: {
           </label>
         )}
         {ladefehler && <Fehlermeldung text={t("fehler.allgemein")} />}
-        {selbst ? (
+        {weg === "anki" ? (
+          <AnkiImport key={props.themaId} themaId={props.themaId} schliessen={props.schliessen} erstellt={props.erstellt} />
+        ) : selbst ? (
           <>
             <label className="feld">
               {t("karten.frage")}
@@ -471,6 +495,41 @@ export function KartenErstellen(props: {
               <span className="klein leise">{t("karten.grundlage_themen")}</span>
             </div>
             <label className="feld">
+              {t("neue_session.schwerpunkt")}
+              <input
+                value={schwerpunkt}
+                placeholder={t("neue_session.schwerpunkt_beispiel")}
+                maxLength={300}
+                onChange={(e) => {
+                  setSchwerpunkt(e.target.value);
+                }}
+              />
+            </label>
+            <div className="feld">
+              {t("neue_session.tiefe")}
+              <Wahl
+                name={t("neue_session.tiefe")}
+                werte={tiefeSchema.options}
+                wert={tiefe}
+                text={(w) => t(`neue_session.tiefe.${w}`)}
+                hilfe={(w) => t(`neue_session.tiefe.${w}_hilfe`)}
+                waehlen={setTiefe}
+              />
+            </div>
+            <div className="feld">
+              {t("anpassen.fragearten")}
+              <Wahl
+                name={t("anpassen.fragearten")}
+                werte={["lernziel", "selbst"] as const}
+                wert={fragearten ? "selbst" : "lernziel"}
+                text={(w) => t(`karten.fragearten.${w}`)}
+                waehlen={(w) => {
+                  setFragearten(w === "lernziel" ? null : (fragearten ?? { fokus: "verstehen", regler: startregler("verstehen") }));
+                }}
+              />
+            </div>
+            {fragearten && <Fragearten fuerKarten fokus={fragearten.fokus} regler={fragearten.regler} aendern={setFragearten} />}
+            <label className="feld">
               {t("karten.wunsch")}
               <input
                 value={wunsch}
@@ -483,22 +542,139 @@ export function KartenErstellen(props: {
           </>
         )}
         {fehler && <Fehlermeldung text={fehler} meldbar={fehler === t("karten.turny_fehler")} />}
-        <div className="dialog-fuss rechts">
+        {hintergrund.laeuft && <p className="leise klein">{t("hintergrund.fenster_schliessen")}</p>}
+        <div className="dialog-fuss rechts" hidden={weg === "anki"}>
           <button type="button" className="neben" onClick={props.schliessen}>
-            {t("karten.abbrechen")}
+            {t(hintergrund.laeuft ? "karten.schliessen" : "karten.abbrechen")}
           </button>
           {selbst ? (
-            <button type="button" className="haupt" disabled={!selbstFertig || laeuft} onClick={() => void selbstSpeichern()}>
+            <button type="button" className="haupt" disabled={!selbstFertig || laeuft || hintergrund.laeuft} onClick={() => void selbstSpeichern()}>
               {t("karten.selbst_speichern")}
             </button>
           ) : (
-            <button type="button" className="haupt" disabled={gewaehlt.size === 0 || laeuft} onClick={() => void erstellen()}>
-              {laeuft ? t("karten.schreibt") : t("karten.erstellen_anzahl", { anzahl: String(gewaehlt.size) })}
+            <button type="button" className="haupt" disabled={gewaehlt.size === 0 || laeuft || hintergrund.laeuft} onClick={() => void erstellen()}>
+              {hintergrund.laeuft ? t("karten.schreibt") : t("karten.erstellen_anzahl", { anzahl: String(gewaehlt.size) })}
             </button>
           )}
         </div>
       </div>
     </DialogHintergrund>
+  );
+}
+
+/** Ticket 673: grösser ist keine Datei mit höchstens `MEISTE_ANKI_KARTEN` Karten. Der Server nimmt 16 MB je Anfrage. */
+const GROESSTE_ANKI_DATEI = 8 * 1024 * 1024;
+const ANKI_ZAHLEN = ["doppelt", "ohneText", "zuLang", "mitMedien", "weitereFelder"] as const;
+
+/** Ticket 673: Karten aus einer Textdatei von Anki. Nach der Wahl der Datei steht da, was kommt und was wegfällt. */
+function AnkiImport(props: { themaId: string; schliessen: () => void; erstellt: (neu: Karteikarte[]) => void }) {
+  const t = useT();
+  const [datei, setDatei] = useState<{ text: string; dateiname: string } | null>(null);
+  const [vorschau, setVorschau] = useState<AnkiImportAntwort | null>(null);
+  const [name, setName] = useState("");
+  const [laeuft, setLaeuft] = useState(false);
+  const [fehler, setFehler] = useState<string | null>(null);
+
+  const fehlertext = (code: string | null) =>
+    code === "format_unbekannt"
+      ? t("karten.anki.fehler.format")
+      : code === "datei_zu_gross"
+        ? t("karten.anki.fehler.gross", { anzahl: String(MEISTE_ANKI_KARTEN) })
+        : t("fehler.allgemein");
+
+  async function waehlen(gewaehlt: File) {
+    setVorschau(null);
+    setFehler(null);
+    if (gewaehlt.size > GROESSTE_ANKI_DATEI) {
+      setFehler(fehlertext(/\.(apkg|colpkg)$/i.test(gewaehlt.name) ? "format_unbekannt" : "datei_zu_gross"));
+      return;
+    }
+    setLaeuft(true);
+    const neu = { text: await gewaehlt.text(), dateiname: gewaehlt.name.replace(/\.[^.]+$/, "").trim().slice(0, 300) || "Anki" };
+    const ergebnis = await ankiImportieren(props.themaId, neu);
+    setLaeuft(false);
+    if (!ergebnis.ok) {
+      setFehler(fehlertext(ergebnis.code));
+      return;
+    }
+    setDatei(neu);
+    setVorschau(ergebnis.wert);
+    setName(ergebnis.wert.name);
+  }
+
+  async function uebernehmen() {
+    if (!datei) return;
+    setLaeuft(true);
+    setFehler(null);
+    const ergebnis = await ankiImportieren(props.themaId, { ...datei, name, uebernehmen: true });
+    setLaeuft(false);
+    if (ergebnis.ok) props.erstellt(ergebnis.wert.karten);
+    else setFehler(fehlertext(ergebnis.code));
+  }
+
+  return (
+    <>
+      <span className="klein">{t("karten.anki.weg")}</span>
+      <label className="dateiwahl">
+        {datei && vorschau ? datei.dateiname : t("karten.anki.datei")}
+        <input
+          type="file"
+          accept=".txt,.csv,.tsv"
+          disabled={laeuft}
+          onChange={(e) => {
+            const gewaehlt = e.target.files?.[0];
+            // Dieselbe Datei lässt sich nach einer Änderung noch einmal wählen.
+            e.target.value = "";
+            if (gewaehlt) void waehlen(gewaehlt);
+          }}
+        />
+      </label>
+      <span className="klein leise">{t("karten.anki.ohne")}</span>
+      {vorschau && (
+        <>
+          <div role="status">
+            <strong>{t("karten.anki.anzahl", { anzahl: String(vorschau.anzahl) })}</strong>
+            {ANKI_ZAHLEN.filter((z) => vorschau[z] > 0).map((z) => (
+              <div key={z} className="klein">
+                {t(`karten.anki.${z}`, { anzahl: String(vorschau[z]) })}
+              </div>
+            ))}
+          </div>
+          {vorschau.beispiele.length > 0 && (
+            <div className="feld">
+              <span id="anki-beispiele">{t("karten.anki.beispiele")}</span>
+              <ul className="karten-ziele anki-beispiele" aria-labelledby="anki-beispiele">
+                {vorschau.beispiele.map((k) => (
+                  <li key={k.frage}>
+                    <span>{k.frage}</span>
+                    <span className="klein leise">{k.antwort}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <label className="feld">
+            {t("karten.anki.name")}
+            <input
+              value={name}
+              maxLength={300}
+              onChange={(e) => {
+                setName(e.target.value);
+              }}
+            />
+          </label>
+        </>
+      )}
+      {fehler && <Fehlermeldung text={fehler} meldbar={fehler === t("fehler.allgemein")} />}
+      <div className="dialog-fuss rechts">
+        <button type="button" className="neben" onClick={props.schliessen}>
+          {t("karten.abbrechen")}
+        </button>
+        <button type="button" className="haupt" disabled={!vorschau || vorschau.anzahl === 0 || name.trim() === "" || laeuft} onClick={() => void uebernehmen()}>
+          {t("karten.anki.uebernehmen", { anzahl: String(vorschau?.anzahl ?? 0) })}
+        </button>
+      </div>
+    </>
   );
 }
 

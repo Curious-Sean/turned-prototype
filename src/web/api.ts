@@ -18,6 +18,7 @@ import {
   type MeldungVorschau,
   type Meldung,
   type MeldungEingabe,
+  type MeldungEntwicklung,
   lernzielSchema,
   themenplanSchema,
   sessionPfeileSchema,
@@ -46,9 +47,12 @@ import {
   skizzeImBaumSchema,
   skizzeKurzSchema,
   skizzeSchema,
+  mikrofonSchema,
   umschriftSchema,
   websucheSchema,
   websucheVorschlagSchema,
+  type MikrofonAendern,
+  type MikrofonStand,
   type Umschrift,
   type Webfund,
   type Websuche,
@@ -156,7 +160,9 @@ import {
   type ChallengeAnlegen,
   type Vorbild,
   type VorbildAnlegen,
+  type AktivitaetMelden,
   type Lernzeitziel,
+  type ZielWahl,
   type Profil,
   ordnerSchema,
   terminErledigtSchema,
@@ -248,6 +254,9 @@ import {
   type KarteAendern,
   type Karteikarte,
   type KartenErstellen,
+  type AnkiImport,
+  type AnkiImportAntwort,
+  ankiImportAntwortSchema,
   mitschriftSchema,
   neuGeordnetSchema,
   kontextSchema,
@@ -288,6 +297,7 @@ import {
   type ThemaUmfang,
   type PapierkorbEintragArt,
   type PapierkorbEintrag,
+  vorgangsstandSchema,
 } from "../shared/schemas";
 import { sseLesen } from "../shared/sse";
 import { anfrageMerken } from "./letzteAktion";
@@ -488,6 +498,11 @@ export async function meldungSenden(eingabe: MeldungEingabe, datei?: File | null
   formular.set("eingabe", JSON.stringify(eingabe));
   formular.set("datei", datei);
   return ohneInhalt(await abrufen("/api/meldungen", { method: "POST", credentials: "same-origin", body: formular }));
+}
+
+/** Ticket 663: schickt den gelesenen Text an die Entwicklung von Turned. */
+export async function entwicklungMelden(meldung: MeldungEntwicklung): Promise<Ergebnis<null>> {
+  return ohneInhalt(await senden("/api/meldungen/entwicklung", meldung));
 }
 
 /** Ticket 357: Adresse der angehängten Datei einer Meldung, nur für den Administrator. */
@@ -882,11 +897,33 @@ export async function skizzeSpeichern(
   return ergebnis;
 }
 
-/** Ticket 79: Turnys Modell schreibt eine Tonaufnahme in Text um. Der Server speichert die Aufnahme nicht. */
+/** Tickets 79 und 662: Der gewählte Weg schreibt eine Tonaufnahme in Text um. Der Server speichert die Aufnahme nicht. */
 export async function umschreiben(ton: Blob): Promise<Ergebnis<Umschrift>> {
   const formular = new FormData();
   formular.set("ton", new File([ton], "aufnahme.wav", { type: ton.type }));
   return lesen(await abrufen("/api/umschrift", { method: "POST", credentials: "same-origin", body: formular }), umschriftSchema);
+}
+
+/** Ticket 662: worüber das Mikrofon umschreibt, und die Modelle für diesen Computer. */
+export async function mikrofonLaden(): Promise<Ergebnis<MikrofonStand>> {
+  return lesen(await holen("/api/mikrofon"), mikrofonSchema);
+}
+
+export async function mikrofonAendern(wahl: MikrofonAendern): Promise<Ergebnis<MikrofonStand>> {
+  return lesen(await senden("/api/mikrofon", wahl, "PATCH"), mikrofonSchema);
+}
+
+/** Beginnt das Herunterladen. Den Fortschritt zeigt `mikrofonLaden`. */
+export async function mikrofonModellHolen(modell: string): Promise<Ergebnis<MikrofonStand>> {
+  return lesen(await senden(`/api/mikrofon/modelle/${encodeURIComponent(modell)}`, {}), mikrofonSchema);
+}
+
+export async function mikrofonModellLoeschen(modell: string): Promise<Ergebnis<MikrofonStand>> {
+  return lesen(await senden(`/api/mikrofon/modelle/${encodeURIComponent(modell)}`, {}, "DELETE"), mikrofonSchema);
+}
+
+export async function mikrofonVorgangAbbrechen(): Promise<Ergebnis<MikrofonStand>> {
+  return lesen(await senden("/api/mikrofon/vorgang", {}, "DELETE"), mikrofonSchema);
 }
 
 /** Tickets 291 und 303: sucht im Web nach externer Evidenz zu dem, was die Person unter "Was suchst du?" schreibt. */
@@ -1107,8 +1144,8 @@ export async function planungAbbrechen(): Promise<Ergebnis<null>> {
 }
 
 /** Ticket 583: trägt die bestätigten Lerntermine ein, anstelle der künftigen aus der Planung. */
-export async function lerntermineBestaetigen(lerntermine: PlanungLerntermin[]): Promise<Ergebnis<null>> {
-  return ohneInhalt(await senden("/api/planung/lerntermine", { lerntermine }, "PUT"));
+export async function lerntermineBestaetigen(lerntermine: PlanungLerntermin[], dazu = false): Promise<Ergebnis<null>> {
+  return ohneInhalt(await senden("/api/planung/lerntermine", { lerntermine, dazu }, "PUT"));
 }
 
 /** Ticket 359: "Zurückholen" mit einer ID, "Alle zurückholen" mit allen grauen. */
@@ -1675,8 +1712,8 @@ export async function zeichnungAnfordern(sessionId: string, eingabe: Omit<Diagra
  * Meldet, dass die Person in der laufenden Minute getippt, geklickt oder gescrollt hat (Ticket 37). `lernen`: in einer
  * Session oder beim Wiederholen, nur solche Minuten zählen für die Streak (Ticket 38).
  */
-export async function aktiveMinuteMelden(lernen: boolean, sessionId: string | null = null): Promise<Ergebnis<null>> {
-  return ohneInhalt(await senden("/api/aktivitaet", sessionId ? { lernen, sessionId } : { lernen }));
+export async function aktiveMinuteMelden(lernen: boolean, sessionId: string | null = null, themaId: string | null = null): Promise<Ergebnis<null>> {
+  return ohneInhalt(await senden("/api/aktivitaet", { lernen, ...(sessionId ? { sessionId } : {}), ...(themaId ? { themaId } : {}) } satisfies AktivitaetMelden));
 }
 
 /** Streak, Heatmap, XP, Lernzeitziel und Verbrauch (Ticket 38). */
@@ -1790,8 +1827,8 @@ export async function challengeAktion(id: string, was: "beitreten" | "austreten"
 }
 
 /** Setzt das Lernzeitziel, Minuten pro Tag oder pro Woche. */
-export async function lernzeitzielAendern(lernzeitziel: Lernzeitziel): Promise<Ergebnis<Ich>> {
-  return lesen(await senden("/api/ich", { lernzeitziel } satisfies IchAendern, "PATCH"), ichSchema);
+export async function lernzeitzielAendern(lernzeitziel: Lernzeitziel, zielWahl?: ZielWahl): Promise<Ergebnis<Ich>> {
+  return lesen(await senden("/api/ich", { lernzeitziel, ...(zielWahl ? { zielWahl } : {}) } satisfies IchAendern, "PATCH"), ichSchema);
 }
 
 export async function kartenLaden(themaId: string): Promise<Ergebnis<Karteikarte[]>> {
@@ -1903,6 +1940,11 @@ export async function schachkarteBewerten(eingabe: SchachkarteEingabe): Promise<
 
 export async function schachAufgeben(): Promise<Ergebnis<SchachAntwort>> {
   return lesen(await senden("/api/schach/aufgeben", {}), schachAntwortSchema);
+}
+
+/** Ticket 673: Karten aus einer Textdatei von Anki, zuerst als Vorschau, mit `uebernehmen` wirklich. */
+export async function ankiImportieren(themaId: string, eingabe: AnkiImport): Promise<Ergebnis<AnkiImportAntwort>> {
+  return lesen(await senden(`/api/themen/${encodeURIComponent(themaId)}/karten/anki`, eingabe), ankiImportAntwortSchema);
 }
 
 /** Adresse der Textdatei für Anki mit allen Karten des Themas. */
@@ -2049,4 +2091,17 @@ export async function eLearningLoeschen(id: string): Promise<Ergebnis<null>> {
 /** Ticket 42: öffnet ein E-Learning als neue Kopie. 403 falsches Passwort, 429 gesperrt, 404 unbekannter Link. */
 export async function eLearningOeffnen(token: string, passwort: string): Promise<Ergebnis<ELearningGeoeffnet>> {
   return lesen(await senden("/api/e-learnings/oeffnen", { token, passwort }), eLearningGeoeffnetSchema);
+}
+
+/**
+ * Ticket 650: Stand eines langen Vorgangs auf dem Server. "keiner" oder "laeuft", sonst das Ergebnis, geprüft mit `schema`,
+ * als wäre es die Antwort auf die ursprüngliche Anfrage. Ein fertiges Ergebnis gibt der Server nur einmal heraus.
+ */
+export async function vorgangsstandLesen<T>(weg: string, schema: z.ZodType<T>): Promise<"keiner" | "laeuft" | Ergebnis<T>> {
+  const antwort = await holen(`/api/vorgaenge?weg=${encodeURIComponent(weg)}`);
+  if (!antwort.ok) return "keiner";
+  const stand = vorgangsstandSchema.parse(await antwort.json());
+  if (stand.art !== "fertig") return stand.art;
+  const ursprung = new Response(JSON.stringify(stand.antwort), { status: stand.status, headers: { "content-type": "application/json" } });
+  return lesen(ursprung, schema);
 }

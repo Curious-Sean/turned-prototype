@@ -27,7 +27,7 @@ Bau das Schaufenster neu, wenn sich die Oberfläche, die Landingpage oder die Au
 Das Webhosting muss nur Dateien ausliefern. Node.js, Docker und eine Datenbank braucht es nicht.
 
 1. Lade den heutigen Inhalt des Webordners auf deinen Computer herunter. Das ist die Sicherung.
-2. Lade den ganzen Inhalt von `dist/schaufenster/` in den Webordner hoch, mit allen Unterordnern.
+2. Lade die Dateien der fertigen ZIP-Datei in den Webordner hoch. Beim Gründer baut `python3 work/landingpage.py` sie nach `landingpage-hochladen/turned-landingpage.zip`, sonst nimm den Inhalt von `dist/schaufenster/`, mit allen Unterordnern.
 3. Öffne die Website, drücke auf das Paket vor der Tür, öffne eine Box und am Ende der Akte die Demo. Beantworte dort eine Frage.
 
 Damit Google die Seite findet:
@@ -48,7 +48,7 @@ Im Archiv der Landingpage liegen die Programme für Windows und Mac.
 2. Trag in `DOWNLOAD` die Version und die Adresse jeder Datei ein. Solange eine Adresse leer ist, steht auf ihrem Knopf "Folgt bald".
 3. Bau das Schaufenster neu und lade es hoch.
 
-Hinweise, die für alle gelten, stehen in den Schubladen (`faecher`), was nur ein Gerät betrifft, in seiner Box (`boxen`). Ändert sich etwas daran in `README.md`, `windows.md` oder `mac.md`, passe beide Sprachen in `texte.js` an.
+Hinweise, die für alle gelten, stehen in den Schubladen (`faecher`), was nur ein Gerät betrifft, in seiner Box (`boxen`). Ändert sich etwas daran in `README.md`, `language-model.md`, `windows.md` oder `mac.md`, passe beide Sprachen in `texte.js` an.
 
 ## Aufnahme erneuern
 

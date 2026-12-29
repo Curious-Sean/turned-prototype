@@ -1,6 +1,6 @@
 {
   "name": "turned",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -17,6 +17,7 @@
     "@blocknote/mantine": "^0.57.1",
     "@blocknote/react": "^0.57.1",
     "@excalidraw/excalidraw": "^0.18.1",
+    "@handy-computer/models": "0.5.0",
     "@hono/node-server": "^2.1.11",
     "@llamaindex/liteparse": "^2.26.0",
     "@mantine/core": "^9.9.1",
@@ -41,6 +42,7 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "smiles-drawer": "^2.4.1",
+    "transcribe-cpp": "0.6.0",
     "ts-fsrs": "5.4.2",
     "zod": "^4.6.7"
   },

@@ -175,6 +175,12 @@ export function chatgptZugangErstellen({
   const hinweise = new Map<string, ChatGptHinweis>();
   /** Personen, deren Anmeldung gerade gegen Token getauscht wird. Bis dahin gilt sie als offen, sonst fragt die Seite nicht weiter nach (Ticket 610). */
   const imTausch = new Set<string>();
+  /**
+   * Die `client_id`, die OpenAI bei der ersten Anmeldung vergab, bevor der Tausch mit `invalid_grant` scheiterte. OpenAI
+   * verlangt, den nächsten Versuch damit zu beginnen. Sie gilt für einen Versuch, danach registriert Turned sich neu:
+   * Eine wertlose Kennung hielte die Person sonst für immer fest (Ticket 644).
+   */
+  const vergebeneKennung = new Map<string, string>();
   /** Personen, deren Selbsttest läuft, mit der Nummer des jüngsten Laufs. */
   const tests = new Map<string, number>();
   let testnummer = 0;
@@ -463,6 +469,8 @@ export function chatgptZugangErstellen({
       const z = await zeile(personId);
       const bekannt = neu || !z?.klar ? null : { clientId: z.clientId, sub: z.klar.sub, email: z.klar.email };
       const ohneFreigabe = hinweise.get(personId)?.art === "ohne_freigabe";
+      const vergeben = bekannt || neu ? undefined : vergebeneKennung.get(personId);
+      vergebeneKennung.delete(personId);
       hinweise.delete(personId);
       versucheAufraeumen(personId);
       const state = zufall();
@@ -470,7 +478,7 @@ export function chatgptZugangErstellen({
         personId,
         pruefwort: zufall(),
         nonce: zufall(),
-        clientId: bekannt?.clientId ?? ERSTE_ANMELDUNG,
+        clientId: bekannt?.clientId ?? vergeben ?? ERSTE_ANMELDUNG,
         sub: bekannt?.sub ?? null,
         bis: jetzt() + VERSUCH_MS,
       };
@@ -478,7 +486,7 @@ export function chatgptZugangErstellen({
       const adresse = new URL(ANMELDESEITE);
       adresse.search = new URLSearchParams({
         client_id: versuch.clientId,
-        ...(bekannt ? {} : { agent_name_hint: "Turned" }),
+        ...(versuch.clientId === ERSTE_ANMELDUNG ? { agent_name_hint: "Turned" } : {}),
         // Kein `id_token_hint`: Das ID-Token stünde sonst in der Adresse und damit im Verlauf des Browsers.
         ...(bekannt?.email ? { login_hint: bekannt.email } : {}),
         ...(bekannt && ohneFreigabe ? { prompt: "consent" } : {}),
@@ -528,7 +536,10 @@ export function chatgptZugangErstellen({
         return ergebnis;
       } catch (fehler) {
         if (fehler instanceof OhneFreigabe) return scheitert("ohne_freigabe", null);
-        return scheitert("gescheitert", fehlerMelden("Anmeldung mit ChatGPT gescheitert", fehler).wortlaut);
+        const { wortlaut } = fehlerMelden("Anmeldung mit ChatGPT gescheitert", fehler);
+        if (!(fehler instanceof TokenFehler) || fehler.code !== "invalid_grant") return scheitert("gescheitert", wortlaut);
+        if (erste && vergeben !== null) vergebeneKennung.set(personId, vergeben);
+        return scheitert("nicht_eingeloest", wortlaut);
       } finally {
         imTausch.delete(personId);
       }
@@ -536,6 +547,7 @@ export function chatgptZugangErstellen({
 
     abmelden: async (personId) => {
       versucheAufraeumen(personId);
+      vergebeneKennung.delete(personId);
       hinweise.delete(personId);
       tests.delete(personId);
       abbrueche.get(personId)?.abort(new AnbieterFehler("openai", "ChatGPT", undefined, "Du hast dich von ChatGPT abgemeldet."));
@@ -581,6 +593,7 @@ export function chatgptZugangErstellen({
       return async () => {
         // Nach "Turned zurücksetzen" meldet sich die Person vielleicht neu an. Nichts vom alten Zugang darf dann noch gelten.
         versucheAufraeumen(personId);
+        vergebeneKennung.delete(personId);
         hinweise.delete(personId);
         tests.delete(personId);
         abbrueche.get(personId)?.abort();

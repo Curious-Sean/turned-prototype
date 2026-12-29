@@ -7,17 +7,20 @@
 // `npm run bauen:mac`: für den Mac, eine Datei für Apple-Chips und eine für Intel, docs/mac.md nennt das Werkzeug dafür.
 // Ergebnis: desktop/ergebnis/Turned-<Version>-Mac-<Chip>.zip. Läuft unter Linux.
 //
+// Eine Installationsdatei entsteht nur, wenn der öffentliche Hauptschlüssel im Code steht. Danach unterschreibt der Gründer die
+// Angaben zur Version mit unterschreiben.ts, erst dann nimmt Turned sie an (Ticket 659, docs/release.md).
+//
 // `--schnell` nutzt die Pakete vom letzten Bau weiter.
 // `node bauen.ts linux` packt dieselbe App ohne Installationsdatei für Linux, um Start und Ende ohne Windows zu prüfen.
 import { Arch, build as packen, Platform, type Configuration } from "electron-builder";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { build } from "vite";
-import { angabenDatei, type Angaben } from "./fenster/aktualisierung.ts";
+import { angabenDatei, OEFFENTLICHE, schluesselVerlangen, systemName, unsignierteDatei, type Angaben } from "./fenster/unterschrift.ts";
 import { architekturBehalten, programmLesen } from "./mac/macho.ts";
 import { paketPruefen, signieren } from "./mac/signieren.ts";
+import { pruefsummeVon } from "./version-unterschreiben.ts";
 
 const system = process.argv[2] === "linux" || process.argv[2] === "mac" ? process.argv[2] : "windows";
 const windows = system === "windows";
@@ -100,7 +103,7 @@ async function dienstBauen(): Promise<Set<string>> {
       minify: false,
       copyPublicDir: false,
       rolldownOptions: {
-        input: [join(HIER, "dienst", "dienst.ts"), join(WURZEL, "src", "server", "schaltplan-programm.ts")],
+        input: [join(HIER, "dienst", "dienst.ts"), join(HIER, "dienst", "sicherung-prozess.ts"), join(WURZEL, "src", "server", "schaltplan-programm.ts"), join(WURZEL, "src", "server", "umschrift-prozess.ts")],
         output: { format: "es", preserveModules: true, preserveModulesRoot: WURZEL, entryFileNames: "[name].js" },
       },
     },
@@ -182,7 +185,9 @@ function lizenzenSammeln(): void {
     const p = paketLesen(ordner);
     const lizenz = typeof p.license === "string" ? p.license : (p.license?.type ?? "siehe Text");
     const dateien = readdirSync(ordner).filter((d) => /^(licen[sc]e|copying|notice|copyright)/i.test(d) && !/\.(js|ts|json)$/i.test(d));
-    const text = dateien.map((d) => readFileSync(join(ordner, d), "utf8").trim()).join("\n\n");
+    // Manche Pakete legen die Texte in einen Ordner "licenses".
+    const pfade = dateien.flatMap((d) => (statSync(join(ordner, d)).isDirectory() ? readdirSync(join(ordner, d), { recursive: true, encoding: "utf8" }).map((n) => join(d, n)).filter((n) => statSync(join(ordner, n)).isFile()) : [d]));
+    const text = pfade.map((d) => readFileSync(join(ordner, d), "utf8").trim()).join("\n\n");
     return `${"=".repeat(80)}\n${p.name} ${p.version} (${lizenz})\n${"=".repeat(80)}\n\n${text || `The package contains no licence text. It names this licence: ${lizenz}.`}\n`;
   });
   writeFileSync(join(LIZENZEN, "npm-packages.txt"), texte.join("\n"));
@@ -241,6 +246,15 @@ function helferSchreiben(gepackt: string): void {
   );
 }
 
+let hinweis: string | null = null;
+if (system !== "linux") {
+  try {
+    hinweis = schluesselVerlangen(OEFFENTLICHE);
+  } catch (fehler) {
+    console.error((fehler as Error).message);
+    process.exit(1);
+  }
+}
 for (const ordner of [TURNED, FENSTER, LIZENZEN]) rmSync(ordner, { recursive: true, force: true });
 if (!process.argv.includes("--schnell")) paketeHolen();
 execFileSync(process.execPath, [join(WURZEL, "node_modules", "vite", "bin", "vite.js"), "build", "--logLevel", "error"], { cwd: WURZEL, stdio: "inherit" });
@@ -328,13 +342,18 @@ if (mac) {
   console.log(`${paketPruefen(app, prozessor, KLEINSTES_MACOS)} Programme geprüft: Architektur, Bibliotheken und Signatur`);
   ergebnis = await packen({ targets: plattform.createTarget("zip", Arch[prozessor]), prepackaged: app, publish: "never", config: { ...einstellungen, directories: { ...einstellungen.directories, output: join(HIER, "ergebnis") } } });
 }
-// Ticket 633: Damit findet Turned die neue Version. Beide Dateien gehören zusammen in die Veröffentlichung auf GitHub.
+// Ticket 633: Damit findet Turned die neue Version. Zu GitHub gehört erst die Datei, die unterschreiben.ts daraus macht.
 const installation = ergebnis.find((datei) => /\.(exe|zip)$/.test(datei));
 if (!installation && system !== "linux") throw new Error("Die Installationsdatei fehlt im Ergebnis.");
 if (installation && system !== "linux") {
-  const angaben: Angaben = { version: paket.version, datei: basename(installation), bytes: statSync(installation).size, sha512: createHash("sha512").update(readFileSync(installation)).digest("hex") };
-  const ziel = join(HIER, "ergebnis", angabenDatei(system, prozessor));
+  const name = systemName(system, prozessor);
+  const angaben: Angaben = { system: name, version: paket.version, datei: basename(installation), bytes: statSync(installation).size, sha512: await pruefsummeVon(installation) };
+  // Eine Unterschrift vom letzten Bau gehört nicht zu dieser Datei.
+  rmSync(join(HIER, "ergebnis", angabenDatei(name)), { force: true });
+  const ziel = join(HIER, "ergebnis", unsignierteDatei(name));
   writeFileSync(ziel, `${JSON.stringify(angaben, null, 2)}\n`);
   ergebnis = [...ergebnis, ziel];
 }
 for (const datei of ergebnis) console.log(resolve(datei));
+if (installation && system !== "linux") console.log("Als Nächstes unterschreibt der Gründer die Version, siehe docs/release.md. Ohne Unterschrift nimmt Turned sie nicht an.");
+if (hinweis !== null) console.warn(hinweis);

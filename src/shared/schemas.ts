@@ -153,6 +153,8 @@ export const ichSchema = z.object({
   begruessungGesehen: z.boolean(),
   /** Rolle Administrator, ADR 0007. Nur sie sieht die Seite "Modelle". */
   administrator: z.boolean(),
+  /** Ticket 649: Ein Administrator sieht das Symbol "Verwaltung" nur, wenn er es nicht ausgeblendet hat. */
+  verwaltungAnzeigen: z.boolean(),
   /** Ticket 540: Ein Administrator hat das Passwort zurückgesetzt. Steht da, bis die Person ein eigenes wählt. */
   passwortZurueckgesetztAm: z.iso.datetime().optional(),
 });
@@ -263,6 +265,10 @@ export const lernzeitzielSchema = z
   });
 export type Lernzeitziel = z.infer<typeof lernzeitzielSchema>;
 
+/** Ticket 661: "routine": das Routineziel gilt jeden Tag, der Plan steht daneben. "plan": Es zählt nur das Planungsziel. */
+export const zielWahlSchema = z.enum(["routine", "plan"]);
+export type ZielWahl = z.infer<typeof zielWahlSchema>;
+
 /** Ticket 345: Längengrenze für den Satz zu den Bildern. Ein Satz, kein Absatz. */
 export const BILDKRITERIUM_MAX = 300;
 
@@ -356,7 +362,10 @@ export const ichAendernSchema = z.object({
   mistralOcr: z.boolean().optional(),
   /** Ticket 41: nur auf gesehen, nicht zurück. */
   begruessungGesehen: z.literal(true).optional(),
+  verwaltungAnzeigen: z.boolean().optional(),
   lernzeitziel: lernzeitzielSchema.optional(),
+  /** Ticket 661 */
+  zielWahl: zielWahlSchema.optional(),
   /** Ticket 359: beliebige Uhrzeit, entschieden am 22.12.2026 vom Gründer. */
   tagEndetUm: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
   /** Ticket 431: auf eine Dezimalstelle genau, sonst speichert der Server eine Zahl, die die Einstellung nicht zeigt. */
@@ -465,6 +474,59 @@ export type ZweckDesAufrufs = z.infer<typeof zweckDesAufrufsSchema>;
 export const umschriftSchema = z.object({ text: z.string() });
 export type Umschrift = z.infer<typeof umschriftSchema>;
 
+/** Ticket 662: worüber das Mikrofon umschreibt. `modell`: das angebundene Sprachmodell. `rechner`: ein Modell auf diesem Computer. */
+export const mikrofonWegSchema = z.enum(["deepgram", "modell", "rechner"]);
+export type MikrofonWeg = z.infer<typeof mikrofonWegSchema>;
+
+/** Ein Modell der Liste von Handy, wie die Einstellungen es für die gewählte Sprache zeigen. */
+const mikrofonModellSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  /** Bytes zum Herunterladen. */
+  groesse: z.number(),
+  lizenz: z.string(),
+  rollen: z.array(z.enum(["best", "fast", "accurate"])),
+  /** Note für die Sprache nach dem Datensatz FLEURS, "A" bis "F". null: nicht gemessen. */
+  note: z.string().nullable(),
+  /** Gemessene Sekunden für 30 Sekunden Sprechen auf einem Laptop von 2020 ohne Grafikkarte. */
+  sekunden: z.number().nullable(),
+  geladen: z.boolean(),
+});
+export type MikrofonModell = z.infer<typeof mikrofonModellSchema>;
+
+const mikrofonVorgangSchema = z.object({
+  modell: z.string(),
+  geladen: z.number(),
+  groesse: z.number(),
+  /** Warum das Herunterladen scheiterte. null: Es läuft. */
+  fehler: z.string().nullable(),
+});
+export type MikrofonVorgang = z.infer<typeof mikrofonVorgangSchema>;
+
+/** Antwort von /api/mikrofon. `rechner` ist null, wenn Turned nicht lokal läuft. */
+export const mikrofonSchema = z.object({
+  weg: mikrofonWegSchema,
+  /** Das angebundene Modell, wenn es laut Modellkatalog Ton versteht. */
+  modell: z.string().nullable(),
+  rechner: z
+    .object({
+      sprache: z.string(),
+      sprachen: z.array(z.string()),
+      modell: z.string().nullable(),
+      modelle: z.array(mikrofonModellSchema),
+      vorgang: mikrofonVorgangSchema.nullable(),
+    })
+    .nullable(),
+});
+export type MikrofonStand = z.infer<typeof mikrofonSchema>;
+
+export const mikrofonAendernSchema = z.object({
+  weg: mikrofonWegSchema.optional(),
+  sprache: z.string().min(2).max(10).optional(),
+  modell: z.string().min(1).max(100).optional(),
+});
+export type MikrofonAendern = z.infer<typeof mikrofonAendernSchema>;
+
 /** Wer das Modell betreibt, das antwortet. Spalte `anbieter` in `tokenverbrauch`, Einstellung TURNY_ANBIETER. */
 export const anbieterSchema = z.enum(["anthropic", "openai", "mistral", "google", "openrouter"]);
 export type Anbieter = z.infer<typeof anbieterSchema>;
@@ -516,7 +578,7 @@ export type Nachricht = z.infer<typeof nachrichtSchema>;
 
 /**
  * Ticket 333: wo die Ursache eines Fehlers liegt. `anbieter`: der Anbieter des Sprachmodells. `websuche`: der Suchdienst.
- * `spracherkennung`: Deepgram. `netz`: keine Verbindung. `eingabe`: Turned lehnt die Anfrage ab. `turned`: Turned selbst.
+ * `spracherkennung`: Deepgram oder das Modell auf diesem Computer. `netz`: keine Verbindung. `eingabe`: Turned lehnt die Anfrage ab. `turned`: Turned selbst.
  */
 export const FEHLERHERKUNFT = ["anbieter", "websuche", "spracherkennung", "netz", "eingabe", "turned"] as const;
 export const fehlerherkunftSchema = z.enum(FEHLERHERKUNFT);
@@ -834,7 +896,7 @@ const planungTextSchema = z.string().max(4000);
 /** Ticket 583, Planung: die Zielfragen zu einem Thema, freiwillig. Leer heisst nicht beantwortet. Wortlaut im Wörterbuch. */
 export const PLANUNG_ZIELFRAGEN = ["zielErkennbar", "zielWichtig", "zielNutzen", "zielProblem"] as const;
 /** Ticket 583, Planung: die Fragen zur Umsetzung, freiwillig. */
-export const PLANUNG_UMSETZUNGSFRAGEN = ["hindernisse", "pruefer", "ausloeser", "vorankommen", "naechsterSchritt"] as const;
+export const PLANUNG_UMSETZUNGSFRAGEN = ["ausloeser", "naechsterSchritt", "hindernisse", "vorankommen", "pruefer"] as const;
 export type PlanungFrage = (typeof PLANUNG_ZIELFRAGEN)[number] | (typeof PLANUNG_UMSETZUNGSFRAGEN)[number];
 
 const planungAntworten = {
@@ -850,11 +912,19 @@ const planungAntworten = {
 } satisfies Record<PlanungFrage, z.ZodString>;
 
 /** Ticket 583: der Teil der Planung zu einem Thema. `stunden` leer: noch nicht geschätzt, dann gibt es keinen Vorschlag. */
+/**
+ * Ticket 670, entschieden am 29.12.2026 vom Gründer: wie sich die Lernzeit eines Themas über die Tage verteilt.
+ * "anfang": zuerst mehr, dann immer weniger.
+ */
+export const verteilungSchema = z.enum(["anfang", "gleichmaessig"]);
+export type Verteilung = z.infer<typeof verteilungSchema>;
+
 export const planungTeilSchema = z.object({
   id: z.uuid(),
   themaId: z.uuid(),
   themaName: z.string(),
   stunden: halbeStundenSchema.min(0.5).max(1000).nullable(),
+  verteilung: verteilungSchema,
   ...planungAntworten,
 });
 export type PlanungTeil = z.infer<typeof planungTeilSchema>;
@@ -885,12 +955,14 @@ export type PlanungZeitAendern = z.infer<typeof planungZeitAendernSchema>;
 
 /**
  * Ticket 583, GET /api/planung: der eine Plan der Person. `zeit` leer: noch keine Zeiten gewählt. `lerntermine` sind die
- * künftigen Termine, die der Plan eingetragen hat; ein neuer Vorschlag ersetzt sie.
+ * künftigen Termine, die der Plan eingetragen hat; ein neuer Vorschlag ersetzt sie. `nachholen` (Ticket 661): nicht
+ * gelernte Planzeit je Thema, auf halbe Stunden gerundet, nur am Sonntag.
  */
 export const planungSchema = z.object({
   zeit: planungZeitSchema.nullable(),
   teile: z.array(planungTeilSchema),
   lerntermine: z.array(z.uuid()),
+  nachholen: z.array(z.object({ themaId: z.uuid(), minuten: z.number().int().positive() })),
 });
 export type Planung = z.infer<typeof planungSchema>;
 
@@ -903,8 +975,11 @@ export const planungLernterminSchema = z
   .refine((l) => l.uhrzeit < l.endeUhrzeit, { error: "Ende vor dem Anfang", path: ["endeUhrzeit"] });
 export type PlanungLerntermin = z.infer<typeof planungLernterminSchema>;
 
-/** Ticket 583, PUT /api/planung/lerntermine: die Person hat diese Lerntermine bestätigt. */
-export const planungBestaetigenSchema = z.object({ lerntermine: z.array(planungLernterminSchema).max(1000) });
+/**
+ * Ticket 583, PUT /api/planung/lerntermine: die Person hat diese Lerntermine bestätigt. `dazu` (Ticket 661, "Neu
+ * verteilen"): Sie kommen zu den künftigen dazu, statt sie zu ersetzen. Eine leere Liste heisst dann: nicht nachholen.
+ */
+export const planungBestaetigenSchema = z.object({ lerntermine: z.array(planungLernterminSchema).max(1000), dazu: z.boolean().default(false) });
 
 /** Ticket 583, POST /api/planung/themen/:id/ziel-genauer. */
 export const zielGenauerAnfrageSchema = z.object({ antwort: planungTextSchema.trim().min(1) });
@@ -2559,6 +2634,8 @@ export const aktivitaetMeldenSchema = z.object({
   lernen: z.boolean().default(false),
   /** Ticket 167: die offene Session, in der die Minute lag. Ihre Minuten zeigt die Themenseite. */
   sessionId: z.uuid().optional(),
+  /** Ticket 661: das Thema der Karte beim Wiederholen. */
+  themaId: z.uuid().optional(),
 });
 export type AktivitaetMelden = z.input<typeof aktivitaetMeldenSchema>;
 
@@ -2588,6 +2665,12 @@ export const profilSchema = z.object({
   ziel: lernzeitzielSchema,
   /** Aktive Minuten von heute beim Ziel pro Tag, seit Montag beim Ziel pro Woche. */
   zielStand: z.number().int().min(0),
+  /** Ticket 661: null, solange Turned noch nicht gefragt hat. */
+  zielWahl: zielWahlSchema.nullable(),
+  /** Ticket 661: geplante Minuten von heute und was davon im geplanten Thema gelernt ist. null: heute kein Lerntermin. */
+  plan: z.object({ geplant: z.number().int().positive(), gelernt: z.number().int().min(0) }).nullable(),
+  /** Ticket 661: Am Sonntag lässt sich nicht gelernte Planzeit neu verteilen. */
+  nachholen: z.boolean(),
   /**
    * Verbrauch wie im Mockup unter "Konto": Kosten dieses Monats in Dollar und Energie als grobe Schätzung ohne Quelle
    * (06-offene-punkte.md). Dazu das Kostenlimit dieser Woche und was davon bleibt (04-oberflaeche.md, "Profil").
@@ -2705,6 +2788,7 @@ export const fehlerSchema = z.object({
     "versuch_offen",
     "keine_offene_frage",
     "kein_administrator",
+    "entwicklung_nicht_erreicht",
     // Ticket 540: Konten in der Verwaltung.
     "konto_gesperrt",
     "eigenes_konto",
@@ -2940,6 +3024,17 @@ export const meldungEingabeSchema = z.object({
 });
 export type MeldungEingabe = z.input<typeof meldungEingabeSchema>;
 
+/**
+ * Ticket 663: eine Meldung an die Entwicklung von Turned, genau der Text, den die Person vor dem Senden sah. Fassung und
+ * Fehlercode stehen dazu im Betreff der E-Mail.
+ */
+export const meldungEntwicklungSchema = z.object({
+  text: z.string().trim().min(1).max(10_000),
+  fassung: z.string().max(40),
+  code: z.string().max(100),
+});
+export type MeldungEntwicklung = z.infer<typeof meldungEntwicklungSchema>;
+
 /** Eine Meldung auf der Administrator-Seite. `tag` als JJJJ-MM-TT. `kontext` null: Das Häkchen war aus. */
 export const meldungSchema = z.object({
   id: z.uuid(),
@@ -3027,9 +3122,12 @@ export const chatgptErgebnisSchema = z.object({
 });
 export type ChatGptErgebnis = z.infer<typeof chatgptErgebnisSchema>;
 
-/** Ticket 584: warum die letzte Anmeldung oder Abmeldung nicht ganz gelang. */
+/**
+ * Ticket 584: warum die letzte Anmeldung oder Abmeldung nicht ganz gelang. `nicht_eingeloest`: OpenAI gab für den Code kein
+ * Token heraus (`invalid_grant`), so auch bei einem Gratiskonto (Ticket 644).
+ */
 export const chatgptHinweisSchema = z.object({
-  art: z.enum(["abgelehnt", "ohne_freigabe", "anderes_konto", "gescheitert", "widerruf_offen", "modelle_fehlen"]),
+  art: z.enum(["abgelehnt", "ohne_freigabe", "anderes_konto", "gescheitert", "nicht_eingeloest", "widerruf_offen", "modelle_fehlen"]),
   wortlaut: z.string().nullable(),
 });
 export type ChatGptHinweis = z.infer<typeof chatgptHinweisSchema>;
@@ -3463,6 +3561,10 @@ export const karteikarteListeSchema = z.array(karteikarteSchema);
 export const kartenErstellenSchema = z.object({
   lernzielIds: z.array(z.uuid()).min(1).max(50),
   wunsch: z.string().trim().max(500).default(""),
+  /** Ticket 657: wie in "Neue Session". Ohne `regler` prüft jede Karte ihr Lernziel auf dessen Denkstufe. */
+  schwerpunkt: z.string().trim().max(300).default(""),
+  tiefe: tiefeSchema.default("standard"),
+  regler: reglerSchema.optional(),
 });
 export type KartenErstellen = z.input<typeof kartenErstellenSchema>;
 
@@ -3476,6 +3578,32 @@ export const eigeneKarteSchema = z.object({
   lernziel: z.union([z.object({ id: z.uuid() }).strict(), z.object({ neu: z.string().trim().min(1).max(300) }).strict()]),
 });
 export type EigeneKarte = z.input<typeof eigeneKarteSchema>;
+
+/**
+ * Ticket 673: Anfrage an POST /api/themen/:id/karten/anki. `text`: der Inhalt der Datei. `name`: das Lernziel der Karten,
+ * ohne Angabe der Stapel aus der Datei, sonst `dateiname`. Ohne `uebernehmen` sagt der Server nur, was käme.
+ */
+export const ankiImportSchema = z.object({
+  text: z.string(),
+  dateiname: z.string().trim().min(1).max(300),
+  name: z.string().trim().min(1).max(300).optional(),
+  uebernehmen: z.boolean().default(false),
+});
+export type AnkiImport = z.input<typeof ankiImportSchema>;
+
+/** Antwort darauf. `anzahl`: neue Karten. Die übrigen Zahlen zählen, was wegfällt oder ohne Bild, Ton und Zusatz kommt. */
+export const ankiImportAntwortSchema = z.object({
+  name: z.string(),
+  anzahl: z.number(),
+  doppelt: z.number(),
+  ohneText: z.number(),
+  zuLang: z.number(),
+  mitMedien: z.number(),
+  weitereFelder: z.number(),
+  beispiele: z.array(z.object({ frage: z.string(), antwort: z.string() })),
+  karten: karteikarteListeSchema,
+});
+export type AnkiImportAntwort = z.infer<typeof ankiImportAntwortSchema>;
 
 /** Anfrage an PATCH /api/karten/:id: was die Person an der Karte ändert. */
 export const karteAendernSchema = z
@@ -3974,7 +4102,8 @@ export const freundSchema = z.strictObject({
   streak: z.number().int().min(0),
   xpWoche: z.number().int().min(0),
   xpTage: z.array(z.number().int().min(0)).length(14),
-  zielErreicht: z.boolean(),
+  /** null: Es zählt nur der Plan, und heute ist nichts geplant (Ticket 661). */
+  zielErreicht: z.boolean().nullable(),
 });
 export type Freund = z.infer<typeof freundSchema>;
 
@@ -4121,6 +4250,8 @@ export type PapierkorbEintrag = z.infer<typeof papierkorbEintragSchema>;
 export const schachstandSchema = z.object({
   wahl: partiewahlSchema,
   fen: z.string(),
+  /** Alle Stellungen seit Beginn, die letzte ist die von jetzt. Für den Rückblick (Ticket 641). */
+  stellungen: z.array(z.string()),
   letzterZug: schachzugSchema.pick({ von: true, nach: true }).nullable(),
   vorgemerkt: schachzugSchema.nullable(),
   /** Die offene Karte. `nr` zählt die gestellten Karten, eine doppelt gesendete Bewertung verbucht der Server so nur einmal. */
@@ -4130,6 +4261,8 @@ export const schachstandSchema = z.object({
   falsche: z.number().int(),
   /** Die Person verlor eben ihren Zug. */
   ausgesetzt: z.boolean(),
+  /** So lange zeigt der Browser noch die Stellung vor dem letzten Zug, dem des Bots (Ticket 651). 0: Er ist zu sehen. */
+  botDenktMs: z.number(),
   uhr: z.object({ restMs: z.number(), pauseMs: z.number() }).nullable(),
   ende: partieEndeSchema.nullable(),
 });
@@ -4290,3 +4423,11 @@ export type Handyfoto = z.infer<typeof handyfotoSchema>;
 
 /** Eingabe von POST /api/handykanal/:id/abholen: Fotos, die der Computer schon hat. Der Server löscht sie. */
 export const handyfotoAbholenSchema = z.strictObject({ erhalten: z.array(z.uuid()).max(50) });
+
+/** Ticket 650: Stand eines langen Vorgangs, GET /api/vorgaenge?weg=… . `antwort` ist der Körper der ursprünglichen Antwort. */
+export const vorgangsstandSchema = z.discriminatedUnion("art", [
+  z.object({ art: z.literal("keiner") }),
+  z.object({ art: z.literal("laeuft") }),
+  z.object({ art: z.literal("fertig"), status: z.number(), antwort: z.unknown() }),
+]);
+export type Vorgangsstand = z.infer<typeof vorgangsstandSchema>;

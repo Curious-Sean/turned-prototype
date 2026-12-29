@@ -428,6 +428,24 @@ async function hinweisPruefen(page: Page, id: Parameters<typeof hinweis>[1], ste
   await expect(hinweis(page, id)).toBeHidden();
 }
 
+// Ticket 647: Der vergrösserte Plan lag über der Stelle, der Hinweis erschien trotzdem.
+test("Liegt etwas über der Stelle, wartet der Hinweis, bis sie wieder frei ist", async ({ person: { page } }) => {
+  await hinweiseEin(page, []);
+  const decken = (an: boolean) =>
+    page.evaluate((x) => {
+      document.querySelector("#decke")?.remove();
+      if (x) document.body.insertAdjacentHTML("beforeend", '<div id="decke" style="position:fixed;inset:12px;z-index:60;background:#fff"></div>');
+    }, an);
+  await page.reload();
+  await expect(hinweis(page, "thema")).toBeVisible();
+  await decken(true);
+  await expect(hinweis(page, "thema")).toBeHidden();
+  await page.waitForTimeout(1500);
+  await expect(hinweis(page, "thema")).toBeHidden();
+  await decken(false);
+  await expect(hinweis(page, "thema")).toBeVisible();
+});
+
 test("die Hinweise der Übersicht erscheinen, wenn die Person die Funktion gebrauchen kann, und zeigen auf ihre Stelle", async ({ person: { page } }) => {
   await hinweiseEin(page, []);
   for (const name of ["Hirnnerven", "Herzinsuffizienz"]) await themaVorbereiten(page, name);

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
+import { abhaengigkeiten, aenderungMelden, useStand } from "./aenderungen";
 import { inhalteFiltern } from "../shared/inhalte-suche";
 import type { InhaltArt, InhaltEintrag, ThemenUebersicht, WiederholKarte } from "../shared/schemas";
 import { todosOrdnen } from "../shared/todos";
-import { antwortDiagrammeSpeichern, diagrammAnlegen, inhalteLaden, inPapierkorbLegen, mitschriftEintragen, skizzeBildAdresse, skizzeLaden, themenLaden } from "./api";
+import { antwortDiagrammeSpeichern, diagrammAnlegen, inhalteLaden, inPapierkorbLegen, karteLoeschen, lernzielLoeschen, mitschriftEintragen, skizzeBildAdresse, skizzeLaden, themenLaden } from "./api";
 import { TodoFormular, Todoliste } from "./Todos";
 import { TagesTodosAbschnitt } from "./TagesTodos";
 import { Tagebuchliste } from "./Tagebuchliste";
@@ -14,6 +15,7 @@ import { PLUS_ARTEN } from "./Seitenleiste";
 import { useSprache, useT } from "./sprache";
 import { DokumentLoeschen } from "./DokumentLoeschen";
 import { Loeschen } from "./Loeschen";
+import { SessionLoeschen } from "./SessionLoeschen";
 import { Fehlermeldung } from "./Meldefenster";
 import { Icon } from "./Icon";
 
@@ -50,8 +52,8 @@ export function Inhaltsseite(props: {
   anlegen: (art: Anlegen) => void;
   /** Ticket 350: Die Seite öffnet mit offenem "+ Neue Skizze" oder "+ Neues Todo", aus dem Plus der Seitenleiste. */
   neu: boolean;
-  /** Tickets 582 und 628: zählt Änderungen von ausserhalb dieser Seite, etwa im Kalender oder über das Plus. */
-  stand: number;
+  /** Ticket 654: Ein Eintrag kam aus der Übersicht in den Papierkorb. */
+  geloescht: () => void;
 }) {
   const t = useT();
   const [eintraege, setEintraege] = useState<InhaltEintrag[] | null>(null);
@@ -68,19 +70,28 @@ export function Inhaltsseite(props: {
     if (ergebnis.ok) setEintraege(ergebnis.wert);
   }, [art]);
 
+  // Auch nach Änderungen von ausserhalb dieser Seite, etwa in der Seitenleiste oder über das Plus.
+  const stand = useStand(...abhaengigkeiten(art));
   useEffect(() => {
     void laden();
-  }, [laden, props.stand]);
+  }, [laden, stand]);
 
   // Ticket 108: Themen und Ordner für den Ort eines Todos.
   const [orte, setOrte] = useState<ThemenUebersicht>({ themen: [], ordner: [] });
   const [neuesTodo, setNeuesTodo] = useState(props.neu && props.art === "todos");
+  const orteStand = useStand("themen", "ordner");
   useEffect(() => {
     if (art !== "todos") return;
     void themenLaden().then((e) => {
       if (e.ok) setOrte(e.wert);
     });
-  }, [art]);
+  }, [art, orteStand]);
+
+  const geloescht = () => {
+    props.geloescht();
+    // Damit liest auch diese Seite neu.
+    aenderungMelden(art);
+  };
 
   const [filter, setFilter] = useState<Filter>("alle");
   const name = t(`leiste.inhalte.${art}`);
@@ -178,12 +189,13 @@ export function Inhaltsseite(props: {
       )}
       {art === "todos" && <TagesTodosAbschnitt neu={geladen} themen={orte.themen} ordner={orte.ordner} />}
       {art === "karten" ? (
-        eintraege && <Kartentabelle name={name} eintraege={gefunden} abfragen={props.abfragen} />
+        eintraege && <Kartentabelle name={name} eintraege={gefunden} abfragen={props.abfragen} geloescht={geloescht} />
       ) : art === "lernziele" ? (
         eintraege && (
           <Lernzielgruppen
             eintraege={gefunden.filter((e) => passt(filter, (e.lernziel?.mitschriften.length ?? 0) > 0))}
             oeffnen={props.oeffnen}
+            geloescht={geloescht}
           />
         )
       ) : eintraege && eintraege.length === 0 && art === "skizzen" ? (
@@ -191,7 +203,7 @@ export function Inhaltsseite(props: {
       ) : eintraege && eintraege.length === 0 && art === "todos" ? (
         <p className="leise">{t("todo.keine")}</p>
       ) : art === "tagebuch" ? (
-        eintraege && <Tagebuchliste name={name} eintraege={eintraege} anfrage={anfrage} oeffnen={props.oeffnen} />
+        eintraege && <Tagebuchliste name={name} eintraege={eintraege} anfrage={anfrage} oeffnen={props.oeffnen} geloescht={geloescht} />
       ) : eintraege && gefunden.length === 0 ? (
         <p className="leise">{t("inhalte.nichts")}</p>
       ) : art === "diagramme" ? (
@@ -201,6 +213,7 @@ export function Inhaltsseite(props: {
             eintraege={gefunden.filter((e) => passt(filter, e.diagramm?.inMitschrift ?? false))}
             oeffnen={props.oeffnen}
             gespeichert={() => void laden()}
+            geloescht={geloescht}
           />
         )
       ) : art === "todos" ? (
@@ -210,7 +223,7 @@ export function Inhaltsseite(props: {
       ) : art === "sessions" ? (
         <ul className="skizzen-raster mitschriften-raster" aria-label={name}>
           {gefunden.map((e) => (
-            <Sessionkarte key={e.id} eintrag={e} oeffnen={props.oeffnen} />
+            <Sessionkarte key={e.id} eintrag={e} oeffnen={props.oeffnen} geloescht={geloescht} />
           ))}
         </ul>
       ) : art === "mitschriften" ? (
@@ -239,6 +252,7 @@ export function Inhaltsseite(props: {
                 {e.ort !== "" && <span className="inhalte-liste-ort">{e.ort}</span>}
                 {e.text !== "" && <span className="inhalte-liste-text">{auszug(e.text)}</span>}
               </button>
+              <Loeschen nurIcon frage="notiz.loeschen_frage" loeschen={() => inPapierkorbLegen("notiz", e.id)} geloescht={geloescht} />
             </li>
           ))}
         </ul>
@@ -251,7 +265,7 @@ export function Inhaltsseite(props: {
  * Die Karten als Tabelle wie die Mockup-Seite "Karten": Karte mit Thema und Kurznummer, Stand des Lernziels, Fälligkeit
  * und "Abfragen". Ein Klick auf die Karte öffnet sie selbst wie "Abfragen" (Nutzer, 14.12.2026, Ticket 152).
  */
-function Kartentabelle(props: { name: string; eintraege: InhaltEintrag[]; abfragen: (karte: WiederholKarte) => void }) {
+function Kartentabelle(props: { name: string; eintraege: InhaltEintrag[]; abfragen: (karte: WiederholKarte) => void; geloescht: () => void }) {
   const t = useT();
   const karten = props.eintraege.flatMap((e) => (e.karte ? [e.karte] : []));
   return (
@@ -301,6 +315,7 @@ function Kartentabelle(props: { name: string; eintraege: InhaltEintrag[]; abfrag
                       : t("inhalte.karten.in_tagen", { tage: String(tage) })}
                 </td>
                 <td>
+                  <div className="karten-knoepfe">
                   <button
                     type="button"
                     className="karten-abfragen"
@@ -312,6 +327,8 @@ function Kartentabelle(props: { name: string; eintraege: InhaltEintrag[]; abfrag
                   >
                     <Icon name="play_arrow" groesse={18} />
                   </button>
+                  <Loeschen nurIcon frage="karten.loeschen_frage" loeschen={() => karteLoeschen(k.id)} geloescht={props.geloescht} />
+                  </div>
                 </td>
               </tr>
             );
@@ -384,7 +401,7 @@ function Reiter(props: {
  * Die Lernziele nach Thema wie die Mockup-Seite "Lernziele": Kurznummer, Wortlaut mit Denkstufe, Stand und die
  * Mitschriften, in denen das Lernziel steht. Ein Klick öffnet die erste davon, sonst das Thema.
  */
-function Lernzielgruppen(props: { eintraege: InhaltEintrag[]; oeffnen: (eintrag: InhaltEintrag) => void }) {
+function Lernzielgruppen(props: { eintraege: InhaltEintrag[]; oeffnen: (eintrag: InhaltEintrag) => void; geloescht: () => void }) {
   const t = useT();
   const gruppen: { themaId: string; name: string; eintraege: InhaltEintrag[] }[] = [];
   for (const e of props.eintraege) {
@@ -404,27 +421,35 @@ function Lernzielgruppen(props: { eintraege: InhaltEintrag[]; oeffnen: (eintrag:
             if (!l) return null;
             const drin = l.mitschriften.length > 0;
             return (
-              <button
-                key={e.id}
-                type="button"
-                className="lernziel-zeile"
-                onClick={() => {
-                  props.oeffnen(e);
-                }}
-              >
-                <span className="lernziel-nr">{l.kurznummer}</span>
-                <span className="lernziel-text">
-                  <span>{e.titel}</span>
-                  <span className="lernziel-stufe">{t(`lernziele.denkstufe.${l.denkstufe}`)}</span>
-                </span>
-                <span className={`stand stand-${l.stand}`}>{t(`stand.${l.stand}`)}</span>
-                <span className={drin ? "lernziel-mitschrift drin" : "lernziel-mitschrift"}>
-                  {drin ? <Icon name="description" groesse={16} /> : <span aria-hidden="true">–</span>}
-                  <span className="lernziel-mitschrift-namen">
-                    {drin ? l.mitschriften.map((m) => m.name).join(", ") : t("inhalte.lernziele.keine_mitschrift")}
+              <div key={e.id} className="lernziel-zeile-mit">
+                <button
+                  type="button"
+                  className="lernziel-zeile"
+                  onClick={() => {
+                    props.oeffnen(e);
+                  }}
+                >
+                  <span className="lernziel-nr">{l.kurznummer}</span>
+                  <span className="lernziel-text">
+                    <span>{e.titel}</span>
+                    <span className="lernziel-stufe">{t(`lernziele.denkstufe.${l.denkstufe}`)}</span>
                   </span>
-                </span>
-              </button>
+                  <span className={`stand stand-${l.stand}`}>{t(`stand.${l.stand}`)}</span>
+                  <span className={drin ? "lernziel-mitschrift drin" : "lernziel-mitschrift"}>
+                    {drin ? <Icon name="description" groesse={16} /> : <span aria-hidden="true">–</span>}
+                    <span className="lernziel-mitschrift-namen">
+                      {drin ? l.mitschriften.map((m) => m.name).join(", ") : t("inhalte.lernziele.keine_mitschrift")}
+                    </span>
+                  </span>
+                </button>
+                <Loeschen
+                  nurIcon
+                  frage="lernziel.loeschen_frage"
+                  werte={{ kurz: l.kurznummer }}
+                  loeschen={() => lernzielLoeschen(e.id)}
+                  geloescht={props.geloescht}
+                />
+              </div>
             );
           })}
         </section>
@@ -535,7 +560,7 @@ function Quellentabelle(props: {
  * Eine Session als Karte wie die Mitschriften (Ticket 157): Name, Status wie dort, Thema und Datum, "Öffnen". "Öffnen"
  * zeigt die Session.
  */
-function Sessionkarte(props: { eintrag: InhaltEintrag; oeffnen: (eintrag: InhaltEintrag) => void }) {
+function Sessionkarte(props: { eintrag: InhaltEintrag; oeffnen: (eintrag: InhaltEintrag) => void; geloescht: () => void }) {
   const t = useT();
   const { sprache } = useSprache();
   const s = props.eintrag.session;
@@ -558,6 +583,7 @@ function Sessionkarte(props: { eintrag: InhaltEintrag; oeffnen: (eintrag: Inhalt
         >
           {t("inhalte.oeffnen")}
         </button>
+        <SessionLoeschen id={props.eintrag.id} geloescht={props.geloescht} />
       </div>
     </li>
   );
@@ -600,6 +626,7 @@ function Diagrammraster(props: {
   eintraege: InhaltEintrag[];
   oeffnen: (eintrag: InhaltEintrag) => void;
   gespeichert: () => void;
+  geloescht: () => void;
 }) {
   const t = useT();
   if (props.eintraege.length === 0) return <p className="leise">{t("inhalte.nichts")}</p>;
@@ -634,6 +661,10 @@ function Diagrammraster(props: {
               >
                 {t("inhalte.oeffnen")}
               </button>
+              {/* Ticket 654: Was nur im Chat oder in einer Mitschrift steht, hat keinen eigenen Eintrag zum Löschen. */}
+              {d.gespeichert && (
+                <Loeschen nurIcon frage="diagramm.loeschen_frage" loeschen={() => inPapierkorbLegen("diagramm", e.id)} geloescht={props.geloescht} />
+              )}
             </div>
           </li>
         );

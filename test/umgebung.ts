@@ -1,3 +1,4 @@
+import type { LokaleUmschrift } from "../src/server/umschrift-lokal";
 import type { Handyfotos, Handyweg } from "../src/server/handyfoto";
 import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
@@ -25,7 +26,7 @@ import {
   type Modellkatalog,
   type Preis,
 } from "../src/server/gateway";
-import type { Anbieter } from "../src/shared/schemas";
+import type { Anbieter, MeldungEntwicklung } from "../src/shared/schemas";
 import { kontoAnlegen } from "../src/server/konto";
 import { entscheiderFest, entscheiderMitLehrmodell, type Entscheider, type Einordnung } from "../src/server/entscheider";
 import type { FundstellenEntscheider } from "../src/server/quellenpruefung";
@@ -174,6 +175,8 @@ export interface LimitWahl {
   vertrauterVermittler?: string;
   /** Ticket 393: Attrappe für den Abruf eines iCal-Links. Ohne Angabe ist kein Link erreichbar. */
   kalenderAbruf?: (link: string) => Promise<string>;
+  /** Ticket 663: Attrappe für Meldungen an die Entwicklung. Ohne Angabe ist turned.ch nicht erreichbar. */
+  anEntwicklung?: (m: MeldungEntwicklung) => Promise<boolean>;
   /**
    * Woher das Gateway Preise und Fähigkeiten nimmt. Ohne Angabe nennt es für jedes Modell `TESTPREIS`
    * und weder strukturierte Ausgabe noch Werkzeuge, Ton wie im Testkatalog, als Grenzen die von Claude Opus 5.5 laut Katalog.
@@ -212,6 +215,8 @@ export interface LimitWahl {
   chatgpt?: { fetch: typeof globalThis.fetch; baseUrl?: string; jetzt?: () => number };
   /** Ticket 634: nachgestellter Modellserver. `nutzbar` falsch: Turned läuft nicht lokal. */
   lokal?: { fetch: typeof globalThis.fetch; nutzbar?: boolean };
+  /** Ticket 662: Umschrift auf diesem Computer. Ohne Angabe läuft Turned nicht lokal. */
+  lokaleUmschrift?: LokaleUmschrift;
   /** Ticket 202: Attrappe der API von Jev für `jev` und den Prüfaufruf eines Jev-Schlüssels. Ohne Angabe scheitert jeder Aufruf. */
   jev?: typeof globalThis.fetch;
   /**
@@ -464,6 +469,7 @@ function umgebungAuf(
     dienstschluessel,
     diensteVonTurned: dienste,
     umschreiber,
+    lokaleUmschrift: limit.lokaleUmschrift ?? null,
     websuche,
     entscheider: entscheiderWaehlen(limit.entscheider, gateway, db),
     bedeutung,
@@ -476,6 +482,7 @@ function umgebungAuf(
     ...(limit.handyweg ? { handyweg: limit.handyweg } : {}),
     ...(limit.jetzt ? { jetzt: limit.jetzt } : {}),
     kalenderAbruf: limit.kalenderAbruf ?? (() => Promise.reject(new KalenderAbrufFehler("nicht_erreichbar"))),
+    anEntwicklung: limit.anEntwicklung ?? (() => Promise.resolve(false)),
   });
   const verbindungenSchliessen = async () => {
     await Promise.all([db.schliessen(), anmeldung.schliessen()]);
@@ -542,6 +549,9 @@ export async function personMitPasswort(u: Umgebung, benutzername: string): Prom
     body: { neuesPasswort: passwort, sprache: "de", zustimmungen: { nutzungsbedingungen: true, datenschutz: true } },
   });
   if (erster.status !== 204) throw new Error(`Erster Login gab ${String(erster.status)}`);
+  // Ticket 658: Neue Konten schreiben automatisch in die Mitschrift. Das kostet nach jeder Bewertung einen Modellaufruf, für
+  // den die Aufnahmen der meisten Tests keine Antwort haben. Tests zur Mitschrift schalten es selbst ein.
+  await u.anfrage("/api/ich", { cookie, methode: "PATCH", body: { mitschriftAutomatisch: false } });
   return { cookie, passwort };
 }
 

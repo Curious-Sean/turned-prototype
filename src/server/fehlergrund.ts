@@ -115,6 +115,7 @@ export function grundAus(fehler: unknown): Fehlergrund {
   if (name === "BilderAbgelehnt" || name === "FormFehler") return grund("anbieter", wortlautVon(fehler));
   if (name === "WebsucheFehler") return grund("websuche", wortlautVon(fehler));
   if (name === "DeepgramFehler") return grund("spracherkennung", wortlautVon(fehler), { quelle: "Deepgram" });
+  if (name === "UmschriftFehler") return grund("spracherkennung", wortlautVon(fehler));
   if (name === "CohereFehler") return grund("anbieter", wortlautVon(fehler), { quelle: "Cohere" });
   if (ohneVerbindung(fehler)) return grund("netz", wortlautVon(fehler));
   return grund("turned", wortlautVon(fehler));

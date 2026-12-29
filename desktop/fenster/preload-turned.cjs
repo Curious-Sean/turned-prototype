@@ -1,4 +1,5 @@
-// Der einzige Zugang des Fensters mit Turned zu Electron: die Erinnerung (Ticket 611) und das Aktualisieren (Ticket 633).
+// Der einzige Zugang des Fensters mit Turned zu Electron: die Erinnerung (Ticket 611), das Aktualisieren (Ticket 633)
+// und die Sicherung (Ticket 660).
 // haupt.ts prüft Absender und Werte.
 const { contextBridge, ipcRenderer } = require("electron");
 
@@ -17,4 +18,12 @@ contextBridge.exposeInMainWorld("turnedAktualisierung", {
     ipcRenderer.on("aktualisierung", hoerer);
     return () => { ipcRenderer.off("aktualisierung", hoerer); };
   },
+});
+
+contextBridge.exposeInMainWorld("turnedSicherung", {
+  lesen: () => ipcRenderer.invoke("sicherung-lesen"),
+  ordnerWaehlen: () => ipcRenderer.invoke("sicherung-ordner"),
+  erinnern: (an) => ipcRenderer.invoke("sicherung-erinnern", an === true),
+  spaeter: () => ipcRenderer.invoke("sicherung-spaeter"),
+  sichern: (passwort) => ipcRenderer.invoke("sicherung-sichern", String(passwort)),
 });

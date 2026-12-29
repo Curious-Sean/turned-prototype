@@ -1366,6 +1366,48 @@
       "when": 1798495424699,
       "tag": "0194_sparkling_otto_octavius",
       "breakpoints": true
+    },
+    {
+      "idx": 195,
+      "version": "7",
+      "when": 1798535572997,
+      "tag": "0195_tidy_gideon",
+      "breakpoints": true
+    },
+    {
+      "idx": 196,
+      "version": "7",
+      "when": 1798537531607,
+      "tag": "0196_demonic_madrox",
+      "breakpoints": true
+    },
+    {
+      "idx": 197,
+      "version": "7",
+      "when": 1798545870524,
+      "tag": "0197_silly_sprite",
+      "breakpoints": true
+    },
+    {
+      "idx": 198,
+      "version": "7",
+      "when": 1798547183057,
+      "tag": "0198_wide_captain_midlands",
+      "breakpoints": true
+    },
+    {
+      "idx": 199,
+      "version": "7",
+      "when": 1798548706844,
+      "tag": "0199_bizarre_winter_soldier",
+      "breakpoints": true
+    },
+    {
+      "idx": 200,
+      "version": "7",
+      "when": 1798558843289,
+      "tag": "0200_aspiring_mandrill",
+      "breakpoints": true
     }
   ]
 }

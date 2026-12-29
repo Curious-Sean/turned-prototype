@@ -39,6 +39,8 @@ interface Hinweis {
   id: HinweisId;
   /** Die Stelle, auf die der Hinweis zeigt. Das erste sichtbare Element zählt. */
   ziel: string[];
+  /** Ticket 647: Fehlt die Stelle auf dieser Seite, umrandet der Durchgang, worüber die Person zu ihr kommt. */
+  weg?: string[];
   /** Erst wenn diese Hinweise gesehen sind. So kommt nicht alles am ersten Tag. */
   nach?: Hinweis["id"][];
   /** Nur wenn das zusätzlich stimmt, etwa nur in einer Session. */
@@ -59,6 +61,14 @@ const leerImFokus = (sel: string) => () => {
   return el instanceof HTMLInputElement && el.matches(sel) && el.value === "";
 };
 
+const PLUS = '[data-tour="neu"]';
+const MENUE = '.kopf [data-demo="leiste"]';
+const KASTEN = "main:not(.themenseite) .startkasten";
+/** Von einer anderen Seite zur Übersicht. */
+const LOGO = `body:not(:has(${UEBERSICHT})) .kopf .marke`;
+/** Ticket 647: der Weg in eine Session, auf der Übersicht wie auf der Themenseite. */
+const IN_SESSION = [".startkasten .start-haupt", ".startkasten .start-neue-session", ".startkasten .rund", PLUS];
+
 export const HINWEISE: Hinweis[] = [
   {
     id: "thema",
@@ -67,22 +77,22 @@ export const HINWEISE: Hinweis[] = [
     ziel: [".startkasten .start-haupt", ".startkasten .reiter-plus", ".startkasten .start-neue-session", 'body:not(:has(.startkasten)) [data-tour="neu"]'],
     wenn: () => da(UEBERSICHT),
   },
-  { id: "lernziele", ziel: ['[data-tour="lernziele"]'] },
-  { id: "plan", ablauf: "plan", ziel: ['[data-tour="plan"]'] },
-  { id: "session", ablauf: "kurz", ziel: ['[data-tour="neue-session"]'] },
-  { id: "antwort", ziel: [".schritt .zug-form .sicher-regler"] },
-  { id: "beleg", ziel: ["button.beleg:not([disabled])"] },
-  { id: "abschliessen", ziel: [".pomodoro-kopf"], nach: ["antwort"], wenn: () => da(".schritt") },
-  { id: "wiederholen", ablauf: "morgen", ziel: ['[data-hinweis="wiederholen"]'] },
-  { id: "gross", ziel: ['main:not(.themenseite) .startkasten [data-tour="gross"]'], wenn: () => da("[data-nur-spaeter]") },
-  { id: "filter", ziel: ['[data-hinweis="filter"]'] },
-  { id: "termin", ziel: ['[data-hinweis="termin"]'] },
-  { id: "ordner", ziel: ['[data-hinweis="ordner"]'] },
-  { id: "elearning", ziel: [".gemeinsam-knopf"], wenn: () => da("[data-eigenes-thema-gelernt]") },
+  { id: "lernziele", ziel: ['[data-tour="lernziele"]'], weg: [PLUS] },
+  { id: "plan", ablauf: "plan", ziel: ['[data-tour="plan"]'], weg: [".themenkarte", PLUS] },
+  { id: "session", ablauf: "kurz", ziel: ['[data-tour="neue-session"]'], weg: IN_SESSION },
+  { id: "antwort", ziel: [".schritt .zug-form .sicher-regler"], weg: IN_SESSION },
+  { id: "beleg", ziel: ["button.beleg:not([disabled])"], weg: IN_SESSION },
+  { id: "abschliessen", ziel: [".pomodoro-kopf"], weg: IN_SESSION, nach: ["antwort"], wenn: () => da(".schritt") },
+  { id: "wiederholen", ablauf: "morgen", ziel: ['[data-hinweis="wiederholen"]'], weg: [KASTEN, LOGO] },
+  { id: "gross", ziel: ['main:not(.themenseite) .startkasten [data-tour="gross"]'], weg: [KASTEN, LOGO], wenn: () => da("[data-nur-spaeter]") },
+  { id: "filter", ziel: ['[data-hinweis="filter"]'], weg: [`${KASTEN} .liste-knoepfe`, KASTEN, LOGO] },
+  { id: "termin", ziel: ['[data-hinweis="termin"]'], weg: [".termine .kasten-plus", ".themenkarte", PLUS] },
+  { id: "ordner", ziel: ['[data-hinweis="ordner"]'], weg: [MENUE] },
+  { id: "elearning", ziel: [".gemeinsam-knopf"], weg: [LOGO], wenn: () => da("[data-eigenes-thema-gelernt]") },
   // Ticket 564: Ohne Socke ist das Symbol grau (`leer`), ist "Turny strickt" aus, fehlt es.
-  { id: "gluecksrad", ziel: ["main:not(.themenseite) .rad-knopf:not(.leer)"] },
-  { id: "lernsuche", ablauf: "unterwegs", ziel: [SUCHE_UEBERSICHT], wenn: leerImFokus(SUCHE_UEBERSICHT), leise: true },
-  { id: "suche", ablauf: "nachschlagen", ziel: [SUCHE_LEISTE], wenn: leerImFokus(SUCHE_LEISTE), leise: true },
+  { id: "gluecksrad", ziel: ["main:not(.themenseite) .rad-knopf:not(.leer)"], weg: [".rad-knopf", LOGO] },
+  { id: "lernsuche", ablauf: "unterwegs", ziel: [SUCHE_UEBERSICHT], weg: [LOGO], wenn: leerImFokus(SUCHE_UEBERSICHT), leise: true },
+  { id: "suche", ablauf: "nachschlagen", ziel: [SUCHE_LEISTE], weg: [MENUE], wenn: leerImFokus(SUCHE_LEISTE), leise: true },
 ];
 
 const GESEHEN = "turned-hinweise";
@@ -243,9 +253,27 @@ function unterPomodoro(el: Element): boolean {
   });
 }
 
+/**
+ * Ticket 647: Liegt die Stelle zuoberst? Das gilt für jede Überlagerung, auch für den vergrösserten Plan, und für
+ * Stellen, die aus ihrem Kasten gerollt sind. Von fünf Punkten müssen drei frei sein, damit eine Ecke nicht entscheidet.
+ * Die Karte des Hinweises selbst zählt nicht, Ring und Abdunkeln fangen keine Klicks und fehlen in der Liste ohnehin.
+ */
+function obenauf(el: Element): boolean {
+  const r = el.getBoundingClientRect();
+  const [l, o] = [Math.max(0, r.left), Math.max(0, r.top)];
+  const [b, h] = [Math.min(window.innerWidth, r.right) - l, Math.min(window.innerHeight, r.bottom) - o];
+  // Ein schmaler Rest am Rand des Fensters genügt nicht: Dort sähe die Person den Rahmen kaum.
+  if (b < Math.min(r.width, 48) * 0.7 || h < Math.min(r.height, 48) * 0.7) return false;
+  const frei = ([[0.5, 0.5], [0.15, 0.2], [0.85, 0.2], [0.15, 0.8], [0.85, 0.8]] as const).filter(([x, y]) => {
+    const oberstes = document.elementsFromPoint(l + b * x, o + h * y).find((e) => !e.closest(".hinweis-karte"));
+    return oberstes !== undefined && el.contains(oberstes);
+  });
+  return frei.length >= 3;
+}
+
 /** Liegt ein anderes Fenster über der Seite, zählt nur eine Stelle in diesem Fenster. */
 function verdeckt(el: Element): boolean {
-  if (unterPomodoro(el)) return true;
+  if (unterPomodoro(el) || !obenauf(el)) return true;
   const fenster = [...document.querySelectorAll('[aria-modal="true"]')];
   if (fenster.length === 0) return false;
   return !fenster.some((f) => f.contains(el));
@@ -320,9 +348,9 @@ export function Hinweise() {
       if (hinweis) {
         const el = zielElement(hinweis);
         const r = el ? rechteck(el) : null;
-        // Verschwindet die Stelle, etwa weil die Person die Ansicht wechselt, oder klappt das Pomodoro-Fenster über ihr auf,
-        // wartet der Hinweis auf ihr nächstes freies Erscheinen.
-        if (!r || !el || unterPomodoro(el) || demoLaeuft()) {
+        // Verschwindet die Stelle, etwa weil die Person die Ansicht wechselt, oder legt sich etwas über sie, wartet
+        // der Hinweis auf ihr nächstes freies Erscheinen.
+        if (!r || !el || verdeckt(el) || demoLaeuft()) {
           setHinweis(null);
           return;
         }
@@ -439,7 +467,7 @@ export function Hinweise() {
   // Ticket 564: Ein leiser Hinweis steht rechts neben dem Feld, wenn dort Platz ist, damit die Treffer darunter frei bleiben.
   const rechts = hinweis.leise === true && ziel.x + ziel.w + 10 + breite + 8 < W;
   const links = rechts ? ziel.x + ziel.w + 10 : Math.max(8, Math.min(ziel.x, W - breite - 8));
-  const lage = rechts ? { top: ziel.y } : unten ? { top: ziel.y + ziel.h + 10 } : { bottom: H - ziel.y + 10 };
+  const lage = rechts ? { top: ziel.y } : unten ? { top: ziel.y + ziel.h + 10 } : { bottom: ziel.y > 210 ? H - ziel.y + 10 : 16 };
 
   return (
     <>
@@ -480,30 +508,55 @@ export function Hinweise() {
   );
 }
 
-/** Die Stelle, wenn sie jetzt frei sichtbar ist, sonst null. */
-function sichtbareStelle(h: Hinweis): Rechteck | null {
-  const el = zielElement(h);
-  return el && !verdeckt(el) ? rechteck(el) : null;
+interface Ort {
+  rahmen: Rechteck;
+  /** Die Stelle selbst, nicht der Weg dorthin. */
+  selbst: boolean;
+}
+
+/** Was der Durchgang umrandet: die Stelle, wenn sie jetzt frei sichtbar ist, sonst den Weg dorthin. */
+function sichtbarerOrt(h: Hinweis): Ort | null {
+  for (const sel of [...h.ziel, ...(h.weg ?? [])]) {
+    for (const el of [...document.querySelectorAll(sel)].reverse()) {
+      const rahmen = rechteck(el);
+      if (rahmen && !verdeckt(el)) return { rahmen, selbst: h.ziel.includes(sel) };
+    }
+  }
+  return null;
+}
+
+/** Ticket 647: Liegt die Stelle ausserhalb des Fensters, rollt die Seite zu ihr. */
+function hinrollen(h: Hinweis) {
+  for (const sel of [...h.ziel, ...(h.weg ?? [])]) {
+    const el = [...document.querySelectorAll(sel)].reverse().find((e) => e.getClientRects().length > 0);
+    if (!el) continue;
+    const r = el.getBoundingClientRect();
+    if (r.top < 60 || r.bottom > window.innerHeight) el.scrollIntoView({ block: r.height < window.innerHeight / 2 ? "center" : "start" });
+    return;
+  }
 }
 
 /**
  * Ticket 495: ein Hinweis im Durchgang. Ist seine Stelle gerade sichtbar, ist sie umrandet wie beim gewöhnlichen Hinweis.
- * Sonst steht die Karte in der Mitte und sagt, wo oder ab wann es die Funktion gibt. Gezeigt heisst gesehen.
+ * Sonst ist der Weg dorthin umrandet, und die Karte sagt, wo oder ab wann es die Funktion gibt (Ticket 647). Gibt es auf
+ * dieser Seite auch den Weg nicht, steht sie in der Mitte. Gezeigt heisst gesehen.
  */
 function Durchgang(props: { hinweis: Hinweis; letzter: boolean; weiter: () => void; schliessen: () => void }) {
   const t = useT();
   const { hinweis } = props;
-  const [ziel, setZiel] = useState<Rechteck | null>(() => sichtbareStelle(hinweis));
+  const [ort, setOrt] = useState<Ort | null>(() => sichtbarerOrt(hinweis));
+  const ziel = ort?.rahmen;
   const karte = useRef<HTMLDivElement>(null);
   const schliessen = useRef(props.schliessen);
   schliessen.current = props.schliessen;
 
   useEffect(() => {
     alsGesehen(hinweis.id);
+    hinrollen(hinweis);
     // Die Seitenleiste schliesst eben erst, und die Seite kann scrollen: Die Stelle folgt.
     const takt = window.setInterval(() => {
-      const r = sichtbareStelle(hinweis);
-      setZiel((alt) => (JSON.stringify(alt) === JSON.stringify(r) ? alt : r));
+      const r = sichtbarerOrt(hinweis);
+      setOrt((alt) => (JSON.stringify(alt) === JSON.stringify(r) ? alt : r));
     }, 150);
     return () => {
       window.clearInterval(takt);
@@ -537,7 +590,7 @@ function Durchgang(props: { hinweis: Hinweis; letzter: boolean; weiter: () => vo
   const lage = ziel
     ? {
         left: Math.max(8, Math.min(ziel.x, W - breite - 8)),
-        ...(ziel.y + ziel.h + 200 < H ? { top: ziel.y + ziel.h + 10 } : { bottom: H - ziel.y + 10 }),
+        ...(ziel.y + ziel.h + 200 < H ? { top: ziel.y + ziel.h + 10 } : { bottom: ziel.y > 210 ? H - ziel.y + 10 : 16 }),
       }
     : { left: (W - breite) / 2, top: "50%", transform: "translateY(-50%)" };
   const titel = t(`hinweis.${hinweis.id}.titel` as Schluessel);
@@ -554,7 +607,7 @@ function Durchgang(props: { hinweis: Hinweis; letzter: boolean; weiter: () => vo
             <b>{titel}: </b>
             {t(`hinweis.${hinweis.id}.text` as Schluessel)}
           </p>
-          {!ziel && <p className="hinweis-wo">{t(`hinweis.${hinweis.id}.wo` as Schluessel)}</p>}
+          {!ort?.selbst && <p className="hinweis-wo">{t(`hinweis.${hinweis.id}.wo` as Schluessel)}</p>}
         </div>
         {hinweis.ablauf && <AblaufLink ablauf={hinweis.ablauf} text="ablauf.ansehen" className="link hinweis-ablauf" />}
         <div className="hinweis-fuss">

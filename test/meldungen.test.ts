@@ -2,7 +2,7 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { administratorMachen } from "../src/server/konto";
 import { meldungAnhaengeAufraeumen } from "../src/server/meldungen";
-import { meldungLeserSchema, meldungenSchema } from "../src/shared/schemas";
+import { meldungLeserSchema, meldungenSchema, type MeldungEntwicklung } from "../src/shared/schemas";
 import { pdfBauen } from "./pdf";
 import { pngBauen } from "./png";
 import { alleEreignisse, personAnmelden, umgebungErstellen, type Umgebung, turnyFragen } from "./umgebung";
@@ -10,8 +10,10 @@ import { alleEreignisse, personAnmelden, umgebungErstellen, type Umgebung, turny
 // Ticket 72: Meldungen aus dem Feedback-Fenster gehen anonym an den Gründer. Nur der Administrator liest sie.
 
 let u: Umgebung;
+/** Ticket 663: was an turned.ch ginge. Die erste Meldung kommt an, die zweite nicht. */
+const entwicklung: MeldungEntwicklung[] = [];
 beforeAll(async () => {
-  u = await umgebungErstellen(["hallo.sse"]);
+  u = await umgebungErstellen(["hallo.sse"], undefined, { anEntwicklung: (m) => Promise.resolve(entwicklung.push(m) === 1) });
 });
 afterAll(async () => {
   await u.schliessen();
@@ -222,4 +224,17 @@ describe("Ticket 367: Meldungen löschen", () => {
     expect(anhang(grenzfall)).toBeNull();
     expect(anhang(jung)).not.toBeNull();
   });
+});
+
+test("an die Entwicklung geht genau der gesendete Text, nichts zur Person; kommt er nicht an, sagt es der Server (Ticket 663)", async () => {
+  const cookie = await personAnmelden(u, "entwicklungsmelder");
+  const meldung = { text: "Die Suche ist langsam.\nFassung: 0.5.0", fassung: "0.5.0", code: "" };
+  const senden = (body: object) => u.anfrage("/api/meldungen/entwicklung", { cookie, body });
+  expect((await senden(meldung)).status).toBe(204);
+  expect(entwicklung).toEqual([meldung]);
+  const zweite = await senden(meldung);
+  expect(zweite.status).toBe(502);
+  expect(await zweite.json()).toMatchObject({ code: "entwicklung_nicht_erreicht" });
+  expect((await senden({ ...meldung, text: " " })).status).toBe(400);
+  expect((await u.anfrage("/api/meldungen/entwicklung", { body: meldung })).status).toBe(401);
 });

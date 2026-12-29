@@ -53,15 +53,12 @@ test("Neues Thema mit Material: das Dokument steht danach auf der Themenseite", 
   await dialog.getByRole("button", { name: de["neues_thema.weiter"] }).click();
   await dialog.getByRole("button", { name: de["neues_thema.weiter"] }).click();
 
-  // Turny ist im Browser-Test nicht erreichbar. Der Vorschlag bleibt leer, das Dokument zählt hier allein.
-  await page.route("**/lernziele/vorschlag", (route) => route.fulfill({ json: [] }));
-
   await dialog.getByLabel(de["neues_thema.material_datei"]).setInputFiles(SKRIPT);
   await dialog.getByRole("button", { name: de["neues_thema.weiter"] }).click();
   await expect(dialog.getByRole("alert")).toHaveText(de["neues_thema.nicht_vertraulich_fehlt"]);
   await dialog.getByRole("checkbox", { name: de["zustimmung.nicht_vertraulich.text"] }).check();
   await dialog.getByRole("button", { name: de["neues_thema.weiter"] }).click();
-  await expect(dialog.getByText(de["lernziele.aus_datei"].replace("{datei}", "skript.pdf"))).toBeVisible();
+  await expect(dialog.getByRole("button", { name: de["neue_session.vorschlagen"] })).toBeVisible();
   await dialog.getByRole("button", { name: de["neues_thema.anlegen"] }).click();
 
   await expect(dialog).toBeHidden();

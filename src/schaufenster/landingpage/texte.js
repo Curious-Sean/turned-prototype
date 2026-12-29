@@ -1,9 +1,10 @@
 // Alle Texte der Landingpage, deutsch und englisch. Was hier steht, gilt am Computer und am Handy.
 // buecher: t steht auf dem Rücken, k sind die Kapitel: z ist das Lesezeichen, t der Titel, a die linke und b die rechte Seite.
-// blasen: Titel und Rest der Sprechblase je Stockwerk, beim Archiv dazu die kurze Fassung für das Handy. werk: Pflichtnennung nach CC BY 4.0.
+// blasen: Titel und Rest der Sprechblase je Stockwerk. Der Rest klappt hinter "Mehr" auf, nur vor der Tür steht er offen da. werk: Pflichtnennung nach CC BY 4.0.
 
 // Ticket 625: die veröffentlichten Programmdateien, nur hier einzutragen. Ist eine Adresse leer, steht auf ihrem Knopf "Folgt bald".
-const DOWNLOAD = { version: '0.4.0', win: '', mac: '', intel: '' };
+const RELEASE = 'https://github.com/Curious-Sean/turned-prototype/releases/download/v0.5.0/';
+const DOWNLOAD = { version: '0.5.0', win: RELEASE + 'Turned-Setup-0.5.0.exe', mac: RELEASE + 'Turned-0.5.0-Mac-Apple-Chip.zip', intel: RELEASE + 'Turned-0.5.0-Mac-Intel.zip' };
 
 window.TEXTE = {
 de: {
@@ -26,11 +27,11 @@ de: {
   codeZettel: ['Code auf', 'GitHub'], stock: ['Lernraum', 'Hauptstock', 'Archiv', 'Keller'],
   werk: '<a href="https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100162" target="_blank" rel="noopener">"Meditation Impromptu 02", Kevin MacLeod</a>, <a href="https://creativecommons.org/licenses/by/4.0/deed.de" target="_blank" rel="noopener">CC BY 4.0</a>',
   blasen: {
-  tuer: ['Der KI-Tutor, der fragt statt antwortet.', '<p>Ich bin Turny. Mit mir lernst du aus deinen eigenen Unterlagen.</p><p>Im Paket ist Turned für deinen Computer.</p>'],
-  lernraum: ['Gelesen, aber nicht verstanden?', '<p>Du liest die Seite noch einmal, und sie bleibt unklar.</p><p>Komm einen Stock tiefer, dort zeige ich dir, wie ich dich beim Lernen unterstütze.</p>'],
-  hauptstock: ['Wir gehen es zusammen durch.', '<p>Ich stelle dir Fragen zu deinen Unterlagen. Kommst du nicht weiter, bekommst du einen Hinweis.</p><p>In den zwei Büchern steht mehr über Turned. Das Programm liegt einen Stock tiefer im Archiv.</p>'],
-  archiv: ['Das ist mein Archiv.', '<p>In den Boxen liegt Turned für deinen Computer, noch als Betaversion. Öffne die, die zu deinem Gerät passt.</p><p>In den Schubladen steht, was du vorher wissen solltest.</p>', '<p>In den Boxen liegt Turned, noch als Betaversion.</p>'],
-  keller: ['Der Code ist offen.', '<p>Turned ist Open Source. Drück auf den Server, dann siehst du den Quellcode.</p>'],
+  tuer: ['Willkommen bei Turned!', '<p>Ich bin Turny, dein KI-Tutor, der dich selbst denken lässt, nach dem Motto: Friction is the feature.</p><p>Lade die App herunter, damit ich dich beim Lernen deiner Unterlagen optimal unterstützen kann.</p>'],
+  lernraum: ['Du denkst, du verstehst das Gelernte?', '<p>Dann erklär es mir. Beim Erklären merkst du, wo noch Wissenslücken sind. Viele fragen sich erst kurz vor der Prüfung ab, und dann fehlt die Zeit, sie zu schliessen.</p><p>Komm einen Stock tiefer, dort zeige ich dir, wie ich dich beim Lernen unterstütze.</p>'],
+  hauptstock: ['Wir gehen deine Unterlagen zusammen durch:', '<p>Ich stelle dir Fragen und gebe dir einen Hinweis, wenn du nicht weiterkommst.</p><p>Mehr Informationen stehen in den zwei Büchern.</p><p>Das kostenlose Programm zum Herunterladen findest du einen Stock tiefer im Archiv.</p>'],
+  archiv: ['Hier bekommst du Turned.', '<p>Öffne die Box, welche zu deinem Gerät passt.</p><p>Mehr Informationen zu dieser Betaversion findest du in den Schubladen.</p>'],
+  keller: ['Turned ist Open Source', '<p>Jede Person kann den Code kostenlos nachlesen und herunterladen.</p><p>Klicke auf den Server, um zum Quellcode zu gelangen.</p>'],
 },
   archiv: {
     herunterladen: 'Herunterladen', boxAuf: 'Box öffnen', schliessen: 'Schliessen', beta: 'Beta', baldDa: 'Folgt bald',
@@ -43,16 +44,18 @@ de: {
       win: { name: 'Windows', titel: 'Turned für Windows', braucht: 'Windows 10 oder 11, 64-Bit-Prozessor von Intel oder AMD, rund 2 GB freier Platz.', dateien: [['win', 'Herunterladen']],
         warnung: 'Windows warnt vor dem Programm, weil es keine Signatur hat. Eine Signatur ist ein bezahlter Nachweis, von wem ein Programm stammt.',
         schritte: [`Öffne die Datei <b>Turned-Setup-${DOWNLOAD.version}.exe</b>.`, 'Windows zeigt "Der Computer wurde durch Windows geschützt". Klick auf "Weitere Informationen", dann auf "Trotzdem ausführen".', 'Klick auf "Installieren" und am Ende auf "Fertig". Turned öffnet sich, wenn du das Häkchen stehen lässt.', 'Erstelle dein Konto. Turned zeigt dir einmal ein Startpasswort, kopiere es.', 'Verbinde ein Sprachmodell: dein Claude-Abo, dein ChatGPT-Abo oder einen API-Schlüssel.'] },
-      mac: { name: 'Mac', titel: 'Turned für Mac', braucht: 'macOS 13 oder neuer, rund 2 GB freier Platz. Dieses Programm hat noch niemand auf einem Mac geprüft.', dateien: [['mac', 'Herunterladen für Apple-Chip'], ['intel', 'Für Intel-Prozessor']],
-        warnung: 'macOS blockiert das Programm beim ersten Öffnen, weil Apple es nicht geprüft hat. Für diese Prüfung braucht es ein bezahltes Konto bei Apple. Welchen Chip dein Mac hat, steht im Apple-Menü unter "Über diesen Mac".',
+      mac: { name: 'Mac', titel: 'Turned für Mac', braucht: 'macOS 13 oder neuer, rund 2 GB freier Platz. Dieses Programm hat noch niemand auf einem Mac geprüft.', dateien: [['mac', 'Herunterladen für Apple-Chip'], ['intel', 'Herunterladen für Intel']],
+        // Ticket 640: Woran man erkennt, welche Datei passt. Je Datei die Zeile, wie macOS sie zeigt.
+        chip: { frage: 'Welchen Mac hast du?', weg: 'Klick auf deinem Mac oben links auf den Apfel, dann auf "Über diesen Mac". Steht dort Apple oder Intel?', fenster: 'Über diesen Mac', zeilen: [['Chip', 'Apple', 'M2'], ['Prozessor', 'Intel', 'Core i5']] },
+        warnung: 'macOS blockiert das Programm beim ersten Öffnen, weil Apple es nicht geprüft hat. Für diese Prüfung braucht es ein bezahltes Konto bei Apple.',
         schritte: ['Entpacke die Datei und zieh "Turned" in den Ordner "Programme".', 'Öffne Turned einmal. macOS blockiert es. Schliess die Meldung, ohne das Programm in den Papierkorb zu legen.', 'Öffne "Systemeinstellungen", "Datenschutz & Sicherheit" und klick bei Turned auf "Dennoch öffnen".', 'Erstelle dein Konto. Turned zeigt dir einmal ein Startpasswort, kopiere es.', 'Verbinde ein Sprachmodell: dein Claude-Abo, dein ChatGPT-Abo oder einen API-Schlüssel.'] },
     },
     // Was für alle Geräte gilt. Was nur ein Gerät betrifft, steht oben in seiner Box, nichts steht doppelt.
     faecher: [
       ['Betaversion', `<p>Turned ${DOWNLOAD.version} ist noch in Entwicklung. Es kann Fehler haben, und Abläufe können sich ändern.</p>`],
-      ['KI-Zugang', '<p>Turny braucht ein Sprachmodell, also die KI, die antwortet. Du wählst einen von drei Zugängen:</p><ul><li><b>Claude-Abo.</b> Turned nutzt dein Abo über Claude Code, ein Programm von Anthropic. Fehlt es auf deinem Computer, lädt Turned es auf Wunsch. Du meldest dich bei Anthropic an, Turned sieht deine Anmeldung nicht. Ob Anthropic diese Nutzung in fremden Programmen erlaubt, ist nicht klar geregelt. Im schlimmsten Fall sperrt Anthropic dein Konto.</li><li><b>ChatGPT-Abo.</b> Du meldest dich mit deinem ChatGPT-Konto bei OpenAI an, und der Verbrauch zählt zu deinem Abo. Dieser Zugang ist mit einem echten Abo noch nicht getestet.</li><li><b>API-Schlüssel.</b> Das ist ein Passwort, das du bei einem Anbieter wie Anthropic, OpenAI, Google oder Mistral erstellst. Der Anbieter verrechnet dir den Verbrauch.</li></ul><p>Mikrofon, Websuche und die Suche nach Bedeutung brauchen auch mit einem Abo einen eigenen API-Schlüssel.</p>'],
+      ['KI-Zugang', '<p>Turny braucht ein Sprachmodell, also die KI, die antwortet. Du wählst einen von drei Zugängen:</p><ul><li><b>Claude-Abo.</b> Turned nutzt dein Abo über Claude Code, ein Programm von Anthropic. Fehlt es auf deinem Computer, lädt Turned es auf Wunsch. Du meldest dich bei Anthropic an, Turned sieht deine Anmeldung nicht. Ob Anthropic diese Nutzung in fremden Programmen erlaubt, ist nicht klar geregelt.</li><li><b>ChatGPT-Abo.</b> Du meldest dich mit deinem ChatGPT-Konto bei OpenAI an, und der Verbrauch zählt zu deinem Abo. Dieser Zugang ist mit einem echten Abo noch nicht getestet.</li><li><b>API-Schlüssel.</b> Das ist ein Passwort, das du bei einem Anbieter wie Anthropic, OpenAI, Google oder Mistral erstellst. Der Anbieter verrechnet dir den Verbrauch.</li></ul><p>Mikrofon, Websuche und die Suche nach Bedeutung brauchen auch mit einem Abo einen eigenen API-Schlüssel.</p>'],
       ['Deine Daten', '<p>Konto, Unterlagen und Lernstand liegen unverschlüsselt auf deinem Computer. Zum Antworten gehen Texte und Teile deiner Unterlagen an den KI-Anbieter, auch in die USA. Vertrauliches und Patientendaten gehören nicht hinein.</p>'],
-      ['Neue Versionen', '<p>Turned aktualisiert sich nicht von selbst. Du lädst die neue Datei und installierst sie wie beim ersten Mal, deine Daten bleiben.</p>'],
+      ['Neue Versionen', '<p><b>Windows:</b> Turned meldet eine neue Version. Nach deinem Klick installiert es sie und öffnet sich wieder.</p><p><b>Mac:</b> Turned meldet eine neue Version. Du lädst die Datei und ersetzt Turned im Ordner "Programme".</p><p>Deine Daten bleiben.</p>'],
     ],
   },
   buecher: [
@@ -90,11 +93,11 @@ en: {
   codeZettel: ['Code on', 'GitHub'], stock: ['Study', 'Main floor', 'Archive', 'Basement'],
   werk: '<a href="https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100162" target="_blank" rel="noopener">"Meditation Impromptu 02", Kevin MacLeod</a>, <a href="https://creativecommons.org/licenses/by/4.0/deed.en" target="_blank" rel="noopener">CC BY 4.0</a>',
   blasen: {
-  tuer: ['The AI tutor that asks instead of answering.', '<p>I am Turny. With me you learn from your own material.</p><p>The parcel contains Turned for your computer.</p>'],
-  lernraum: ['Read it, but did not get it?', '<p>You read the page again, and it is still unclear.</p><p>Come down one floor, there I will show you how I support you when you learn.</p>'],
-  hauptstock: ['We go through it together.', '<p>I ask you questions about your material. If you get stuck, you get a hint.</p><p>The two books tell you more about Turned. The program is one floor down in the archive.</p>'],
-  archiv: ['This is my archive.', '<p>The boxes contain Turned for your computer, still as a beta version. Open the one that fits your device.</p><p>The drawers tell you what you should know first.</p>', '<p>The boxes contain Turned, still as a beta version.</p>'],
-  keller: ['The code is open.', '<p>Turned is open source. Press the server to see the source code.</p>'],
+  tuer: ['Welcome to Turned!', '<p>I\'m Turny, your AI tutor that makes you think for yourself. My motto: Friction is the feature.</p><p>Download the app so I can give you the best support as you study your material.</p>'],
+  lernraum: ['Think you understand what you\'ve learned?', '<p>Then explain it to me. Explaining shows you where the gaps are. Many people only test themselves right before the exam, when there is no time left to close them.</p><p>Come down one floor and I\'ll show you how I support your learning.</p>'],
+  hauptstock: ['We\'ll go through your material together:', '<p>I ask you questions and give you a hint when you get stuck.</p><p>You\'ll find more information in the two books.</p><p>The free program to download is one floor down in the archive.</p>'],
+  archiv: ['Get Turned here.', '<p>Open the box that matches your device.</p><p>You\'ll find more about this beta version in the drawers.</p>'],
+  keller: ['Turned is open source', '<p>Anyone can read and download the code for free.</p><p>Click the server to go to the source code.</p>'],
 },
   archiv: {
     herunterladen: 'Download', boxAuf: 'Open the box', schliessen: 'Close', beta: 'Beta', baldDa: 'Coming soon',
@@ -107,15 +110,16 @@ en: {
       win: { name: 'Windows', titel: 'Turned for Windows', braucht: 'Windows 10 or 11, 64-bit processor from Intel or AMD, about 2 GB of free space.', dateien: [['win', 'Download']],
         warnung: 'Windows warns you about the program because it has no signature. A signature is a paid proof of who published a program.',
         schritte: [`Open the file <b>Turned-Setup-${DOWNLOAD.version}.exe</b>.`, 'Windows shows "Windows protected your PC". Click "More info", then "Run anyway".', 'Click "Install" and at the end "Finish". Turned opens if you leave the tick.', 'Create your account. Turned shows you a start password once, copy it.', 'Connect a language model: your Claude plan, your ChatGPT plan or an API key.'] },
-      mac: { name: 'Mac', titel: 'Turned for Mac', braucht: 'macOS 13 or later, about 2 GB of free space. Nobody has tested this program on a Mac yet.', dateien: [['mac', 'Download for Apple chip'], ['intel', 'For Intel processor']],
-        warnung: 'macOS blocks the program the first time you open it, because Apple has not checked it. This check needs a paid account with Apple. The Apple menu shows which chip your Mac has, under "About This Mac".',
+      mac: { name: 'Mac', titel: 'Turned for Mac', braucht: 'macOS 13 or later, about 2 GB of free space. Nobody has tested this program on a Mac yet.', dateien: [['mac', 'Download for Apple chip'], ['intel', 'Download for Intel']],
+        chip: { frage: 'Which Mac do you have?', weg: 'On your Mac, click the apple at the top left, then "About This Mac". Does it say Apple or Intel?', fenster: 'About This Mac', zeilen: [['Chip', 'Apple', 'M2'], ['Processor', 'Intel', 'Core i5']] },
+        warnung: 'macOS blocks the program the first time you open it, because Apple has not checked it. This check needs a paid account with Apple.',
         schritte: ['Unpack the file and move "Turned" to the "Applications" folder.', 'Open Turned once. macOS blocks it. Close the message without moving the program to the Trash.', 'Open "System Settings", "Privacy & Security" and click "Open Anyway" next to Turned.', 'Create your account. Turned shows you a start password once, copy it.', 'Connect a language model: your Claude plan, your ChatGPT plan or an API key.'] },
     },
     faecher: [
       ['Beta version', `<p>Turned ${DOWNLOAD.version} is still in development. It can contain errors, and the way it works can change.</p>`],
-      ['AI access', '<p>Turny needs a language model, the AI that answers. You choose one of three ways:</p><ul><li><b>Claude plan.</b> Turned uses your plan through Claude Code, a program from Anthropic. If it is not on your computer, Turned downloads it when you ask for it. You sign in at Anthropic, Turned does not see your login. It is not clearly regulated whether Anthropic allows this use in third-party programs. In the worst case, Anthropic suspends your account.</li><li><b>ChatGPT plan.</b> You sign in at OpenAI with your ChatGPT account, and the usage counts towards your plan. This way has not been tested with a real plan yet.</li><li><b>API key.</b> This is a password that you create at a provider such as Anthropic, OpenAI, Google or Mistral. The provider charges you for the usage.</li></ul><p>The microphone, web search and search by meaning need their own API key, even with a plan.</p>'],
+      ['AI access', '<p>Turny needs a language model, the AI that answers. You choose one of three ways:</p><ul><li><b>Claude plan.</b> Turned uses your plan through Claude Code, a program from Anthropic. If it is not on your computer, Turned downloads it when you ask for it. You sign in at Anthropic, Turned does not see your login. It is not clearly regulated whether Anthropic allows this use in third-party programs.</li><li><b>ChatGPT plan.</b> You sign in at OpenAI with your ChatGPT account, and the usage counts towards your plan. This way has not been tested with a real plan yet.</li><li><b>API key.</b> This is a password that you create at a provider such as Anthropic, OpenAI, Google or Mistral. The provider charges you for the usage.</li></ul><p>The microphone, web search and search by meaning need their own API key, even with a plan.</p>'],
       ['Your data', '<p>Your account, material and learning progress are stored unencrypted on your computer. To answer, texts and parts of your material go to the AI provider, including in the USA. Confidential material and patient data do not belong in it.</p>'],
-      ['New versions', '<p>Turned does not update itself. You download the new file and install it as you did the first time, your data stays.</p>'],
+      ['New versions', '<p><b>Windows:</b> Turned tells you about a new version. After your click, it installs the version and opens again.</p><p><b>Mac:</b> Turned tells you about a new version. You download the file and replace Turned in "Applications".</p><p>Your data stays.</p>'],
     ],
   },
   buecher: [
@@ -141,7 +145,7 @@ window.TEXTFASSUNG = X => {
   const [tuer, ...stock] = [X.blasen.tuer, X.blasen.lernraum, X.blasen.hauptstock, X.blasen.archiv, X.blasen.keller], A = X.archiv;
   const html = `<h1>${X.titel}</h1>${tuer[1]}<p><a href="schaufenster.html">${X.zumSchaufenster}</a></p>`
     + stock.map(([titel, text]) => `<h2>${titel}</h2>${text}`).join('')
-    + Object.values(A.boxen).map(b => `<h2>${b.titel}</h2><p>${b.braucht}</p><p>${b.dateien.map(([d, name]) => DOWNLOAD[d] ? `<a href="${DOWNLOAD[d]}">${name}</a>` : `${name}: ${A.baldDa}`).join(', ')}</p><h3>${A.erstesMal}</h3><p>${b.warnung}</p><ol>${b.schritte.map(s => `<li>${s}</li>`).join('')}</ol>`).join('')
+    + Object.values(A.boxen).map(b => `<h2>${b.titel}</h2><p>${b.braucht}</p>${b.chip ? `<h3>${b.chip.frage}</h3><p>${b.chip.weg}</p>` : ''}<p>${b.dateien.map(([d, name]) => DOWNLOAD[d] ? `<a href="${DOWNLOAD[d]}">${name}</a>` : `${name}: ${A.baldDa}`).join(', ')}</p><h3>${A.erstesMal}</h3><p>${b.warnung}</p><ol>${b.schritte.map(s => `<li>${s}</li>`).join('')}</ol>`).join('')
     + A.faecher.map(([titel, text]) => `<h3>${titel}</h3>${text}`).join('')
     + X.buecher.map(b => `<h2>${b.t}</h2>` + b.k.map(k => `<h3>${k.t}${k.u ? ` (${k.u})` : ''}</h3>`
       + [...k.a, ...k.b].map(a => /^<(ul|ol)/.test(a) ? a : `<p>${a}</p>`).join('')).join('')).join('');

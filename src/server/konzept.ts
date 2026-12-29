@@ -1,6 +1,7 @@
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import { bewertungspunkt, konzept } from "./db/schema";
+import { besitzerInSession, besitzerSpalten, gehoert } from "./lernziel-besitz";
 import { sicherheitSchema, type Sicherheit, type Stand } from "../shared/schemas";
 
 // Konzepte, Ticket 17. Siehe 02-datenmodell.md, Tabelle konzept, und GLOSSARY.md, "Konzept" und "Fehlvorstellung".
@@ -31,21 +32,16 @@ export interface Konzept {
   fehlvorstellung: Fehlvorstellung | null;
 }
 
-function amOrt(ort: Ort) {
-  return ort.themaId === null
-    ? and(isNull(konzept.themaId), eq(konzept.sessionId, ort.sessionId))
-    : eq(konzept.themaId, ort.themaId);
-}
-
 /** Die IDs der Konzepte mit diesen Namen am Ort. Fehlende legt der Code an. */
 export async function konzepteFesthalten(tx: AppDb, ort: Ort, namen: string[]): Promise<Map<string, string>> {
   const eindeutig = [...new Set(namen)];
   if (eindeutig.length === 0) return new Map();
+  const besitzer = besitzerInSession(ort.sessionId, ort.themaId);
   const lesen = () =>
     tx
       .select({ id: konzept.id, name: konzept.name })
       .from(konzept)
-      .where(and(amOrt(ort), inArray(konzept.name, eindeutig)));
+      .where(and(gehoert(konzept, besitzer), inArray(konzept.name, eindeutig)));
   const da = await lesen();
   const fehlen = eindeutig.filter((n) => !da.some((k) => k.name === n));
   if (fehlen.length === 0) return new Map(da.map((k) => [k.name, k.id]));
@@ -54,8 +50,7 @@ export async function konzepteFesthalten(tx: AppDb, ort: Ort, namen: string[]): 
     .values(
       fehlen.map((name) => ({
         personId: ort.personId,
-        themaId: ort.themaId,
-        sessionId: ort.themaId === null ? ort.sessionId : null,
+        ...besitzerSpalten(besitzer),
         name,
       })),
     )

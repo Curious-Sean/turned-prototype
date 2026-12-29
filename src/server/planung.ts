@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { z } from "zod";
 import { and, asc, eq, inArray, isNotNull, isNull, sql, type SQL } from "drizzle-orm";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import { planung, planungThema, termin, thema } from "./db/schema";
@@ -19,6 +20,7 @@ import {
   type Fehler,
   type Planung,
   type PlanungTeil,
+  type Profil,
   type TerminArt,
   type TerminErledigt,
   type ZielGenauer,
@@ -35,6 +37,7 @@ const TEIL = {
   themaId: planungThema.themaId,
   themaName: thema.name,
   stunden: planungThema.stunden,
+  verteilung: planungThema.verteilung,
   zielErkennbar: planungThema.zielErkennbar,
   zielWichtig: planungThema.zielWichtig,
   zielNutzen: planungThema.zielNutzen,
@@ -109,6 +112,10 @@ export async function abgelaufeneTeileWeglegen(tx: AppDb, uhr: Tagesuhr): Promis
  */
 export async function terminErledigen(tx: AppDb, id: string, uhr: Tagesuhr): Promise<TerminErledigt | null> {
   await abgelaufeneTeileWeglegen(tx, uhr);
+  // Ticket 669: Seine Minuten zählen weiter für das Planungsziel seines Tages. Vor diesem Tag abgehakt zählt er nicht.
+  await tx.execute(sql`INSERT INTO plan_erledigt (person_id, planung_thema_id, datum, minuten)
+    SELECT person_id, planung_thema_id, datum, termin_minuten(termin) FROM termin
+    WHERE id = ${id} AND art = 'lerntermin' AND planung_thema_id IS NOT NULL AND datum <= ${kalendertag(uhr)}::date AND termin_minuten(termin) > 0`);
   const [weg] = await tx
     .delete(termin)
     .where(eq(termin.id, id))
@@ -141,7 +148,43 @@ async function planungsteilWiederherstellen(tx: AppDb, id: string, uhr: Tagesuhr
   return true;
 }
 
-async function planungLesen(tx: AppDb, uhr: Tagesuhr): Promise<Planung> {
+/**
+ * Ticket 661: geplante und gelernte Minuten je Tag und geplantem Thema, gerechnet in der Datenbank (Migration 0197), damit
+ * Anzeige, Freunde, Erinnerung und "Neu verteilen" gleich zählen.
+ */
+async function plantageLesen(tx: AppDb, personId: string, zeitzone: string, von: string, bis: string) {
+  const zeilen = await tx.execute(
+    sql`SELECT thema_id AS "themaId", geplant, erledigt, gelernt FROM plantage(${personId}, ${zeitzone}, ${von}::date, ${bis}::date)`,
+  );
+  return z.array(z.object({ themaId: z.string(), geplant: z.number(), erledigt: z.number(), gelernt: z.number() })).parse(zeilen.rows);
+}
+
+/** Das Planungsziel von heute. Was in einem Thema über den Plan hinaus gelernt ist, gleicht kein anderes aus. */
+export async function planHeuteLesen(tx: AppDb, personId: string, heute: string, zeitzone: string): Promise<Profil["plan"]> {
+  const tage = await plantageLesen(tx, personId, zeitzone, heute, heute);
+  const geplant = tage.reduce((n, t) => n + t.geplant, 0);
+  return geplant === 0 ? null : { geplant, gelernt: tage.reduce((n, t) => n + Math.min(t.geplant, t.gelernt), 0) };
+}
+
+/**
+ * "Neu verteilen", Ticket 661 (entschieden am 29.12.2026 vom Gründer): nur am Sonntag, unabhängig von Terminen. Es zählt,
+ * was an den Tagen vor heute fehlt, ohne abgehakte Lerntermine (Ticket 669), seit die Person zuletzt einen Plan bestätigt oder das Angebot beantwortet hat.
+ */
+export async function nachholenLesen(tx: AppDb, personId: string, heute: string, zeitzone: string): Promise<Planung["nachholen"]> {
+  const tag = new Date(`${heute}T00:00:00Z`);
+  if (tag.getUTCDay() !== 0) return [];
+  const [zeile] = await tx.select({ offenAb: planung.offenAb }).from(planung);
+  if (!zeile?.offenAb || zeile.offenAb >= heute) return [];
+  const gestern = new Date(tag.getTime() - 86_400_000).toISOString().slice(0, 10);
+  const fehlt = new Map<string, number>();
+  for (const t of await plantageLesen(tx, personId, zeitzone, zeile.offenAb, gestern)) {
+    fehlt.set(t.themaId, (fehlt.get(t.themaId) ?? 0) + Math.max(0, Math.min(t.geplant - t.erledigt, t.geplant - t.gelernt)));
+  }
+  // Der Plan rechnet in halben Stunden. Weniger als eine Viertelstunde ist kein eigener Lerntermin.
+  return [...fehlt].map(([themaId, n]) => ({ themaId, minuten: Math.round(n / 30) * 30 })).filter((x) => x.minuten > 0);
+}
+
+async function planungLesen(tx: AppDb, personId: string, uhr: Tagesuhr): Promise<Planung> {
   await abgelaufeneTeileWeglegen(tx, uhr);
   const [zeit] = await tx.select(ZEIT).from(planung);
   const teile: PlanungTeil[] = await tx
@@ -150,7 +193,7 @@ async function planungLesen(tx: AppDb, uhr: Tagesuhr): Promise<Planung> {
     .innerJoin(thema, eq(thema.id, planungThema.themaId))
     .orderBy(asc(planungThema.angelegtAm), asc(planungThema.id));
   const lerntermine = await tx.select({ id: termin.id }).from(termin).where(and(isNotNull(termin.planungThemaId), kuenftig(uhr)));
-  return { zeit: zeit ?? null, teile, lerntermine: lerntermine.map((l) => l.id) };
+  return { zeit: zeit ?? null, teile, lerntermine: lerntermine.map((l) => l.id), nachholen: await nachholenLesen(tx, personId, kalendertag(uhr), uhr.zeitzone) };
 }
 
 /** Auftrag an das günstige Modell für "Ziel genauer machen". */
@@ -176,7 +219,7 @@ function zielAuftrag(personId: string, z: { antwort: string; thema: string; term
 export function planungRouten({ db, guenstig, ...uhr }: Tagesuhr & { db: Datenbank; guenstig: Gateway }) {
   const routen = new Hono<Angemeldet>();
 
-  routen.get("/planung", async (c) => c.json<Planung>(await alsPerson(db, c.var.personId, (tx) => planungLesen(tx, uhr))));
+  routen.get("/planung", async (c) => c.json<Planung>(await alsPerson(db, c.var.personId, (tx) => planungLesen(tx, c.var.personId, uhr))));
 
   // Die Angaben speichern sich selbst, jede Anfrage nennt nur die geänderten.
   routen.patch("/planung/zeit", async (c) => {
@@ -210,7 +253,7 @@ export function planungRouten({ db, guenstig, ...uhr }: Tagesuhr & { db: Datenba
       if (istFremdschluesselFehler(fehler)) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
       throw fehler;
     }
-    return c.json<Planung>(await alsPerson(db, personId, (tx) => planungLesen(tx, uhr)));
+    return c.json<Planung>(await alsPerson(db, personId, (tx) => planungLesen(tx, c.var.personId, uhr)));
   });
 
   routen.patch("/planung/themen/:id", async (c) => {
@@ -248,10 +291,10 @@ export function planungRouten({ db, guenstig, ...uhr }: Tagesuhr & { db: Datenba
   // Die Person hat die Lerntermine bestätigt. Sie ersetzen die künftigen, die der Plan früher eintrug. Ob einer schon
   // begonnen hat, prüft der Browser: Seine Uhr kann in einer anderen Zeitzone gehen als die des Servers.
   routen.put("/planung/lerntermine", async (c) => {
-    const { lerntermine } = await eingabeLesen(c, planungBestaetigenSchema);
+    const { lerntermine, dazu } = await eingabeLesen(c, planungBestaetigenSchema);
     const { personId } = c.var;
     const ok = await alsPerson(db, personId, async (tx) => {
-      const { zeit, teile } = await planungLesen(tx, uhr);
+      const { zeit, teile } = await planungLesen(tx, personId, uhr);
       const teilZu = new Map(teile.filter((t) => t.stunden !== null).map((t) => [t.themaId, t.id]));
       const werte = lerntermine.flatMap(({ themaId, name, datum, uhrzeit, endeUhrzeit }) => {
         const planungThemaId = teilZu.get(themaId);
@@ -259,8 +302,14 @@ export function planungRouten({ db, guenstig, ...uhr }: Tagesuhr & { db: Datenba
         return geht ? [{ personId, planungThemaId, themaId, name, art: "lerntermin" as const, datum, uhrzeit, endeDatum: datum, endeUhrzeit }] : [];
       });
       if (werte.length !== lerntermine.length) return false;
-      await tx.delete(termin).where(and(isNotNull(termin.planungThemaId), kuenftig(uhr)));
+      if (!dazu) await tx.delete(termin).where(and(isNotNull(termin.planungThemaId), kuenftig(uhr)));
       if (werte.length > 0) await tx.insert(termin).values(werte);
+      // Der neue Plan enthält, was bis heute fehlte (Ticket 661).
+      const offenAb = kalendertag(uhr);
+      await tx
+        .insert(planung)
+        .values({ personId, ...STANDARD_ZEIT, offenAb })
+        .onConflictDoUpdate({ target: planung.personId, set: { offenAb } });
       return true;
     });
     return ok ? c.body(null, 204) : c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);

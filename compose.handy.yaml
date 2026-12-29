@@ -1,4 +1,4 @@
-# Zusatz zu compose.yaml für "Foto vom Handy" über einen Cloudflare Quick Tunnel (Ticket 508), siehe README.
+# Zusatz zu compose.yaml für "Foto vom Handy" über einen Cloudflare Quick Tunnel (Ticket 508), siehe docs/docker.md.
 # Start: docker compose -f compose.yaml -f compose.handy.yaml up -d
 services:
   turned:

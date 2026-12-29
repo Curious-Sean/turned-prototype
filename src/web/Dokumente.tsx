@@ -1,6 +1,7 @@
 import { useEffect, useState, type DragEvent } from "react";
 import { zeitstempelformatSchema, zeitstempelPositionSchema, type Dokument, type Dokumentart, type DokumentHochgeladen } from "../shared/schemas";
 import type { Schluessel } from "../shared/woerterbuch";
+import { useStand } from "./aenderungen";
 import { dokumentEinordnen, dokumentHochladen, dokumenteLaden, ordnerAnlegen, type Ergebnis, type TranskriptAngabe } from "./api";
 import { ausGezogenem, ausOrdnerwahl, einzelneDatei, seitenzahl, type Auswahl } from "./hochladeauswahl";
 import { DokumentLoeschen } from "./DokumentLoeschen";
@@ -443,6 +444,8 @@ export function Dokumente(props: { themaId: string; melden: (text: string, stoer
   const [liste, setListe] = useState<Dokument[] | null>(null);
   const [dialogOffen, setDialogOffen] = useState(false);
   const [stand, setStand] = useState(0);
+  /** Etwa ein Dokument, das die Person in der Seitenleiste diesem Thema zuordnet. */
+  const quellenstand = useStand("quellen");
   const liestEin = liste?.some((d) => d.status === "wird_eingelesen") ?? false;
 
   useEffect(() => {
@@ -453,7 +456,7 @@ export function Dokumente(props: { themaId: string; melden: (text: string, stoer
     return () => {
       aktuell = false;
     };
-  }, [props.themaId, stand]);
+  }, [props.themaId, stand, quellenstand]);
 
   // Solange ein Dokument eingelesen wird, fragt die Liste alle 2 s nach.
   useEffect(() => {

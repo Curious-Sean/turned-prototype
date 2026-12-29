@@ -15,7 +15,7 @@ export interface Ort {
 }
 
 /** Hauptfassung der mitgelieferten Datenbank. Eine andere liest die Daten nicht ohne Umzug. */
-const POSTGRES = "17";
+export const POSTGRES = "17";
 const SICHERUNGEN_MAX = 3;
 
 const datenbank = (ort: Ort) => join(ort.daten, "datenbank");

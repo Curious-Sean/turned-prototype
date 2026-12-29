@@ -1,3 +1,4 @@
+import { Wartehinweis } from "./Atemuebung";
 import type { Dispatch, SetStateAction } from "react";
 import { dokumentGrund } from "../shared/hervorheben";
 import { einlesestand } from "../shared/einlesestand";
@@ -130,7 +131,8 @@ export function EigenesZielFeld(props: { wert: string; setWert: (text: string) =
 }
 
 /**
- * Schritt "Lernziele" in "Neues Thema": Mit Material die Vorschläge zum Abwählen. Ohne Material zwei Wege, Ticket 561,
+ * Schritt "Lernziele" in "Neues Thema": Mit Material ein Knopf, der Turny suchen lässt, danach die Vorschläge zum
+ * Abwählen (Ticket 645, entschieden am 29.12.2026 vom Gründer: nur auf Klick, wie in "Neue Session"). Ohne Material zwei Wege, Ticket 561,
  * entschieden am 27.12.2026 vom Gründer: ein Dokument hochladen, aus dem Turny extrahiert, oder ein Vorschlag ohne
  * Dokument. Darunter ein Feld für eigene Lernziele, Enter oder Verlassen fügt sie an.
  */
@@ -154,6 +156,9 @@ export function LernzielWahl(props: {
   const lesbar = props.dokumente.filter((d) => einlesestand(d.status) !== "gescheitert");
   const namen = (lesbar.length > 0 ? lesbar : props.dokumente).map((d) => d.dateiname).join(", ");
   const mitMaterial = props.dokumente.length > 0;
+  const wartet = lesbar.some((d) => einlesestand(d.status) === "wartet");
+  /** Ob in der Liste schon etwas aus dem Material steht. */
+  const ausDatei = mitMaterial && props.ziele.some((z) => z.dokumentId !== undefined);
 
   function eigenesAnfuegen() {
     if (props.eigenes.trim() === "") return;
@@ -166,13 +171,8 @@ export function LernzielWahl(props: {
     <>
       <span className="feldname" data-tour="lernziele">{t("neues_thema.schritt.lernziele")}</span>
       {props.hinweis !== "" && <p className="hinweis">{props.hinweis}</p>}
-      {mitMaterial && props.laedt && (
-        <span className="erklaerung" role="status">
-          {t("lernziele.wird_extrahiert", { datei: namen })}
-        </span>
-      )}
-      {mitMaterial && !props.laedt && !props.fehler && <span className="erklaerung">{t("lernziele.aus_datei", { datei: namen })}</span>}
-      {!mitMaterial && <span className="erklaerung">{t("lernziele.ohne_material")}</span>}
+      {ausDatei && !props.laedt && !props.fehler && <span className="erklaerung">{t("lernziele.aus_datei", { datei: namen })}</span>}
+      {!ausDatei && !props.laedt && !props.fehler && <span className="erklaerung">{t("lernziele.ohne_material")}</span>}
       {props.fehler && (
         <Fehlermeldung
           text={t(props.fehler, { datei: namen })}
@@ -204,17 +204,21 @@ export function LernzielWahl(props: {
           {props.ziele.every((z) => z.eigen) && <span className="leise klein">{t("lernziele.ohne_dokument_hilfe")}</span>}
         </div>
       )}
-      {!props.laedt && mitMaterial && props.fehler && (
+      {!props.laedt && mitMaterial && (
         <div>
           <button type="button" className="neben klein-knopf" onClick={props.vorschlagHolen}>
-            {t("lernziele.nochmals")}
+            {t(props.fehler ? "lernziele.nochmals" : ausDatei ? "lernziele.weitere_vorschlagen" : "neue_session.vorschlagen")}
           </button>
         </div>
       )}
-      {props.laedt && !mitMaterial && (
-        <span className="erklaerung" role="status">
-          {t("lernziele.ohne_dokument_laedt")}
-        </span>
+      {props.laedt && (
+        <>
+          <Wartehinweis
+            satz={t(mitMaterial ? (wartet ? "lernziele.wird_eingelesen" : "lernziele.wird_extrahiert") : "lernziele.ohne_dokument_laedt", { datei: namen })}
+          />
+          {/* Ticket 650: Was Turny vorschlägt, steht danach unter "+" bei den Lernzielen des Themas. */}
+          <p className="leise klein">{t("hintergrund.fenster_schliessen")}</p>
+        </>
       )}
       <EigenesZielFeld wert={props.eigenes} setWert={props.setEigenes} anfuegen={eigenesAnfuegen} beimVerlassen />
     </>

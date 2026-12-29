@@ -1,8 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { MELDEKATEGORIEN, MELDEKONTEXT_FELDER, type Fehlergrund, type Meldekategorie, type Meldekontext, type MeldungEingabe } from "../shared/schemas";
-import { frischerGrund, meldungLeserLaden, meldungSenden, meldungVorschau, type Ergebnis } from "./api";
+import { URHEBER } from "../shared/betreiber";
+import { entwicklungMelden, frischerGrund, meldungLeserLaden, meldungSenden, meldungVorschau, type Ergebnis } from "./api";
 import { letzteAktion } from "./letzteAktion";
+import { de } from "../shared/woerterbuch/de";
 import { useT } from "./sprache";
+import { SCHAUFENSTER } from "./Einrichten";
 import { Icon } from "./Icon";
 import { DialogHintergrund } from "./DialogHintergrund";
 
@@ -202,6 +205,35 @@ export function MeldenAnbieter(props: {
 }
 
 /**
+ * Ticket 663, entschieden am 29.12.2026 vom Gründer: der Text an die Entwicklung von Turned. Nur Technisches und was die
+ * Person selbst schreibt, keine Ansicht, kein Thema, keine Session und keine Lerninhalte. Immer Deutsch, wie die Meldungen.
+ */
+export function entwicklungstext(e: MeldungEingabe, fassung: string): string {
+  const zeilen: [string, string | undefined][] = [
+    ["Fehler", e.fehlertext],
+    ["Code", e.fehlercode],
+    ["Herkunft", e.fehlerherkunft],
+    ["Wortlaut", e.fehlerwortlaut],
+    ["Fehler-ID", e.fehlerId],
+    ["Modell", e.modell],
+    ["Betriebssystem", e.betriebssystem],
+  ];
+  return [
+    e.freitext?.trim(),
+    e.kategorien.length > 0 && `Kategorien: ${e.kategorien.map((k) => de[`melden.kategorie.${k}`]).join(", ")}`,
+    ...(e.kontextMitschicken ? zeilen.map(([name, wert]) => wert && `${name}: ${wert}`) : []),
+    `Fassung: ${fassung}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+/** Die vorbereitete E-Mail. Mailprogramme schneiden lange Links ab, der ganze Text geht über "Text kopieren". */
+function mailLink(text: string): string {
+  return `mailto:${URHEBER.kontakt}?subject=${encodeURIComponent("Turned-Meldung")}&body=${encodeURIComponent(text.slice(0, 1200))}`;
+}
+
+/**
  * Das Fenster wie im Screenshot des Tickets: Kategorien zum Anklicken, Mehrfachauswahl, Freitext freiwillig, Häkchen
  * "Kontext mitschicken" vorausgewählt mit einer Zeile, was mitgeht, und "Absenden". Absenden ist aktiv, sobald eine
  * Kategorie gewählt oder Text eingegeben ist. Die Seite dahinter bleibt, wie sie ist.
@@ -224,6 +256,12 @@ function Meldefenster(props: {
   const [datei, setDatei] = useState<File | null>(null);
   const [laeuft, setLaeuft] = useState(false);
   const [fehler, setFehler] = useState<string | null>(null);
+  // Ticket 663: nicht vorausgewählt. Die übrigen Orte handeln von Lerninhalten, das Schaufenster hat keinen Server.
+  const entwicklungMoeglich = !SCHAUFENSTER && (anlass.ort === "fehler" || anlass.ort === "feedback");
+  const [entwicklung, setEntwicklung] = useState(false);
+  /** Die Meldung liegt beim Administrator, aber turned.ch war nicht erreichbar. */
+  const [gescheitert, setGescheitert] = useState<string | null>(null);
+  const [kopiert, setKopiert] = useState(false);
   const bereit = gewaehlt.length > 0 || freitext.trim() !== "";
   // Ticket 316: Uhrzeit und letzte Aktion beim Öffnen, bevor Klicks im Fenster sie überschreiben.
   const [erhoben] = useState(() => ({
@@ -268,13 +306,57 @@ function Meldefenster(props: {
     };
   }
 
+  async function anEntwicklung(text: string) {
+    setLaeuft(true);
+    const code = anlass.ort === "fehler" ? (anlass.fehlercode ?? "") : "";
+    const ergebnis = await entwicklungMelden({ text, fassung: erhoben.appFassung.slice(0, 40), code: code.slice(0, 100) });
+    setLaeuft(false);
+    if (ergebnis.ok) props.gesendet();
+    else setGescheitert(text);
+  }
+
   async function absenden() {
     setLaeuft(true);
     setFehler(null);
     const ergebnis: Ergebnis<null> = await meldungSenden(eingabe(), anhaengen ? datei : null);
     setLaeuft(false);
-    if (ergebnis.ok) props.gesendet();
+    if (ergebnis.ok && entwicklung) await anEntwicklung(entwicklungstext(eingabe(), erhoben.appFassung));
+    else if (ergebnis.ok) props.gesendet();
     else setFehler(ergebnis.code === "datei_zu_gross" || ergebnis.code === "format_unbekannt" ? t(`melden.anhang.${ergebnis.code}`) : t("fehler.allgemein"));
+  }
+
+  if (gescheitert !== null) {
+    return (
+      <DialogHintergrund>
+        <div className="dialog schmal meldefenster" role="dialog" aria-modal="true" aria-labelledby="meldefenster-titel">
+          <div className="dialog-kopf">
+            <h3 id="meldefenster-titel">{t("melden.entwicklung.gescheitert")}</h3>
+            <button type="button" className="symbol" onClick={props.schliessen} aria-label={t("melden.schliessen")}>
+              <Icon name="close" groesse={18} />
+            </button>
+          </div>
+          <p role="alert">{t("melden.entwicklung.gescheitert_hilfe", { adresse: URHEBER.kontakt })}</p>
+          <pre className="meldefenster-text">{gescheitert}</pre>
+          <div className="planung-knoepfe">
+            <button type="button" className="haupt" disabled={laeuft} onClick={() => void anEntwicklung(gescheitert)}>
+              {t("melden.entwicklung.nochmal")}
+            </button>
+            <button
+              type="button"
+              className="neben"
+              onClick={() => {
+                void navigator.clipboard.writeText(gescheitert).then(() => {
+                  setKopiert(true);
+                });
+              }}
+            >
+              {t(kopiert ? "melden.entwicklung.kopiert" : "melden.entwicklung.kopieren")}
+            </button>
+            <a href={mailLink(gescheitert)}>{t("melden.entwicklung.mail")}</a>
+          </div>
+        </div>
+      </DialogHintergrund>
+    );
   }
 
   return (
@@ -365,6 +447,22 @@ function Meldefenster(props: {
               : t(leser.length === 1 ? "melden.leser_eins" : "melden.leser_mehr", { namen: leser.join(", ") })}
           </p>
         )}
+        {entwicklungMoeglich && (
+          <label className="haken klein">
+            <input
+              type="checkbox"
+              checked={entwicklung}
+              onChange={(e) => {
+                setEntwicklung(e.target.checked);
+              }}
+            />
+            <span>
+              {t("melden.entwicklung")}
+              <span className="leise klein haken-hilfe">{t("melden.entwicklung.hilfe", { adresse: URHEBER.kontakt })}</span>
+            </span>
+          </label>
+        )}
+        {entwicklung && <pre className="meldefenster-text">{entwicklungstext(eingabe(), erhoben.appFassung)}</pre>}
         {fehler && (
           <p className="fehler" role="alert">
             {fehler}

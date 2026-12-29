@@ -17,30 +17,13 @@ import { useLernzeit } from "./aktiveMinuten";
 import { DialogHintergrund } from "./DialogHintergrund";
 import { Icon } from "./Icon";
 import { useT } from "./sprache";
+import { Schachfigur, type Figurart } from "./Schachfigur";
 import { Abfrage } from "./Wiederholen";
+import { Turny } from "./Turny";
 import { Zurueck } from "./Zurueck";
 
 // Ticket 626: Schach gegen den Bot (03-lernablauf.md, "Schach"). Der Server führt die Partie, hier stehen Brett, Karte und
-// Einstellungen. Die Figuren stammen aus der Rohform des Gründers in work/schachspiel.
-
-type Figurart = "p" | "n" | "b" | "r" | "q" | "k";
-const FIGUREN: Record<Figurart, string> = {
-  p: "M50 11a10 10 0 1 0 0 20a10 10 0 1 0 0-20z M43 34c0 8-4 13-9 19-4 5-6 12-6 22h44c0-10-2-17-6-22-5-6-9-11-9-19z",
-  r: "M30 14h12v10h16V14h12v22H30z M34 36h32l3 35H31z",
-  n: "M31 75c1-13 5-21 14-29-3-7-8-12-17-16 9-5 20-7 29-3 12 5 17 17 14 29l-3 19z",
-  b: "M50 13c12 10 16 19 9 29-2 3-4 6-4 10 8 7 12 16 12 26H33c0-10 4-19 12-26 0-4-2-7-4-10-7-10-3-19 9-29z",
-  q: "M27 14a5 5 0 1 0 0 10a5 5 0 1 0 0-10z M50 8a5 5 0 1 0 0 10a5 5 0 1 0 0-10z M73 14a5 5 0 1 0 0 10a5 5 0 1 0 0-10z M27 27l8 18 15-22 15 22 8-18-5 42H32z",
-  k: "M46 9h8v11h11v8H54v10h-8V28H35v-8h11z M50 36c12 8 17 15 10 24-2 3-4 7-4 12h16v7H28v-7h16c0-5-2-9-4-12-7-9-2-16 10-24z",
-};
-const SOCKEL = "M27 79h46l7 8H20z M20 88h60v6H20z";
-
-function Figur(props: { art: Figurart; weiss: boolean }) {
-  return (
-    <svg viewBox="0 0 100 100" className={props.weiss ? "schach-figur weiss" : "schach-figur schwarz"} aria-hidden="true">
-      <path d={`${FIGUREN[props.art]} ${SOCKEL}`} />
-    </svg>
-  );
-}
+// Einstellungen.
 
 /** Die 64 Felder von a8 bis h1 mit ihrer Figur, in der Reihenfolge der Stellung als Text. */
 function felderAus(fen: string): { feld: Square; figur: { art: Figurart; weiss: boolean } | null }[] {
@@ -54,9 +37,77 @@ function felderAus(fen: string): { feld: Square; figur: { art: Figurart; weiss: 
   });
 }
 
-function Brett(props: { stand: Schachstand; gesperrt: boolean; ziehen: (zug: Schachzug) => void }) {
+/** Die Felder, auf denen sich von einer Stellung zur nächsten etwas geändert hat. */
+function geaenderteFelder(vorher: string, nachher: string): Square[] {
+  const alt = felderAus(vorher);
+  return felderAus(nachher).flatMap(({ feld, figur }, i) => {
+    const davor = alt[i]?.figur;
+    return davor?.art === figur?.art && davor?.weiss === figur?.weiss ? [] : [feld];
+  });
+}
+
+/** Die Partie, wie sie vor dem Zug des Bots aussah. */
+function vorBotzug(stand: Schachstand): Schachstand {
+  const stellungen = stand.stellungen.slice(0, -1);
+  return { ...stand, stellungen, fen: stellungen.at(-1) ?? stand.fen, letzterZug: null, ende: null };
+}
+
+/**
+ * Das Brett mit dem Rückblick darunter (Ticket 641): Der Pfeil nach links zeigt die Stellung einen Zug früher. Ziehen geht
+ * nur in der Stellung von jetzt.
+ */
+function Brettplatz(props: { stand: Schachstand; gesperrt: boolean; belebt: boolean; ziehen: (zug: Schachzug) => void }) {
   const t = useT();
-  const { fen, letzterZug, vorgemerkt } = props.stand;
+  const { stand, ziehen } = props;
+  const letzte = stand.stellungen.length - 1;
+  const [nr, setNr] = useState(letzte);
+  const rueckblick = nr < letzte;
+  const fen = (rueckblick ? stand.stellungen[nr] : undefined) ?? stand.fen;
+  const markiert = rueckblick || !stand.letzterZug
+    ? geaenderteFelder(stand.stellungen[Math.max(0, nr - 1)] ?? fen, fen)
+    : [stand.letzterZug.von, stand.letzterZug.nach];
+
+  useEffect(() => {
+    function taste(e: globalThis.KeyboardEvent) {
+      const schritt = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
+      // Auf dem Brett, in Feldern und in Dialogen haben die Pfeiltasten schon eine Aufgabe.
+      if (schritt === 0 || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.target instanceof Element && e.target.closest(".schach-brett, input, textarea, select, [contenteditable], [role=dialog]")) return;
+      e.preventDefault();
+      setNr((n) => Math.min(letzte, Math.max(0, n + schritt)));
+    }
+    window.addEventListener("keydown", taste);
+    return () => { window.removeEventListener("keydown", taste); };
+  }, [letzte]);
+
+  const matt = !rueckblick && stand.ende?.art === "matt";
+  return (
+    <div className={`schach-platz${rueckblick ? " rueckblick" : ""}${matt && props.belebt ? " belebt" : ""}`}>
+      <Brett key={fen} matt={matt} fen={fen} markiert={markiert} vorgemerkt={rueckblick ? null : stand.vorgemerkt} gesperrt={props.gesperrt || rueckblick} ziehen={ziehen} />
+      {letzte > 0 && (
+        <div className="schach-rueckblick">
+          <button type="button" className="symbol" title={t("schach.zug_zurueck")} aria-label={t("schach.zug_zurueck")} disabled={nr === 0} onClick={() => { setNr(nr - 1); }}>
+            <Icon name="chevron_left" groesse={22} />
+          </button>
+          {rueckblick && (
+            <>
+              <button type="button" className="symbol" title={t("schach.zug_vor")} aria-label={t("schach.zug_vor")} onClick={() => { setNr(nr + 1); }}>
+                <Icon name="chevron_right" groesse={22} />
+              </button>
+              <button type="button" className="neben" onClick={() => { setNr(letzte); }}>
+                {t("schach.zur_partie")}
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Brett(props: { fen: string; matt: boolean; markiert: Square[]; vorgemerkt: Schachzug | null; gesperrt: boolean; ziehen: (zug: Schachzug) => void }) {
+  const t = useT();
+  const { fen, markiert, vorgemerkt } = props;
   const [gewaehlt, setGewaehlt] = useState<Square | null>(null);
   const [umwandlung, setUmwandlung] = useState<Schachzug | null>(null);
   /** Das eine Feld, das die Tabulatortaste erreicht. Von dort führen die Pfeiltasten weiter. */
@@ -94,13 +145,15 @@ function Brett(props: { stand: Schachstand; gesperrt: boolean; ziehen: (zug: Sch
       <div className="schach-brett" role="group" aria-label={t("schach.brett")}>
         {felder.map(({ feld, figur }, i) => {
           const ziel = ziele.some((z) => z.nach === feld);
+          const koenigAmZug = figur?.art === "k" && figur.weiss === (fen.split(" ")[1] === "w");
+          const sieger = props.matt && figur?.art === "k" && !koenigAmZug;
           const klassen = [
             "schach-feld",
             (i + Math.floor(i / 8)) % 2 === 1 ? "dunkel-feld" : "",
-            letzterZug && (letzterZug.von === feld || letzterZug.nach === feld) ? "letzter" : "",
+            markiert.includes(feld) ? "letzter" : "",
             feld === von || vorgemerkt?.von === feld || vorgemerkt?.nach === feld ? "gewaehlt" : "",
             ziel ? (figur ? "ziel-figur" : "ziel") : "",
-            bedroht && figur?.art === "k" && figur.weiss === (fen.split(" ")[1] === "w") ? "bedroht" : "",
+            koenigAmZug && props.matt ? "matt" : koenigAmZug && bedroht ? "bedroht" : "",
           ];
           const name = figur && t(figur.weiss ? "schach.weiss" : "schach.schwarz", { figur: t(`schach.figur.${figur.art}`) });
           return (
@@ -122,7 +175,12 @@ function Brett(props: { stand: Schachstand; gesperrt: boolean; ziehen: (zug: Sch
                 taste(e, i);
               }}
             >
-              {figur && <Figur {...figur} />}
+              {figur && <Schachfigur {...figur} />}
+              {sieger && (
+                <svg className="schach-krone" viewBox="0 0 24 18" aria-hidden="true">
+                  <path d="M2 4l5.5 5L12 1.5 16.5 9 22 4l-2 12.5H4z" />
+                </svg>
+              )}
             </button>
           );
         })}
@@ -144,7 +202,7 @@ function Brett(props: { stand: Schachstand; gesperrt: boolean; ziehen: (zug: Sch
                     props.ziehen({ ...umwandlung, umwandlung: art });
                   }}
                 >
-                  <Figur art={art} weiss />
+                  <Schachfigur art={art} weiss />
                 </button>
               ))}
             </div>
@@ -177,6 +235,16 @@ function Schachuhr(props: { uhr: NonNullable<Schachstand["uhr"]>; laeuft: boolea
   return (
     <span className={`schach-uhr${steht ? " steht" : ""}`} role="timer" aria-label={t("schach.uhr")}>
       {`${String(Math.floor(sekunden / 60))}:${String(sekunden % 60).padStart(2, "0")}`}
+    </span>
+  );
+}
+
+/** Ticket 653: Turny jubelt neben dem Ergebnis. Nach einem Matt wartet Turny, bis der König gefallen ist. */
+function Jubel(props: { belebt: boolean; nachMatt: boolean }) {
+  return (
+    <span className={`schach-jubel${props.belebt ? " belebt" : ""}${props.nachMatt ? " nach-matt" : ""}`} aria-hidden="true">
+      {props.belebt && Array.from({ length: 10 }, (_, i) => <i key={i} />)}
+      <Turny hoehe={56} />
     </span>
   );
 }
@@ -255,9 +323,13 @@ export default function Schachseite(props: { themen: ThemaKurz[]; zurueck: () =>
   const { melden } = props;
   /** undefined: lädt noch. */
   const [stand, setStand] = useState<Schachstand | null | undefined>(undefined);
+  /** Der Stand, dessen Zug des Bots zu sehen ist. */
+  const [gezeigt, setGezeigt] = useState<Schachstand | null>(null);
   const [neu, setNeu] = useState(false);
   const [sicher, setSicher] = useState(false);
   const [sendet, setSendet] = useState(false);
+  /** Ticket 653: Die Partie ging hier weiter. Eine beendet geöffnete Partie zeigt das Ende ohne Bewegung. */
+  const [belebt, setBelebt] = useState(false);
   const kartenplatz = useRef<HTMLDivElement>(null);
 
   const laden = useCallback(async () => {
@@ -278,6 +350,7 @@ export default function Schachseite(props: { themen: ThemaKurz[]; zurueck: () =>
     setSendet(false);
     if (antwort.ok) {
       setStand(antwort.wert.stand);
+      setBelebt(true);
       setNeu(false);
       return true;
     }
@@ -286,10 +359,17 @@ export default function Schachseite(props: { themen: ThemaKurz[]; zurueck: () =>
     return false;
   }
 
+  const botDenkt = stand ? stand.botDenktMs > 0 && gezeigt !== stand : false;
+  useEffect(() => {
+    if (!stand || stand.botDenktMs <= 0) return;
+    const uhr = window.setTimeout(() => { setGezeigt(stand); }, stand.botDenktMs);
+    return () => { window.clearTimeout(uhr); };
+  }, [stand]);
+
   const karte = stand?.karte ?? null;
   const kartennummer = karte?.nr;
   // Lernzeit ist nur, was die Person an einer Karte verbringt, nicht das Nachdenken über einen Zug.
-  useLernzeit(karte !== null, true);
+  useLernzeit(karte !== null, true, null, karte?.inhalt.themaId ?? null);
   // Am Handy steht die Karte über dem Brett und kann ausserhalb des Bildschirms liegen.
   useEffect(() => {
     if (kartennummer !== undefined) kartenplatz.current?.scrollIntoView({ block: "nearest" });
@@ -307,13 +387,16 @@ export default function Schachseite(props: { themen: ThemaKurz[]; zurueck: () =>
     );
   }
 
-  const { ende, wahl } = stand;
+  const sichtbar = botDenkt ? vorBotzug(stand) : stand;
+  const { ende, wahl } = sichtbar;
   const satz = ende
     ? `${t(ende.sieger === null ? "schach.ende.unentschieden" : ende.sieger === "w" ? "schach.ende.gewonnen" : "schach.ende.verloren")} · ${t(`schach.ende.${ende.art}`)}`
     : karte
       ? stand.falsche > 0
         ? t("schach.falsch_stand", { n: String(stand.falsche), max: String(wahl.falscheBisWechsel) })
         : t("schach.karte")
+      : botDenkt
+      ? t("schach.bot_am_zug")
       : imSchach(stand.fen)
       ? t("schach.im_schach")
       : stand.ausgesetzt
@@ -323,9 +406,10 @@ export default function Schachseite(props: { themen: ThemaKurz[]; zurueck: () =>
     <main className="streak-seite">
       {kopf}
       <div className="schach-tisch">
-        <Brett key={stand.fen} stand={stand} gesperrt={ende !== null || karte !== null || sendet} ziehen={(zug) => void schicken(schachZiehen(zug))} />
+        <Brettplatz key={sichtbar.stellungen.length} stand={sichtbar} gesperrt={ende !== null || karte !== null || sendet || botDenkt} belebt={belebt} ziehen={(zug) => void schicken(schachZiehen(zug))} />
         <div className="schach-seite" ref={kartenplatz}>
           <div className="schach-stand">
+            {ende?.sieger === "w" && <Jubel belebt={belebt} nachMatt={ende.art === "matt"} />}
             <div className="wachsen" role="status">
               <h2>{satz}</h2>
             </div>
@@ -333,9 +417,7 @@ export default function Schachseite(props: { themen: ThemaKurz[]; zurueck: () =>
             {!ende && (
               <button
                 type="button"
-                className={sicher ? "neben" : "symbol"}
-                title={t("schach.aufgeben")}
-                aria-label={t(sicher ? "schach.aufgeben_sicher" : "schach.aufgeben")}
+                className="neben"
                 disabled={sendet}
                 onBlur={() => { setSicher(false); }}
                 onClick={() => {
@@ -343,7 +425,7 @@ export default function Schachseite(props: { themen: ThemaKurz[]; zurueck: () =>
                   else setSicher(true);
                 }}
               >
-                {sicher ? t("schach.aufgeben_sicher") : <Icon name="flag" groesse={20} />}
+                {t(sicher ? "schach.aufgeben_sicher" : "schach.aufgeben")}
               </button>
             )}
           </div>
@@ -364,9 +446,14 @@ export default function Schachseite(props: { themen: ThemaKurz[]; zurueck: () =>
               />
           )}
           {ende && (
-            <button type="button" className="haupt schach-neu" onClick={() => { setNeu(true); }}>
-              {t("schach.neu")}
-            </button>
+            <div className="schach-neu">
+              <button type="button" className="haupt" disabled={sendet} onClick={() => void schicken(schachBeginnen(wahl))}>
+                {t("schach.revanche")}
+              </button>
+              <button type="button" className="neben" onClick={() => { setNeu(true); }}>
+                {t("schach.neu")}
+              </button>
+            </div>
           )}
         </div>
       </div>

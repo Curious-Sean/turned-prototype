@@ -9,11 +9,11 @@ p { margin: 0; }
 label { display: flex; flex-direction: column; gap: 4px; }
 input { font: inherit; padding: 7px 9px; border: 1px solid #9aa5b1; border-radius: 4px; }
 small { color: #52606d; }
-#ablehnung, #kopierfehler { color: #b42318; }
-#ablehnung:empty, #kopierfehler:empty { display: none; }
+#ablehnung, #kopierfehler, .fehler { color: #b42318; }
+#ablehnung:empty, #kopierfehler:empty, .fehler:empty, #w-angaben:empty { display: none; }
 button { font: inherit; padding: 8px 14px; border: 0; border-radius: 4px; background: #1f3a5f; color: #fff; cursor: pointer; }
 button:disabled { opacity: 0.5; cursor: default; }
-#kopieren { background: #e4e7eb; color: #1f2933; }
+#kopieren, .neben { background: #e4e7eb; color: #1f2933; }
 dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 0; }
 dt { color: #52606d; }
 dd { margin: 0; font-family: Consolas, monospace; user-select: all; }

@@ -1,35 +1,16 @@
 // Ticket 633: sucht auf GitHub nach einer neuen Version, lädt sie unter Windows und prüft ihre Prüfsumme. Ohne Electron,
-// das Installieren selbst startet haupt.ts. Die Angaben zur neusten Version schreibt bauen.ts.
-import { createHash } from "node:crypto";
+// das Installieren selbst startet haupt.ts. Die Angaben zur neusten Version schreibt bauen.ts, der Gründer unterschreibt
+// sie mit unterschreiben.ts (Ticket 659). Turned prüft erst die Unterschrift, dann die Prüfsumme.
+import { createHash, type KeyObject } from "node:crypto";
 import { createReadStream, createWriteStream, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { Aktualisierung, Aktualisierungsstand } from "../../src/shared/aktualisierung";
+import { angabenDatei, SCHLUESSEL, systemName, unterschriebeneLesen, UnterschriftFehler, type Angaben } from "./unterschrift.ts";
 
 /** Die Dateien der neusten Veröffentlichung. GitHub lässt Entwürfe und "Pre-release" hier aus. */
 export const QUELLE = "https://github.com/Curious-Sean/turned-prototype/releases/latest/download/";
-/** Name der Datei mit den Angaben, je Installationsdatei eine. */
-export const angabenDatei = (system: "windows" | "mac", prozessor: string) => (system === "windows" ? "turned-windows.json" : `turned-mac-${prozessor}.json`);
-
-export interface Angaben {
-  version: string;
-  datei: string;
-  bytes: number;
-  sha512: string;
-}
-
-const VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/;
-const DATEI = /^Turned-[A-Za-z0-9.-]+\.(exe|zip)$/;
-/** Mehr nimmt Turned nie an, die Installationsdatei hat rund 160 MB. */
-const BYTES_MAX = 1024 ** 3;
-
-function angabenLesen(wert: unknown): Angaben {
-  const { version, datei, bytes, sha512 } = (typeof wert === "object" && wert !== null ? wert : {}) as Record<string, unknown>;
-  if (typeof version !== "string" || !VERSION.test(version) || typeof datei !== "string" || !DATEI.test(datei) || typeof bytes !== "number" || !(bytes > 0 && bytes <= BYTES_MAX) || typeof sha512 !== "string" || !/^[0-9a-f]{128}$/.test(sha512))
-    throw new Error("Die Angaben zur neusten Version sind unlesbar.");
-  return { version, datei, bytes, sha512 };
-}
 
 /** Ob `a` neuer ist als `b`. */
 export function neuerAls(a: string, b: string): boolean {
@@ -65,9 +46,12 @@ export function aktualisierer(u: {
   system: "windows" | "mac";
   prozessor: string;
   quelle: string;
+  /** Für Tests. */
+  schluessel?: readonly KeyObject[];
   holen: (url: string) => Promise<Response>;
   melden: (neu: Aktualisierung) => void;
 }): Aktualisierer {
+  const system = systemName(u.system, u.prozessor);
   const ordner = join(u.daten, "aktualisierung");
   const merkzettel = join(u.daten, "aktualisierung.json");
   let stand: Aktualisierungsstand = { art: "ruhe" };
@@ -123,7 +107,7 @@ export function aktualisierer(u: {
     const angebot = vorher.art === "geladen" || vorher.art === "neu";
     if (!angebot) setzeStand({ art: "sucht" });
     try {
-      const a = angabenLesen(await (await holen(angabenDatei(u.system, u.prozessor))).json());
+      const a = unterschriebeneLesen(await (await holen(angabenDatei(system))).json(), system, u.schluessel ?? SCHLUESSEL);
       if (!neuerAls(a.version, u.version)) {
         neuste = null;
         rmSync(ordner, { recursive: true, force: true });
@@ -139,7 +123,7 @@ export function aktualisierer(u: {
       if (angebot && stand === vorher) setzeStand(vorher);
       else {
         neuste = null;
-        setzeStand({ art: vonSelbst ? "ruhe" : "fehler" });
+        setzeStand({ art: vonSelbst ? "ruhe" : fehler instanceof UnterschriftFehler ? "unterschrift" : "fehler" });
       }
     }
   }

@@ -94,6 +94,9 @@ body {
   color: var(--tinte);
   -webkit-font-smoothing: antialiased;
 }
+/* Ticket 652: Turned hat keine dunkle Fassung. Mantine im Notizeditor stellt die Seite sonst auf dunkel, sobald das
+   Betriebssystem dunkel ist, und Schrift in Feldern und Knöpfen wird weiss auf hell. */
+:root { color-scheme: only light !important; }
 input, button, select { font-family: inherit; }
 a { color: var(--gruen); }
 
@@ -199,6 +202,12 @@ label.feld input, select {
 }
 label.zustimmung { display: flex; gap: 10px; align-items: flex-start; font-size: var(--s-text); line-height: 1.45; cursor: pointer; }
 label.zustimmung input { margin-top: 3px; accent-color: var(--gruen); }
+button.zustimmung-link { display: inline; border: 0; background: transparent; padding: 0; font: inherit; color: var(--gruen); text-decoration: underline; cursor: pointer; }
+/* Ticket 644: Nutzungsbedingungen und Datenschutz vor dem ersten Login. Das Kreuz bleibt beim Rollen stehen. */
+.dialog.zustimmung-dokument { max-width: 800px; gap: 0; }
+.zustimmung-dokument > .symbol { position: sticky; top: 0; align-self: flex-end; background: var(--flaeche); }
+.zustimmung-dokument main.textseite { padding: 0; overflow-x: auto; }
+.zustimmung-dokument main.textseite > section:first-child h2 { margin-top: 0; }
 
 button.haupt {
   background: var(--kopf); color: var(--weiss); border: 0; border-radius: 4px; padding: 9px 16px; font-size: var(--s-text);
@@ -550,6 +559,7 @@ button.dunkel { background: var(--kopf); color: var(--weiss); border: 0; border-
 .schritte .erreicht .balken { background: var(--gruen-hell); }
 .schritte .aktuell { color: var(--tinte); font-weight: var(--halbfett); }
 .dialog-fuss { display: flex; align-items: center; gap: 8px; }
+.dialog-fuss[hidden] { display: none; }
 .dialog-fuss > span { flex: 1; color: var(--tinte-blass); }
 
 /* Seitenleiste */
@@ -849,6 +859,10 @@ main.planung-seite { max-width: 760px; box-sizing: border-box; width: 100%; }
 .planung-karte h2 { margin: 0; font-size: var(--s-titel); font-weight: var(--halbfett); }
 .planung-karte h3 { margin: 0; font-size: var(--s-gross); font-weight: var(--halbfett); }
 .planung-karte ul { list-style: none; margin: 0; padding: 0; }
+.planung-nachholen { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border: 1px solid var(--linie); border-radius: 4px; background: var(--weiss); padding: 10px; }
+.start > .planung-nachholen { margin-bottom: 16px; }
+.planung-nachholen span { flex: 1 1 220px; }
+.planung-verteilung { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
 .planung-links { align-self: flex-start; }
 .planung-fuss { display: flex; justify-content: space-between; gap: 12px; }
 .planung-warnung { color: var(--warnung); }
@@ -859,6 +873,11 @@ main.planung-seite { max-width: 760px; box-sizing: border-box; width: 100%; }
 .planung-stunden { margin-left: 28px; display: flex; flex-direction: column; gap: 4px; }
 .planung-stunden input { width: 110px; box-sizing: border-box; }
 .planung-termine { display: flex; flex-direction: column; }
+.planung-stern { display: inline-flex; vertical-align: -3px; margin-right: 6px; color: var(--warnung-hell); }
+.planung-uebrige summary { cursor: pointer; color: var(--tinte-mittel); }
+.planung-uebrige > div { display: flex; flex-direction: column; gap: 16px; margin-top: 16px; }
+.planung-steht { display: flex; flex-direction: column; gap: 12px; overflow-wrap: anywhere; }
+.planung-steht h3, .planung-steht p { margin: 0; }
 .planung-frage { display: flex; flex-direction: column; gap: 10px; }
 .planung-frage .feldname { display: block; line-height: 1.4; }
 .planung-frage textarea { width: 100%; box-sizing: border-box; field-sizing: content; }
@@ -1620,6 +1639,8 @@ ol.lernziel-liste li.lernziel-reihe.gezeigt { background: var(--gruen-flaeche); 
 /* Skizze, Ticket 24: der Editor im Dialog und das Bild in der eigenen Nachricht */
 .dialog.skizze-dialog { max-width: 1100px; }
 .skizze-flaeche { height: min(62vh, 640px); border: 1px solid var(--rand-karte); border-radius: 6px; overflow: hidden; }
+/* Ticket 652: Das Fadenkreuz von Windows ist auf der weissen Fläche kaum zu sehen. Excalidraw setzt es als style. */
+.skizze-flaeche canvas[style*="crosshair"] { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' fill='none'%3E%3Cpath d='M12 2v20M2 12h20' stroke='%23fff' stroke-width='5'/%3E%3Cpath d='M12 2v20M2 12h20' stroke='%230f2e27' stroke-width='2'/%3E%3C/svg%3E") 12 12, crosshair !important; }
 .skizze-bild { padding: 0; border: 1px solid var(--rand-karte); border-radius: 4px; background: var(--weiss); cursor: pointer; align-self: flex-start; }
 .skizze-bild:disabled { cursor: default; }
 .skizze-bild img { display: block; max-width: 420px; width: 100%; }
@@ -1915,7 +1936,13 @@ button.icon-knopf.abschliessen-knopf { background: var(--gruen-hell); border: 0;
 .folge-tipp-schluss { padding-top: 8px; border-top: 1px solid var(--kante); color: var(--tinte-leise); }
 .chip { background: var(--weiss); border: 1px solid var(--rand); border-radius: 14px; cursor: pointer; font-size: var(--s-text); padding: 4px 12px; display: inline-flex; align-items: center; gap: 6px; }
 .chip.an { background: var(--kopf); border-color: var(--kopf); color: var(--weiss); }
-.wieder-karte { flex-direction: column; align-items: stretch; gap: 12px; max-width: 760px; }
+/* Ticket 644: dieselbe Fläche wie die Frage in der Session und die Kästen der Streak-Seite, weiss ist nur das Eingabefeld. */
+.karte.wieder-karte {
+  flex-direction: column; align-items: stretch; gap: 12px; max-width: 760px; padding: 18px 22px;
+  background: var(--flaeche); border: 1px solid var(--rand-karte); border-radius: 6px; box-shadow: 0 2px 0 var(--kante);
+}
+.wieder-karte .zug-form > textarea { background: var(--weiss); }
+.wieder-meta button.karte-knopf:not(.an) { background: transparent; border-color: transparent; }
 .wieder-meta { display: flex; align-items: center; gap: 6px; }
 .wieder-skizze { display: flex; align-items: center; gap: 6px; }
 .wieder-skizze img, .wieder-skizze-bild { width: 180px; border-radius: 4px; border: 1px solid var(--gruen-rand); background: var(--flaeche); }
@@ -1937,7 +1964,10 @@ main.inhalte-seite { display: flex; flex-direction: column; gap: 16px; }
 .inhalte-suche input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; padding: 8px 0; font-size: var(--s-text); }
 .inhalte-liste { list-style: none; margin: 0; padding: 10px 20px 14px; background: var(--flaeche); border: 1px solid var(--rand-karte); border-radius: 6px; box-shadow: 0 2px 0 var(--kante); }
 .inhalte-liste li + li { border-top: 1px solid var(--linie); }
-.inhalte-liste button { display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left; background: transparent; border: 0; padding: 10px 0; cursor: pointer; font: inherit; color: inherit; }
+/* Ticket 654: Papierkorb neben dem Eintrag. */
+.inhalte-liste > li:has(> .loeschen-feld) { display: flex; align-items: center; gap: 12px; }
+.inhalte-liste > li:has(> .loeschen-feld) > button { min-width: 0; }
+.inhalte-liste button:not(:where(.loeschen-feld button)) { display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left; background: transparent; border: 0; padding: 10px 0; cursor: pointer; font: inherit; color: inherit; }
 .inhalte-liste-titel { font-size: var(--s-text); line-height: 1.4; }
 .inhalte-liste-ort { font-size: var(--s-klein); color: var(--tinte-blass); }
 /* Ticket 108: Todos, Ring und Punkt nach TaskNotes vor dem Titel. */
@@ -1963,7 +1993,7 @@ main.inhalte-seite { display: flex; flex-direction: column; gap: 16px; }
 .skizzen-karte .skizze-bild { align-self: stretch; background: var(--flaeche); border-color: var(--linie); }
 .skizzen-karte .skizze-bild img { max-width: 100%; aspect-ratio: 2 / 1; object-fit: contain; }
 .skizzen-karte-knoepfe { display: flex; gap: 8px; justify-content: flex-end; }
-.skizzen-karte-knoepfe button { background: var(--linie); border: 1px solid var(--rand); border-radius: 4px; padding: 5px 11px; cursor: pointer; font-size: var(--s-neben); }
+.skizzen-karte-knoepfe > button { background: var(--linie); border: 1px solid var(--rand); border-radius: 4px; padding: 5px 11px; cursor: pointer; font-size: var(--s-neben); }
 .skizze-hinweis { font-size: var(--s-klein); color: var(--tinte-blass); }
 /* Ticket 152: Besonderheiten der Seiten je Art, Werte aus dem Mockup. */
 .inhalte-knopf { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; background: var(--linie); border: 1px solid var(--rand); border-radius: 4px; padding: 8px 14px; cursor: pointer; font-size: var(--s-text); box-shadow: 0 2px 0 var(--kante); }
@@ -1972,7 +2002,7 @@ main.inhalte-seite { display: flex; flex-direction: column; gap: 16px; }
 .karten-tabelle th { font-size: var(--s-neben); font-weight: var(--normal); color: var(--tinte-blass); text-align: left; padding: 6px 12px 6px 0; border-bottom: 1px solid var(--rand-karte); }
 .karten-tabelle th:nth-child(2) { width: 96px; }
 .karten-tabelle th:nth-child(3) { width: 132px; }
-.karten-tabelle th:nth-child(4) { width: 70px; }
+.karten-tabelle th:nth-child(4) { width: 84px; }
 .karten-tabelle td { padding: 10px 12px 10px 0; border-bottom: 1px solid var(--linie); vertical-align: middle; }
 .karten-tabelle td:last-child { padding-right: 0; }
 .karten-frage { display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left; background: transparent; border: 0; padding: 0; cursor: pointer; font: inherit; color: inherit; }
@@ -1981,15 +2011,18 @@ main.inhalte-seite { display: flex; flex-direction: column; gap: 16px; }
 .karten-frage-ort strong { color: var(--warnung); }
 .karten-faellig { font-size: var(--s-neben); color: var(--tinte-leise); }
 .karten-faellig.jetzt { color: var(--warnung); }
-.karten-abfragen { width: 100%; background: var(--linie); border: 1px solid var(--rand); border-radius: 4px; padding: 3px 0; cursor: pointer; font-size: var(--s-text); box-shadow: 0 2px 0 var(--kante); }
+.karten-knoepfe { display: flex; align-items: center; gap: 10px; }
+.karten-abfragen { display: flex; justify-content: center; width: 100%; background: var(--linie); border: 1px solid var(--rand); border-radius: 4px; padding: 3px 0; cursor: pointer; font-size: var(--s-text); box-shadow: 0 2px 0 var(--kante); }
 .inhalte-reiter-zeile { flex-basis: 100%; display: flex; align-items: center; gap: 8px; }
 .inhalte-reiter { display: flex; gap: 6px; flex-wrap: wrap; }
 .inhalte-reiter button { background: transparent; border: 1px solid var(--rand); border-radius: 14px; padding: 4px 11px; cursor: pointer; font-size: var(--s-neben); color: var(--tinte-mittel); }
 .inhalte-reiter button.an { background: var(--tinte); border-color: var(--tinte); color: var(--flaeche-tief); }
 .lernziel-gruppe { background: var(--flaeche); border: 1px solid var(--rand-karte); border-radius: 6px; box-shadow: 0 2px 0 var(--kante); padding: 12px 20px 14px; }
 .lernziel-gruppe h2 { margin: 0 0 6px; font-weight: var(--normal); font-size: var(--s-titel); }
-.lernziel-zeile { display: grid; grid-template-columns: 34px 1fr 130px minmax(140px, 220px); gap: 12px; align-items: center; width: 100%; text-align: left; background: transparent; border: 0; border-top: 1px solid var(--linie); padding: 9px 0; cursor: pointer; font: inherit; color: inherit; }
-.lernziel-zeile:first-of-type { border-top: 0; }
+.lernziel-zeile { display: grid; grid-template-columns: 34px 1fr 130px minmax(140px, 220px); gap: 12px; align-items: center; width: 100%; text-align: left; background: transparent; border: 0; padding: 9px 0; cursor: pointer; font: inherit; color: inherit; }
+/* Ticket 654: Zeile und Papierkorb nebeneinander. */
+.lernziel-zeile-mit { display: flex; align-items: center; gap: 12px; border-top: 1px solid var(--linie); }
+.lernziel-zeile-mit:first-of-type { border-top: 0; }
 .lernziel-nr { font-family: var(--schrift-marke); font-size: var(--s-ziffer); color: var(--tinte-blass); }
 .lernziel-text { display: flex; flex-direction: column; gap: 2px; font-size: var(--s-text); line-height: 1.4; }
 .lernziel-stufe { font-size: var(--s-klein); color: var(--tinte-blass); }
@@ -2220,6 +2253,10 @@ main.streak-seite { max-width: 1000px; margin: 0 auto; padding: 18px 28px 60px; 
 .wieder-art button.an { background: var(--kopf); color: var(--weiss); }
 /* Ticket 490: "Turny schreibt" oder "Selbst schreiben" im Dialog "Karten erstellen". */
 .karten-wer { align-self: flex-start; }
+/* Ticket 673: die ersten Karten aus der Datei von Anki. */
+.anki-beispiele { list-style: none; padding: 0; margin: 0; }
+.anki-beispiele li > :first-child { color: var(--tinte); font-weight: var(--halbfett); }
+.anki-beispiele li { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-bottom: 1px solid var(--flaeche-tief); white-space: pre-line; overflow-wrap: anywhere; }
 
 /* Ticket 33: "Meine Fehler" wie im Mockup. */
 .fehler-reiter { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0 14px; }
@@ -2437,6 +2474,7 @@ button.plan-knopf.an { background: var(--kopf); color: var(--weiss); }
 }
 .einstellungen-loeschen { align-self: flex-start; background: transparent; border: 0; color: var(--fehler); cursor: pointer; padding: 0; font-size: var(--s-neben); }
 .einstellungen-loeschen-frage { display: flex; flex-direction: column; gap: 8px; font-size: var(--s-neben); }
+.sicherung-los { align-self: flex-start; }
 .einstellungen-loeschen-knoepfe { display: flex; gap: 6px; justify-content: flex-end; }
 .einstellungen-abbrechen { background: transparent; border: 0; cursor: pointer; font-size: var(--s-neben); }
 .einstellungen-loeschen-ja { background: var(--fehler); color: var(--weiss); border: 0; border-radius: 3px; padding: 5px 10px; cursor: pointer; font-size: var(--s-neben); }
@@ -2541,8 +2579,9 @@ button.plan-knopf.an { background: var(--kopf); color: var(--weiss); }
 .hilfe-version { padding: 7px 4px; }
 .hilfe-aktualisierung { padding: 5px 4px; font-size: var(--s-text); }
 /* Ticket 633: die Frage nach dem Aktualisieren. Rechts, damit die Einblendung in der Mitte frei bleibt. */
+.fragen-unten { position: fixed; right: 24px; bottom: 24px; z-index: 89; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
 .aktualisierungsfrage {
-  position: fixed; right: 24px; bottom: 24px; z-index: 89; display: flex; align-items: center; gap: 12px; max-width: min(420px, calc(100vw - 48px));
+  display: flex; align-items: center; gap: 12px; max-width: min(420px, calc(100vw - 48px));
   box-sizing: border-box; background: var(--weiss); border: 1px solid var(--rand-karte); border-radius: 6px; padding: 10px 10px 10px 14px;
   font-size: var(--s-text); box-shadow: 0 10px 26px rgba(0, 0, 0, .2);
 }
@@ -2756,6 +2795,16 @@ main.textseite p.klein { font-size: var(--s-neben); color: var(--tinte-leise); }
   font: inherit; font-size: var(--s-text); cursor: pointer;
 }
 .verbinden-wege button[aria-pressed="true"] { border-color: var(--gruen-hell); box-shadow: inset 0 0 0 1px var(--gruen-hell); font-weight: var(--halbfett); }
+/* Ticket 649: Benutzer oder Administrator beim Einrichten der Desktop-App. */
+.rolle-wahl { display: grid; gap: 8px; }
+.rolle-wahl label {
+  display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; background: var(--weiss); color: var(--tinte);
+  border: 1px solid var(--rand-karte); border-radius: 6px; cursor: pointer;
+}
+.rolle-wahl label.gewaehlt { border-color: var(--gruen-hell); box-shadow: inset 0 0 0 1px var(--gruen-hell); }
+.rolle-wahl input { margin-top: 3px; accent-color: var(--gruen-hell); }
+.rolle-wahl label > span { display: grid; gap: 2px; }
+.rolle-wahl label > span > span { font-size: var(--s-neben); color: var(--tinte-leise); }
 .begruessung-spaeter { font-size: var(--s-neben); color: var(--tinte-leise); text-align: right; }
 
 /* Ticket 226: die Tour wie im Mockup, abgedunkelt mit ausgespartem Ziel, Ring um das Ziel und Karte unten rechts. */
@@ -2816,6 +2865,22 @@ main.textseite p.klein { font-size: var(--s-neben); color: var(--tinte-leise); }
   font-weight: var(--halbfett); color: var(--kopf);
 }
 .tour-aufgabe svg { color: var(--gruen); flex: none; }
+/* Ticket 643: Die Hand tippt auf die Stelle zum Drücken. Der helle Rand hebt den Ring auch von der dunklen Kopfleiste ab. */
+.tour-ring.demo-druck { animation: none; box-shadow: 0 0 0 2px var(--weiss), 0 0 16px 4px rgba(255, 255, 255, 0.55); }
+.tour-ring.demo-druck::after {
+  content: ""; position: absolute; inset: -5px; border: 3px solid var(--weiss); border-radius: 11px; animation: demo-welle 1.4s ease-out infinite;
+}
+@keyframes demo-welle { from { opacity: 0.9; } to { opacity: 0; inset: -20px; } }
+.demo-hand { position: fixed; z-index: 97; pointer-events: none; transition: left .25s ease-out, top .25s ease-out; }
+.demo-hand svg {
+  position: absolute; left: -15px; top: -3px; width: 44px; height: 46px; transform-origin: 15px 3px; filter: drop-shadow(0 3px 5px rgba(0, 0, 0, 0.35));
+  animation: demo-tippen 1.4s ease-in-out infinite;
+}
+.demo-hand.von-oben { rotate: 180deg; }
+.demo-hand path, .tour-aufgabe svg:not(.icon) path { fill: var(--weiss); stroke: var(--kopf); stroke-width: 44; stroke-linejoin: round; }
+@keyframes demo-tippen { 0%, 100% { transform: none; } 55% { transform: translateY(12px); } }
+.tour-aufgabe svg:not(.icon) { width: 19px; height: 20px; }
+@media (prefers-reduced-motion: reduce) { .demo-hand, .demo-hand svg, .tour-ring.demo-druck::after { animation: none; transition: none; } }
 /* Ticket 493: die Demo, auf der Karte der Tour. Der Satz zur Wartezeit steht leise unter dem Text. */
 .demo-karte { max-height: calc(100vh - 16px); }
 .demo-warten { margin: 0; font-size: var(--s-neben); line-height: 1.4; color: var(--tinte-mittel); border-left: 3px solid var(--gruen-hell); padding-left: 8px; }
@@ -2825,6 +2890,7 @@ main.textseite p.klein { font-size: var(--s-neben); color: var(--tinte-leise); }
 .modellzugang-modus { display: flex; flex-direction: column; gap: 6px; font-size: var(--s-text); }
 .modellzugang-modus label { display: flex; align-items: center; gap: 8px; }
 .modellzugang-form { display: flex; flex-direction: column; gap: 8px; }
+.mikrofonweg { display: flex; flex-direction: column; gap: 12px; }
 /* Ticket 634: "Modelle laden" ist ein Nebenknopf, der Rand macht ihn neben den Feldern als Knopf erkennbar. */
 .modellzugang-form .lokal-laden { align-self: flex-start; border: 1px solid var(--rand); border-radius: 3px; padding: 6px 12px; }
 /* Ticket 618: Fortschritt beim Holen von Claude Code. */
@@ -3533,6 +3599,7 @@ main.start .termine .termin-name { overflow-wrap: anywhere; }
 .zug-knoepfe-aussen .lasche-text { display: inline; }
 .zug-knoepfe-aussen .quellen-zahl { color: var(--gruen); font-weight: 600; }
 /* Ticket 316: "Ansehen, was mitgeht" im Feedback-Fenster, der Kontext wie auf der Administrator-Seite. */
+.meldefenster-text { margin: 0; padding: 8px 10px; max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: var(--s-klein); border: 1px solid var(--linie); border-radius: 6px; }
 .meldefenster-mitgeht { margin: -4px 0 4px 26px; }
 .meldefenster-mitgeht summary { cursor: pointer; color: var(--gruen); }
 .meldefenster-mitgeht .meldungen-kontext { max-height: 220px; overflow: auto; margin-top: 6px; }
@@ -3756,6 +3823,11 @@ main.session-seite .abschnitt-titel { font-size: var(--s-neben); font-weight: va
 .wartehinweis { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--gruen-rand); border-radius: 6px; background: var(--gruen-flaeche); font-size: var(--s-text); }
 .wartehinweis-satz { display: flex; align-items: center; gap: 12px; font-size: var(--s-feld); line-height: 1.4; }
 .wartehinweis-satz svg { flex: none; }
+.ladebalken { position: relative; height: 6px; border-radius: 3px; overflow: hidden; background: var(--linie); }
+.ladebalken::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 35%; border-radius: 3px; background: var(--gruen-hell); animation: ladebalken 1.6s ease-in-out infinite alternate; }
+@keyframes ladebalken { from { left: 0; } to { left: 65%; } }
+/* Mittig statt voll, ein voller Balken hiesse "fertig". */
+@media (prefers-reduced-motion: reduce) { .ladebalken::after { left: 32.5%; animation: tour-puls 2.4s ease-in-out infinite; } }
 .wartehinweis-wahl { display: flex; flex-wrap: wrap; gap: 8px; }
 .wartehinweis ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .wartehinweis ul[hidden] { display: none; }
@@ -3878,6 +3950,7 @@ main.session-seite .abschnitt-titel { font-size: var(--s-neben); font-weight: va
 
 /* Ticket 626: Schach. Breit steht die Karte neben dem Brett, schmal darüber. */
 .schach-kasten { flex-direction: row; align-items: center; }
+.schach-symbol { width: 30px; height: 34px; flex: none; }
 .schach-titel { font-weight: var(--normal); font-size: var(--s-titel); margin: 0; }
 .schach-wahl { max-width: 560px; gap: 14px; }
 .schach-zeile { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; font-size: var(--s-text); }
@@ -3885,10 +3958,10 @@ main.session-seite .abschnitt-titel { font-size: var(--s-neben); font-weight: va
 .schach-wahl > button.haupt { align-self: flex-end; }
 .schach-regeln summary { cursor: pointer; font-size: var(--s-neben); color: var(--tinte-leise); }
 .schach-regeln .schach-zeile { margin-top: 12px; }
-.schach-neu { align-self: flex-start; }
+.schach-neu { display: flex; flex-wrap: wrap; gap: 8px; }
 .schach-tisch { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 22px; align-items: start; }
 .schach-brett { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); border: 1px solid var(--rand-karte); border-radius: 6px; overflow: hidden; box-shadow: 0 2px 0 var(--kante); }
-.schach-feld { aspect-ratio: 1; border: 0; padding: 4%; margin: 0; background: var(--flaeche); position: relative; cursor: pointer; display: block; min-width: 0; }
+.schach-feld { aspect-ratio: 1; border: 0; padding: 3%; margin: 0; background: var(--flaeche); position: relative; cursor: pointer; display: block; min-width: 0; }
 .schach-feld.dunkel-feld { background: var(--kopf-leise); }
 .schach-feld.letzter { box-shadow: inset 0 0 0 100px color-mix(in srgb, var(--kopf) 16%, transparent); }
 .schach-feld.gewaehlt { box-shadow: inset 0 0 0 100px color-mix(in srgb, var(--gruen-hell) 55%, transparent); }
@@ -3896,12 +3969,50 @@ main.session-seite .abschnitt-titel { font-size: var(--s-neben); font-weight: va
 .schach-feld:focus-visible { outline: 3px solid var(--kopf); outline-offset: -3px; z-index: 1; }
 .schach-feld.ziel::after { content: ""; position: absolute; inset: 36%; border-radius: 50%; background: var(--gruen); }
 .schach-feld.ziel-figur::after { content: ""; position: absolute; inset: 4%; border-radius: 50%; border: 3px solid var(--gruen); }
-.schach-figur { width: 100%; height: 100%; display: block; stroke-width: 3; stroke-linejoin: round; }
-.schach-figur.weiss { fill: var(--weiss); stroke: var(--kopf); }
-.schach-figur.schwarz { fill: var(--kopf); stroke: var(--weiss); stroke-width: 1.5; }
+.schach-rueckblick { display: flex; align-items: center; gap: 4px; margin-top: 6px; min-height: 36px; }
+.schach-platz.rueckblick .schach-brett { opacity: .65; }
+.schach-figur { width: 100%; height: 100%; display: block; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+.schach-figur .rand { stroke-width: 4; }
+.schach-figur .linie { fill: none; stroke-width: 3; }
+.schach-figur .auge { stroke: none; }
+.schach-figur.weiss { fill: #fffdf6; stroke: #a89b82; }
+.schach-figur.weiss .rand, .schach-figur.weiss .linie { stroke: #574e3d; }
+.schach-figur.weiss .auge { fill: #574e3d; }
+.schach-figur.schwarz { fill: var(--kopf); stroke: color-mix(in srgb, var(--kopf) 55%, var(--weiss)); }
+.schach-figur.schwarz .rand { stroke: color-mix(in srgb, var(--kopf) 60%, #000); }
+.schach-figur.schwarz .auge { fill: #fffdf6; }
 .schach-seite { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .schach-stand { display: flex; align-items: center; gap: 12px; }
 .schach-stand h2 { font-weight: var(--normal); font-size: var(--s-titel); margin: 0; }
+/* Ticket 653: Matt und Sieg. Ohne "belebt" und mit verringerter Bewegung steht gleich das Endbild. */
+.schach-feld.matt { box-shadow: inset 0 0 0 100px color-mix(in srgb, var(--fehler) 72%, transparent); }
+.schach-feld.matt .schach-figur { transform: rotate(96deg) translate(6%, 6%); transform-origin: 50% 60%; }
+.schach-krone { position: absolute; top: 2%; right: 2%; width: 42%; fill: #f2b81f; stroke: #7a5605; stroke-width: 1.4; stroke-linejoin: round; }
+.schach-jubel { position: relative; flex: none; display: inline-flex; }
+.schach-jubel i { position: absolute; left: 50%; top: 40%; width: 6px; height: 9px; border-radius: 1px; opacity: 0; background: var(--gruen); }
+.schach-jubel i:nth-child(3n) { background: #f2b81f; }
+.schach-jubel i:nth-child(3n + 1) { background: var(--kopf); }
+@media (prefers-reduced-motion: no-preference) {
+  .belebt .schach-feld.matt { animation: matt-feld .5s .25s both; }
+  .belebt .schach-feld.matt::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 4px solid var(--fehler); pointer-events: none; opacity: 0; animation: matt-welle .9s .7s ease-out; }
+  .belebt .schach-feld.matt { z-index: 1; }
+  .belebt .schach-feld.matt .schach-figur { animation: matt-kippen .75s .35s cubic-bezier(.5, 0, .75, .4) both; }
+  .belebt .schach-krone { animation: matt-krone .5s 1s cubic-bezier(.3, 1.6, .6, 1) both; }
+  .schach-jubel.belebt svg { animation: jubel-huepfen .5s ease-in-out 4; transform-origin: 50% 100%; }
+  .schach-jubel.belebt i { animation: jubel-konfetti 1.3s cubic-bezier(.2, .7, .5, 1); }
+  .schach-jubel.belebt.nach-matt svg, .schach-jubel.belebt.nach-matt i { animation-delay: 1.4s; }
+}
+.schach-jubel i:nth-child(1) { --x: -46px; --y: -30px; } .schach-jubel i:nth-child(2) { --x: 44px; --y: -34px; }
+.schach-jubel i:nth-child(3) { --x: -28px; --y: -48px; } .schach-jubel i:nth-child(4) { --x: 30px; --y: -50px; }
+.schach-jubel i:nth-child(5) { --x: -56px; --y: -6px; } .schach-jubel i:nth-child(6) { --x: 58px; --y: -8px; }
+.schach-jubel i:nth-child(7) { --x: -8px; --y: -58px; } .schach-jubel i:nth-child(8) { --x: 12px; --y: -56px; }
+.schach-jubel i:nth-child(9) { --x: -40px; --y: 14px; } .schach-jubel i:nth-child(10) { --x: 42px; --y: 12px; }
+@keyframes matt-feld { from { box-shadow: inset 0 0 0 4px var(--fehler); } }
+@keyframes matt-kippen { 0% { transform: none; } 25% { transform: rotate(-9deg); } 75% { transform: rotate(103deg) translate(6%, 6%); } 88% { transform: rotate(91deg) translate(6%, 6%); } }
+@keyframes matt-welle { from { opacity: .9; transform: scale(.6); } to { opacity: 0; transform: scale(4.5); } }
+@keyframes matt-krone { from { opacity: 0; transform: translateY(-160%) scale(1.5); } }
+@keyframes jubel-huepfen { 0%, 100% { transform: scale(1.06, .92); } 45% { transform: translateY(-12px) scale(.96, 1.06) rotate(5deg); } }
+@keyframes jubel-konfetti { 0% { opacity: 1; transform: none; } 70% { opacity: 1; } 100% { opacity: 0; transform: translate(var(--x), calc(var(--y) + 24px)) rotate(320deg); } }
 .schach-uhr { font-family: var(--schrift-marke); font-size: var(--s-titel); font-weight: var(--halbfett); }
 .schach-uhr.steht { color: var(--tinte-leise); }
 .schach-umwandlung { display: flex; gap: 8px; }

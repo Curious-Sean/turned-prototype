@@ -14,7 +14,7 @@ export type Schachzug = z.infer<typeof schachzugSchema>;
 
 export const BOTSTAERKEN = ["leicht", "mittel", "schwer"] as const;
 export type Botstaerke = (typeof BOTSTAERKEN)[number];
-export const UHRZEITEN = [3, 9, 15, 30] as const;
+export const UHRZEITEN = [3, 10, 15, 30] as const;
 export const ZUEGE_PRO_KARTE_MAX = 5;
 export const FALSCHE_MAX = 6;
 
@@ -26,8 +26,8 @@ export const partiewahlSchema = z.object({
   zuegeProKarte: z.number().int().min(1).max(ZUEGE_PRO_KARTE_MAX),
   /** Nach so vielen falschen Karten ist die andere Seite am Zug. */
   falscheBisWechsel: z.number().int().min(1).max(FALSCHE_MAX),
-  /** Bedenkzeit pro Seite. null: ohne Schachuhr. */
-  uhrMinuten: z.literal(UHRZEITEN).nullable(),
+  /** Bedenkzeit pro Seite. null: ohne Schachuhr. Bis Ticket 641 gab es 9 statt 10 Minuten, solche Partien sind noch gespeichert. */
+  uhrMinuten: z.preprocess((m) => (m === 9 ? 10 : m), z.literal(UHRZEITEN).nullable()),
 });
 export type Partiewahl = z.infer<typeof partiewahlSchema>;
 export const PARTIEWAHL_STANDARD: Partiewahl = { staerke: "mittel", themaId: null, zuegeProKarte: 1, falscheBisWechsel: 4, uhrMinuten: null };
@@ -60,7 +60,7 @@ export const partieSchema = z.object({
   /** Diese Seite verlor eben ihren Zug, weil zu viele Karten falsch waren. */
   ausgesetzt: z.enum(["w", "b"]).nullable(),
   seiten: z.object({ w: seiteSchema, b: seiteSchema }),
-  /** Beginn des Nachdenkens oder der offenen Karte. */
+  /** Beginn des Nachdenkens oder der offenen Karte. Solange der Bot zu überlegen scheint, liegt er in der Zukunft (Ticket 651). */
   phaseSeit: z.number(),
   ende: partieEndeSchema.nullable(),
 });

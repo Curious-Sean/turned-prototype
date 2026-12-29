@@ -1,9 +1,9 @@
 // Ticket 633: Turned aus der Desktop-App heraus aktualisieren. Gemeinsam für die Oberfläche und die Desktop-App. Ohne
 // Pakete, wie erinnerung.ts.
 
-/** `geladen` gibt es nur unter Windows, `neu` nur auf dem Mac: Dort holt die Person die Datei selbst. */
+/** `unterschrift`: Die neuste Version ist nicht richtig unterschrieben (Ticket 659). `geladen` gibt es nur unter Windows, `neu` nur auf dem Mac: Dort holt die Person die Datei selbst. */
 export type Aktualisierungsstand =
-  | { art: "ruhe" | "sucht" | "aktuell" | "fehler" }
+  | { art: "ruhe" | "sucht" | "aktuell" | "fehler" | "unterschrift" }
   | { art: "laedt" | "geladen" | "neu"; version: string };
 
 export interface Aktualisierung {

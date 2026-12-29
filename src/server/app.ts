@@ -57,6 +57,7 @@ import {
   type Ich,
   type Zustimmung,
   type LoginZustimmung,
+  type MeldungEntwicklung,
 } from "../shared/schemas";
 import { offeneZustimmungen } from "../shared/zustimmungen";
 import { zustimmungenSpeichern } from "./einwilligung";
@@ -81,6 +82,7 @@ import { exaktVorschlagRouten } from "./exakt-vorschlag";
 import { lernzielplanRouten } from "./lernzielplan";
 import { pfadRouten } from "./pfad-von-hand";
 import { planRouten } from "./plan";
+import { LANGE_WEGE, vorgaenge } from "./vorgaenge";
 import { sessionRouten } from "./sessions";
 import { abschlussRouten } from "./abschluss";
 import { schrittRouten, vorschreiberErstellen, type Vorschreiber } from "./schritt";
@@ -97,11 +99,14 @@ import { administratorRouten, istAdministrator } from "./administrator";
 import { diensteVonTurnedErstellen, type DiensteVonTurned } from "./dienste-von-turned";
 import type { EinbettenNachholen } from "./einbetten-nachholen";
 import { meldungenRouten } from "./meldungen";
+import { entwicklungMelden } from "./entwicklung-melden";
 import type { Modellwahl } from "./modellwahl";
 import type { EigenerSchluessel } from "./eigener-schluessel";
 import { chatgptRueckkehrRoute, modellzugangRouten } from "./modellzugang";
 import type { ChatGptZugang } from "./chatgpt-zugang";
 import type { LokalerZugang } from "./lokaler-zugang";
+import { mikrofonRouten, umschreiberNachWahl } from "./mikrofon";
+import type { LokaleUmschrift } from "./umschrift-lokal";
 import { dienstschluesselRouten, type Dienstschluessel } from "./dienstschluessel";
 import { umschriftRouten } from "./umschrift";
 import { anweisungenRouten } from "./anweisungen-routen";
@@ -168,6 +173,7 @@ async function ichLesen(tx: AppDb, personId: string): Promise<Ich | null> {
     vorlagen: await vorlagenLesen(tx),
     begruessungGesehen: p.begruessungGesehen,
     administrator: p.administrator,
+    verwaltungAnzeigen: p.verwaltungAnzeigen,
     ...(p.mussPasswortWechseln && p.passwortZurueckgesetztAm ? { passwortZurueckgesetztAm: p.passwortZurueckgesetztAm.toISOString() } : {}),
   };
 }
@@ -214,6 +220,7 @@ export function appErstellen({
   dienstschluessel,
   diensteVonTurned,
   umschreiber = deepgramErstellen({ schluessel: null }),
+  lokaleUmschrift = null,
   websuche,
   fundstellen = entscheiderMitLehrmodell(gateway),
   bedeutung = null,
@@ -229,6 +236,7 @@ export function appErstellen({
   jetzt = () => new Date(),
   handyfotos = handyfotosErstellen(jetzt),
   kalenderAbruf = (link: string) => kalenderAbrufen(link),
+  anEntwicklung = entwicklungMelden,
 }: {
   db: Datenbank;
   auth: Auth;
@@ -253,6 +261,8 @@ export function appErstellen({
   diensteVonTurned?: DiensteVonTurned;
   /** Ticket 203: Umschrift des Mikrofons über Deepgram. Ohne Angabe meldet das Mikrofon "Kein Schlüssel eingerichtet". */
   umschreiber?: Umschreiber;
+  /** Ticket 662: Umschrift mit einem Modell auf diesem Rechner. null: Turned läuft nicht lokal. */
+  lokaleUmschrift?: LokaleUmschrift | null;
   /** Ticket 291: Websuche über einen eigenen Suchdienst. Ohne Angabe gibt es /api/websuche nicht. */
   websuche?: WebsucheDienst;
   /**
@@ -286,6 +296,8 @@ export function appErstellen({
   jetzt?: () => Date;
   /** Ticket 393: liest einen iCal-Link, nur von öffentlichen Adressen. Tests setzen eine Attrappe ein. */
   kalenderAbruf?: (link: string) => Promise<string>;
+  /** Ticket 663: schickt eine Meldung an die Entwicklung von Turned. Tests setzen eine Attrappe ein. */
+  anEntwicklung?: (m: MeldungEntwicklung) => Promise<boolean>;
 }) {
   const app = new Hono();
   const tagesuhr = { zeitzone, jetzt };
@@ -357,6 +369,11 @@ export function appErstellen({
 
   // Alle Wege unter /api ausser /api/auth verlangen eine Anmeldung.
   const geschuetzt = new Hono<Angemeldet>().use(angemeldet);
+
+  // Ticket 650: Karten, Lernziele und Plan laufen weiter, wenn das Fenster zugeht. Vor den Routen, sonst greift es nicht.
+  const lange = vorgaenge();
+  for (const weg of LANGE_WEGE) geschuetzt.use(weg, lange.imHintergrund);
+  geschuetzt.route("/", lange.routen);
 
   geschuetzt.get("/betreiber", (c) => c.json<BetreiberAntwort>({ betreiber }));
 
@@ -640,12 +657,13 @@ export function appErstellen({
   geschuetzt.route("/", schrittRouten({ db, gateway, entscheider, fundstellen, mitschreiber, vorschreiber, bedeutung }));
   geschuetzt.route("/", mitschriftRouten({ db, mitschreiber }));
   geschuetzt.route("/", abschlussRouten({ db, gateway }));
-  geschuetzt.route("/", umschriftRouten({ umschreiber }));
+  geschuetzt.route("/", umschriftRouten({ umschreiber: umschreiberNachWahl({ db, deepgram: umschreiber, gateway, lokal: lokaleUmschrift }) }));
+  geschuetzt.route("/", mikrofonRouten({ db, gateway, lokal: lokaleUmschrift }));
   if (websuche) geschuetzt.route("/", websucheRouten({ websuche, db }));
   geschuetzt.route("/", sucheRouten(db, bedeutung));
   geschuetzt.route("/", lernsucheRouten(db, jev, kostenlimit));
   geschuetzt.route("/", zwischenfrageRouten({ db, vorschreiber }));
-  geschuetzt.route("/", meldungenRouten({ db }));
+  geschuetzt.route("/", meldungenRouten({ db, anEntwicklung }));
   if (modellwahl) {
     const ohneDienste: DiensteVonTurned = diensteVonTurned ?? diensteVonTurnedErstellen({ db, umgebung: {}, pruefen: () => Promise.reject(new Error("nicht eingerichtet")) });
     const ohneNachholen: EinbettenNachholen = { stand: () => Promise.resolve({ offen: 0, laeuft: false, eingebettet: 0 }), starten: () => undefined };

@@ -150,40 +150,54 @@ export function Atemuebung(props: { meldung: string | null; weiter?: string; sch
 
 const PLATZ = ["mitteilungen", "handy", "wasser", "lueften"] as const;
 
-/** Ticket 474: der Hinweis im Dialog, solange Turny Lernziele sucht, mit zwei Vorschlägen für die Wartezeit. */
-export function Wartehinweis({ atmen }: { atmen: () => void }) {
+/**
+ * Der Hinweis im Dialog, solange Turny Lernziele sucht (Ticket 474). Ticket 645: überall derselbe, mit einem Balken, der
+ * sich bewegt. Er nennt keine Prozente, denn die Suche ist eine einzige Anfrage an das Modell und meldet keinen Stand.
+ * `atmen` bringt zwei Vorschläge für die Wartezeit dazu.
+ */
+export function Wartehinweis({ satz, atmen }: { satz: string; atmen?: () => void }) {
   const t = useT();
+  const kasten = useRef<HTMLDivElement>(null);
+  // Der Knopf steht oft am unteren Rand des Dialogs, der Hinweis läge sonst darunter.
+  useEffect(() => {
+    kasten.current?.scrollIntoView({ block: "nearest" });
+  }, []);
   const [platz, setPlatz] = useState(false);
   return (
-    <div className="wartehinweis">
+    <div className="wartehinweis" ref={kasten}>
       <div className="wartehinweis-satz" role="status">
         <Turny hoehe={56} />
-        <span>{t("neue_session.vorschlag_laedt")}</span>
+        <span>{satz}</span>
       </div>
-      <div className="wartehinweis-wahl">
-        <button
-          type="button"
-          className="neben klein-knopf"
-          aria-expanded={platz}
-          onClick={() => {
-            setPlatz(!platz);
-          }}
-        >
-          {t("warten.platz")}
-        </button>
-        <button type="button" className="neben klein-knopf" onClick={atmen}>
-          {t("warten.atmen")}
-        </button>
-      </div>
-      <ul hidden={!platz}>
-        {PLATZ.map((p) => (
-          <li key={p}>
-            <label>
-              <input type="checkbox" /> {t(`warten.platz.${p}`)}
-            </label>
-          </li>
-        ))}
-      </ul>
+      <div className="ladebalken" aria-hidden="true" />
+      {atmen && (
+        <>
+          <div className="wartehinweis-wahl">
+            <button
+              type="button"
+              className="neben klein-knopf"
+              aria-expanded={platz}
+              onClick={() => {
+                setPlatz(!platz);
+              }}
+            >
+              {t("warten.platz")}
+            </button>
+            <button type="button" className="neben klein-knopf" onClick={atmen}>
+              {t("warten.atmen")}
+            </button>
+          </div>
+          <ul hidden={!platz}>
+            {PLATZ.map((p) => (
+              <li key={p}>
+                <label>
+                  <input type="checkbox" /> {t(`warten.platz.${p}`)}
+                </label>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </div>
   );
 }

@@ -1,5 +1,5 @@
 {
   "extends": "../tsconfig.json",
-  "compilerOptions": { "types": ["node"], "allowImportingTsExtensions": true, "rootDir": ".." },
-  "include": ["bauen.ts", "mac", "fenster", "dienst"]
+  "compilerOptions": { "types": ["node"], "rootDir": ".." },
+  "include": ["*.ts", "mac", "fenster", "dienst"]
 }

@@ -2,17 +2,22 @@
 // (desktop/dienst/dienst.ts), den er mit dem Node aus Electron startet und beim Schliessen beendet.
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, Notification, powerMonitor, screen, session, shell, systemPreferences, type IpcMainInvokeEvent, type MenuItemConstructorOptions, type WebContents } from "electron";
 import { fork, spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { createWriteStream, existsSync, mkdirSync, renameSync } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, realpathSync, renameSync, rmSync } from "node:fs";
+import { access, constants } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { UHRZEIT, type Erinnerung } from "../../src/shared/erinnerung";
+import { SICHERUNG_PASSWORT_MIN, type SicherungAblehnung, type Sicherungsstand } from "../../src/shared/sicherung";
+import { juengsteMigration } from "../dienst/datenbank";
 import { alsTag } from "../dienst/lernstand-datei";
-import type { AnDienst, VomDienst } from "../dienst/nachrichten";
+import type { AnDienst, AnSicherung, Sicherungsergebnis, VomDienst } from "../dienst/nachrichten";
+import { kopfLesen, passtNicht, Sicherungsfehler } from "../dienst/sicherung";
 import { aktualisierer, QUELLE } from "./aktualisierung";
 import { macAufgabe } from "./aufgabe-mac";
 import { windowsAufgabe } from "./aufgabe-windows";
 import { ERINNERN, ERINNERUNGSTEXTE, istFaellig, lernstandLesen, merkzettelLesen, merkzettelSchreiben, sollErinnern, textWaehlen } from "./erinnerung";
 import { textKopieren } from "./kopieren";
+import { auftragAusfuehren, ENDUNG, sicherungFaellig, sicherungszettelLesen, sicherungszettelSchreiben, sicherungsziel, type Sicherungszettel } from "./sicherung";
 import { texteFuer } from "./texte";
 
 /** Etwas länger als die Geduld des Dienstes und das Stoppen der Datenbank. */
@@ -32,6 +37,7 @@ const MITTEILUNGEN = MAC ? "x-apple.systempreferences:com.apple.Focus-Settings.e
 const PROTOKOLL = join(DATEN, "protokoll", "turned.log");
 const umgebung = { ...process.env, ELECTRON_RUN_AS_NODE: "1", TURNED_DATEN: DATEN, TURNED_PROGRAMME: join(TURNED, "postgres", "bin") };
 const DIENST = join(TURNED, "desktop", "dienst", "dienst.js");
+const SICHERUNG = join(TURNED, "desktop", "dienst", "sicherung-prozess.js");
 
 mkdirSync(join(DATEN, "protokoll"), { recursive: true });
 app.setPath("userData", join(DATEN, "fenster"));
@@ -69,6 +75,8 @@ const MITTEILUNG_MS = 60_000;
 let texte = texteFuer("en");
 let dienst: ChildProcess | null = null;
 let adresse: string | null = null;
+/** Die nächste Anmeldung verlangt das Startpasswort, darum nennt das Feld es so (Ticket 678, src/web/App.tsx). */
+let startpasswortGilt = false;
 let turnedFenster: BrowserWindow | null = null;
 let startfenster: BrowserWindow | null = null;
 let formular: "konto" | "passwort" = "konto";
@@ -81,6 +89,15 @@ let gestartet = false;
 let macEndet = false;
 /** Wartet auf die Antwort des Dienstes auf das Formular. */
 let antwort: ((nachricht: VomDienst) => void) | null = null;
+/** Turned sichert oder stellt gerade wieder her (Ticket 660). */
+let vorgang: AbortController | null = null;
+let vorgangEnde: Promise<unknown> = Promise.resolve();
+/** Der Dienst endet mit Absicht und startet danach wieder. */
+let dienstHaelt = false;
+/** Erscheint, sobald Turned danach wieder offen ist. */
+let meldung: { titel: string; text: string; zeigen?: string } | null = null;
+/** Die gewählte Sicherung im Startfenster. */
+let quelle: string | null = null;
 
 const anDienst = (nachricht: AnDienst) => dienst?.connected && dienst.send(nachricht);
 const eigene = (url: string) => adresse !== null && URL.parse(url)?.origin === adresse;
@@ -115,39 +132,46 @@ app.on("web-contents-created", (_ereignis, inhalt) => {
   });
 });
 
-/** Mit `sichtbar: false` bleibt das Fenster verborgen, bis der Aufrufer es zeigt. */
-function startfensterZeigen(sichtbar = true): Promise<void> {
+/** Mit `sichtbar: false` bleibt das Fenster verborgen, bis der Aufrufer es zeigt. `eigenes`: Es überlebt das Hauptfenster. */
+function startfensterZeigen(sichtbar = true, eigenes = false): Promise<void> {
   const fenster = new BrowserWindow({
     show: sichtbar,
     width: 480,
-    height: 460,
+    height: 540,
     resizable: false,
     maximizable: false,
     title: "Turned",
     autoHideMenuBar: true,
     // Auf dem Mac hinge ein modales Fenster ohne Knopf zum Schliessen am anderen.
-    ...(turnedFenster ? { parent: turnedFenster, modal: !MAC } : {}),
+    ...(turnedFenster && !eigenes ? { parent: turnedFenster, modal: !MAC } : {}),
     webPreferences: { preload: join(import.meta.dirname, "preload.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false },
   });
   // Auf dem Mac gehört das Menü zum Programm, nicht zum Fenster.
   if (!MAC) fenster.removeMenu();
   startfenster = fenster;
+  fenster.on("close", (ereignis) => {
+    if (!vorgang) return;
+    ereignis.preventDefault();
+    vorgang.abort();
+  });
   fenster.on("closed", () => {
     if (startfenster === fenster) startfenster = null;
   });
   return fenster.loadFile(join(import.meta.dirname, "start.html"));
 }
 
-function formularZeigen(art: "konto" | "passwort"): void {
-  formular = art;
+function formularZeigen(art: "konto" | "passwort" | "wiederherstellung"): void {
+  if (art !== "wiederherstellung") formular = art;
   startfenster?.webContents.send("formular", { art, texte: texte.seite });
 }
 
 async function turnedZeigen(): Promise<void> {
   if (adresse === null) return;
+  const ziel = startpasswortGilt ? `${adresse}/?startpasswort` : adresse;
+  startpasswortGilt = false;
   if (turnedFenster) {
     startfenster?.close();
-    await turnedFenster.loadURL(adresse);
+    await turnedFenster.loadURL(ziel);
     return;
   }
   const { width, height } = screen.getPrimaryDisplay().workAreaSize;
@@ -156,7 +180,7 @@ async function turnedZeigen(): Promise<void> {
     height: Math.min(900, height),
     show: false,
     title: "Turned",
-    // Das Preload gibt der Seite nur die Erinnerung und das Aktualisieren, sonst hat sie keinen Weg zu Node oder Electron.
+    // Das Preload gibt der Seite nur die Erinnerung, das Aktualisieren und die Sicherung, sonst hat sie keinen Weg zu Node oder Electron.
     // Die Rechtschreibprüfung lüde Wörterbücher bei Google.
     webPreferences: { ...(aufgabe ? { preload: join(import.meta.dirname, "preload-turned.cjs") } : {}), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false },
   });
@@ -166,9 +190,10 @@ async function turnedZeigen(): Promise<void> {
   fenster.on("session-end", () => anDienst({ art: "beenden" }));
   // Ticket 621: Nach dem Aktualisieren käme sonst die Oberfläche der alten Version. Die Anmeldung bleibt.
   await session.defaultSession.clearCache();
-  await fenster.loadURL(adresse);
+  await fenster.loadURL(ziel);
   fenster.show();
   startfenster?.close();
+  await meldungZeigen();
 }
 
 function menueSetzen(): void {
@@ -232,6 +257,7 @@ function menueSetzen(): void {
         label: m.hilfe,
         submenu: [
           { label: m.passwort, click: () => { if (!startfenster) void startfensterZeigen(false).then(() => { formularZeigen("passwort"); startfenster?.show(); }); } },
+          { label: m.wiederherstellen, click: () => { if (!startfenster) void startfensterZeigen(false, true).then(() => { formularZeigen("wiederherstellung"); startfenster?.show(); }); } },
           { label: m.lizenzen, click: () => void shell.openPath(join(process.resourcesPath, "lizenzen")) },
           { label: m.version.replace("{version}", app.getVersion()), enabled: false },
         ],
@@ -254,6 +280,7 @@ function rechteSetzen(): void {
 }
 
 async function fehlerZeigen(titel: string, meldung: string): Promise<void> {
+  await meldungZeigen();
   if (endet) return;
   const { response } = await dialog.showMessageBox({ type: "error", title: "Turned", message: titel, detail: meldung, buttons: [texte.nochmals, texte.protokoll, texte.menue.beenden], cancelId: 2 });
   if (response === 1) shell.showItemInFolder(PROTOKOLL);
@@ -262,6 +289,8 @@ async function fehlerZeigen(titel: string, meldung: string): Promise<void> {
 }
 
 function dienstStarten(): void {
+  dienstHaelt = false;
+  adresse = null;
   if (existsSync(PROTOKOLL)) renameSync(PROTOKOLL, `${PROTOKOLL}.alt`);
   const protokoll = createWriteStream(PROTOKOLL);
   const prozess = fork(DIENST, [], { cwd: TURNED, env: umgebung, execArgv: [], stdio: ["ignore", "pipe", "pipe", "ipc"], windowsHide: true });
@@ -273,7 +302,11 @@ function dienstStarten(): void {
     if (nachricht.art === "schritt") startfenster?.webContents.send("stand", texte.schritt[nachricht.schritt]);
     else if (nachricht.art === "bereit") {
       adresse = nachricht.adresse;
-      if (nachricht.kontoFehlt) formularZeigen("konto");
+      startpasswortGilt = nachricht.startpasswortGilt;
+      if (nachricht.kontoFehlt) {
+        formularZeigen("konto");
+        void meldungZeigen();
+      }
       else void turnedZeigen();
     } else if (nachricht.art === "fehler") {
       gemeldet = true;
@@ -284,7 +317,7 @@ function dienstStarten(): void {
   prozess.once("exit", (code) => {
     dienst = null;
     protokoll.end();
-    if (endet || gemeldet) return;
+    if (endet || gemeldet || dienstHaelt) return;
     console.error(`Dienst endete mit ${String(code)}`);
     void fehlerZeigen(adresse === null ? texte.fehlerTitel : texte.abgestuerzt, "");
   });
@@ -327,6 +360,7 @@ ipcMain.handle("absenden", nurStartfenster(async (benutzername) => {
     anDienst({ art: formular, benutzername });
   });
   antwort = null;
+  if (nachricht.art === "startpasswort") startpasswortGilt = true;
   return nachricht.art === "abgelehnt" ? { ablehnung: texte.ablehnung[nachricht.grund] } : nachricht;
 }));
 ipcMain.handle("kopieren", nurStartfenster((text) => textKopieren(clipboard, text)));
@@ -336,6 +370,178 @@ ipcMain.handle("weiter", nurStartfenster(() => turnedZeigen()));
 function vonTurned({ sender, senderFrame }: IpcMainInvokeEvent): boolean {
   return sender === turnedFenster?.webContents && senderFrame === sender.mainFrame && eigene(senderFrame.url);
 }
+
+// Ticket 660: Sicherung. Das Lesen und Schreiben der Datei macht ein eigener Prozess (desktop/dienst/sicherung-prozess.ts).
+
+async function meldungZeigen(): Promise<void> {
+  if (!meldung || endet) return;
+  const { titel, text, zeigen } = meldung;
+  meldung = null;
+  const optionen = { type: "info" as const, title: "Turned", message: titel, detail: text, buttons: zeigen ? [texte.sicherung.ok, texte.sicherung.zeigen] : [texte.sicherung.ok], cancelId: 0 };
+  const fenster = turnedFenster ?? startfenster;
+  const { response } = await (fenster ? dialog.showMessageBox(fenster, optionen) : dialog.showMessageBox(optionen));
+  if (response === 1 && zeigen) shell.showItemInFolder(zeigen);
+}
+
+function vorgangZeigen(text: string, abbrechbar: boolean): void {
+  startfenster?.webContents.send("vorgang", { text, ...(abbrechbar ? { abbrechen: texte.sicherung.abbrechen } : {}) });
+}
+
+async function dienstAnhalten(): Promise<void> {
+  dienstHaelt = true;
+  await dienstBeenden();
+}
+
+function auftrag(inhalt: Extract<AnSicherung, { art: "sichern" | "wiederherstellen" }>, abbruch: AbortController, geprueft?: () => Promise<void>): Promise<Sicherungsergebnis> {
+  return auftragAusfuehren(
+    { programm: SICHERUNG, protokoll: join(DATEN, "protokoll", "sicherung.log"), optionen: { cwd: TURNED, env: umgebung, execArgv: [], windowsHide: true } },
+    inhalt,
+    {
+      abbruch: abbruch.signal,
+      melden: ({ schritt, anteil }) => {
+        const text = texte.sicherung[inhalt.art === "wiederherstellen" ? "pruefenVorher" : schritt];
+        vorgangZeigen(text.replace("{prozent}", String(Math.floor(anteil * 100))), true);
+      },
+      geprueft,
+    },
+  );
+}
+
+/** Schliesst das Hauptfenster, beendet Server und Datenbank, sichert und öffnet Turned wieder, auch nach einem Fehler. */
+async function jetztSichern(ordner: string, passwort: string, abbruch: AbortController): Promise<void> {
+  try {
+    meldung = await sichernBeiHalt(ordner, passwort, abbruch);
+  } catch (fehler) {
+    console.error(fehler);
+    meldung = { titel: texte.sicherung.nichtGesichert, text: texte.sicherungsgrund.fehler };
+  }
+  vorgang = null;
+  if (endet) return;
+  vorgangZeigen(texte.schritt.datenbank, false);
+  dienstStarten();
+}
+
+async function sichernBeiHalt(ordner: string, passwort: string, abbruch: AbortController): Promise<typeof meldung> {
+  startfenster?.destroy();
+  await startfensterZeigen(true, true);
+  vorgangZeigen(texte.sicherung.stoppt, true);
+  turnedFenster?.destroy();
+  await dienstAnhalten();
+  const ziel = sicherungsziel(ordner);
+  const ergebnis = await auftrag({ art: "sichern", ziel, passwort, turned: app.getVersion() }, abbruch);
+  try {
+    // Nur falls der Prozess mit Gewalt endete, sonst hat er selbst aufgeräumt.
+    rmSync(`${ziel}.unfertig`, { force: true });
+  } catch (fehler) {
+    console.error(fehler);
+  }
+  if (ergebnis.art === "gesichert") {
+    sicherungszettelSchreiben(DATEN, { ...sicherungszettelLesen(DATEN), letzte: ergebnis.erstellt, spaeter: null });
+    return { titel: texte.sicherung.gesichert, text: `${texte.sicherung.gesichertText}\n\n${ziel}`, zeigen: ziel };
+  }
+  return { titel: texte.sicherung.nichtGesichert, text: texte.sicherungsgrund[ergebnis.art === "gescheitert" ? ergebnis.grund : "fehler"] };
+}
+
+/** Bis die Sicherung geprüft ist, läuft Turned weiter. Scheitert sie vorher, bleibt das Formular mit dem Grund stehen. */
+async function wiederherstellen(pfad: string, passwort: string, abbruch: AbortController): Promise<{ ablehnung: string } | null> {
+  const halt: { ende: Promise<void> | null } = { ende: null };
+  const ergebnis = await auftrag({ art: "wiederherstellen", quelle: pfad, passwort }, abbruch, () => {
+    vorgangZeigen(texte.sicherung.tauscht, false);
+    turnedFenster?.destroy();
+    halt.ende = dienstAnhalten();
+    return halt.ende;
+  });
+  await halt.ende;
+  vorgang = null;
+  const grund = ergebnis.art === "gescheitert" ? texte.sicherungsgrund[ergebnis.grund] : "";
+  if (halt.ende === null) return { ablehnung: grund };
+  meldung =
+    ergebnis.art === "wiederhergestellt"
+      ? { titel: texte.sicherung.wiederhergestellt, text: `${texte.sicherung.wiederhergestelltText}\n\n${ergebnis.alt}`, zeigen: ergebnis.alt }
+      : { titel: texte.sicherung.nichtWiederhergestellt, text: grund };
+  if (endet) return null;
+  vorgangZeigen(texte.schritt.datenbank, false);
+  dienstStarten();
+  return null;
+}
+
+ipcMain.handle("vorgang-abbrechen", nurStartfenster(() => { vorgang?.abort(); }));
+ipcMain.handle("wiederherstellung-waehlen", nurStartfenster(async () => {
+  if (!startfenster) return null;
+  const { filePaths } = await dialog.showOpenDialog(startfenster, { properties: ["openFile"], filters: [{ name: texte.sicherung.endung, extensions: [ENDUNG] }] });
+  const [pfad] = filePaths;
+  if (pfad === undefined) return null;
+  quelle = null;
+  try {
+    const angaben = await kopfLesen(pfad);
+    const text = texte.sicherung.angaben.replace("{datum}", new Date(angaben.erstellt).toLocaleString(app.getLocale())).replace("{version}", angaben.turned);
+    const grund = passtNicht(angaben, await juengsteMigration(join(TURNED, "drizzle")));
+    if (grund) return { angaben: text, ablehnung: texte.sicherungsgrund[grund] };
+    quelle = pfad;
+    return { angaben: text };
+  } catch (fehler) {
+    console.error(fehler);
+    return { ablehnung: texte.sicherungsgrund[fehler instanceof Sicherungsfehler ? fehler.grund : "beschaedigt"] };
+  }
+}));
+ipcMain.handle("wiederherstellen", nurStartfenster((passwort) => {
+  if (quelle === null || vorgang) return null;
+  vorgang = new AbortController();
+  const lauf = wiederherstellen(quelle, passwort, vorgang).finally(() => { vorgang = null; });
+  vorgangEnde = lauf.catch(console.error);
+  return lauf;
+}));
+
+/**
+ * Ob das angemeldete Konto Administrator ist. Das sagt der Server zur Anmeldung im Fenster, nicht die Seite: Eine Sicherung
+ * enthält alle Konten.
+ */
+async function darfSichern(): Promise<boolean> {
+  if (adresse === null) return false;
+  try {
+    const kekse = await session.defaultSession.cookies.get({ url: adresse });
+    const antwort = await fetch(`${adresse}/api/admin/rolle`, { headers: { cookie: kekse.map(({ name, value }) => `${name}=${value}`).join("; ") } });
+    return antwort.status === 204;
+  } catch (fehler) {
+    console.error(fehler);
+    return false;
+  }
+}
+
+function sicherungsstand(aenderung: Partial<Sicherungszettel> = {}): Sicherungsstand {
+  const zettel = { ...sicherungszettelLesen(DATEN), ...aenderung };
+  if (Object.keys(aenderung).length > 0) sicherungszettelSchreiben(DATEN, zettel);
+  const { ordner, letzte, erinnern } = zettel;
+  // Der Name genügt der Seite. Ein ganzer Datenträger, etwa ein USB-Stick, hat keinen, dann steht er selbst da.
+  return { ordner: ordner === null ? null : basename(ordner) || ordner, letzte, erinnern, faellig: sicherungFaellig(zettel) };
+}
+const nurAdministrator = <T>(tun: (wert: unknown) => T | Promise<T>) => async (ereignis: IpcMainInvokeEvent, wert: unknown): Promise<T | null> =>
+  vonTurned(ereignis) && (await darfSichern()) ? tun(wert) : null;
+
+ipcMain.handle("sicherung-lesen", nurAdministrator(() => sicherungsstand()));
+ipcMain.handle("sicherung-erinnern", nurAdministrator((an) => sicherungsstand({ erinnern: an === true })));
+ipcMain.handle("sicherung-spaeter", nurAdministrator(() => sicherungsstand({ spaeter: new Date().toISOString() })));
+ipcMain.handle("sicherung-ordner", nurAdministrator(async () => {
+  if (!turnedFenster) return null;
+  const { filePaths } = await dialog.showOpenDialog(turnedFenster, { title: texte.sicherung.ordnerWaehlen, properties: ["openDirectory", "createDirectory"] });
+  const [ordner] = filePaths;
+  if (ordner === undefined) return sicherungsstand();
+  const vonDaten = relative(realpathSync(DATEN), realpathSync(ordner));
+  if (!vonDaten.startsWith("..") && !isAbsolute(vonDaten)) {
+    dialog.showErrorBox("Turned", texte.sicherung.ordnerInDaten);
+    return sicherungsstand();
+  }
+  return sicherungsstand({ ordner });
+}));
+ipcMain.handle("sicherung-sichern", nurAdministrator(async (passwort): Promise<SicherungAblehnung | "laeuft"> => {
+  if (typeof passwort !== "string" || passwort.length < SICHERUNG_PASSWORT_MIN) return "passwort";
+  const { ordner } = sicherungszettelLesen(DATEN);
+  if (ordner === null || !(await access(ordner, constants.W_OK).then(() => true, () => false))) return "ordner";
+  if (vorgang) return "fehler";
+  vorgang = new AbortController();
+  vorgangEnde = jetztSichern(ordner, passwort, vorgang).catch(console.error);
+  return "laeuft";
+}));
 
 /** Eine Änderung nach der anderen, damit die Aufgabe am Ende zur letzten passt. */
 let letzteAenderung: Promise<unknown> = Promise.resolve();
@@ -473,7 +679,7 @@ function oeffnen(): void {
     void app.whenReady().then(starten);
     return;
   }
-  const fenster = turnedFenster ?? startfenster;
+  const fenster = (vorgang ? startfenster : null) ?? turnedFenster ?? startfenster;
   if (fenster?.isMinimized()) fenster.restore();
   fenster?.focus();
 }
@@ -499,8 +705,9 @@ else {
     ereignis.preventDefault();
     if (endet) return;
     endet = true;
+    vorgang?.abort();
     for (const fenster of BrowserWindow.getAllWindows()) fenster.destroy();
-    void dienstBeenden().catch(console.error).then(async () => {
+    void vorgangEnde.then(dienstBeenden).catch(console.error).then(async () => {
       if (installation !== null) danachNeu = !(await installieren(installation));
       if (danachNeu) app.relaunch({ args: process.argv.slice(1).filter((argument) => argument !== ERINNERN) });
       app.exit(0);

@@ -83,7 +83,7 @@ export function freundeRouten({ db, zeitzone }: { db: Datenbank; zeitzone: strin
       zeilen: (await tx.execute(sql`SELECT benutzername, lerntage, xp_tage, ziel_erreicht FROM freunde_zahlen(${zeitzone})`)).rows,
     }));
     const liste = z
-      .array(z.object({ benutzername: z.string(), lerntage: z.array(z.iso.date()), xp_tage: z.array(z.number()).length(14), ziel_erreicht: z.boolean() }))
+      .array(z.object({ benutzername: z.string(), lerntage: z.array(z.iso.date()), xp_tage: z.array(z.number()).length(14), ziel_erreicht: z.boolean().nullable() }))
       .parse(zeilen);
     return c.json<Freund[]>(
       liste.map((f) => ({

@@ -16,9 +16,9 @@ const TAKT = 15_000;
  * `zaehlt`: Session offen, nicht unterbrochen und keine Pomodoro-Pause, oder Wiederholen offen. `nurMitEingabe`: beim
  * Wiederholen. Dort gibt es keine Nachfrage: Nach 12 Minuten ohne Eingabe zählt keine Minute mehr, bis zur nächsten.
  * Ticket 167: `sessionId` ist die offene Session. Wechselt die Person in derselben Minute in eine andere, meldet die
- * Seite die Minute nochmals mit ihr.
+ * Seite die Minute nochmals mit ihr. Ticket 661: ebenso `themaId`, das Thema der Karte beim Wiederholen.
  */
-export function useLernzeit(zaehlt: boolean, nurMitEingabe: boolean, sessionId: string | null = null): void {
+export function useLernzeit(zaehlt: boolean, nurMitEingabe: boolean, sessionId: string | null = null, themaId: string | null = null): void {
   useEffect(() => {
     if (!zaehlt) return;
     let letzteEingabe = Date.now();
@@ -28,7 +28,7 @@ export function useLernzeit(zaehlt: boolean, nurMitEingabe: boolean, sessionId: 
       const minute = Math.floor(Date.now() / 60_000);
       if (gemeldet === minute) return;
       gemeldet = minute;
-      void aktiveMinuteMelden(true, sessionId);
+      void aktiveMinuteMelden(true, sessionId, themaId);
     }
     function eingabe() {
       letzteEingabe = Date.now();
@@ -41,5 +41,5 @@ export function useLernzeit(zaehlt: boolean, nurMitEingabe: boolean, sessionId: 
       window.clearInterval(takt);
       for (const e of EREIGNISSE) document.removeEventListener(e, eingabe, { capture: true });
     };
-  }, [zaehlt, nurMitEingabe, sessionId]);
+  }, [zaehlt, nurMitEingabe, sessionId, themaId]);
 }

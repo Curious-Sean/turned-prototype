@@ -128,14 +128,14 @@ describe("XP", () => {
 });
 
 describe("Lernzeitziel", () => {
-  test("startet bei 20 Minuten pro Tag und zeigt die aktiven Minuten von heute", async () => {
+  test("startet bei 15 Minuten pro Tag und zeigt die aktiven Minuten von heute", async () => {
     const cookie = await personAnmelden(u, "fia");
     await minutenAnlegen("fia", [0], false, 3);
     await minutenAnlegen("fia", [1], true, 2);
 
     const p = await profil(cookie);
 
-    expect(p.ziel).toEqual({ art: "tag", minuten: 20 });
+    expect(p.ziel).toEqual({ art: "tag", minuten: 15 });
     expect(p.zielStand).toBe(3);
   });
 
@@ -157,7 +157,7 @@ describe("Lernzeitziel", () => {
     const cookie = await personAnmelden(u, "hal");
     const zuKlein = await u.anfrage("/api/ich", { cookie, methode: "PATCH", body: { lernzeitziel: { art: "tag", minuten: 0 } } });
     expect(zuKlein.status).toBe(400);
-    expect((await profil(cookie)).ziel).toEqual({ art: "tag", minuten: 20 });
+    expect((await profil(cookie)).ziel).toEqual({ art: "tag", minuten: 15 });
   });
 });
 

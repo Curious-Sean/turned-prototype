@@ -65,6 +65,8 @@ export class OpenAiAttrappe {
   antworten: (a: Anfrage) => Response | Promise<Response> = kannAlles;
   /** Ersetzt die Antwort auf das Erneuern. */
   erneuern: (() => Response) | null = null;
+  /** OpenAI nimmt den Code nicht an, wie bei einem Gratiskonto. */
+  tauschScheitert = false;
   widerrufScheitert = false;
   /** Läuft, bevor OpenAI einen Code gegen Token tauscht. */
   vorTausch: (() => Promise<void>) | null = null;
@@ -132,7 +134,7 @@ export class OpenAiAttrappe {
       code.clientId === f.get("client_id") &&
       code.redirect === f.get("redirect_uri") &&
       code.challenge === createHash("sha256").update(f.get("code_verifier") ?? "").digest("base64url");
-    if (!passt) return Response.json({ error: "invalid_grant" }, { status: 400 });
+    if (!passt || this.tauschScheitert) return Response.json({ error: "invalid_grant" }, { status: 400 });
     const jetzt = Math.floor(Date.now() / 1000);
     const id_token = await new SignJWT({ iss: "https://auth.openai.com", nonce: code.nonce, email: this.konto.email, ...this.idToken })
       .setProtectedHeader({ alg: "RS256", kid: "k1" })

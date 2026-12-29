@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { AppDb } from "./db/client";
 import { lernziel, nachricht, planaenderung, schritt, schrittLernziel, session, versuch } from "./db/schema";
+import { besitzerInSession, gehoert } from "./lernziel-besitz";
 import { inPapierkorbLegen } from "./papierkorb";
 import { themenplanStandLesen, themenplanZurueckstellen, type ThemenplanStand } from "./themenplan";
 import type { Pfeil } from "../shared/lernzielplan";
@@ -66,7 +67,7 @@ async function lernzielIds(tx: AppDb, sessionId: string, themaId: string | null)
   const zeilen = await tx
     .select({ id: lernziel.id })
     .from(lernziel)
-    .where(themaId === null ? eq(lernziel.sessionId, sessionId) : eq(lernziel.themaId, themaId));
+    .where(gehoert(lernziel, besitzerInSession(sessionId, themaId)));
   return zeilen.map((z) => z.id);
 }
 

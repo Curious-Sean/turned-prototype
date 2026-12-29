@@ -180,6 +180,26 @@ describe("Anmeldung", () => {
     expect(new URL(await beginnen()).searchParams.get("prompt")).toBe("consent");
   });
 
+  test("nach invalid_grant beginnt der nächste Versuch mit der vergebenen client_id, der übernächste neu", async () => {
+    openai.tauschScheitert = true;
+    const pfad = openai.zustimmen(await beginnen());
+    const vergeben = new URLSearchParams(pfad.split("?")[1]).get("client_id");
+    const antwort = await zurueck(pfad);
+    expect(antwort.status).toBe(400);
+    expect(antwort.text).toContain("Gratiskonto");
+    expect((await chatgpt()).hinweis).toEqual({ art: "nicht_eingeloest", wortlaut: "HTTP 400: invalid_grant" });
+
+    const zweiter = await beginnen();
+    expect(new URL(zweiter).searchParams.get("client_id")).toBe(vergeben);
+    expect(new URL(zweiter).searchParams.has("agent_name_hint")).toBe(false);
+    await zurueck(openai.zustimmen(zweiter));
+    expect(new URL(await beginnen()).searchParams.get("client_id")).toBe("dynamic_agent_client");
+
+    openai.tauschScheitert = false;
+    await anmelden();
+    expect(await chatgpt()).toMatchObject({ stand: "angemeldet", hinweis: null });
+  });
+
   test("meldet eine Ablehnung und tauscht nichts", async () => {
     const state = new URL(await beginnen()).searchParams.get("state") ?? "";
     await zurueck(`/api/chatgpt/rueckkehr?error=access_denied&state=${state}`);

@@ -1,0 +1,1 @@
+ALTER TABLE "person" ALTER COLUMN "mitschrift_automatisch" SET DEFAULT true;

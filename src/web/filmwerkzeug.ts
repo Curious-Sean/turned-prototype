@@ -44,7 +44,6 @@ const BILD = { breite: 1280, hoehe: 720 };
 
 export type Bildname = keyof typeof stellenDe;
 export type Rechteck = [number, number, number, number];
-type Texte = Record<Sprache, string>;
 
 /** Adressen der Bilder, je Sprache. Geladen wird nur, was der Film auf die Bühne stellt. */
 const ADRESSEN = import.meta.glob<string>("./film-bilder/*/*.webp", { eager: true, query: "?url", import: "default" });
@@ -54,14 +53,14 @@ export const mit = (n: IconName, text: string, g = 28) => `<span class="mit">${i
 export const turny = (g: number) =>
   `<svg width="${g}" height="${g * 0.6}" viewBox="0 -4 120 68"><path d="M0 0H120A60 60 0 0 1 0 0Z" fill="#00A676"/><circle cx="44" cy="22" r="7" fill="#0F2E27"/><circle cx="76" cy="22" r="7" fill="#0F2E27"/><path d="M51 36Q60 44 69 36" fill="none" stroke="#0F2E27" stroke-width="5" stroke-linecap="round"/></svg>`;
 
-/** So lange steht ein Satz: genug, um ihn zu lesen und auf das Bild zu schauen. Die längere Sprache zählt, so läuft der Film in beiden gleich. */
-const lesezeit = (satz: Texte) => Math.max(3.4, 1.2 + Math.max(satz.de.length, satz.en.length) / 16);
+/** So lange steht ein Satz mit so vielen Zeichen: genug, um ihn zu lesen und auf das Bild zu schauen. */
+const lesezeit = (zeichen: number) => Math.max(3.4, 1.2 + zeichen / 16);
 
 /** Der Mauszeiger, seine Spitze liegt links oben. */
 const ZEIGER = '<svg width="54" height="54" viewBox="0 0 27 27"><path d="M2 1V21L7.5 16L11.5 25L16 23L12 14.5H19.5Z" fill="#1f1d18" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg>';
 
-/** Alles, was eine Szene braucht, in einer Sprache. `schmal`: für das Handy, siehe buehnenmasse. */
-export function filmwerkzeug(sprache: Sprache, schmal: boolean) {
+/** Alles, was eine Szene braucht, in einer Sprache. `schmal`: für das Handy, siehe buehnenmasse. `dauer`: wie lange ein Satz steht. */
+export function filmwerkzeug(sprache: Sprache, schmal: boolean, dauer: (zeichen: number) => number = lesezeit) {
   const teile: Teil[] = [];
   const saetze: Film["saetze"] = [];
   const kapitelListe: Film["kapitel"] = [];
@@ -78,7 +77,8 @@ export function filmwerkzeug(sprache: Sprache, schmal: boolean) {
   const sag = (de: string, en: string): { von: number; bis: number } => {
     const von = uhr;
     saetze.push([von, w(de, en)]);
-    uhr += lesezeit({ de, en });
+    // Die längere Sprache zählt, so läuft der Film in beiden gleich.
+    uhr += dauer(Math.max(de.length, en.length));
     return { von, bis: uhr };
   };
   const teil = (von: number, bis: number, [x, y, b, h]: Rechteck, klasse: string, inhalt = "", schritte: Teil["schritte"] = []) => teile.push({ von, bis, x, y, breite: b, hoehe: h, klasse, inhalt, schritte });

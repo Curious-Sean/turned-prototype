@@ -4,13 +4,16 @@ import { AUSZUEGE, auszugDateiname } from "../shared/probe-pdfs";
 import {
   dokumentInhaltSchema,
   sessionSchema,
+  ZUSAMMENFASSEN_AB_MAX,
   themaSchema,
   type DokumentInhalt,
   type Ich,
   type Session,
+  type Profil,
   type Sprache,
   type Thema,
   type TurnyEreignis,
+  type Vorgangsstand,
   type Weitermachen,
   type ThemenUebersicht,
 } from "../shared/schemas";
@@ -285,6 +288,9 @@ export class Nachbau {
       const keiner = { typesafe: false, deepgram: false, tavily: false, mistral: false, cohere: false };
       return this.json({ verfuegbar: keiner, vorgabe: keiner, typesafe: null, deepgram: null, tavily: null, mistral: null, cohere: null });
     }
+    if (pfad === "/api/mikrofon") return this.json({ weg: "deepgram", modell: null, rechner: null });
+    // Ticket 650: Im Schaufenster läuft nichts auf einem Server weiter.
+    if (pfad === "/api/vorgaenge") return this.json({ art: "keiner" } satisfies Vorgangsstand);
     if (pfad.endsWith("/zwischenfrage")) return new Response(null, { status: 204 });
     if (/^\/api\/sessions\/[^/]+\/gespraech$/.test(pfad)) {
       const g = this.gespraech(pfad);
@@ -294,6 +300,10 @@ export class Nachbau {
     if (pfad === "/api/inhalte/tagebuch") return this.json([]);
     const stand = aufnahme.staende[lage.stand] ?? {};
     if (!(pfad in stand)) return this.ablehnen("nichtVerfuegbar");
+    // Ticket 661: jünger als die Aufnahme. Das aufgenommene Konto hat noch kein Ziel gewählt und nichts geplant.
+    if (pfad === "/api/profil") {
+      return this.json({ ...(stand[pfad] as Profil), zielWahl: null, plan: null, nachholen: false } satisfies Profil);
+    }
     // Ticket 527: Das Thema liegt in einem Beispielordner, damit die Seitenleiste zeigt, wie Ordner in der App aussehen.
     if (lage.stand !== "leer" && pfad === "/api/themen") {
       const { themen } = stand[pfad] as ThemenUebersicht;
@@ -309,11 +319,13 @@ export class Nachbau {
       ...(this.u.aufnahme.staende.leer?.["/api/ich"] as Ich),
       // Das aufgenommene Konto verwaltet Turned. Wer das Schaufenster ansieht, soll sehen, was Lernende sehen.
       administrator: false,
+      verwaltungAnzeigen: true,
       // Diese zwei fragen von selbst nach, darauf hat die Aufnahme keine Antwort.
       zwischenfrage: false,
       nachfrageBeiStille: false,
-      // Ticket 562: jünger als die Aufnahme.
+      // Tickets 562 und 634: jünger als die Aufnahme.
       mistralOcr: true,
+      zusammenfassenAb: ZUSAMMENFASSEN_AB_MAX,
       ...this.u.lage.ich,
     };
   }

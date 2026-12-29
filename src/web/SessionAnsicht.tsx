@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FUER_THEMA_ALLE, LEISTENNAME_MAX, sitzt, type Abschluss, type Lernziel, type Lernzielplan, type Materialtreue, type PlanSchritt, type Session, type SessionPfeile, type Themenplan } from "../shared/schemas";
+import { FUER_THEMA_ALLE, LEISTENNAME_MAX, sessionSchema, sitzt, type Abschluss, type Lernziel, type Lernzielplan, type Materialtreue, type PlanSchritt, type Session, type SessionPfeile, type Themenplan } from "../shared/schemas";
 import type { Schluessel } from "../shared/woerterbuch";
 import {
   abrufLaden,
@@ -35,6 +35,9 @@ import { SessionZuordnen, ZuordnenKontext, type Zielthema } from "./SessionZuord
 import { useEscape } from "./escape";
 import { useRueckgaengig } from "./rueckgaengig";
 import { useSprache, useT } from "./sprache";
+import { useImHintergrund } from "./hintergrund";
+import type { Ergebnis } from "./api";
+import { useBeiAenderung } from "./aenderungen";
 import { Fehlermeldung } from "./Meldefenster";
 import { Icon } from "./Icon";
 import { SESSION_SYMBOL } from "./inhalt-symbole";
@@ -92,8 +95,6 @@ export function SessionAnsicht(props: {
    * kosten Turny sein Strickstück nicht. Das Pausezeichen zählt der Pomodoro selbst.
    */
   abgebrochen?: () => void;
-  /** Ticket 221: steigt, wenn eine Session in ein anderes Thema zog. Die Ansicht liest Thema und Lernziele dann neu. */
-  umzuege?: number;
   zurUebersicht?: () => void;
   /** Ticket 503: öffnet "Neues Thema" und meldet das angelegte, ohne die Session zu verlassen. */
   neuesThema: (angelegt: (thema: Zielthema) => void) => void;
@@ -226,19 +227,27 @@ export function SessionAnsicht(props: {
   /** Der Abruf steht noch da: Der Plan fehlt, oder die Person schreibt oder bearbeitet. */
   const abrufZeigen = abruf !== null && !(planDa && abruf.antwort !== null && !abruf.beschaeftigt) && !(planDa && abrufOffen);
 
-  const planen = useCallback(async (session: Session) => {
-    setAbruf((alt) => alt ?? { antwort: null, beschaeftigt: false });
-    setZustand({ art: "plant", session });
-    const ergebnis = await planErstellen(session.id);
+  /**
+   * Ticket 650: Wer die Session verlässt, während Turny plant, bricht nichts ab. Turned meldet, wenn der Plan steht. Ein
+   * zweiter Aufruf beim Zurückkommen wartet auf dem Server auf den ersten.
+   */
+  const planAngekommen = useCallback((ergebnis: Ergebnis<Session>) => {
     if (ergebnis.ok) setZustand({ art: "da", session: ergebnis.wert });
     else {
       const text =
         ergebnis.status === 429
           ? "session.plan_kostenlimit"
           : "session.plan_fehler";
-      setZustand({ art: "fehler", session, text });
+      setZustand((alt) => ({ art: "fehler", session: alt.art === "laedt" ? null : alt.session, text }));
     }
   }, []);
+  const { starten } = useImHintergrund(`/sessions/${props.id}/plan`, sessionSchema, planAngekommen, false);
+  const planen = useCallback(async (session: Session) => {
+    setAbruf((alt) => alt ?? { antwort: null, beschaeftigt: false });
+    setZustand({ art: "plant", session });
+    const ergebnis = await starten(() => planErstellen(session.id), { fertig: "hintergrund.plan_da", fehler: "session.plan_fehler", aufheben: false });
+    if (ergebnis) planAngekommen(ergebnis);
+  }, [starten, planAngekommen]);
 
   useEffect(() => {
     // Ticket 366: Die vorgemerkte Antwort liegt auf dem Server und erscheint nach einem Neuladen wieder.
@@ -292,10 +301,8 @@ export function SessionAnsicht(props: {
       );
   }, [props.id]);
 
-  const { umzuege = 0 } = props;
-  useEffect(() => {
-    if (umzuege > 0) void planNeuLaden();
-  }, [umzuege, planNeuLaden]);
+  // Tickets 221 und 407: Name, Thema und Plan der offenen Session, geändert in der Seitenleiste.
+  useBeiAenderung(["sessions", "themen"], () => void planNeuLaden());
 
   /**
    * Ticket 256: Die Liste am Knopf "Quellen" ändert die Materialtreue wie "Session anpassen", die übrigen Werte bleiben.
@@ -441,7 +448,12 @@ export function SessionAnsicht(props: {
           </select>
         </label>
       )}
-      {zustand.art === "plant" && <p className="leise">{t("session.plant")}</p>}
+      {zustand.art === "plant" && (
+        <>
+          <p className="leise">{t("session.plant")}</p>
+          <p className="leise klein">{t("hintergrund.session_verlassen")}</p>
+        </>
+      )}
       {abrufZeigen && session && (
         <Planabruf
           sessionId={session.id}

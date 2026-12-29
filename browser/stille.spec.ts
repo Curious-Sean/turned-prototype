@@ -65,6 +65,34 @@ test("Tippen im Antwortfeld setzt die Uhr der Stille zurück", async ({ person: 
   await expect(page.getByText("Bist du noch da? (1)")).toBeVisible();
 });
 
+test("Tippen in der Nebenfrage zählt nicht als Stille, und der Text bleibt beim Schliessen und Andocken (Ticket 668)", async ({ person: { page } }) => {
+  await page.clock.install();
+  await page.reload();
+  const nachfragen = await nachfragenAbfangen(page);
+  await sessionMitAntwort(page, "ACE-Hemmer senken die Nachlast.", OFFEN);
+  await expect(page.getByText("ACE-Hemmer senken die Nachlast.")).toBeVisible();
+  const oeffnen = async () => {
+    await page.getByRole("tabpanel").getByRole("button", { name: de["turny_fragen.knopf"] }).click();
+    await page.getByRole("menuitem", { name: de["turny_fragen.nebenfrage"] }).click();
+  };
+  const karte = page.getByRole("region", { name: de["nebenfrage.titel"] });
+  const feld = page.getByRole("textbox", { name: de["nebenfrage.eingabe"] });
+
+  await oeffnen();
+  await page.clock.fastForward("03:00");
+  await feld.pressSequentially("Was ist die Nach");
+  await page.clock.fastForward("03:00");
+  expect(nachfragen.anzahl).toBe(0);
+
+  await karte.getByRole("button", { name: de["karte.schliessen"] }).click();
+  await expect(feld).toHaveCount(0);
+  await oeffnen();
+  await expect(feld).toHaveValue("Was ist die Nach");
+  await karte.getByRole("button", { name: de["karte.anheften"] }).click();
+  await expect(karte).toHaveCount(0);
+  await expect(feld).toHaveValue("Was ist die Nach");
+});
+
 test("ist die Nachfrage aus, pausiert die Session ohne Nachfrage nach 12 Minuten", async ({ person: { page } }) => {
   expect((await page.request.patch("/api/ich", { headers: ursprung(), data: { nachfrageBeiStille: false } })).ok()).toBe(true);
   await page.clock.install();

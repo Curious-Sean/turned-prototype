@@ -7,4 +7,8 @@ contextBridge.exposeInMainWorld("turned", {
   absenden: (benutzername) => ipcRenderer.invoke("absenden", String(benutzername)),
   kopieren: (text) => ipcRenderer.invoke("kopieren", String(text)),
   weiter: () => ipcRenderer.invoke("weiter"),
+  beiVorgang: (tun) => ipcRenderer.on("vorgang", (_e, vorgang) => tun(vorgang)),
+  abbrechen: () => ipcRenderer.invoke("vorgang-abbrechen"),
+  sicherungWaehlen: () => ipcRenderer.invoke("wiederherstellung-waehlen"),
+  wiederherstellen: (passwort) => ipcRenderer.invoke("wiederherstellen", String(passwort)),
 });

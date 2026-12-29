@@ -64,6 +64,7 @@ describe("Nur der Administrator erreicht die Seite Modelle", () => {
 
     expect((await u.anfrage("/admin", { cookie })).status).toBe(403);
     expect((await u.anfrage("/api/admin/modelle", { cookie })).status).toBe(403);
+    expect((await u.anfrage("/api/admin/rolle", { cookie })).status).toBe(403);
     const speichern = await u.anfrage("/api/admin/modelle", { cookie, methode: "PUT", body: { gut, guenstig: gut } });
     expect(speichern.status).toBe(403);
     expect(await speichern.json()).toMatchObject({ code: "kein_administrator" });
@@ -81,6 +82,7 @@ describe("Nur der Administrator erreicht die Seite Modelle", () => {
 
     expect((await u.anfrage("/admin", { cookie })).status).toBe((await u.anfrage("/", { cookie })).status);
     expect((await u.anfrage("/api/admin/modelle", { cookie })).status).toBe(200);
+    expect((await u.anfrage("/api/admin/rolle", { cookie })).status).toBe(204);
   });
 });
 

@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { useStand } from "./aenderungen";
 import type { KarteAendern, Listenkarte, Prioritaet, Weitermachen, WiederholSessionEintrag } from "../shared/schemas";
 import { heuteIso, isoDatum, tageBis } from "../shared/termine";
 import { grosseZeilen, type GrosseZeile, type Stapelzeile } from "../shared/wiederhol-filter";
@@ -63,7 +64,12 @@ function Balken(props: { stuecke: (Frist | "fertig" | "offen")[] }) {
   );
 }
 
-export function GrosseListe(
+/** Ticket 516: Nach dem Löschen einer Session in der Seitenleiste baut sich die Liste neu auf. */
+export function GrosseListe(props: Parameters<typeof Liste>[0]) {
+  return <Liste key={useStand("sessions", "themen")} {...props} />;
+}
+
+function Liste(
   props: Listenwege & {
     reiter: Reiter;
     setReiter: (r: Reiter) => void;
@@ -71,8 +77,6 @@ export function GrosseListe(
     verkleinern: () => void;
     neueKarte: () => void;
     neueSession: () => void;
-    /** Steigt mit jeder neuen Karteikarte, dann lädt die Liste neu. */
-    fassung: number;
   },
 ) {
   const t = useT();
@@ -105,6 +109,8 @@ export function GrosseListe(
     });
     // Einmal beim Öffnen laden. t und melden ändern sich mit jedem Rendern.
   }, []);
+  // Ticket 498: Nach einer neuen Karteikarte lesen nur die Karten neu, die Auswahl bleibt.
+  const kartenstand = useStand("karten");
   useEffect(() => {
     void listenkartenLaden().then((ergebnis) => {
       const neu = ergebnis.ok ? ergebnis.wert : [];
@@ -112,7 +118,7 @@ export function GrosseListe(
       setBasis((b) => ({ ...b, karten: neu }));
       if (!ergebnis.ok) props.melden(t("fehler.allgemein"), true);
     });
-  }, [props.fassung]);
+  }, [kartenstand]);
 
   const rahmen = (inhalt: ReactNode) => (
     <main className="start">

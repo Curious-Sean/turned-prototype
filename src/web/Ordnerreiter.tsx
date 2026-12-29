@@ -21,6 +21,7 @@ import {
   sessionZuordnen,
   themaAendern,
 } from "./api";
+import { aenderungMelden, type Gegenstand } from "./aenderungen";
 import { Laufname } from "./Laufname";
 import { SessionLoeschenFrage } from "./SessionLoeschen";
 import { ThemaLoeschenFrage } from "./ThemaLoeschen";
@@ -58,6 +59,12 @@ interface Umzug {
   ordnerId: string | null;
   nachbar: Nachbar | null;
 }
+
+/**
+ * Ticket 667: was die Leiste meldet, wenn ein Eintrag den Ort wechselt. Eine Session oder ein Thema wechselt hier nur den
+ * Ordner. Das zeigen allein die Seiten unter "Inhalte", Übersicht und Themenseite sollen sich dafür nicht neu aufbauen.
+ */
+const GEMELDET: Record<Gezogen["art"], Gegenstand> = { thema: "ordner", ordner: "ordner", session: "ordner", notiz: "notizen", dokument: "quellen", skizze: "skizzen" };
 
 const zielSchluessel = (z: Ablageziel) => (z.art === "oben" ? "oben" : `${z.art}:${z.id}`);
 
@@ -100,8 +107,6 @@ export function Ordnerreiter(props: {
   /** Ordner oder Themen haben sich auf dem Server geändert. */
   geaendert: () => void;
   oeffnen: (themaId: string) => void;
-  /** Ticket 221: Eine Session ist in ein anderes Thema gezogen. Was die Ansicht dahinter davon zeigt, ist veraltet. */
-  sessionUmgezogen: () => void;
   /** Ticket 516: Die Session liegt im Papierkorb. */
   sessionGeloescht: (id: string, name: string) => void;
   /** Ticket 576: Das Thema liegt im Papierkorb. */
@@ -362,7 +367,7 @@ export function Ordnerreiter(props: {
     melden(abgelegtText(g, ziel));
     const themaId = u.themaId;
     if (themaId !== null) setOffeneThemen((bisher) => new Set([...bisher, themaId]));
-    props.sessionUmgezogen();
+    aenderungMelden("sessions");
     await nachher(await reiheSpeichern("session", ids));
     return true;
   }
@@ -392,6 +397,7 @@ export function Ordnerreiter(props: {
     }
     const setzen = async (ort: Ablageziel, ids: string[]) => {
       const verschoben = gleicherOrt ? { ok: true } : await verschieben(g, ort);
+      if (verschoben.ok && !gleicherOrt) aenderungMelden(GEMELDET[g.art]);
       return verschoben.ok ? reiheSpeichern(g.art, ids) : verschoben;
     };
     const ergebnis = await setzen(ziel, neueReihe);
@@ -528,6 +534,7 @@ export function Ordnerreiter(props: {
           if (imThema !== null) setOffeneThemen((bisher) => new Set([...bisher, imThema]));
           melden(t(imThema === null ? "leiste.ordner_angelegt" : "leiste.ordner_im_thema_angelegt", { name }));
           if (ziel !== null) setZugeklappteOrdner((bisher) => { const neu = new Set(bisher); neu.delete(ziel); return neu; });
+          aenderungMelden("ordner");
           geaendert();
         }}
       />
@@ -619,7 +626,7 @@ export function Ordnerreiter(props: {
     );
   }
 
-  /** Ticket 407: speichert den Namen von Hand. Die offene Session liest ihn über `sessionUmgezogen` neu. */
+  /** Ticket 407: speichert den Namen von Hand. Die offene Session liest ihn danach neu. */
   async function sessionUmbenennen(s: InhaltEintrag, eingabe: string) {
     setSessionUmbenennenId(null);
     const neu = eingabe.trim();
@@ -627,7 +634,7 @@ export function Ordnerreiter(props: {
     const ergebnis = await sessionUmbenennenAnfrage(s.id, neu);
     if (!ergebnis.ok) melden(t("fehler.allgemein"), true);
     await laden();
-    props.sessionUmgezogen();
+    aenderungMelden("sessions");
   }
 
   function sessionZeilen(s: InhaltEintrag, ohneThema: boolean) {
@@ -752,14 +759,14 @@ export function Ordnerreiter(props: {
     );
   }
 
-  /** Ticket 576: Die offene Themenseite liest den Namen über `sessionUmgezogen` neu. */
+  /** Ticket 576: Die offene Themenseite liest den Namen danach neu. */
   async function themaUmbenennen(thema: ThemaKurz, eingabe: string) {
     setThemaUmbenennenId(null);
     const neu = eingabe.trim();
     if (neu === "" || neu === thema.name) return;
     const ergebnis = await themaAendern(thema.id, { name: neu });
     await nachher(ergebnis);
-    if (ergebnis.ok) props.sessionUmgezogen();
+    if (ergebnis.ok) aenderungMelden("themen");
   }
 
   function themaKnoten(thema: ThemaKurz) {
@@ -900,8 +907,12 @@ export function Ordnerreiter(props: {
         }}
         neuerOrdnerFeld={neuerOrdnerFeld(schluessel)}
         neuerUnterordnerFeld={neuerOrdnerFeld(`${schluessel} innen`)}
-        umbenannt={geaendert}
+        umbenannt={() => {
+          aenderungMelden("ordner");
+          geaendert();
+        }}
         geloescht={() => {
+          aenderungMelden("ordner");
           geaendert();
           void laden();
         }}

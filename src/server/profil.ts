@@ -4,6 +4,7 @@ import { z } from "zod";
 import { alsPerson, type Datenbank } from "./db/client";
 import { gluecksradDreh, person, socke } from "./db/schema";
 import { type Angemeldet, eingabeLesen } from "./http";
+import { nachholenLesen, planHeuteLesen } from "./planung";
 import type { Wochenkosten } from "./gateway";
 import { gluecksradDrehSchema, type Fehler, type GluecksradErgebnis, type Profil } from "../shared/schemas";
 
@@ -57,7 +58,7 @@ export function profilRouten({ db, zeitzone, wochenkosten }: { db: Datenbank; ze
       const gesamt = await tx.execute(sql`SELECT coalesce(sum(xp), 0)::int AS xp FROM versuch`);
       const drehs = z.object({ n: z.number() }).parse((await tx.execute(sql`SELECT count(*)::int AS n FROM gluecksrad_dreh WHERE person_id = ${personId}`)).rows[0]).n;
       const [p] = await tx
-        .select({ art: person.lernzeitzielArt, minuten: person.lernzeitzielMinuten, strickstuecke: person.strickstuecke })
+        .select({ art: person.lernzeitzielArt, minuten: person.lernzeitzielMinuten, zielWahl: person.zielWahl, strickstuecke: person.strickstuecke })
         .from(person)
         .where(eq(person.id, personId));
       if (!p) throw new Error("Person nicht gefunden");
@@ -98,6 +99,9 @@ export function profilRouten({ db, zeitzone, wochenkosten }: { db: Datenbank; ze
         // Ticket 51: Ein Aufruf mit eigenem Schlüssel an ein Modell ohne Preis macht die Summe des Monats unbekannt.
         verbrauch: { dollarMonat: m.unbekannt ? null : m.dollar, kwhMonat: (m.tokens / 1e6) * KWH_PRO_MILLION_TOKENS, limitWoche: woche.limit, restWoche: Math.max(0, woche.limit - woche.verbraucht), bisWoche: woche.bis.toISOString() },
         ziel: { art: p.art, minuten: p.minuten },
+        zielWahl: p.zielWahl,
+        plan: await planHeuteLesen(tx, personId, heute, zeitzone),
+        nachholen: (await nachholenLesen(tx, personId, heute, zeitzone)).length > 0,
         zielStand: z.object({ n: z.number() }).parse(stand.rows[0]).n,
         streak: streakZaehlen(gelernt, heute),
         strickstuecke: p.strickstuecke,

@@ -10,7 +10,7 @@
 <link rel="icon" type="image/png" href="dateien/tab-logo.png">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file: 'unsafe-inline'; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data:; font-src 'self' file:; media-src 'self' file:; connect-src 'none'; form-action 'none'">
 <!--
-  Ticket 497: die Landingpage. Papierschnitt am Tag, am Handy zeigen die Blasen im Hauptstock nur den Titel, der Rest kommt auf Druck.
+  Ticket 497: die Landingpage. Papierschnitt am Tag, die Blasen in den Stockwerken zeigen nur den Titel, der Rest kommt auf Druck.
   Alle Texte liegen in texte.js, deutsch und englisch. Paket und Treppe führen ins Archiv zum Herunterladen, die Demo
   (schaufenster.html) steht am Ende jeder Akte (Ticket 625).
 -->
@@ -37,8 +37,14 @@ html,body{margin:0;height:100%;overflow:hidden;font-family:"Plus Jakarta Sans",s
 /* Unsichtbare Sprechblasen zeichnet der Browser während der Fahrt nicht mit */
 .auf .b1,.stock:not(.hinein) .bIn{visibility:hidden}.b1{transition:opacity .5s,visibility 0s .5s}
 .stock.hinein svg.aussenSvg{display:none}
-.turnyNach{transform-box:view-box;transform:translate(-380px,30px);opacity:0;transition:transform 1.7s .2s cubic-bezier(.3,0,.2,1),opacity .5s .2s}
-.hinein .turnyNach{transform:none;opacity:1}
+/* Ticket 655: Der Raum ist breiter gezeichnet als das Bild, sonst sieht man auf der Fahrt neben ihm den Hintergrund */
+#st0 svg.szene{overflow:visible}
+/* Turny läuft von ausserhalb des linken Bildrands herein. --rand setzt zoomSetzen */
+.turnyNach{transform-box:view-box;transform:translateX(var(--rand,-900px))}
+.hinein .turnyNach{transform:none;transition:transform 2.4s cubic-bezier(.25,.4,.4,1)}
+.schritt{transform-box:fill-box;transform-origin:50% 100%}
+.hinein .schritt{animation:schritt .6s ease-in-out 4}
+@keyframes schritt{0%,50%,100%{transform:none}25%{transform:translateY(-9px) rotate(5deg)}75%{transform:translateY(-9px) rotate(-5deg)}}
 .rolle.zu{overflow:hidden}
 .runter{cursor:pointer}
 
@@ -77,7 +83,7 @@ html,body{margin:0;height:100%;overflow:hidden;font-family:"Plus Jakarta Sans",s
 foreignObject{pointer-events:none;overflow:visible}
 .sprech{transition:opacity .5s}
 .bIn .blase{pointer-events:none}.auf .b1{opacity:0}.auf .b1 .blase{pointer-events:none}
-.bIn{opacity:0}.hinein .bIn{opacity:1;transition-delay:1.7s}
+.bIn{opacity:0}.hinein .bIn{opacity:1;transition-delay:2.3s}
 .blase{position:absolute;left:12px;right:12px;bottom:16px;padding:18px 22px;pointer-events:auto;font-size:17px;line-height:1.42}
 .blase small{font-family:"JetBrains Mono",monospace;font-size:11px;letter-spacing:.18em;text-transform:uppercase}
 .blase h2{margin:6px 0 8px;line-height:1.1;font-size:27px}
@@ -239,7 +245,7 @@ body.handy .blase{font-size:16.5px;line-height:1.38;padding:14px 20px 15px}
 body.handy .blase h2,body.handy .b1 .blase h2{font-size:25px;margin:0 0 6px}
 /* Anordnung 3: nur der Titel, der Rest auf Druck */
 .klappt .blase{cursor:pointer}.klappt:not(.offen) .rest{display:none}.klappt.offen .mehr{display:none}
-.mehr{font:600 14px "Plus Jakarta Sans",sans-serif;color:#1f6a5a;text-decoration:underline}
+.blase button.mehr{font:600 16px "Plus Jakarta Sans",sans-serif;color:#1f6a5a;text-decoration:underline;background:none;padding:4px 0}body.handy .blase button.mehr{font-size:14px}
 .klappt .blase h2{margin-bottom:3px}
 #buehne{position:absolute}
 /* Blasen ohne Knopf lassen Klicks durch, damit die Treppe dahinter reagiert */
@@ -292,6 +298,12 @@ body.handy #buch .lauf .foto{width:86% !important;margin:30px auto 14px !importa
 .kn:disabled{background:#2b241922;color:#2b2419b0;filter:none;cursor:default}
 .papier .holen{display:flex;flex-wrap:wrap;gap:12px;margin-top:18px}.holen .kn{font-size:18px;padding:14px 28px}
 .holen .bald{display:block;font-size:13px;font-weight:500;margin-top:2px}
+/* Ticket 640: Welche Datei passt zu welchem Mac. Je Karte das Fenster "Über diesen Mac" und ihr Knopf */
+.papier .chips{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:18px;margin:16px 0 14px;max-width:620px}
+.chips>div{display:flex;flex-direction:column;gap:12px}.chips .kn{text-align:center;padding:14px 12px}
+.macfenster{background:#fff;border-radius:10px;box-shadow:0 0 0 1px #2b241926,0 3px 8px #2b241924;padding:10px 14px 18px;text-align:center;font-size:13px;color:#6b6252}
+.macfenster i{display:block;width:8px;height:8px;border-radius:50%;background:#e0705f;box-shadow:13px 0 #e9b872,26px 0 #6fae7f;margin-bottom:4px}
+.macfenster p{margin:12px 0 0;font-size:17px;color:#2b2419}.macfenster p span{color:#6b6252;margin-right:8px}.macfenster b{background:#ffe9a0;border-radius:4px;padding:2px 6px}
 .meldung{background:#dcebdc;border-radius:6px;padding:10px 14px}
 .papier footer{margin-top:36px;padding-top:2px;border-top:2px dashed #2b241950}.papier footer h2{margin-top:22px}
 /* Karteikarte aus einer Schublade */
@@ -467,6 +479,8 @@ function szenen(S, H) {
 const kasten = (x, w, y, kante, ax, tx, ty, html, k = '') => `<g class="sprech ${k}" data-z="${[x, w, y, kante, ax, tx, ty]}"><g class="bform" filter="url(#sch)"></g><foreignObject x="${x}" y="${y}" width="${w}" height="500"><div class="blase F">${html}</div></foreignObject></g>`;
   const blase = (x, y, w, h, ax, tx, ty, html, k) => kasten(x + 12, w - 24, y + h - 16, 'u', ax, tx, ty, html, k);
   const satz = t => `<h2>${t[0]}</h2>${t[1]}`;
+  // Ticket 676: In den Stockwerken steht zuerst nur der Titel, der Rest kommt auf Druck
+  const klapp = t => `<h2>${t[0]}</h2><button type="button" class="mehr">${X.mehr}</button><div class="rest">${t[1]}</div>`;
   // Klickfläche über der Treppe, liegt unsichtbar über Stufen und Geländer
   const stufen = (x, w, y1, y2) => `<rect class="stufen" x="${x}" y="${y1}" width="${w}" height="${y2 - y1}"/>`;
 
@@ -536,7 +550,7 @@ const kasten = (x, w, y, kante, ax, tx, ty, html, k = '') => `<g class="sprech $
 
   /* --- Stock 1: Lernraum, hier wird noch gelesen --- */
   const s1 = svg(
-    R(-60, -60, 1720, 800, S.wand) + R(-60, 520, 1720, 200, S.wand2) + muster(S.wandM, -60, 760) + R(-60, 700, 1720, 150, S.boden) + muster(S.bodenM, 700, 140) + platte + L(.02, loch(772, 34), false) +
+    R(-400, -400, 2400, 1140, S.wand) + R(-400, 520, 2400, 200, S.wand2) + muster(S.wandM, -60, 760) + R(-400, 700, 2400, 150, S.boden) + muster(S.bodenM, 700, 140) + R(-400, 840, 2400, 500, S.platte) + platte + L(.02, loch(772, 34), false) +
     L(.01, `<g clip-path="url(#fen1)"><rect x="200" y="140" width="420" height="380" fill="url(#himmel)"/><circle cx="300" cy="230" r="40" fill="${S.sonne}"/><ellipse cx="520" cy="490" rx="130" ry="90" fill="${S.huegel[0]}"/><ellipse cx="360" cy="520" rx="170" ry="70" fill="${S.huegel[1]}"/></g>` +
       `<path d="M200 140 H620 V520 H200Z M410 140 V520 M200 330 H620" fill="none" stroke="${S.rahmen}" stroke-width="11"/>` + R(180, 520, 460, 20, S.holz)) +
     L(.02, regal(1040, 120, 230, 580, 5) + R(180, 568, 480, 22, S.holz) + R(200, 590, 18, 110, S.holzD) + R(622, 590, 18, 110, S.holzD) +
@@ -547,10 +561,10 @@ const kasten = (x, w, y, kante, ax, tx, ty, html, k = '') => `<g class="sprech $
     L(.03, glied(368, 512, 326, 578, 30, S.pulli) + glied(452, 512, 494, 578, 30, S.pulli) +
       D('M354 672 V544 Q354 494 392 488 H428 Q466 494 466 544 V672Z', S.pulli) + R(398, 456, 24, 36, S.haut) + `<circle cx="410" cy="428" r="44" fill="${S.haar}" ${st}/>` +
       R(350, 580, 12, 184, S.stuhl, 4) + R(458, 580, 12, 184, S.stuhl, 4) + R(350, 588, 120, 58, S.stuhl, 10) + R(338, 664, 144, 16, S.stuhl, 6) +
-      gummi(996, 716, 190) + `<g class="turnyNach">${turny(722, 600, .8, S.strich)}</g>`) +
+      gummi(996, 716, 190) + `<g class="turnyNach"><g class="schritt">${turny(722, 600, .8, S.strich)}</g></g>`) +
     L(.05, ranken([60, 150])),
     'innenG',
-    blase(596, 190, 350, 360, 742, 770, 591, satz(X.blasen.lernraum), 'bIn'));
+    blase(596, 190, 350, 360, 742, 770, 591, klapp(X.blasen.lernraum), 'bIn klappt'));
 
   // Bücherstapel auf einem Beistelltisch: jedes Buch öffnet einen Infotext
   // Buch liegend, der Rücken zeigt nach vorne
@@ -574,7 +588,7 @@ const kasten = (x, w, y, kante, ax, tx, ty, html, k = '') => `<g class="sprech $
       turny(545, 620, .95, S.strich) + R(670, 712, 320, 16, S.holz, 4) + R(688, 728, 12, 52, S.holzD) + R(960, 728, 12, 52, S.holzD) +
       buchTisch + tasse(948, 712)),
     '',
-    blase(352, 190, 356, 396, 572, 602, 611, satz(X.blasen.hauptstock)));
+    blase(352, 190, 356, 396, 572, 602, 611, klapp(X.blasen.hauptstock), 'klappt'));
 
   /* --- Stock 3: Archiv, hier liegt das Programm (Ticket 625) --- */
   const sA = svg(
@@ -586,7 +600,7 @@ const kasten = (x, w, y, kante, ax, tx, ty, html, k = '') => `<g class="sprech $
     L(.02, treppeLoch(2, -60, 780) + weiser(424, X.stock[1], 1, -1, -60, 452) + weiser(480, X.stock[3], 3, 1, 452, 830), false) +
     L(.03, lampe(400, 110, 140) + ranke(80, 210) + ranke(1300, 110)) +
     L(.045, E(270, 800, 190, 26, S.teppich) + E(270, 800, 150, 17, S.teppich2) + turny(213, 620, .95, S.strich)),
-    '', blase(76, 190, 410, 396, 290, 270, 611, satz(X.blasen.archiv)));
+    '', blase(76, 190, 410, 396, 290, 270, 611, klapp(X.blasen.archiv), 'klappt'));
 
   /* --- Stock 4: Keller, die Katze schläft beim Rechner --- */
   let stein = '', lichter = '';
@@ -602,7 +616,7 @@ const kasten = (x, w, y, kante, ax, tx, ty, html, k = '') => `<g class="sprech $
       E(1142, 746, 96, 20, S.kissen) + katze(1078, 660, 1.1, S.katze)) +
     `<rect x="-60" y="-60" width="1720" height="1020" fill="url(#dunkel)" pointer-events="none"/>` + L(.02, treppe(2, -60, 742, 45, true) + weiser(470, X.stock[2], 2, -1, -60, 800), false),
     '',
-    blase(488, 180, 360, 372, 642, 668, 585, satz(X.blasen.keller)));
+    blase(488, 180, 360, 372, 642, 668, 585, klapp(X.blasen.keller), 'klappt'));
 
   /* ---------- Handy: Bild 500 x 900. Sicher sichtbar sind x 42 bis 458 und y 60 bis 840 ---------- */
   if (H) {
@@ -611,7 +625,7 @@ const kasten = (x, w, y, kante, ax, tx, ty, html, k = '') => `<g class="sprech $
     // f: Kante zwischen Wand und Boden, g: Linie, auf der die Möbel stehen. In Anordnung 1 liegt der Raum höher, darunter steht die Blase.
     const f = H === 1 ? 560 : 750, g = f + 62, m1 = H === 2 ? 455 : H === 1 ? 335 : 380;
     const TS = .5, TM = 407, T = c => M(c, TX, 0, TM, 0, TS), u = y => y / TS;
-    const boden = (w, w2, b) => R(-60, -60, 1720, f + 62, w) + (w2 ? R(-60, f - 110, 1720, 112, w2) : '') + R(-60, f, 1720, 92, b) + R(-60, f + 90, 1720, 500, S.platte);
+    const boden = (w, w2, b) => R(-400, -400, 2060, f + 402, w) + (w2 ? R(-400, f - 110, 2060, 112, w2) : '') + R(-400, f, 2060, 92, b) + R(-400, f + 90, 2060, 700, S.platte);
     const schacht = T(loch(u(f + 50), 34));
     const treppeH = (et, ya, ye, hell) => T(ye ? treppe(et * 2, u(ya), u(ye), 56.25, hell) : treppeLoch(et * 2, u(ya), u(f + 50), 34, 56.25, hell));
     const schild = (y, text, i, r, y1, y2) => `<g class="runter" data-i="${i}"><title>${r < 0 ? X.hinauf : X.hinunter}: ${text}</title>${stufen(TM - 54, 160, y1, y2)}<g class="schildB">` +
@@ -623,10 +637,8 @@ const kasten = (x, w, y, kante, ax, tx, ty, html, k = '') => `<g class="sprech $
        1: Turny steht vorne rechts im Raum, die Blase liegt darunter über die ganze Breite
        2: Blase oben über die ganze Breite, Turny steht erhöht direkt darunter
        3: nur der Titel neben Turny, der Rest auf Druck */
-    const sprich = (t, k, tx, ty, w3 = 236) => H === 1 ? kasten(46, 408, 838, 'u', tx, tx, 646, satz(t), k) : H === 2 ? kasten(46, 408, 62, 'o', tx, tx, ty - 5, satz(t), k)
-      // nur der Hauptstock klappt ein, die anderen Blasen zeigen am Handy den ganzen Text
-      : t !== X.blasen.hauptstock ? kasten(46, w3, ty - 24, 'u', tx - 4, tx, ty - 5, satz(t), k)
-      : kasten(46, w3, ty - 24, 'u', tx - 4, tx, ty - 5, `<h2>${t[0]}</h2><span class="mehr">${X.mehr}</span><div class="rest">${t[1]}</div>`, k + ' klappt');
+    const sprich = (t, k, tx, ty, w3 = 236) => H === 1 ? kasten(46, 408, 838, 'u', tx, tx, 646, klapp(t), k + ' klappt') : H === 2 ? kasten(46, 408, 62, 'o', tx, tx, ty - 5, klapp(t), k + ' klappt')
+      : kasten(46, w3, ty - 24, 'u', tx - 4, tx, ty - 5, klapp(t), k + ' klappt');
     const vorne = turny(286, 549, .5, S.strich); // Anordnung 1
 
     /* Tür: in allen Anordnungen gleich, die Blase liegt unter den Stufen */
@@ -659,7 +671,7 @@ const kasten = (x, w, y, kante, ax, tx, ty, html, k = '') => `<g class="sprech $
       L(.03, K1(glied(368, 512, 326, 578, 30, S.pulli) + glied(452, 512, 494, 578, 30, S.pulli) +
           D('M354 672 V544 Q354 494 392 488 H428 Q466 494 466 544 V672Z', S.pulli) + R(398, 456, 24, 36, S.haut) + `<circle cx="410" cy="428" r="44" fill="${S.haar}"/>` +
           R(350, 580, 12, 184, S.stuhl, 4) + R(458, 580, 12, 184, S.stuhl, 4) + R(350, 588, 120, 58, S.stuhl, 10) + R(338, 664, 144, 16, S.stuhl, 6)) +
-        `<g class="turnyNach">${H === 1 ? vorne : H === 2 ? turny(72, by - 100, .55, S.strich) : turny(56, g - 230, .59, S.strich)}</g>`) +
+        `<g class="turnyNach"><g class="schritt">${H === 1 ? vorne : H === 2 ? turny(72, by - 100, .55, S.strich) : turny(56, g - 230, .59, S.strich)}</g></g>`) +
       L(.05, H === 2 ? ranke(438, 340) : ranke(392, H === 1 ? 210 : 330) + ranke(438, H === 1 ? 130 : 250)),
       'innenG',
       sprich(X.blasen.lernraum, 'bIn', H === 1 ? 316 : H === 2 ? 105 : 92, H === 2 ? by - 100 : g - 230));
@@ -684,7 +696,7 @@ const kasten = (x, w, y, kante, ax, tx, ty, html, k = '') => `<g class="sprech $
       L(.02, box(52, 262, 136, 128, 'win') + box(202, 262, 136, 128, 'mac') + R(42, 262, 306, 11, S.holz, 2) + R(66, 273, 9, 18, S.holzD) + R(314, 273, 9, 18, S.holzD)) +
       L(.03, turny(60, g - 296, .6, S.strich) + schachteln(168, g - 187, [[46, 66, '#8a7a5a'], [40, 54, '#d9a05a'], [48, 72, '#1f5a52']]) + R(44, g - 187, 304, 187, S.holzD, 4) + X.archiv.faecher.map((_, i) => schublade(50 + i % 2 * 148, g - 181 + (i >> 1) * 89, 144, 85, i, 15)).join('')) +
       L(.02, treppeH(2, -60) + schild(m1 - 36, X.stock[1], 1, -1, -60, m1) + schild(m1 + 36, X.stock[3], 3, 1, m1, f + 90), false),
-      '', kasten(46, 296, g - 322, 'u', 100, 96, g - 301, `<h2>${X.blasen.archiv[0]}</h2>${X.blasen.archiv[2]}`, ''));
+      '', kasten(46, 296, g - 322, 'u', 100, 96, g - 301, klapp(X.blasen.archiv), 'klappt'));
 
     /* Keller: grosser Server, die Katze schläft darauf oder daneben */
     const sv = H === 1 ? .86 : H === 2 ? 1 : .84, sx = 48 + 90 * sv, so = g - 430 * sv;
@@ -765,8 +777,7 @@ function buchWeg() { $('#buch').classList.remove('offen', 'schliesst'); document
 document.querySelectorAll('[data-sprache]').forEach(b => { b.onclick = () => {
   sprache = b.dataset.sprache; X = TEXTE[sprache];
   try { localStorage.setItem(SPEICHER, sprache); } catch { /* ohne Speicher gilt die Adresse */ }
-  try { history.replaceState(null, '', '?sprache=' + sprache); } catch { /* manche Browser sperren das bei Dateien */ }
-  buchWeg(); zeige();
+  buchWeg(); zeige(); adresseSetzen();
 }; });
 HOCHKANT.onchange = () => { handy = HOCHKANT.matches; geraetSetzen(); buchWeg(); zeige(); };
 geraetSetzen();
@@ -800,14 +811,27 @@ function sprung(i) {
   cancelAnimationFrame(lauf); lauf = 0; zeit = FAHRT_MS; $('#st0').classList.add('auf'); zoomSetzen();
   const r = $('#rolle'); r.style.scrollBehavior = 'auto'; r.scrollTop = $('#st' + i).offsetTop; r.style.scrollBehavior = '';
 }
+/* Ticket 655: Ein Link wie ?sprache=en#archiv öffnet den Stock in dieser Sprache. Die Adresszeile geht mit. */
+const STOCKNAMEN = ['lernraum', 'hauptstock', 'archiv', 'keller'];
+function adresse() {
+  const drin = $('#st0').classList.contains('auf'), r = $('#rolle');
+  return `?sprache=${sprache}` + (drin ? '#' + STOCKNAMEN[Math.max(0, Math.min(3, Math.round(r.scrollTop / r.clientHeight)))] : '');
+}
+function adresseSetzen() { try { history.replaceState(null, '', adresse()); } catch { /* manche Browser sperren das bei Dateien */ } }
+function zumStockDerAdresse() { const i = STOCKNAMEN.indexOf(location.hash.slice(1)); if (i >= 0) sprung(i); }
+let adressUhr = 0;
+document.addEventListener('scroll', e => { if (e.target.id === 'rolle') { clearTimeout(adressUhr); adressUhr = setTimeout(adresseSetzen, 250); } }, true);
 function insArchiv() {
   buehne.style.transition = 'opacity .3s'; buehne.style.opacity = 0;
   setTimeout(() => { sprung(2); buehne.style.opacity = 1; }, 300);
 }
-const akteBox = os => { const A = X.archiv, b = A.boxen[os]; return { farbe: BOXFARBE[os], reiter: b.name, html: `
+const akteBox = os => { const A = X.archiv, b = A.boxen[os];
+  const knopf = ([d, name]) => DOWNLOAD[d] ? `<a class="kn" href="${DOWNLOAD[d]}" data-laden>${name}</a>` : `<button type="button" class="kn" disabled>${b.chip ? `${name}<span class="bald">${A.baldDa}</span>` : A.baldDa}</button>`;
+  const macfenster = ([was, marke, rest]) => `<div class="macfenster"><i></i>${b.chip.fenster}<p><span>${was}</span><b>${marke}</b> ${rest}</p></div>`;
+  return { farbe: BOXFARBE[os], reiter: b.name, html: `
   <header><h1>${b.titel}</h1><span class="stempel">${A.beta} ${DOWNLOAD.version}</span></header><p>${b.braucht}</p>
   ${handy ? `<p>${A.handy}</p><p><button type="button" class="kn" data-teilen>${A.teilen}</button></p>`
-    : `<p class="holen">${b.dateien.map(([d, name], i) => DOWNLOAD[d] ? `<a class="kn ${i ? 'hell' : ''}" href="${DOWNLOAD[d]}" data-laden>${name}</a>` : `<button type="button" class="kn" disabled>${b.dateien.length > 1 ? `${name}<span class="bald">${A.baldDa}</span>` : A.baldDa}</button>`).join('')}</p><p class="meldung" role="status" hidden></p>`}
+    : (b.chip ? `<h2>${b.chip.frage}</h2><p>${b.chip.weg}</p><div class="holen chips">${b.dateien.map((d, i) => `<div>${macfenster(b.chip.zeilen[i])}${knopf(d)}</div>`).join('')}</div>` : `<p class="holen">${b.dateien.map(d => knopf(d)).join('')}</p>`) + `<p class="meldung" role="status" hidden></p>`}
   <h2>${A.erstesMal}</h2><p>${b.warnung}</p><ol>${b.schritte.map(s => `<li>${s}</li>`).join('')}</ol><p>${A.verweis}</p>
   <footer><h2>${A.demoTitel}</h2><p>${A.demoText}</p><button type="button" class="kn hell" data-demo>${A.demo}</button></footer>` }; };
 const akteFach = i => { const [titel, text] = X.archiv.faecher[i]; return { klein: i ? 'karte' : 'karte gelb', reiter: titel, html: `<h1>${titel}</h1>${text}` }; };
@@ -910,6 +934,8 @@ function zoomSetzen() {
   const W = rahmen.clientWidth, Hh = rahmen.clientHeight, [vb, tx, ty] = handy ? [500, 250, TUER - 163] : [1600, 800, 560];
   const m = Math.max(W / vb, Hh / 900), ur = `${W / 2 + (tx - vb / 2) * m}px ${Hh / 2 + (ty - 450) * m}px`;
   as.style.transformOrigin = is.style.transformOrigin = ur;
+  // Linke Bildkante beim kleinsten Massstab der Fahrt (.7) minus Turnys Platz, dazu etwas mehr als Turnys Breite
+  s.style.setProperty('--rand', `${Math.round(vb / 2 - W / 2 / m / .7 - (handy ? 56 + 90 : 722 + 120))}px`);
   s.classList.toggle('hinein', drin);
   $('#rolle').classList.toggle('zu', !drin);
   a.querySelector('.tuerL').style.transform = `scaleX(${(1 - .87 * t).toFixed(4)}) skewY(${(7 * t).toFixed(3)}deg)`;
@@ -921,7 +947,7 @@ function zoomSetzen() {
 }
 function fahrtBild(t) {
   lauf = 0; zeit = Math.min(FAHRT_MS, zeit + Math.max(0, Math.min(50, t - zuletzt))); zuletzt = t; zoomSetzen();
-  if (zeit < FAHRT_MS) lauf = requestAnimationFrame(fahrtBild);
+  if (zeit < FAHRT_MS) lauf = requestAnimationFrame(fahrtBild); else adresseSetzen();
 }
 function fahrtStarten() { if (lauf || zeit) return; zuletzt = performance.now(); lauf = requestAnimationFrame(fahrtBild); }
 
@@ -973,7 +999,8 @@ function musikAusklingen() {
 $('#tBtn').onclick = () => musikSetzen(!spielt);
 zeige();
 // Wer aus der Demo zurückkommt, steht gleich wieder im Archiv, nicht vor der Tür
-if (location.hash === '#archiv') sprung(2);
+zumStockDerAdresse();
+addEventListener('hashchange', zumStockDerAdresse);
 </script>
 </body>
 </html>

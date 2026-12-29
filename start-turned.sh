@@ -2,7 +2,7 @@
 # Starts Turned in Docker on macOS and Linux. Run it in the terminal: sh start-turned.sh
 # The first run sets Turned up, every later run shows a menu.
 # The script needs no administrator rights and downloads no other scripts. Docker downloads the images that
-# compose.yaml and the Dockerfile name. The README lists the same commands for doing it by hand.
+# compose.yaml and the Dockerfile name. docs/docker.md lists the same commands for doing it by hand.
 
 # Work in the folder of this script, where compose.yaml is.
 cd "$(dirname "$0")" || exit 1
@@ -103,7 +103,7 @@ fi
 
 # There is a database, but its password is not in .env. A new password would lock Turned out of its data.
 has_password ||
-  fail "Turned already has a database, but the file .env contains no POSTGRES_PASSWORD. If you moved Turned to a new folder, copy .env from the old one. Otherwise see \"Changing the database password\" in README.md."
+  fail "Turned already has a database, but the file .env contains no POSTGRES_PASSWORD. If you moved Turned to a new folder, copy .env from the old one. Otherwise see \"Changing the database password\" in docs/docker.md."
 
 echo
 echo "  Turned"
@@ -128,7 +128,7 @@ case "$choice" in
     ;;
   3)
     # The script does not fetch new code itself, it builds the code in this folder.
-    echo "First get the new code: with \"git pull\" or as a new ZIP, see \"Updating\" in README.md."
+    echo "First get the new code: with \"git pull\" or as a new ZIP, see \"Updating\" in docs/docker.md."
     printf 'Is the new code in this folder? Type y and press Enter: '
     read -r answer || exit 1
     [ "$answer" = y ] || exit 0

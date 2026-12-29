@@ -125,8 +125,8 @@ test("Priorität in der Spalte Wichtig per Klick ändern", async ({ person: { pa
   expect(lernziele[0]?.prioritaet).toBe("hoch");
 });
 
-// Ticket 142, Entscheid vom 16.12.2026 wie im Mockup (pToggleEdit): Bei gesperrter Karte meldet der Stift das Schloss,
-// sonst bearbeitet er nur die Frage. Die neue Frage gilt sofort.
+// Ticket 142: Der Stift bearbeitet nur die Frage, die neue gilt sofort. Ticket 644: auch bei gesperrter Karte, das Schloss
+// gilt nur für Turny.
 test("die Karte im Durchgang bearbeiten", async ({ person: { page } }) => {
   const thema = (await (await page.request.post("/api/themen", { headers: ORIGIN, data: { name: "Herz" } })).json()) as {
     id: string;
@@ -149,17 +149,12 @@ test("die Karte im Durchgang bearbeiten", async ({ person: { page } }) => {
   await expect(page.getByText("Wo sitzt der Sinusknoten?")).toBeVisible();
 
   await page.getByRole("button", { name: de["karten.bearbeiten"] }).click();
-  await expect(page.getByText(de["wiederholen.gesperrt_bearbeiten"])).toBeVisible();
-  await expect(page.getByRole("textbox", { name: de["karten.frage"] })).toHaveCount(0);
-
-  await page.getByRole("button", { name: de["karten.sperren"] }).click();
-  // Das Entsperren geht erst nach der Antwort des Servers durch. Davor meldet der Stift noch das Schloss.
-  await expect(page.getByRole("button", { name: de["karten.sperren"] })).toHaveAttribute("aria-pressed", "false");
-  await page.getByRole("button", { name: de["karten.bearbeiten"] }).click();
   await expect(page.getByRole("textbox", { name: de["karten.antwort"], exact: true })).toHaveCount(0);
   await page.getByRole("textbox", { name: de["karten.frage"] }).fill("Wo liegt der Sinusknoten genau?");
   await page.getByRole("button", { name: de["karten.speichern"] }).click();
   await expect(page.getByText("Wo liegt der Sinusknoten genau?")).toBeVisible();
+  await expect(page.getByRole("button", { name: de["karten.sperren"] })).toHaveAttribute("aria-pressed", "true");
+  if (process.env.TURNED_BILDER) await page.screenshot({ path: `${process.env.HOME ?? ""}/bilder-644/session.png` });
 
   const karten = (await (await page.request.get(`/api/themen/${thema.id}/karten`)).json()) as { frage: string }[];
   expect(karten[0]?.frage).toBe("Wo liegt der Sinusknoten genau?");

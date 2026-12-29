@@ -11,6 +11,7 @@ import {
 } from "../shared/schemas";
 import { isoDatum, kalenderwoche, plusTage } from "../shared/termine";
 import type { Schluessel } from "../shared/woerterbuch";
+import { aenderungMelden, useStand } from "./aenderungen";
 import { inhalteLaden, inPapierkorbLegen, tagebuchLaden, tagebuchSpeichern } from "./api";
 import { Fehlermeldung } from "./Meldefenster";
 import { Loeschen } from "./Loeschen";
@@ -60,8 +61,9 @@ export function eintragZu(eintraege: InhaltEintrag[], art: TagebuchArt, datum: s
   return eintraege.find((e) => e.tagebuch?.art === art && e.tagebuch.datum === datum)?.tagebuch;
 }
 
-/** Alle Einträge der Person, für die Marken der Heatmap. Lädt neu, wenn `stand` sich ändert. */
-export function useTagebuch(stand: number): InhaltEintrag[] {
+/** Alle Einträge der Person, für die Marken der Heatmap. */
+export function useTagebuch(): InhaltEintrag[] {
+  const stand = useStand("tagebuch");
   const [eintraege, setEintraege] = useState<InhaltEintrag[]>([]);
   useEffect(() => {
     let gueltig = true;
@@ -88,8 +90,6 @@ function ueberblickText(t: T, u: TagebuchBlatt["ueberblick"]): string {
  * speichert sich selbst. Mit `key` aus Art und Datum einsetzen, damit ein anderer Tag neu lädt.
  */
 export function TagebuchFormular(props: TagebuchWahl & {
-  /** Ein Eintrag ist gespeichert oder im Papierkorb. */
-  geaendert: () => void;
   geloescht: () => void;
 }) {
   const t = useT();
@@ -100,8 +100,6 @@ export function TagebuchFormular(props: TagebuchWahl & {
   const [stand, setStand] = useState<"laedt" | "ruhig" | "gespeichert" | "fehler" | "lade_fehler">("laedt");
   /** Zählt das Löschen, danach steht das Formular leer da. */
   const [geleert, setGeleert] = useState(0);
-  const geaendert = useRef(props.geaendert);
-  geaendert.current = props.geaendert;
 
   useEffect(() => {
     let gueltig = true;
@@ -123,7 +121,7 @@ export function TagebuchFormular(props: TagebuchWahl & {
   const speicher = useSelbstspeicher<TagebuchAendern>(async (aenderung, verlassen) => {
     const e = await tagebuchSpeichern(art, datum, aenderung, verlassen);
     setStand(e.ok ? "gespeichert" : "fehler");
-    if (e.ok) geaendert.current();
+    if (e.ok) aenderungMelden("tagebuch");
     return e.ok;
   });
 
@@ -234,7 +232,7 @@ export function TagebuchFormular(props: TagebuchWahl & {
             }}
             geloescht={() => {
               setGeleert((n) => n + 1);
-              props.geaendert();
+              aenderungMelden("tagebuch");
               props.geloescht();
             }}
           />
@@ -245,7 +243,7 @@ export function TagebuchFormular(props: TagebuchWahl & {
 }
 
 /** Ein Tagebucheintrag unter Inhalte, geöffnet wie eine Notiz. */
-export function TagebuchSeite(props: TagebuchWahl & { geaendert: () => void; geloescht: () => void }) {
+export function TagebuchSeite(props: TagebuchWahl & { geloescht: () => void }) {
   const t = useT();
   const { sprache } = useSprache();
   return (
@@ -270,7 +268,6 @@ export function RueckblickKasten(props: {
   wahl: TagebuchWahl;
   heute: string;
   waehlen: (wahl: TagebuchWahl | null) => void;
-  geaendert: () => void;
   geloescht: () => void;
 }) {
   const t = useT();
@@ -308,7 +305,7 @@ export function RueckblickKasten(props: {
         {symbol("close", t("kalender.schliessen"), () => { waehlen(null); })}
       </div>
       <strong>{tagebuchTitel(t, sprache, wahl)}</strong>
-      <TagebuchFormular key={`${wahl.art}-${wahl.datum}`} {...wahl} geaendert={props.geaendert} geloescht={props.geloescht} />
+      <TagebuchFormular key={`${wahl.art}-${wahl.datum}`} {...wahl} geloescht={props.geloescht} />
     </div>
   );
 }

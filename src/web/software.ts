@@ -13,6 +13,7 @@ export const SOFTWARE = [
   { paket: "@blocknote/mantine", lizenz: "MPL-2.0" },
   { paket: "@blocknote/react", lizenz: "MPL-2.0" },
   { paket: "@excalidraw/excalidraw", lizenz: "MIT" },
+  { paket: "@handy-computer/models", lizenz: "MIT" },
   { paket: "@hono/node-server", lizenz: "MIT" },
   { paket: "@llamaindex/liteparse", lizenz: "Apache-2.0" },
   { paket: "@mantine/core", lizenz: "MIT" },
@@ -37,6 +38,7 @@ export const SOFTWARE = [
   { paket: "react", lizenz: "MIT" },
   { paket: "react-dom", lizenz: "MIT" },
   { paket: "smiles-drawer", lizenz: "MIT" },
+  { paket: "transcribe-cpp", lizenz: "MIT" },
   { paket: "ts-fsrs", lizenz: "MIT" },
   { paket: "zod", lizenz: "MIT" },
 ] as const satisfies readonly { paket: string; lizenz: Lizenz }[];

@@ -6,13 +6,13 @@ You need Windows 10 or 11 on a 64-bit computer with an Intel or AMD processor an
 
 ## Installing
 
-1. **Get the file.** You receive `Turned-Setup-0.5.0.exe` from the person who runs the test. Only open it if it comes from them.
+1. **Get the file.** Open [Releases](https://github.com/Curious-Sean/turned-prototype/releases) and download `Turned-Setup-<version>.exe` from the newest version. Only open a file that comes from there.
 2. **Double-click the file.** Windows probably shows "Windows protected your PC". This appears because the file has no signature. A signature is a paid proof of who published a program. Click "More info", then "Run anyway". Your browser can also warn you when downloading: choose "Keep".
 3. **Choose the folder.** The suggested folder is fine for almost everyone. If you choose another one, Turned creates its own folder `Turned` in it. Your documents and learning progress do not go there, see [Your data](#your-data). You can also untick the desktop icon. "Cancel" closes the window and changes nothing. Turned installs for your Windows account only and never asks for administrator rights.
 4. **Click "Install" and wait.** You cannot cancel from here on. At the end, click "Finish". Turned opens if you leave the tick.
 5. **If a message about "Visual C++ Redistributable" appears:** This is a component from Microsoft that Turned's database needs. Many computers already have it. Click "Download from Microsoft", install the file and start Turned again. This installation asks for administrator rights.
-6. **Create your account.** Type a username. Turned shows a start password once. Copy it, click "Continue to sign-in", sign in with it and choose your own password.
-7. **Connect a language model.** Turny needs one to answer. Follow "Entering API keys" or "ChatGPT plan instead of an API key" in the [README](../README.md#entering-api-keys). The sign-in at OpenAI opens in your normal browser. Return to Turned afterwards. For a Claude subscription, see [Claude Code](#claude-code).
+6. **Create your account.** Type a username. Turned shows a starter password once. Copy it, click "Continue to sign-in", sign in with it and choose your own password.
+7. **Connect a language model.** Turny needs one to answer. See [Connecting a language model](language-model.md). The sign-in at OpenAI opens in your normal browser. Return to Turned afterwards. For a Claude subscription, see [Claude Code](#claude-code).
 
 The first start takes longer because Turned sets up its database. If Windows asks whether Turned may use the network, you can decline: Turned only accepts connections from this computer.
 
@@ -57,22 +57,50 @@ Everything is in one folder: `%LOCALAPPDATA%\Turned`. In Turned, open it with "F
 | `protokoll` | Logs |
 | `erinnerung.json`, `lernstand.json` | Study reminder: your choice, the day of the last one, the last check and until when your goal is reached. No names, no content. |
 | `aktualisierung`, `aktualisierung.json` | The downloaded new version, and whether Turned checks by itself |
+| `sicherung.json` | Backup: the chosen folder, the time of the last backup, and whether Turned reminds you. Never the password. |
+| `vor-wiederherstellung-…` | What was in Turned before you restored a backup. Turned never deletes it. Delete it when you no longer need it. |
 | `claude-code` | Claude Code, only if Turned downloaded it for you |
 | `fenster` | Browser data of the window |
 
 The folder is not encrypted. Anyone who can use your Windows account can read it.
 
-**Backing up.** Close Turned and copy the whole folder.
+### Backing up
 
-**Restoring.** Close Turned and replace the folder with your copy.
+Only an administrator of this Turned can back up, because a backup contains all accounts.
 
-**Going back after a failed update.** Close Turned. Rename `datenbank` to `datenbank-alt`. Move the newest folder from `sicherungen` here and name it `datenbank`. Then install the earlier version of Turned.
+1. Open "Settings", "Data", "Backup of all of Turned".
+2. Click "Choose folder", for example on a USB stick.
+3. Click "Back up now" and type a password twice, at least 12 characters. **Without this password the backup is useless.** Turned does not store it, and nobody can reset it.
+4. Turned closes, writes the backup, reads it back to check it and opens again. "Cancel" stops it and leaves no backup.
+
+The backup is one encrypted file, `Turned-Sicherung-<date>-<time>.turned-sicherung`. It contains the database, the uploaded documents and `turned.env` with the key that opens stored API keys. Without the password, a reader sees only the date, the versions of Turned and its database, the operating system and the type of processor.
+
+- Turned never deletes a backup. What you delete in Turned stays in older backups until you delete those files.
+- Turned never backs up by itself. After 30 days without a backup it shows a note when you open it. You can turn the note off in the same place.
+- A USB stick formatted as FAT32 cannot hold a file larger than 4 GB.
+
+### Restoring
+
+1. Install Turned on the new computer, in the same version as the backup or a newer one.
+2. In the window for the first account, click "Restore from backup". If you already have an account, use "Help", "Restore from backup …".
+3. Choose the file and type its password. Turned first checks the whole file. If something is wrong, nothing changes.
+4. Sign in with an account from the backup.
+
+The backup replaces all accounts and data. What was there before moves to a folder `vor-wiederherstellung-<date>-<time>` in the data folder.
+
+A backup cannot move from Windows to a Mac. Turned says so before it changes anything.
+
+### Going back after a failed update
+
+Close Turned. Rename `datenbank` to `datenbank-alt`. Move the newest folder from `sicherungen` here and name it `datenbank`. Then install the earlier version of Turned.
 
 ## New version
 
 Turned checks for a new version at startup and once a day, and downloads it. Then it asks "Update to version …?". Click "Update": Turned closes, installs the new version without further questions and opens again. If you click the question away, nothing happens, and Turned asks again the next time you start it. This works from version 0.5.0 on.
 
-Open "Settings", "Help" to check yourself or to turn the automatic check off. Turned asks GitHub, which sees your IP address. Before installing, Turned compares the checksum of the file with the one from GitHub. This detects a damaged download. It does not replace a signature: whoever controls the project's GitHub account can publish a version.
+Open "Settings", "Help" to check yourself or to turn the automatic check off. Turned asks GitHub, which sees your IP address. Turned only accepts a version that the maintainer signed with a secret key. The key is not on GitHub, so someone who takes over the project's GitHub account cannot publish an update that Turned installs. Turned checks the signature first and then compares the checksum of the file. If the signature is missing or wrong, Turned downloads nothing and offers nothing. A check by hand then tells you so.
+
+This protection has limits. Version 0.5.0 does not check signatures yet, so it starts with the version after that. It does not cover the first installation or files you download and open yourself, and the warning from Windows remains.
 
 **Updating by hand.** Close Turned and double-click the new installation file. It suggests the folder you use now and replaces the old version. "Cancel" on this page keeps the old version. Your data stays. If the new version changes the database, Turned makes a copy first. An older version does not open data from a newer one.
 
@@ -80,7 +108,7 @@ You see your version under "Settings", "Help".
 
 ## Forgotten password
 
-Open "Help" in the menu bar of the window, then "Forgotten password". Enter your username, and Turned shows a new start password. Your documents and learning progress stay.
+Open "Help" in the menu bar of the window, then "Forgotten password". Enter your username, and Turned shows a new starter password. Your documents and learning progress stay.
 
 ## Uninstalling
 
@@ -109,4 +137,4 @@ npm ci
 npm run bauen
 ```
 
-The file ends up in `desktop/ergebnis`. `node bauen.ts linux` packs the app for Linux without an installation file, to check start and stop.
+The file ends up in `desktop/ergebnis`. The build stops if the public main key for updates is missing in `desktop/fenster/oeffentliche-schluessel.json`. [Publishing a new version](release.md) explains how to create the keys and how to sign a version. `node bauen.ts linux` packs the app for Linux without an installation file, to check start and stop.

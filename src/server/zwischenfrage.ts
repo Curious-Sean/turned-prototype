@@ -6,6 +6,7 @@ import { and, asc, desc, eq, inArray, isNotNull, lte, sql } from "drizzle-orm";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import { befinden, bewertungspunkt, karteikarte, lernziel, person, schritt, session, versuch } from "./db/schema";
 import { STUFE_NACH_ERGEBNIS, wiederholt } from "./fsrs";
+import { besitzerInSession, gehoert } from "./lernziel-besitz";
 import { ergebnisAusCheckliste, selbstbewertungFolgen } from "./bewertung";
 import { ARTEN_IM_SEITENZWEIG, punkteLesen, selbstbewertungFesthalten } from "./versuch";
 import { abfrageAlsZwischenfrage } from "./abfrage";
@@ -42,7 +43,7 @@ async function faelligeKarte(tx: AppDb, ort: { id: string; themaId: string | nul
     .innerJoin(lernziel, eq(lernziel.id, karteikarte.lernzielId))
     .where(
       and(
-        ort === null ? undefined : ort.themaId === null ? eq(lernziel.sessionId, ort.id) : eq(lernziel.themaId, ort.themaId),
+        ort === null ? undefined : gehoert(lernziel, besitzerInSession(ort.id, ort.themaId)),
         lte(karteikarte.faellig, new Date()),
       ),
     )

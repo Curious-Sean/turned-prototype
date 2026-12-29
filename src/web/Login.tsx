@@ -4,7 +4,8 @@ import { useT } from "./sprache";
 import { Sprachwahl } from "./Sprachwahl";
 import { Turny } from "./Turny";
 
-export function Login(props: { angemeldet: () => void }) {
+/** `startpasswort`: Die Person meldet sich zum ersten Mal oder nach dem Zurücksetzen an, das Feld nennt das Startpasswort (Ticket 678). */
+export function Login(props: { startpasswort: boolean; angemeldet: () => void }) {
   const t = useT();
   const [benutzername, setBenutzername] = useState("");
   const [passwort, setPasswort] = useState("");
@@ -32,7 +33,7 @@ export function Login(props: { angemeldet: () => void }) {
           <Turny />
         </div>
         <h1>{t("login.titel")}</h1>
-        <p className="leise">{t("login.einleitung")}</p>
+        <p className="leise">{t(props.startpasswort ? "login.einleitung_startpasswort" : "login.einleitung")}</p>
         <label className="feld">
           {t("login.benutzername")}
           <input
@@ -47,7 +48,7 @@ export function Login(props: { angemeldet: () => void }) {
           />
         </label>
         <label className="feld">
-          {t("login.passwort")}
+          {t(props.startpasswort ? "login.startpasswort" : "login.passwort")}
           <input
             name="password"
             type="password"

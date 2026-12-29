@@ -31,6 +31,7 @@ export async function istAdministrator(db: Datenbank, personId: string): Promise
  * GET und PUT /api/admin/modelle: die Wahl des guten und des günstigen Modells für den Modus "Modell von turned".
  * PUT und DELETE /api/admin/schluessel/:anbieter: die Schlüssel von turned (Ticket 70).
  * PUT und DELETE /api/admin/dienste/:dienst: die Schlüssel von turned für Cohere, Jev und Deepgram (Ticket 261).
+ * GET /api/admin/rolle: 204 für einen Administrator. Damit prüft die Desktop-App, wer sichern darf (Ticket 660).
  * POST /api/admin/einbetten: Dokumente ohne Embeddings an Cohere schicken, erst auf Zustimmung (Ticket 279).
  */
 export function administratorRouten({
@@ -55,6 +56,8 @@ export function administratorRouten({
     if (!(await istAdministrator(db, c.var.personId))) return c.json<Fehler>({ code: "kein_administrator" }, 403);
     return next();
   });
+
+  routen.get("/admin/rolle", (c) => c.body(null, 204));
 
   routen.get("/admin/modelle", async (c) => c.json<Modellseite>(await seite()));
 

@@ -79,6 +79,7 @@ async function neuesThema(page: Page, b: Beispiel, schritt: number): Promise<Loc
   if (schritt > 2) {
     await weiter();
     await dialog.getByRole("button", { name: wort(b, "neues_thema.anlegen"), exact: true }).waitFor();
+    await dialog.getByRole("button", { name: wort(b, "neue_session.vorschlagen"), exact: true }).click();
     await page.waitForTimeout(2500);
   }
   return dialog;
@@ -372,35 +373,12 @@ export const BILDER: Bild[] = [
     },
   },
   {
-    name: "suche-gross",
-    zeigen: async (page, b) => {
-      await uebersicht(page);
-      await knopf(page, b, "kopf.suche").click();
-      const feld = page.getByRole("searchbox", { name: wort(b, "leiste.suche") });
-      await feld.fill(TEXTE[b.sprache].stichwort);
-      await page.waitForTimeout(2500);
-      const { notiz, karten } = TEXTE[b.sprache];
-      const zeile = (titel: string) => page.locator("li").filter({ hasText: titel }).last();
-      return { feld: feldkasten(feld), notiz: zeile(notiz), karte: zeile(karten[1][1]) };
-    },
-  },
-  {
     name: "nebenfrage-menue",
     zeigen: async (page, b) => {
       await session(page, b, "hinweis");
       await knopf(page, b, "turny_fragen.knopf").click();
       const menue = page.getByRole("menu", { name: wort(b, "turny_fragen.soll") });
       return { menue, eintrag: menue.getByRole("menuitem").last(), knopf: knopf(page, b, "turny_fragen.knopf") };
-    },
-  },
-  {
-    name: "nebenfrage",
-    zeigen: async (page, b) => {
-      await session(page, b, "nebenfrage");
-      await knopf(page, b, "turny_fragen.knopf").click();
-      await page.getByRole("menuitem", { name: wort(b, "turny_fragen.nebenfrage") }).click();
-      await page.waitForTimeout(1000);
-      return { fenster: page.locator(".nebenkarte") };
     },
   },
   // Ticket 580: die Bilder der Abläufe, dazu die von oben.

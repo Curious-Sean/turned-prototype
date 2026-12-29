@@ -17,8 +17,8 @@ Turned is a prototype maintained by one person, see [SECURITY.md](../SECURITY.md
 - **Data protection is your responsibility.** Your institution decides whether and how it may use Turned, and clarifies this with its data protection office. Turned and its authors do not do this for you.
 - **Content goes to model providers.** Turned sends excerpts from uploaded documents, answers and conversations to the provider of the language model you choose. If you add keys for Cohere, Deepgram, TypeSafe, Tavily or Mistral, these services also receive the content they process. Check their contracts, locations and retention periods.
 - **Whoever runs the server can access the data.** Documents, answers and learning progress are stored unencrypted in the volumes. Anyone with administrator rights on the server or access to a backup can technically read them. Tell the people who use your instance.
-- **Administrators in Turned** can reset passwords, and with the start password they could sign in as that person. Turned shows the person the time of the reset at the next sign-in. Give the role to few people.
-- **Costs.** The model provider charges your institution. Turned limits the costs per person and week, see "Cost limit" in the [README](../README.md).
+- **Administrators in Turned** can reset passwords, and with the starter password they could sign in as that person. Turned shows the person the time of the reset at the next sign-in. Give the role to few people.
+- **Costs.** The model provider charges your institution. Turned limits the costs per person and week, see [Cost limit](administration.md#cost-limit).
 - **Licence.** Turned is under the AGPL-3.0. If you change the code and offer it to others over the network, you must publish your version.
 
 Turned has no single sign-on. An administrator creates each account.
@@ -66,7 +66,7 @@ Ports that Docker publishes can bypass the rules of `ufw`. This setup only publi
    | `POSTGRES_PASSWORD` | Password of the database. `openssl rand -hex 24` creates one. Set it before the first start. |
    | `BETREIBER_NAME`, `BETREIBER_KONTAKT` | Who runs this instance, shown in the legal notice. |
 
-   All other settings are in the [README](../README.md) under "Settings". Do not set `BASE_URL`, `VERTRAUTE_URSPRUENGE`, `HANDY_ADRESSE` or `VERTRAUTER_VERMITTLER`: `compose.server.yaml` derives them from the domain name.
+   All other settings are under [Settings](administration.md#settings). Do not set `BASE_URL`, `VERTRAUTE_URSPRUENGE`, `HANDY_ADRESSE` or `VERTRAUTER_VERMITTLER`: `compose.server.yaml` derives them from the domain name.
 
 3. Start Turned. Building takes several minutes:
 
@@ -74,13 +74,13 @@ Ports that Docker publishes can bypass the rules of `ufw`. This setup only publi
    docker compose up -d --build --wait
    ```
 
-4. Create the first account. The command shows its start password ("Startpasswort") once:
+4. Create the first account. The command shows its starter password ("Startpasswort") once:
 
    ```
    docker compose exec turned npm run konto:anlegen -- <username> --administrator
    ```
 
-5. Open `https://learn.example.org`, sign in and enter an API key, see "Entering API keys" in the README. Create the other accounts under "Administration", "Accounts".
+5. Open `https://learn.example.org`, sign in and enter an API key, see [Entering API keys](language-model.md#entering-api-keys). Create the other accounts under "Administration", "Accounts".
 
 6. Check from another computer that `http://learn.example.org:3000` does not answer.
 

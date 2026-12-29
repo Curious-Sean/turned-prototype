@@ -184,3 +184,41 @@ test("Skizze in zwei Notizen, in einer bearbeitet, die andere zeigt die neue Fas
   const nachLaden = await skizzeImText(await notizZeigen(page, "Niere"));
   await expect.poll(() => bildBreite(nachLaden.bild)).toBe(neueBreite);
 });
+
+// Ticket 652: Der Notizeditor stellte die ganze Seite auf dunkel, sobald das Betriebssystem dunkel ist. Felder und Knöpfe
+// ohne eigene Schriftfarbe wurden weiss auf hell.
+test("mit dunklem Betriebssystem bleibt die Schrift dunkel, beim Zeichnen ist der Zeiger zu sehen", async ({ person: { page } }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  const { text } = await notizOeffnen(page, "Herz");
+  await text.click();
+  const wahl = await skizzeWaehlen(page);
+  await wahl.getByRole("button", { name: de["skizze.neu"] }).click();
+  const dialog = page.getByRole("dialog", { name: de["skizze.titel"] });
+  await dialog.getByTestId("toolbar-rectangle").click({ force: true });
+  const zeiger = await dialog.locator("canvas.interactive").evaluate((c) => getComputedStyle(c).cursor);
+  await dialog.locator(".dialog-fuss").getByRole("button", { name: de["skizze.abbrechen"] }).click();
+
+  const farbe = (el: Element) => getComputedStyle(el).color;
+  const nav = await leisteOeffnen(page);
+  await nav.getByRole("tab", { name: de["leiste.reiter.ordner"] }).click();
+  await nav.getByRole("button", { name: de["leiste.neu.ordner"], exact: true }).or(nav.getByRole("button", { name: de["leiste.erster_ordner"], exact: true })).first().click();
+  const ordnername = nav.getByRole("textbox", { name: de["leiste.ordnername"] });
+  await ordnername.fill("Vorklinik");
+  const ordnerFarbe = await ordnername.evaluate(farbe);
+  if (process.env.TURNED_BILDER_652) await page.screenshot({ path: `${process.env.TURNED_BILDER_652}/ordner.png` });
+  await page.keyboard.press("Escape");
+  await nav.getByRole("button", { name: de["leiste.suche.gross"] }).click();
+  await nav.getByRole("button", { name: de["leiste.suche.filter"], exact: true }).click();
+  const filter = nav.getByRole("button", { name: de["leiste.suche.filter.dokumente"] });
+  const filterFarbe = await filter.evaluate(farbe);
+  if (process.env.TURNED_BILDER_652) await page.screenshot({ path: `${process.env.TURNED_BILDER_652}/filter.png` });
+
+  await page.reload();
+  await page.getByRole("button", { name: de["gemeinsam.oeffnen"] }).click();
+  const ziel = page.getByRole("spinbutton", { name: de["challenge.ziel"] });
+  await ziel.fill("500");
+  if (process.env.TURNED_BILDER_652) await page.screenshot({ path: `${process.env.TURNED_BILDER_652}/challenge.png` });
+  // Schwarz ist die Schriftfarbe des Browsers für helle Felder ohne eigene Angabe.
+  for (const f of [ordnerFarbe, filterFarbe, await ziel.evaluate(farbe)]) expect(["rgb(0, 0, 0)", "rgb(31, 29, 24)"]).toContain(f);
+  expect(zeiger).toContain("url(");
+});

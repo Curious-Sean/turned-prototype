@@ -152,7 +152,7 @@ test("Impressum zeigt Foto vom eigenen Server, Hinweis zum Inhalt, Softwareliste
 
   await expect(seite.getByRole("heading", { name: "Hinweis zum Inhalt" })).toBeVisible();
   await expect(seite).toContainText(
-    "turned ist ein Prototyp im Test. Antworten von Turny stammen von einem KI-Modell und können falsch sein. Die Vorbilder im Profil sind erfunden. Einzelne Knöpfe sind Attrappen, die Transparenzseite nennt sie.",
+    "turned ist ein Prototyp im Test. Antworten von Turny stammen von einem KI-Modell und können falsch sein. Einzelne Knöpfe sind Attrappen, die Transparenzseite nennt sie.",
   );
   await expect(seite).not.toContainText("Beispieldaten");
 

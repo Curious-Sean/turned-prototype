@@ -1,5 +1,10 @@
+import type { Page } from "@playwright/test";
 import { notizSchema, themaSchema } from "../src/shared/schemas";
 import { de, expect, kategorieChip, kategorieWaehlen, sessionMitAntwort, leisteOeffnen, test, themaVorbereiten } from "./fixtures";
+
+async function bild(page: Page, name: string) {
+  if (process.env["BILDER"]) await page.screenshot({ path: `${process.env["BILDER"]}/${name}.png` });
+}
 
 test("Reiter Ordner und Inhalte wechseln", async ({ person: { page } }) => {
   await themaVorbereiten(page, "Pharmakologie");
@@ -8,7 +13,7 @@ test("Reiter Ordner und Inhalte wechseln", async ({ person: { page } }) => {
   const inhalte = nav.getByRole("tab", { name: de["leiste.reiter.inhalte"] });
 
   await expect(sessions).toHaveAttribute("aria-selected", "true");
-  await expect(nav.getByRole("button", { name: "Pharmakologie" })).toBeVisible();
+  await expect(nav.getByRole("button", { name: "Pharmakologie", exact: true })).toBeVisible();
 
   await inhalte.click();
   await expect(inhalte).toHaveAttribute("aria-selected", "true");
@@ -17,10 +22,10 @@ test("Reiter Ordner und Inhalte wechseln", async ({ person: { page } }) => {
     await expect(nav.getByText(de[`leiste.inhalte.${gruppe}`], { exact: true })).toBeVisible();
   }
   await expect(nav.getByText(de["leiste.inhalte.karten"], { exact: true })).toBeVisible();
-  await expect(nav.getByRole("button", { name: "Pharmakologie" })).toBeHidden();
+  await expect(nav.getByRole("button", { name: "Pharmakologie", exact: true })).toBeHidden();
 
   await sessions.click();
-  await expect(nav.getByRole("button", { name: "Pharmakologie" })).toBeVisible();
+  await expect(nav.getByRole("button", { name: "Pharmakologie", exact: true })).toBeVisible();
 });
 
 // Ticket 350: Das Plus an einer Art unter "Inhalte" legt einen Eintrag dieser Art an, an "Fehler" fehlt es.
@@ -80,7 +85,7 @@ test("Neues Thema aus der Seitenleiste", async ({ person: { page } }) => {
 
 test("Zweite Person sieht die Themen der ersten nicht", async ({ person: { page }, zweitePerson }) => {
   await themaVorbereiten(page, "Geheimes Thema");
-  await expect((await leisteOeffnen(page)).getByRole("button", { name: "Geheimes Thema" })).toBeVisible();
+  await expect((await leisteOeffnen(page)).getByRole("button", { name: "Geheimes Thema", exact: true })).toBeVisible();
 
   const andere = await zweitePerson();
   const nav = await leisteOeffnen(andere.page);
@@ -110,6 +115,34 @@ test("Feedback in der Seitenleiste: Fenster mit Kategorien, Absenden mit Text al
 
   await expect(fenster).toBeHidden();
   await expect(page.getByRole("status").filter({ hasText: de["melden.danke"] })).toBeVisible();
+});
+
+test("Feedback geht auf Wunsch auch an die Entwicklung, scheitert es, bleibt der Text zum Kopieren (Ticket 663)", async ({ person: { page } }) => {
+  // Kein Test schickt etwas an turned.ch.
+  const gesendet: { text: string }[] = [];
+  await page.route("**/api/meldungen/entwicklung", (route) => {
+    gesendet.push(route.request().postDataJSON() as { text: string });
+    return gesendet.length === 1 ? route.fulfill({ status: 502, json: { code: "entwicklung_nicht_erreicht" } }) : route.fulfill({ status: 204 });
+  });
+  const nav = await leisteOeffnen(page);
+  await nav.getByRole("button", { name: de["leiste.feedback"] }).click();
+  const fenster = page.getByRole("dialog", { name: de["melden.titel.feedback"] });
+  await fenster.getByRole("textbox", { name: de["melden.freitext"] }).fill("Die Suche ist langsam.");
+  const wahl = fenster.getByRole("checkbox", { name: de["melden.entwicklung"] });
+  await expect(wahl).not.toBeChecked();
+  await wahl.check();
+  const text = await fenster.locator(".meldefenster-text").innerText();
+  expect(text).toContain("Die Suche ist langsam.");
+  await bild(page, "663-meldefenster");
+  await fenster.getByRole("button", { name: de["melden.absenden"] }).click();
+
+  const gescheitert = page.getByRole("dialog", { name: de["melden.entwicklung.gescheitert"] });
+  await expect(gescheitert.locator(".meldefenster-text")).toHaveText(text);
+  await expect(gescheitert.getByRole("link", { name: de["melden.entwicklung.mail"] })).toHaveAttribute("href", /^mailto:info@turned\.ch\?/);
+  await bild(page, "663-gescheitert");
+  await gescheitert.getByRole("button", { name: de["melden.entwicklung.nochmal"] }).click();
+  await expect(gescheitert).toBeHidden();
+  expect(gesendet.map((g) => g.text)).toEqual([text, text]);
 });
 
 test("Suche der Seitenleiste findet eine eigene Notiz im Text und öffnet sie (Ticket 187)", async ({ person: { page } }) => {

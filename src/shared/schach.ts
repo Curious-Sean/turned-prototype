@@ -46,9 +46,9 @@ export function partieBeginnen(wahl: Partiewahl, jetzt: number): Partie {
   };
 }
 
-/** Wie lange die Uhr der Seite am Zug noch steht, weil eine Karte offen ist. */
+/** Wie lange die Uhr der Seite am Zug noch steht: Eine Karte ist offen, oder der Zug des Bots ist noch nicht zu sehen. */
 export function pauseMs(p: Partie, jetzt: number): number {
-  return p.karte ? Math.max(0, p.phaseSeit + KARTENPAUSE_MS - jetzt) : 0;
+  return Math.max(0, p.phaseSeit + (p.karte ? KARTENPAUSE_MS : 0) - jetzt);
 }
 
 /** Die Bedenkzeit, die einer Seite bleibt. null: ohne Schachuhr. */
@@ -121,9 +121,9 @@ export function zugWaehlen(vorher: Partie, zug: Schachzug, jetzt: number): Parti
   return frei > 0 ? ausfuehren(mitFrei(q, frei - 1), zug) : { ...q, vorgemerkt: zug };
 }
 
-/** Ein Zug ohne Karte, für den Bot. */
-export function freierZug(p: Partie, zug: Schachzug, jetzt: number): Partie {
-  return { ...ausfuehren(p, zug), ausgesetzt: p.ausgesetzt, phaseSeit: jetzt };
+/** Ein Zug ohne Karte, für den Bot. Er ist ab `sichtbarAb` zu sehen, erst dann läuft die Uhr der anderen Seite. */
+export function freierZug(p: Partie, zug: Schachzug, sichtbarAb: number): Partie {
+  return { ...ausfuehren(p, zug), ausgesetzt: p.ausgesetzt, phaseSeit: sichtbarAb };
 }
 
 /**

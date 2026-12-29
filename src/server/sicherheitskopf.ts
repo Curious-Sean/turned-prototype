@@ -1,7 +1,7 @@
 import type { MiddlewareHandler } from "hono";
 
 // Ticket 518: Köpfe, die der Browser bei jeder Antwort durchsetzt. Der Server, der Server hinter dem Handy-Tunnel und
-// der Entwicklungsserver von Vite (vite.config.ts) nutzen dieselben, denn `npm run dev` ist der Weg aus dem README.
+// der Entwicklungsserver von Vite (vite.config.ts) nutzen dieselben, denn `npm run dev` ist der Weg aus docs/development.md.
 
 /**
  * Content Security Policy: was eine Seite von turned laden und ausführen darf. Skripte kommen nur vom eigenen Server.

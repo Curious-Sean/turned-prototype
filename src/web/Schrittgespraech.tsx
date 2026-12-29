@@ -3,7 +3,7 @@ import { Quellenknopf, type MaterialtreueStand } from "./Quellenliste";
 import { Fuellstand } from "./Kontextschalter";
 import { anhaengen, Mikrofon } from "./Mikrofon";
 import { useMelden, Fehlermeldung } from "./Meldefenster";
-import { Fragment, useCallback, useEffect, useRef, useState, type ClipboardEvent, type ReactNode, type SyntheticEvent } from "react";
+import { Fragment, useCallback, useEffect, useReducer, useRef, useState, type ClipboardEvent, type ReactNode, type SyntheticEvent } from "react";
 import { antwortZerlegen, aussagen, belegteAbschnitte, type Abschnitt, type Beleg, type Widerspruch } from "../shared/antwort";
 import type { Zeichenbereich } from "../shared/seitentext";
 import {
@@ -99,58 +99,17 @@ import { Randleiste } from "./Randleiste";
 import { Sicherheitsregler, sicherheitAus } from "./Sicherheitsregler";
 import { Fachzeichenbild } from "./Fachzeichen";
 import { Diagramm, Nebenfrageform, NochmalZeichnen, TurnyFragenPfeil, Visualisierungsauswahl, Zeichnetkarte, type NebenfrageLaufend, type TurnyFragenWeg } from "./TurnyFragen";
-import { Nebenfenster, Nebenfrageblock, Nebenmarke, Nebenzeile, Zwischenfragerueckblick, type Nebenart, type Nebengroesse } from "./Nebenfenster";
+import { Nebenfenster, Nebenfrageblock, Nebenmarke, Nebenzeile, Zwischenfragerueckblick, type Nebenart } from "./Nebenfenster";
 import { FeiernWahl, GuttunWahl, MerkenAngebot } from "./Guttun";
 import { Icon, type IconName } from "./Icon";
 import { EvidenzKontext, useEvidenzOeffnen, type EvidenzVorgabe } from "./ExterneEvidenz";
 import { useLeistensuche } from "./Leistensuche";
 import type { Abrufantwort } from "./Planabruf";
 import { Nebenkarte } from "./Nebenkarte";
+import { LAGE_AM_ANFANG, naechsteLage, nebenstand, sichtbarerTeil } from "./nebenlage";
 import { Nebenblock, Planaenderungszeile } from "./Nebenblock";
 import { useEscape, useSchliessenDaneben } from "./escape";
 
-
-/** Die letzte Eingabe der Person im Lerngespräch, also ohne den Nebenkontext. Die Eingabe hinter einer Grobfrage zählt dazu. */
-function letzteEigene(g: Gespraech): SessionNachricht | undefined {
-  return g.nachrichten.filter((n) => n.rolle === "person" && (!n.neben || g.grobfragen.some((f) => f.nachrichtId === n.id))).at(-1);
-}
-
-/** Ticket 222: Die Grobfrage wartet, solange die Person nichts gewählt hat und im Lerngespräch nichts Neueres schrieb. */
-function grobfrageWartet(g: Gespraech): Grobfrage | undefined {
-  const letzte = letzteEigene(g)?.id;
-  return g.grobfragen.find((f) => f.gewaehlt === null && f.feinfrage === null && !f.laeuft && f.nachrichtId === letzte);
-}
-
-/**
- * Ticket 321: die Nachricht, an der eine Nebenfrage entsteht: Turnys letzte sichtbare Nachricht im
- * Lerngespräch, ohne sie die letzte Nachricht dort. Turnys Frage selbst steht in "Frage", nicht im Verlauf.
- */
-function ankerNachricht(g: Gespraech): SessionNachricht | undefined {
-  const haupt = g.nachrichten.filter((n) => !n.neben && !n.uebersprungen);
-  return haupt.filter((n) => n.rolle === "turny" && sichtbarerTeil(n.text)).at(-1) ?? haupt.at(-1);
-}
-
-/**
- * Tickets 222 und 554: was neben dem Lerngespräch auf die Person wartet, als Schlüssel, oder null: Plan und Abweichung im
- * Block im Verlauf, Rückfrage und Zwischenfrage im Nebenfenster. Solange etwas wartet, ist die Eingabe in "Frage"
- * gesperrt, Rückfrage und Zwischenfrage nur bei offenem Fenster (Ticket 475). Ändert sich der Schlüssel, öffnet sich das
- * Fenster von selbst. Die Zwischenfrage ist ein Angebot (03-lernablauf.md) und zählt darum nur, wenn die Person sie behalten hat.
- */
-function wartetNebenbei(g: Gespraech | null, planmodus: boolean, zwischenfrage: boolean): string | null {
-  if (!g || g.abschluss) return null;
-  if (planmodus) return "plan";
-  if (g.grobfragen.some((f) => f.laeuft)) return "abweichung";
-  const fein = g.grobfragen.find((f) => f.feinfrage !== null);
-  if (fein) return `fein-${fein.nachrichtId}`;
-  const grob = grobfrageWartet(g);
-  if (grob) return `grob-${grob.nachrichtId}`;
-  // Turnys Rückfrage zur Nebenfrage. Eine liegengebliebene aus der Zeit vor dem Nebenfenster sperrt nichts.
-  const neben = (g.nebenfragen ?? []).at(-1);
-  if (neben && neben.rueckfrage !== null && neben.gedanke === null && (neben.zeitpunkt ?? "") > (letzteEigene(g)?.zeitpunkt ?? "")) {
-    return `neben-${neben.id}`;
-  }
-  return zwischenfrage ? "zwischen" : null;
-}
 
 /**
  * Ein geöffneter Beleg: das Dokument und die Stelle darin. `bereich`: die belegte Stelle als Zeichenbereich im
@@ -242,35 +201,24 @@ export function Schrittgespraech(props: {
     /** Ticket 602: Turny zeichnet ein Diagramm. */
     zeichnet?: boolean;
   } | null>(null);
-  /** Ticket 222: das Nebenfenster, das Eingabefeld neben dem Lerngespräch (dort oder im Block), die laufende Nebenfrage und der Stand der Zwischenfrage. */
-  const [neben, setNeben] = useState<Nebengroesse>("zu");
-  const [nebenEingabe, setNebenEingabe] = useState("");
+  /** Ticket 668: Karte, Nebenfenster und grün umrandete Nachricht, die Regeln stehen in `nebenlage.ts`. */
+  const [lage, lageAendern] = useReducer(naechsteLage, LAGE_AM_ANFANG);
+  /** Tickets 222 und 668: der Text im Block im Verlauf und der in der Nebenfrage, dazu die laufende Nebenfrage und der Stand der Zwischenfrage. */
+  const [blockEingabe, setBlockEingabe] = useState("");
+  const [nebenfrageText, setNebenfrageText] = useState("");
   const [nebenLaufend, setNebenLaufend] = useState<NebenfrageLaufend | null>(null);
   /** Ticket 379: Was gerade läuft, lässt sich abbrechen: der Hauptchat samt den Blöcken darin, die Nebenfrage. */
   const hauptAbbruch = useRef<AbortController | null>(null);
   const nebenAbbruch = useRef<AbortController | null>(null);
   const [zwischen, setZwischen] = useState<Zwischenfragestand>({ da: false, wartet: false, versuchId: null });
   const nebenVerlauf = useAmEndeBleiben();
-  /**
-   * Ticket 321: die Karte unter der Nachricht für die Nebenfrage. `anker`: die Nachricht, an der die Frage entstand.
-   * `marke`: die grün umrandete Nachricht. Sie bleibt nach dem Schliessen der Karte, bis die Person im Lerngespräch
-   * weiterschreibt, damit sie weiss, wo sie weiterliest.
-   */
-  const [karte, setKarte] = useState<{ anker: string | null } | null>(null);
-  const [marke, setMarke] = useState<string | null>(null);
   const [markeElement, setMarkeElement] = useState<HTMLDivElement | null>(null);
   /** Ticket 201: öffnet "Neu ordnen" in der Mitschrift, solange sie offen steht. */
   const ordnenOeffnen = useRef<(() => void) | null>(null);
-  /** Ticket 321: Die Person hat die Karte rechts angedockt. Solange das Nebenfenster offen ist, öffnet sich keine Karte. */
-  const angedockt = useRef(false);
-  const rechtsAngedockt = angedockt.current && neben !== "zu";
   /** Ticket 554: welche Blöcke die Person selbst auf- oder zugeklappt hat, je erste Nachricht. Sonst steht nur der jüngste offen. */
   const [geklappt, setGeklappt] = useState<Record<string, boolean>>({});
-  /** Ticket 475: Die Person hat Karte oder Nebenfenster geschlossen. Turnys Rückfrage öffnet sie dann nicht wieder. */
-  const nebenGeschlossen = useRef(false);
   const karteSchliessen = useCallback(() => {
-    setKarte(null);
-    nebenGeschlossen.current = true;
+    lageAendern({ art: "karte_schliessen" });
   }, []);
   /**
    * Ticket 379: Escape bricht ab, was Turny gerade schreibt. In der Karte bricht es zuerst deren Antwort ab und erst ein
@@ -353,8 +301,9 @@ export function Schrittgespraech(props: {
   const [bilder, setBilder] = useState<Record<Zitatziel, Bildstand>>({ hauptchat: OHNE_BILDER, nebenfrage: OHNE_BILDER });
   /** Der Block der Mitschrift, zu dem der Viewer nach "In die Mitschrift" einmal springt. */
   const [mitschriftStelle, setMitschriftStelle] = useState<string | null>(null);
-  /** Ticket 222: Nach einer Abweichung schreibt die Person im Nebenfenster. */
-  const abweichungImNeben = gespraech?.grobfragen.some((g) => g.laeuft || g.feinfrage !== null) === true;
+  const stand = nebenstand(lage, gespraech, { planmodus: props.planmodus === true, frei: props.frei === true, zwischenfrage: zwischen.wartet });
+  /** Das Fach für Zitate und Anhänge der nächsten Eingabe. Der Block und die Nebenfrage teilen sich eines. */
+  const eingabeziel: Zitatziel = stand.feld ? "nebenfrage" : "hauptchat";
   const hauptbild = bildstandNachModell(bilder.hauptchat, gespraech?.ohneBilder === true);
   const nebenbild = bildstandNachModell(bilder.nebenfrage, gespraech?.ohneBilder === true);
   const abschlussMelden = props.abschlussMelden;
@@ -492,16 +441,15 @@ export function Schrittgespraech(props: {
     // Ticket 222: Das Zitat für das Nebenfenster öffnet das Fenster, der Reiter bleibt.
     if (ziel === "hauptchat") setReiter("antwort");
     // Ticket 554: Das Feld für den Plan und nach einer Abweichung steht im Block am Ende des Verlaufs.
-    else if (imBlock) verlaufAnsEnde();
+    else if (stand.imBlock) verlaufAnsEnde();
     // Ticket 321: Das Feld für die Nebenfrage steht in der Karte, ausser die Person hat rechts angedockt.
-    else if (!rechtsAngedockt) karteOeffnen();
-    else nebenOeffnen();
+    else lageAendern({ art: "nebenfrage", gespraech });
     if (zitate[ziel].length >= ZITATE_HOECHSTENS) {
       setZitatMeldung(t("zitat.voll", { n: String(ZITATE_HOECHSTENS) }));
       return;
     }
     setZitate((alt) => ({ ...alt, [ziel]: [...alt[ziel], zitat] }));
-    setZitatMeldung(t(`zitat.liegt.${imBlock && ziel === "nebenfrage" ? "block" : ziel}`));
+    setZitatMeldung(t(`zitat.liegt.${stand.imBlock && ziel === "nebenfrage" ? "block" : ziel}`));
   }
 
   /** Ticket 201: "Neu ordnen". Bei einem Fehler der Schlüssel der Meldung, sie steht in der Leiste. */
@@ -659,10 +607,10 @@ export function Schrittgespraech(props: {
     if (text === "" || laufend !== null) return;
     // Ticket 554: Im Planmodus und nach einer Abweichung schreibt die Person im Block im Verlauf. Zitate und Bilder liegen
     // dort über dem Eingabefeld, im selben Fach wie die der Nebenfrage.
-    const imNeben: Neben | null = props.planmodus ? "plan" : klick !== null || abweichungImNeben ? "abweichung" : null;
+    const imNeben: Neben | null = stand.feld ?? (klick === null ? null : "abweichung");
     const ziel: Zitatziel = imNeben ? "nebenfrage" : "hauptchat";
     // Ticket 321: Wer im Lerngespräch weiterschreibt, braucht die Marke nicht mehr.
-    if (!imNeben) setMarke(null);
+    if (!imNeben) lageAendern({ art: "weitergeschrieben" });
     // Tickets 264, 278 und 502: Eingefügte Bilder und angehängte Skizzen gehen wie die Zitate mit dem Text mit. Eine
     // vorgemerkte Antwort aus dem Abruf während der Planerstellung trägt eigene Anhänge, die im Feld bleiben liegen.
     const mitBildern = vorgemerkt.length === 0 && klick === null ? (imNeben ? nebenbild : hauptbild).bilder : [];
@@ -724,11 +672,6 @@ export function Schrittgespraech(props: {
     setEditor({ vorlage: { titel: ergebnis.wert.titel, szene: ergebnis.wert.szene } });
   }
 
-  /** Das Feld, aus dem die nächste Antwort abgeht. */
-  function anhangZiel(): Zitatziel {
-    return props.planmodus || abweichungImNeben ? "nebenfrage" : "hauptchat";
-  }
-
   /**
    * Ticket 502, entschieden am 25.12.2026 vom Gründer: "Anhängen" legt die Skizze wie ein eingefügtes Bild über das
    * Eingabefeld, in das Feld, aus dem die nächste Antwort abgeht. Erst "Senden" schickt sie mit Text und Sicherheit ab.
@@ -737,8 +680,7 @@ export function Schrittgespraech(props: {
   function skizzeAnhaengen(skizzeId: string) {
     const ergaenzt = editor?.vorlage != null;
     setEditor(null);
-    const ziel = anhangZiel();
-    setBilder((alt) => ({ ...alt, [ziel]: { ...alt[ziel], bilder: [...alt[ziel].bilder, { skizzeId, ergaenzt }] } }));
+    setBilder((alt) => ({ ...alt, [eingabeziel]: { ...alt[eingabeziel], bilder: [...alt[eingabeziel].bilder, { skizzeId, ergaenzt }] } }));
   }
 
   /** Ticket 172: Turnys Nachfrage bei Stille, als Stream wie ein Hinweis. Ein Fehler zeigt nichts, die Uhr läuft weiter. */
@@ -775,7 +717,7 @@ export function Schrittgespraech(props: {
     const gesendet = zitate[ziel];
     const eingabeLeeren = () => {
       if (ziel === "hauptchat") setEingabe("");
-      else setNebenEingabe("");
+      else setBlockEingabe("");
       setBilder((alt) => ({ ...alt, [ziel]: ohneGesendete(alt[ziel], mitBildern) }));
       setZitate((alt) => ({ ...alt, [ziel]: alt[ziel].filter((z) => !gesendet.includes(z)) }));
     };
@@ -880,45 +822,29 @@ export function Schrittgespraech(props: {
 
   /** Ticket 264: Ein Anhang geht auch ohne Text ab, dann steht im Gespräch "Bild" oder "Skizze". */
   const eingabeText = eingabe.trim() || anhangText(hauptbild.bilder, t);
-  const nebenText = nebenEingabe.trim() || anhangText(nebenbild.bilder, t);
+  const nebenText = blockEingabe.trim() || anhangText(nebenbild.bilder, t);
 
-  const wartetNeben = wartetNebenbei(gespraech, props.planmodus === true, zwischen.wartet);
-  // Ticket 475: Rückfrage und Zwischenfrage gibt die Person frei, indem sie Karte oder Nebenfenster schliesst.
-  const schliessenGibtFrei = wartetNeben === "zwischen" || wartetNeben?.startsWith("neben-") === true;
-  /** Ticket 554: Turny wartet im grauen Block im Verlauf, im Planmodus oder nach einer Abweichung. */
-  const imBlock = wartetNeben !== null && !schliessenGibtFrei;
   // Wartet neben dem Lerngespräch etwas Neues, zeigt es sich von selbst: der Block am Ende des Verlaufs, Turnys Rückfrage
   // zur Nebenfrage in der Karte (Ticket 321), die Zwischenfrage im Nebenfenster. Beim ersten Laden gilt der Platz im Verlauf.
   const verlaufAnsEnde = verlauf.ansEnde;
   const schonDa = useRef(false);
   useEffect(() => {
-    if (!gespraechDa) return;
+    if (!gespraech) return;
     const ersteLadung = !schonDa.current;
     schonDa.current = true;
-    if (wartetNeben === null) return;
-    if (imBlock) {
-      setGeklappt({});
-      if (!ersteLadung) verlaufAnsEnde();
-    } else if (wartetNeben === "zwischen") setNeben((bisher) => (bisher === "zu" ? "normal" : bisher));
-    else if (!rechtsAngedockt && !nebenGeschlossen.current) karteOeffnen();
-  }, [wartetNeben, gespraechDa]);
+    lageAendern({ art: "wartet", stand, gespraech });
+    if (!stand.imBlock) return;
+    setGeklappt({});
+    if (!ersteLadung) verlaufAnsEnde();
+  }, [stand.wartet, gespraechDa]);
   // Beim Öffnen steht das Jüngste da, wie im Verlauf.
   const nebenAnsEnde = nebenVerlauf.ansEnde;
   useEffect(() => {
-    if (neben !== "zu") nebenAnsEnde();
-  }, [neben, nebenAnsEnde]);
+    if (lage.fenster !== "zu") nebenAnsEnde();
+  }, [lage.fenster, nebenAnsEnde]);
   // Die Zwischenfrage ist ein Angebot: Öffnete sie das Fenster, schliesst es wieder, wenn sie ungenutzt verschwindet.
-  const zwischenGeoeffnet = useRef(false);
   useEffect(() => {
-    if (zwischen.da) {
-      if (neben === "zu") {
-        zwischenGeoeffnet.current = true;
-        setNeben("normal");
-      }
-    } else if (zwischenGeoeffnet.current) {
-      zwischenGeoeffnet.current = false;
-      if (wartetNeben === null) setNeben("zu");
-    }
+    lageAendern({ art: "zwischenfrage", da: zwischen.da, stand });
   }, [zwischen.da]);
 
   /** Ticket 264: Das gewählte Modell liest keine Bilder. Über dem Eingabefeld steht, warum keine Skizze geht. */
@@ -957,40 +883,12 @@ export function Schrittgespraech(props: {
     await strom((beiEreignis, signal) => diagrammAnfordern(props.sessionId, d, beiEreignis, signal), false);
   }
 
-  /** Ticket 222: öffnet das Nebenfenster, falls es zu ist. Die Grösse bleibt sonst, wie die Person sie gewählt hat. */
-  function nebenOeffnen() {
-    nebenGeschlossen.current = false;
-    setNeben((bisher) => (bisher === "zu" ? "normal" : bisher));
-  }
-
-  /** Ticket 222: Die Person stellt die Grösse selbst. Danach schliesst das Fenster nicht mehr von selbst. */
-  function nebenSetzen(groesse: Nebengroesse) {
-    zwischenGeoeffnet.current = false;
-    if (groesse === "zu") angedockt.current = false;
-    nebenGeschlossen.current = groesse === "zu";
-    setNeben(groesse);
-  }
-
-  /** Ticket 321: öffnet die Karte unter der Nachricht, an der die Frage entsteht, und umrandet diese Nachricht. */
-  function karteOeffnen() {
-    nebenGeschlossen.current = false;
-    const anker = gespraech ? (ankerNachricht(gespraech)?.id ?? null) : null;
-    setKarte((alt) => (alt && alt.anker !== null ? alt : { anker }));
-    if (anker !== null) setMarke(anker);
-  }
-
-  /** Ticket 321: "Anheften" dockt die Karte rechts im Nebenfenster an, wie vor dem Ticket. */
-  function karteAnheften() {
-    setKarte(null);
-    angedockt.current = true;
-    nebenSetzen("normal");
-  }
-
   function turnyFragen(weg: TurnyFragenWeg, text = "", zeichnen?: DiagrammWahl) {
     // Ticket 321: Die Nebenfrage steht in der Karte unter der Nachricht, ausser die Person hat rechts angedockt.
     if (weg === "nebenfrage") {
-      if (rechtsAngedockt) nebenOeffnen();
-      else karteOeffnen();
+      lageAendern({ art: "nebenfrage", gespraech });
+      // Ticket 668: Was die Person schon getippt hat, bleibt stehen. Ein Text aus dem Hauptchat kommt darunter.
+      if (text !== "") setNebenfrageText((alt) => (alt.trim() === "" ? text : `${alt}\n${text}`));
     }
     setTurnyWeg((bisher) => ({ weg, text, zeichnen, nr: (bisher?.nr ?? 0) + 1 }));
   }
@@ -1006,17 +904,16 @@ export function Schrittgespraech(props: {
       },
     });
     setReiter("viewer");
-    // Ticket 476: Das grosse Nebenfenster deckt den Viewer zu.
-    if (neben === "gross") nebenSetzen("normal");
+    lageAendern({ art: "platz_machen" });
   }
 
   // Ticket 172: Nachfrage bei Stille. Ohne offene Frage, im Planmodus und beim Abschliessen pausiert die Session still.
   useNachfrageBeiStille({
     bereit: gespraech !== null && props.stillePause !== undefined && !props.ruht && !props.pomodoroPause && laufend === null,
     turnyAntwortet: laufend !== null,
-    nachfrageAn: nachfrageBeiStille && gespraech?.offen != null && wartetNeben === null && !gespraech.abschluss,
-    // Ticket 222: Auch wer im Nebenfenster oder im Block tippt, ist nicht still.
-    eingabe: eingabe + nebenEingabe,
+    nachfrageAn: nachfrageBeiStille && gespraech?.offen != null && stand.wartet === null && !gespraech.abschluss,
+    // Tickets 222 und 668: Auch wer in der Nebenfrage oder im Block tippt, ist nicht still.
+    eingabe: eingabe + blockEingabe + nebenfrageText,
     nachfragen,
     pausieren: () => props.stillePause?.(),
   });
@@ -1070,22 +967,16 @@ export function Schrittgespraech(props: {
   const nachrichten = laufend?.eigene ? [...gespraech.nachrichten, laufend.eigene] : gespraech.nachrichten;
   // Ticket 554: Die Randleiste führt nur durchs Lerngespräch, der Nebenkontext steht im Verlauf als Block.
   const hauptnachrichten = nachrichten.filter((n) => !n.neben);
-  // Ticket 475, entschieden am 24.12.2026 vom Gründer: Turnys Rückfrage zur Nebenfrage und die Zwischenfrage sperren nur,
-  // solange sie offen dastehen. Schliesst die Person sie, geht es sofort mit der Lernfrage weiter.
-  const nebenOffen = neben !== "zu" || karte !== null;
-  const gesperrt = wartetNeben !== null && (nebenOffen || !schliessenGibtFrei);
+  const { gesperrt, nebenfrageMoeglich, imBlock, schliessenGibtFrei } = stand;
   // Ticket 110: Im Gespräch zur Abweichung wartet die offene Frage. Die Feinfrage beantwortet die Person an ihrer Karte.
   const abweichungLaeuft = gespraech.grobfragen.some((g) => g.laeuft);
-  const feinfrageOffen = gespraech.grobfragen.some((g) => g.feinfrage !== null);
   // Ticket 86: Die Abfrage zählt XP wie eine Lernzielfrage, darum mit Countdown.
   const mitXp =
     frage !== null && (frage.art === "lernzielfrage" || frage.art === "aufgabe" || frage.art === "schleife" || frage.art === "abfrage");
   /** Ticket 23: Die Optionen einer Multiple-Choice-Frage. null: eine freie Frage. */
   const optionen = frage?.format === "multiple_choice" ? (frage.optionen ?? []) : null;
   const nurStufeFehlt = stufe === null && !(eingabeText === "" && (!optionen || option === null));
-  // Ticket 263: Der Hauptchat nimmt ein Zitat, solange er ein Eingabefeld hat. Die Nebenfrage gibt es nur an einer Frage.
-  const nebenfrageMoeglich =
-    frage !== null && !props.planmodus && !props.frei && !abweichungLaeuft && !feinfrageOffen && grobfrageWartet(gespraech) === undefined;
+  // Ticket 263: Der Hauptchat nimmt ein Zitat, solange er ein Eingabefeld hat.
   // Das zweite Ziel ist das Feld neben dem Lerngespräch: im Block der Wunsch zum Plan oder die Antwort an Turny, sonst die Nebenfrage.
   const anstreichen: Anstreichaktionen = {
     ziele: {
@@ -1265,9 +1156,9 @@ export function Schrittgespraech(props: {
             setBilder((alt) => ({ ...alt, nebenfrage: neu(alt.nebenfrage) }));
           });
         }}
-        value={nebenEingabe}
+        value={blockEingabe}
         onChange={(e) => {
-          setNebenEingabe(e.target.value);
+          setBlockEingabe(e.target.value);
         }}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey) {
@@ -1293,7 +1184,8 @@ export function Schrittgespraech(props: {
     <Nebenfrageform
       key={turnyWeg?.weg === "nebenfrage" ? turnyWeg.nr : 0}
       sessionId={props.sessionId}
-      text={turnyWeg?.weg === "nebenfrage" ? turnyWeg.text : ""}
+      text={nebenfrageText}
+      textSetzen={setNebenfrageText}
       zitate={zitate.nebenfrage}
       zitateSetzen={(neu) => {
         setZitate((alt) => ({ ...alt, nebenfrage: neu(alt.nebenfrage) }));
@@ -1311,7 +1203,7 @@ export function Schrittgespraech(props: {
     />
   ) : null;
   // Ticket 321: der Inhalt der Karte. Sie zeigt, was seit der Nachricht an dieser Stelle geschah.
-  const seit = gespraech.nachrichten.find((n) => n.id === karte?.anker)?.zeitpunkt ?? "";
+  const seit = gespraech.nachrichten.find((n) => n.id === lage.karte?.anker)?.zeitpunkt ?? "";
   const turnyLaeuft = laufend && (
     <div aria-live="polite">
       {/* Ticket 77: "Turny schreibt …" klappt die Arbeitsschritte auf, solange Turny antwortet, auch neben seinem Text. */}
@@ -1426,7 +1318,7 @@ export function Schrittgespraech(props: {
             {abschnitte.map((a) =>
               a.neben ? (
                 nebenblock(a, a === abschnitte.at(-1))
-              ) : a.nachricht.id === marke ? (
+              ) : a.nachricht.id === lage.marke ? (
                 <div key={a.nachricht.id} ref={setMarkeElement} className="nachricht-marke">
                   {zeigen(a.nachricht)}
                 </div>
@@ -1441,13 +1333,15 @@ export function Schrittgespraech(props: {
               <Rueckmeldungskarte rueckmeldung={gespraech.abschluss.rueckmeldung} />
             )}
             {laufend && !laufend.neben && turnyLaeuft}
-            {karte && (
+            {lage.karte && (
               <Nebenkarte
                 titel={t("nebenfrage.titel")}
-                anker={karte.anker !== null && karte.anker === marke ? markeElement : null}
+                anker={lage.karte.anker !== null && lage.karte.anker === lage.marke ? markeElement : null}
                 schliessen={karteSchliessen}
                 beiEscape={karteEscape}
-                anheften={karteAnheften}
+                anheften={() => {
+                  lageAendern({ art: "anheften" });
+                }}
               >
                 {karteninhalt}
               </Nebenkarte>
@@ -1457,7 +1351,7 @@ export function Schrittgespraech(props: {
           <Anstreichleiste />
         </div>
       </div>
-      <aside ref={seite} className={`schritt-seite${neben === "gross" ? " neben-gross" : ""}`}>
+      <aside ref={seite} className={`schritt-seite${lage.fenster === "gross" ? " neben-gross" : ""}`}>
         <Breitengriff />
         <div className="schritt-reiter" role="tablist" aria-label={t("schritt.reiter")}>
           {(["antwort", "viewer", "plan"] as const).map((r) => (
@@ -1469,8 +1363,7 @@ export function Schrittgespraech(props: {
               className={reiter === r ? "an" : ""}
               onClick={() => {
                 setReiter(r);
-                // Ticket 222: Das grosse Nebenfenster deckt den Reiter zu. Wer einen Reiter wählt, will ihn sehen.
-                if (neben === "gross") nebenSetzen("normal");
+                lageAendern({ art: "platz_machen" });
               }}
             >
               <Icon name={REITER_ICON[r]} groesse={17} />
@@ -1486,17 +1379,18 @@ export function Schrittgespraech(props: {
           </p>
         )}
         <Nebenfenster
-          groesse={neben}
-          setzen={nebenSetzen}
+          groesse={lage.fenster}
+          setzen={(groesse) => {
+            lageAendern({ art: "fenster", groesse });
+          }}
           // Ticket 321: Wartet Turny in der Karte, öffnet der Hinweis die Karte wieder.
-          wartet={schliessenGibtFrei && karte === null}
+          wartet={schliessenGibtFrei && lage.karte === null}
           oeffnen={() => {
-            if (wartetNeben?.startsWith("neben-")) karteOeffnen();
-            else nebenSetzen("normal");
+            lageAendern({ art: "hinweis", stand, gespraech });
           }}
           rahmen={nebenVerlauf.rahmen}
           // Ticket 321: Was in der Karte steht, steht nicht zugleich im Nebenfenster.
-          fuss={karte ? null : nebenfrageform}
+          fuss={lage.karte ? null : nebenfrageform}
         >
           {nebenLeer && <p className="klein leise">{t("neben.leer")}</p>}
           {nebeneintraege.map((e, i) => (
@@ -1505,7 +1399,7 @@ export function Schrittgespraech(props: {
               {e.inhalt}
             </Fragment>
           ))}
-          {nebenLaufend && !karte && (
+          {nebenLaufend && !lage.karte && (
             <>
               {letzteNebenart !== "nebenfrage" && <Nebenmarke art="nebenfrage" />}
               <Nebenzeile wer="du" text={nebenLaufend.eigene} zitate={nebenLaufend.zitate} bilder={nebenLaufend.bilder} />
@@ -1696,7 +1590,7 @@ export function Schrittgespraech(props: {
                             onClick={() => {
                               setHinzuMenue(false);
                               if (gespraech.ohneBilder) ohneModellMelden();
-                              else setHandyfoto(anhangZiel());
+                              else setHandyfoto(eingabeziel);
                             }}
                           >
                             <Icon name="mobile_camera" groesse={18} className="menue-symbol" />
@@ -1871,12 +1765,6 @@ const REITER_NAME = {
 
 /** Ticket 243: Sprechblase und Auge vor den Reitern, vom Nutzer gewünscht. Der Plan trägt sein Symbol der Themenseite. */
 const REITER_ICON = { antwort: "chat_bubble", viewer: "visibility", plan: "account_tree" } as const;
-
-/** Ob Turnys Text schon etwas fürs Gespräch enthält: eine Aussage oder einen Hinweis. */
-function sichtbarerTeil(text: string): boolean {
-  const z = antwortZerlegen(text);
-  return z.abschnitte.length > 0 || z.hinweis !== undefined || z.diagramme !== undefined || z.zeichnet === true || z.fachzeichen !== undefined;
-}
 
 /**
  * Countdown pro Frage, Ticket 37: startet, wenn die Frage erscheint, und zeigt die übrige Zeit an einer Sanduhr. Bei 0

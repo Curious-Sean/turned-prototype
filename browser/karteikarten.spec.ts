@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { startregler } from "../src/shared/schemas";
 import { de, expect, imThemaGross, kartenEinfuegen, leisteOeffnen, test } from "./fixtures";
 
 // Ticket 25: Karten auf der Themenseite. Turny ist im Browser-Test nicht erreichbar: "Karten erstellen" fängt der Test
@@ -39,10 +40,28 @@ test("Karten erstellen, bearbeiten, markieren, entsperren und nach Anki exportie
   await expect(dialog.getByText(de["karten.grundlage_themen"])).toBeVisible();
   await dialog.getByRole("checkbox", { name: /die Ursachen der Herzinsuffizienz nennen/ }).uncheck();
   await dialog.getByRole("textbox", { name: de["karten.wunsch"] }).fill("kurze Antworten");
+  // Ticket 657: Schwerpunkt, Tiefe und Fragearten wie in "Neue Session".
+  await dialog.getByRole("textbox", { name: de["neue_session.schwerpunkt"] }).fill("Nachlast");
+  await dialog.getByRole("radio", { name: de["neue_session.tiefe.detail"] }).click();
+  if (process.env.TURNED_BILDER) await dialog.screenshot({ path: `${process.env.HOME ?? ""}/bilder-657-zu.png` });
+  await dialog.getByRole("radio", { name: de["karten.fragearten.selbst"] }).click();
+  await dialog.getByRole("radio", { name: new RegExp(de["neue_session.fokus.anwenden"]) }).click();
+  if (process.env.TURNED_BILDER) {
+    await dialog.screenshot({ path: `${process.env.HOME ?? ""}/bilder-657-offen.png` });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.screenshot({ path: `${process.env.HOME ?? ""}/bilder-657-handy.png` });
+    await page.setViewportSize({ width: 1280, height: 720 });
+  }
   await dialog.getByRole("button", { name: de["karten.erstellen_anzahl"].replace("{anzahl}", "1"), exact: true }).click();
 
   await expect(dialog).toBeHidden();
-  expect(anfrage).toEqual({ lernzielIds: [ziele[1]?.id], wunsch: "kurze Antworten" });
+  expect(anfrage).toEqual({
+    lernzielIds: [ziele[1]?.id],
+    wunsch: "kurze Antworten",
+    schwerpunkt: "Nachlast",
+    tiefe: "detail",
+    regler: startregler("anwenden"),
+  });
   const karte = bereich.getByRole("listitem");
   await expect(karte).toHaveCount(1);
   await expect(karte).toContainText("Warum entlastet ein ACE-Hemmer das Herz?");
@@ -71,8 +90,9 @@ test("Karten erstellen, bearbeiten, markieren, entsperren und nach Anki exportie
     bereich.getByRole("link", { name: de["karten.anki"] }).click(),
   ]);
   expect(download.suggestedFilename()).toBe("Herz - Karteikarten.txt");
+  const [gespeichert] = (await (await page.request.get(`/api/themen/${thema.id}/karten`)).json()) as { id: string }[];
   expect(readFileSync(await download.path(), "utf8")).toBe(
-    "#separator:tab\n#html:false\n#columns:Vorderseite\tRückseite\n" +
+    `#separator:tab\n#html:false\n#guid column:1\n#columns:ID\tVorderseite\tRückseite\n${gespeichert?.id ?? ""}\t` +
       'Warum entlastet ein ACE-Hemmer das Herz?\t"Er senkt die Nachlast,\n""Afterload""."\n',
   );
 });
@@ -192,4 +212,32 @@ test("Karte selbst schreiben und dabei ein neues Lernziel anlegen (Ticket 490)",
   // Das neue Lernziel steht ohne Neuladen in der Liste des Themas.
   await page.getByRole("button", { name: de["leiste.suche.klein"] }).click();
   await expect(page.getByText("die Wirkung von Aspirin erklären").first()).toBeVisible();
+});
+
+// Ticket 673: Der Import läuft ohne Modell, also ganz über den echten Server.
+test("Karten aus Anki übernehmen, mit Vorschau und Meldung bei falscher Datei", async ({ person: { page } }) => {
+  await page.request.post("/api/themen", { headers: ORIGIN, data: { name: "Herz" } });
+  await page.reload();
+  const nav = await leisteOeffnen(page);
+  await nav.getByRole("button", { name: "Herz", exact: true }).click();
+  await page.getByRole("main").getByRole("button", { name: de["karten.erstellen"] }).click();
+  const dialog = page.getByRole("dialog", { name: de["karten.erstellen"] });
+  await dialog.getByRole("button", { name: de["karten.wer.anki"] }).click();
+  const feld = dialog.locator('input[type="file"]');
+  await feld.setInputFiles({ name: "Herz.apkg", mimeType: "application/zip", buffer: Buffer.from("PK\u0003\u0004\0") });
+  await expect(dialog.getByText(de["karten.anki.fehler.format"])).toBeVisible();
+  const text = '#separator:tab\n#html:true\n#deck column:1\nKreislauf\tWas ist Nachlast?\tWiderstand<br>beim Auswurf\nKreislauf\t"<img src=""a.png"">"\tBild\n';
+  await feld.setInputFiles({ name: "Notizen.txt", mimeType: "text/plain", buffer: Buffer.from(text) });
+  await expect(dialog.getByText(de["karten.anki.anzahl"].replace("{anzahl}", "1"))).toBeVisible();
+  await expect(dialog.getByText(de["karten.anki.ohneText"].replace("{anzahl}", "1"))).toBeVisible();
+  await expect(dialog.getByRole("textbox", { name: de["karten.anki.name"] })).toHaveValue("Kreislauf");
+  if (process.env.TURNED_BILDER) {
+    await page.screenshot({ path: `${process.env.HOME ?? ""}/bilder-673.png` });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.screenshot({ path: `${process.env.HOME ?? ""}/bilder-673-handy.png` });
+    await page.setViewportSize({ width: 1280, height: 720 });
+  }
+  await dialog.getByRole("button", { name: de["karten.anki.uebernehmen"].replace("{anzahl}", "1"), exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("region", { name: de["karten.titel"] }).getByRole("listitem")).toContainText("Was ist Nachlast?");
 });

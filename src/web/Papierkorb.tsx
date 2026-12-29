@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useStand } from "./aenderungen";
 import type { PapierkorbEintrag } from "../shared/schemas";
 import { papierkorbFiltern } from "../shared/inhalte-suche";
 import { Icon } from "./Icon";
@@ -26,10 +27,12 @@ export function Papierkorb(props: { melden: (text: string, stoerung?: boolean) =
     else props.melden(t("papierkorb.fehler"), true);
   }
 
+  // Hier landet jede Art, darum zählt jede Meldung.
+  const stand = useStand();
   useEffect(() => {
     void laden();
-    // Einmal beim Öffnen laden. t und melden ändern sich mit jedem Rendern.
-  }, []);
+    // Beim Öffnen und nach jeder Meldung laden. t und melden ändern sich mit jedem Rendern.
+  }, [stand]);
 
   async function zurueckholen(e: PapierkorbEintrag) {
     const ergebnis = await wiederherstellen(e.art, e.id);

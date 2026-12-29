@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
-import { LERNZEITZIEL_GRENZEN, type Freund, type Lernzeitziel, type OffeneEinladung, type Profil, type ThemaKurz } from "../shared/schemas";
+import { LERNZEITZIEL_GRENZEN, type Freund, type Lernzeitziel, type OffeneEinladung, type Profil, type ZielWahl } from "../shared/schemas";
 import type { Schluessel } from "../shared/woerterbuch";
 import { blockieren, einladungAnlegen, einladungenLaden, einladungWiderrufen, freundeLaden, lernzeitzielAendern } from "./api";
 import { useSprache, useT } from "./sprache";
 import { useEinstellungen } from "./Einstellungen";
 import { Turny } from "./Turny";
-import { Vorbilder } from "./Vorbilder";
 import { Icon } from "./Icon";
+import { Schachfigur } from "./Schachfigur";
 import { gedaechtnisLesen, gedaechtnisSchreiben, passendeSaetze, satzWaehlen, type Satz } from "./turny-satz";
 import { SockenSymbol } from "./TurnyFigur";
 import { eintragZu, montagVon, RueckblickKasten, stufeText, useTagebuch, type TagebuchWahl } from "./Tagebuch";
@@ -53,8 +53,14 @@ function zielText(t: T, sprache: string, ziel: Lernzeitziel): string {
     : t("profil.ziel_tag_text", { minuten: String(ziel.minuten) });
 }
 
-function zielProzent(profil: Profil): number {
-  return Math.min(100, Math.round((profil.zielStand / profil.ziel.minuten) * 100));
+function prozent(stand: number, ziel: number): number {
+  return Math.min(100, Math.floor((stand / ziel) * 100));
+}
+
+/** Ob das Ziel erreicht ist, das für die Person gilt. null: Es zählt nur der Plan, und heute ist nichts geplant (Ticket 661). */
+function zielErreicht({ zielWahl, plan, ziel, zielStand }: Profil): boolean | null {
+  if (zielWahl === "plan") return plan && plan.gelernt >= plan.geplant;
+  return zielStand >= ziel.minuten;
 }
 
 /** Der heutige Tag: der letzte der Heatmap, der nicht in der Zukunft liegt. */
@@ -98,16 +104,12 @@ export function StreakKnopf(props: { profil: Profil | null; oeffnen: () => void 
   );
 }
 
-/** Die Ansicht "Streak": Streak mit Turny, Heatmap, Ziel, eigene Zeile unter Freunde, Vorbilder und XP-Verlauf. */
+/** Die Ansicht "Streak": Streak mit Turny, Heatmap, Ziel, eigene Zeile unter Freunde und XP-Verlauf. */
 export function Profilseite(props: {
   profil: Profil | null;
-  themen: ThemaKurz[];
   geaendert: () => void;
   zurueck: () => void;
   melden: (text: string, stoerung?: boolean) => void;
-  /** Ticket 582: zählt Änderungen am Tagebuch. */
-  tagebuchStand: number;
-  tagebuchGeaendert: () => void;
   schachOeffnen: () => void;
 }) {
   const t = useT();
@@ -177,31 +179,33 @@ export function Profilseite(props: {
       ) : (
         <>
           <section className="streak-karte streak-oben">
-            <Heatmap profil={profil} art={heatmapArt} setArt={setHeatmapArt} tagebuchStand={props.tagebuchStand} rueckblick={rueckblick} oeffnen={setRueckblick} />
+            <Heatmap profil={profil} art={heatmapArt} setArt={setHeatmapArt} rueckblick={rueckblick} oeffnen={setRueckblick} />
             <Ziel profil={profil} setzen={() => { setZielOffen(true); }} />
             {rueckblick && (
               <RueckblickKasten
                 wahl={rueckblick}
                 heute={heute(profil)}
                 waehlen={setRueckblick}
-                geaendert={props.tagebuchGeaendert}
                 geloescht={() => { props.melden(t("loeschen.geloescht")); }}
               />
             )}
           </section>
           <Freunde profil={profil} freunde={freunde} oeffnen={setVerlauf} melden={props.melden} />
           <section className="streak-karte schach-kasten" aria-labelledby="schach-titel">
+            <span className="schach-symbol" aria-hidden="true">
+              <Schachfigur art="n" weiss={false} />
+            </span>
             <h2 id="schach-titel">{t("schach.titel")}</h2>
             <button type="button" className="haupt" onClick={props.schachOeffnen}>
               {t("schach.spielen")}
             </button>
           </section>
-          <Vorbilder themen={props.themen} melden={props.melden} />
         </>
       )}
       {zielOffen && (
         <ZielFenster
           ziel={profil.ziel}
+          wahl={profil.zielWahl}
           schliessen={() => { setZielOffen(false); }}
           gespeichert={(text) => {
             setZielOffen(false);
@@ -244,7 +248,6 @@ function Heatmap(props: {
   profil: Profil;
   art: "minuten" | "socken";
   setArt: (art: "minuten" | "socken") => void;
-  tagebuchStand: number;
   rueckblick: TagebuchWahl | null;
   oeffnen: (wahl: TagebuchWahl | null) => void;
 }) {
@@ -257,7 +260,7 @@ function Heatmap(props: {
   const [angetippt, setAngetippt] = useState(false);
   const flaeche = useRef<HTMLDivElement>(null);
   const tage = props.profil.heatmap;
-  const tagebuch = useTagebuch(props.tagebuchStand);
+  const tagebuch = useTagebuch();
   const hatTage = tagebuch.some((e) => e.tagebuch?.art === "tag");
   const block = useRef<HTMLDivElement>(null);
   const bisHeute = tage.filter((h) => h.minuten !== null);
@@ -422,27 +425,39 @@ function Heatmap(props: {
   );
 }
 
+/**
+ * Ticket 661, entschieden am 29.12.2026 vom Gründer: zuerst das Routineziel, das Minimum für jeden Tag. Ist es erreicht,
+ * folgt der Plan von heute. Mit "Nur der Plan zählt" steht nur der Plan da.
+ */
 function Ziel(props: { profil: Profil; setzen: () => void }) {
   const t = useT();
   const { sprache } = useSprache();
-  const { ziel, zielStand } = props.profil;
-  const prozent = zielProzent(props.profil);
+  const { ziel, zielStand, zielWahl, plan } = props.profil;
+  const nurPlan = zielWahl === "plan";
+  const planZeigen = plan !== null && (nurPlan || zielStand >= ziel.minuten);
+  const wert = planZeigen ? prozent(plan.gelernt, plan.geplant) : prozent(zielStand, ziel.minuten);
   return (
     <section className="ziel-karte" aria-labelledby="ziel-titel">
       <div className="ziel-kopf">
         <span id="ziel-titel" className="abschnitt-titel">
-          {t("profil.ziel")}
+          {t(nurPlan ? "profil.planungsziel" : "profil.ziel")}
         </span>
         <button type="button" className="symbol gruen-symbol" onClick={props.setzen} title={t("profil.ziel_setzen")} aria-label={t("profil.ziel_setzen")}>
           <Icon name="edit" groesse={19} />
         </button>
       </div>
-      <span className="ziel-text">{zielText(t, sprache, ziel)}</span>
-      <div className="ziel-balken" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={prozent}>
-        <div style={{ width: `${String(prozent)}%` }} />
-      </div>
+      {!nurPlan && <span className="ziel-text">{zielText(t, sprache, ziel)}</span>}
+      {(planZeigen || !nurPlan) && (
+        <div className="ziel-balken" role="progressbar" aria-labelledby="ziel-titel" aria-valuemin={0} aria-valuemax={100} aria-valuenow={wert}>
+          <div style={{ width: `${String(wert)}%` }} />
+        </div>
+      )}
       <span className="klein leise">
-        {ziel.art === "woche"
+        {planZeigen
+          ? `${nurPlan ? "" : `${t("profil.routineziel_erreicht")} `}${t("profil.plan_stand", { stand: String(plan.gelernt), ziel: String(plan.geplant) })}`
+          : nurPlan
+          ? t("profil.plan_keiner")
+          : ziel.art === "woche"
           ? t("profil.ziel_stand_woche", { stand: stunden(sprache, zielStand), ziel: stunden(sprache, ziel.minuten) })
           : t("profil.ziel_stand_tag", { stand: String(zielStand), ziel: String(ziel.minuten) })}
       </span>
@@ -460,7 +475,7 @@ function Freunde(props: { profil: Profil; freunde: Freund[]; oeffnen: (wer: "du"
   const { sprache } = useSprache();
   const { streakAnzeigen } = useEinstellungen();
   const p = props.profil;
-  const erreicht = zielProzent(p) >= 100;
+  const erreicht = zielErreicht(p);
   const letzter = heute(p);
   const eigeneXp = xpWoche(p);
   // Gemeinsamer Massstab der Balken wie im Mockup: der höchste Tag aller Zeilen.
@@ -483,11 +498,13 @@ function Freunde(props: { profil: Profil; freunde: Freund[]; oeffnen: (wer: "du"
             <span className="rang">{String(i + 1)}</span>
             <span className="freund-name">
               <span>{t("profil.du")}</span>
-              <span className={erreicht ? "klein erreicht" : "klein leise"}>
-                <Icon name={erreicht ? "check_circle" : "radio_button_unchecked"} groesse={14} />
-                {t("profil.ziel_zeile", { ziel: zielText(t, sprache, p.ziel) })} ·{" "}
-                {erreicht ? t("profil.ziel_erreicht") : t("profil.ziel_nicht_erreicht")}
-              </span>
+              {erreicht !== null && (
+                <span className={erreicht ? "klein erreicht" : "klein leise"}>
+                  <Icon name={erreicht ? "check_circle" : "radio_button_unchecked"} groesse={14} />
+                  {p.zielWahl === "plan" ? t("profil.planungsziel") : t("profil.ziel_zeile", { ziel: zielText(t, sprache, p.ziel) })} ·{" "}
+                  {erreicht ? t("profil.ziel_erreicht") : t("profil.ziel_nicht_erreicht")}
+                </span>
+              )}
             </span>
             {streakAnzeigen && (
               <span className="freund-streak" title={t("profil.streak")}>
@@ -505,10 +522,12 @@ function Freunde(props: { profil: Profil; freunde: Freund[]; oeffnen: (wer: "du"
             <span className="rang">{String(i + 1)}</span>
             <span className="freund-name">
               <span>{z.benutzername}</span>
-              <span className={z.zielErreicht ? "klein erreicht" : "klein leise"}>
-                <Icon name={z.zielErreicht ? "check_circle" : "radio_button_unchecked"} groesse={14} />
-                {z.zielErreicht ? t("freunde.ziel_erreicht") : t("freunde.ziel_nicht_erreicht")}
-              </span>
+              {z.zielErreicht !== null && (
+                <span className={z.zielErreicht ? "klein erreicht" : "klein leise"}>
+                  <Icon name={z.zielErreicht ? "check_circle" : "radio_button_unchecked"} groesse={14} />
+                  {z.zielErreicht ? t("freunde.ziel_erreicht") : t("freunde.ziel_nicht_erreicht")}
+                </span>
+              )}
             </span>
             <span className="freund-streak" title={t("profil.streak")}>
               <Icon name="local_fire_department-fill" groesse={16} className="flamme" />
@@ -703,13 +722,17 @@ function XpVerlauf(props: { profil: Profil; schliessen: () => void }) {
 
 const STUFEN = [
   { schluessel: "profil.ziel_leicht", icon: "potted_plant", tag: 10, woche: 60 },
-  { schluessel: "profil.ziel_normal", icon: "track_changes", tag: 20, woche: 120 },
+  { schluessel: "profil.ziel_normal", icon: "track_changes", tag: 15, woche: 90 },
   { schluessel: "profil.ziel_intensiv", icon: "rocket_launch", tag: 45, woche: 300 },
 ] as const;
 
-/** "Ziel setzen" wie im Mockup: Tag oder Woche, Minus und Plus, drei Stufen, Speichern. */
-function ZielFenster(props: {
+/**
+ * "Ziel setzen" wie im Mockup: Tag oder Woche, Minus und Plus, drei Stufen, Speichern. Ticket 661: `wahl` steht da, sobald
+ * die Person einen Plan bestätigt hat. Dann wählt sie darüber, ob das Routineziel oder nur der Plan zählt.
+ */
+export function ZielFenster(props: {
   ziel: Lernzeitziel;
+  wahl: ZielWahl | null;
   schliessen: () => void;
   gespeichert: (text: string) => void;
   melden: (text: string, stoerung?: boolean) => void;
@@ -717,17 +740,18 @@ function ZielFenster(props: {
   const t = useT();
   const { sprache } = useSprache();
   const [entwurf, setEntwurf] = useState<Lernzeitziel>(props.ziel);
+  const [wahl, setWahl] = useState(props.wahl);
   const woche = entwurf.art === "woche";
   const schritt = woche ? 30 : 5;
   const grenze = LERNZEITZIEL_GRENZEN[entwurf.art];
 
   async function speichern() {
-    const ergebnis = await lernzeitzielAendern(entwurf);
+    const ergebnis = await lernzeitzielAendern(entwurf, wahl ?? undefined);
     if (!ergebnis.ok) {
       props.melden(t("fehler.allgemein"), true);
       return;
     }
-    props.gespeichert(t("profil.ziel_gespeichert", { ziel: zielText(t, sprache, entwurf) }));
+    props.gespeichert(t("profil.ziel_gespeichert", { ziel: wahl === "plan" ? t("profil.nur_plan") : zielText(t, sprache, entwurf) }));
   }
 
   return (
@@ -745,69 +769,85 @@ function ZielFenster(props: {
             <Icon name="close" groesse={20} />
           </button>
         </div>
-        <div className="ziel-art">
-          <button
-            type="button"
-            aria-pressed={!woche}
-            onClick={() => {
-              if (woche) setEntwurf({ art: "tag", minuten: Math.max(5, Math.round(entwurf.minuten / 5 / 5) * 5) });
-            }}
-          >
-            {t("profil.ziel_tag")}
-          </button>
-          <button
-            type="button"
-            aria-pressed={woche}
-            onClick={() => {
-              if (!woche) setEntwurf({ art: "woche", minuten: Math.max(30, Math.round((entwurf.minuten * 5) / 30) * 30) });
-            }}
-          >
-            {t("profil.ziel_woche")}
-          </button>
-        </div>
-        <div className="ziel-zaehler">
-          <div>
-            <button
-              type="button"
-              className="symbol"
-              title={t("profil.ziel_weniger")}
-              aria-label={t("profil.ziel_weniger")}
-              onClick={() => { setEntwurf({ ...entwurf, minuten: Math.max(grenze.min, entwurf.minuten - schritt) }); }}
-            >
-              <Icon name="remove" groesse={20} />
-            </button>
-            <span data-testid="ziel-wert">{woche ? stunden(sprache, entwurf.minuten) : String(entwurf.minuten)}</span>
-            <button
-              type="button"
-              className="symbol"
-              title={t("profil.ziel_mehr")}
-              aria-label={t("profil.ziel_mehr")}
-              onClick={() => { setEntwurf({ ...entwurf, minuten: Math.min(grenze.max, entwurf.minuten + schritt) }); }}
-            >
-              <Icon name="add" groesse={20} />
-            </button>
-          </div>
-          <span className="klein leise">{woche ? t("profil.ziel_einheit_woche") : t("profil.ziel_einheit_tag")}</span>
-        </div>
-        <div className="ziel-stufen">
-          {STUFEN.map((s) => {
-            const minuten = woche ? s.woche : s.tag;
-            return (
+        {wahl !== null && (
+          <>
+            <div className="ziel-art">
+              {(["routine", "plan"] as const).map((w) => (
+                <button key={w} type="button" aria-pressed={wahl === w} onClick={() => { setWahl(w); }}>
+                  {t(w === "routine" ? "profil.routineziel_behalten" : "profil.nur_plan")}
+                </button>
+              ))}
+            </div>
+            <p className="klein leise">{t(wahl === "routine" ? "profil.routineziel_hilfe" : "profil.nur_plan_hilfe")}</p>
+          </>
+        )}
+        {wahl !== "plan" && (
+          <>
+            <div className="ziel-art">
               <button
-                key={s.schluessel}
                 type="button"
-                aria-pressed={entwurf.minuten === minuten}
-                onClick={() => { setEntwurf({ ...entwurf, minuten }); }}
+                aria-pressed={!woche}
+                onClick={() => {
+                  if (woche) setEntwurf({ art: "tag", minuten: Math.max(5, Math.round(entwurf.minuten / 5 / 5) * 5) });
+                }}
               >
-                <Icon name={s.icon} groesse={18} />
-                {t(s.schluessel)}
-                <span className="klein leise">
-                  {woche ? `${stunden(sprache, minuten)} h` : t("pomodoro.minuten_kurz", { minuten: String(minuten) })}
-                </span>
+                {t("profil.ziel_tag")}
               </button>
-            );
-          })}
-        </div>
+              <button
+                type="button"
+                aria-pressed={woche}
+                onClick={() => {
+                  if (!woche) setEntwurf({ art: "woche", minuten: Math.max(30, Math.round((entwurf.minuten * 5) / 30) * 30) });
+                }}
+              >
+                {t("profil.ziel_woche")}
+              </button>
+            </div>
+            <div className="ziel-zaehler">
+              <div>
+                <button
+                  type="button"
+                  className="symbol"
+                  title={t("profil.ziel_weniger")}
+                  aria-label={t("profil.ziel_weniger")}
+                  onClick={() => { setEntwurf({ ...entwurf, minuten: Math.max(grenze.min, entwurf.minuten - schritt) }); }}
+                >
+                  <Icon name="remove" groesse={20} />
+                </button>
+                <span data-testid="ziel-wert">{woche ? stunden(sprache, entwurf.minuten) : String(entwurf.minuten)}</span>
+                <button
+                  type="button"
+                  className="symbol"
+                  title={t("profil.ziel_mehr")}
+                  aria-label={t("profil.ziel_mehr")}
+                  onClick={() => { setEntwurf({ ...entwurf, minuten: Math.min(grenze.max, entwurf.minuten + schritt) }); }}
+                >
+                  <Icon name="add" groesse={20} />
+                </button>
+              </div>
+              <span className="klein leise">{woche ? t("profil.ziel_einheit_woche") : t("profil.ziel_einheit_tag")}</span>
+            </div>
+            <div className="ziel-stufen">
+              {STUFEN.map((s) => {
+                const minuten = woche ? s.woche : s.tag;
+                return (
+                  <button
+                    key={s.schluessel}
+                    type="button"
+                    aria-pressed={entwurf.minuten === minuten}
+                    onClick={() => { setEntwurf({ ...entwurf, minuten }); }}
+                  >
+                    <Icon name={s.icon} groesse={18} />
+                    {t(s.schluessel)}
+                    <span className="klein leise">
+                      {woche ? `${stunden(sprache, minuten)} h` : t("pomodoro.minuten_kurz", { minuten: String(minuten) })}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        )}
         <button type="button" className="haupt" onClick={() => void speichern()}>
           {t("profil.ziel_speichern")}
         </button>

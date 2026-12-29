@@ -29,6 +29,7 @@
       </div>
       <img id="logo" src="logo.png" alt="" width="72" height="72" hidden />
       <p id="stand" role="status"></p>
+      <button type="button" id="abbrechen" class="neben" hidden></button>
       <form id="formular" hidden>
         <h1 id="titel"></h1>
         <p id="text"></p>
@@ -36,6 +37,18 @@
         <small id="regel"></small>
         <p id="ablehnung" role="alert"></p>
         <button id="absenden"></button>
+        <button type="button" id="aus-sicherung" class="neben" hidden></button>
+      </form>
+      <!-- Ticket 660: Aus Sicherung wiederherstellen. -->
+      <form id="wiederherstellung" hidden>
+        <h1 id="w-titel"></h1>
+        <p id="w-text"></p>
+        <button type="button" id="w-waehlen" class="neben"></button>
+        <p id="w-angaben"></p>
+        <label id="w-feld" hidden><span id="w-passwort-text"></span><input id="w-passwort" type="password" autocomplete="off" /></label>
+        <p id="w-ablehnung" class="fehler" role="alert"></p>
+        <button id="w-los" hidden></button>
+        <button type="button" id="w-zurueck" class="neben" hidden></button>
       </form>
       <section id="ergebnis" hidden>
         <p id="hinweis"></p>

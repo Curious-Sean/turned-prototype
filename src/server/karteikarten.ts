@@ -17,7 +17,9 @@ import { selbstbewertungFesthalten } from "./versuch";
 import { fehlerGeuebt } from "./fehler";
 import { zahlenRegeln } from "./exakt-werte";
 import { ART_SPALTEN, REGELN_FUER_ALLE, rahmenDerPerson, SACHLICH } from "./turny";
-import { eigeneKarteSchema, karteAendernSchema, kartenErstellenSchema, wiederholungSchema, type Fehler, type Karteikarte, type KartenFrage, type Sprache } from "../shared/schemas";
+import { denkstufeNachReglern, STUFE_TEXT, type GestellteFrage } from "./steuerung";
+import { ankiLesen, ankiText, MEISTE_ANKI_KARTEN } from "../shared/anki";
+import { ankiImportSchema, denkstufeSchema, eigeneKarteSchema, karteAendernSchema, kartenErstellenSchema, wiederholungSchema, type AnkiImportAntwort, type Denkstufe, type Regler, type Fehler, type Karteikarte, type KartenFrage, type Sprache } from "../shared/schemas";
 
 // Karteikarten, Ticket 25, siehe 03-lernablauf.md ("Karteikarten"). Turny schreibt sie auf Wunsch pro Lernziel,
 // die Person bearbeitet sie. Die Fälligkeit rechnet der Code nach FSRS (fsrs.ts).
@@ -31,13 +33,17 @@ Wozu: Die Person wiederholt jede Karte allein, sobald sie fällig ist, über Mon
 
 Schreib zu jedem Lernziel unter "Lernziele:" genau eine Karte. Ihre Felder:
 - "lernziel": die Kurznummer des Lernziels, etwa "L2".
-- "frage": eine Frage, die das Lernziel auf seiner Denkstufe prüft.
+- "frage": eine Frage, die das Lernziel auf der Denkstufe prüft, die in seiner Zeile steht.
 - "antwort": die richtige Antwort, so knapp, dass die Person ihre eigene in einer Minute daran prüft.
 
 ${anweisung(anweisungen, "karteikarten")}
 ${zahlenImZusammenhang ? `Jede Frage folgt bei jeder Zahl den Regeln unter "Zahlen".\n` : ""}Die Antwort steht im Material, ausser die Materialtreue im Rahmen ist flexibel.
 
-${zahlenImZusammenhang ? `${zahlenRegeln("die Antwort")}\n\n` : ""}Unter "Wunsch der Person:" steht, was sie sich für die Karten wünscht. Folge ihm, soweit die Regeln oben es zulassen.
+${zahlenImZusammenhang ? `${zahlenRegeln("die Antwort")}\n\n` : ""}So hat die Person die Karten eingestellt:
+- "Schwerpunkt:" nennt den Teil des Stoffs, um den es ihr geht. Leg jede Frage dorthin, soweit das Lernziel ihn berührt.
+- "Tiefe:" sagt, wie weit Frage und Antwort ins Einzelne gehen. ueberblick: nur das Wichtigste. standard: so tief, wie das Lernziel verlangt. detail: auch Randfälle und Ausnahmen aus dem Material.
+- "Fragearten:", falls die Zeile dasteht, sagt, wie viele der Karten integrativ sind, also zwei Konzepte verbinden, und wie viele Transfer verlangen, also das Gelernte auf eine Lage anwenden, die nicht im Material steht. "aus" heisst keine, "Standard" einzelne, "maximal" fast alle.
+- "Wunsch der Person:" ist ihr freier Wunsch. Folge ihm, soweit die Regeln oben es zulassen.
 
 Das Material steht im Tag <material>, jede Seite hinter ihrer Marke wie [S. 3].
 
@@ -80,12 +86,42 @@ interface ZielKurz {
   id: string;
   nr: number;
   wortlaut: string;
-  denkstufe: string;
+  denkstufe: Denkstufe;
 }
 
-function kartenAuftrag(personId: string, lage: Lage, ziele: ZielKurz[], wunsch: string): Auftrag {
-  const liste = ziele.map((l) => `L${String(l.nr)}: ${l.wortlaut} (Denkstufe ${l.denkstufe})`).join("\n");
-  const bitte = `Lernziele:\n${liste}\n\nWunsch der Person: ${wunsch === "" ? "(keiner)" : wunsch}\n\nSchreib die Karteikarten.`;
+/**
+ * Ticket 657: Die Denkstufe jeder Karte. Ohne Regler die des Lernziels. Mit Reglern verteilt der Code die Karten nach
+ * deren Anteilen, wie die Session ihre Fragen. Die tiefste Stufe geht an das Lernziel mit der tiefsten eigenen, so weicht
+ * jede Karte möglichst wenig von ihrem Lernziel ab.
+ */
+export function kartenDenkstufen(eigene: Denkstufe[], regler: Regler | undefined): Denkstufe[] {
+  if (!regler) return eigene;
+  const verteilt: GestellteFrage[] = [];
+  for (const d of eigene) verteilt.push({ lernziel: null, denkstufe: denkstufeNachReglern(regler, verteilt) ?? d, eigenschaften: [] });
+  const rang = (d: Denkstufe | null) => (d === null ? 0 : denkstufeSchema.options.indexOf(d));
+  const stufen = verteilt.map((f) => f.denkstufe).sort((a, b) => rang(a) - rang(b));
+  const reihe = eigene.map((d, i) => ({ d, i })).sort((a, b) => rang(a.d) - rang(b.d));
+  const ergebnis = [...eigene];
+  reihe.forEach(({ i }, k) => {
+    ergebnis[i] = stufen[k] ?? ergebnis[i] ?? "understand";
+  });
+  return ergebnis;
+}
+
+function kartenAuftrag(personId: string, lage: Lage, ziele: ZielKurz[], eingabe: z.output<typeof kartenErstellenSchema>): Auftrag {
+  const { wunsch, schwerpunkt, tiefe, regler } = eingabe;
+  const stufen = kartenDenkstufen(
+    ziele.map((l) => l.denkstufe),
+    regler,
+  );
+  const liste = ziele.map((l, i) => `L${String(l.nr)}: ${l.wortlaut} (Denkstufe ${stufen[i] ?? l.denkstufe})`).join("\n");
+  const einstellungen = [
+    `Schwerpunkt: ${schwerpunkt === "" ? "(keiner)" : schwerpunkt}`,
+    `Tiefe: ${tiefe}`,
+    ...(regler ? [`Fragearten: integrativ ${STUFE_TEXT[regler.integrativ]}, Transfer ${STUFE_TEXT[regler.transfer]}`] : []),
+    `Wunsch der Person: ${wunsch === "" ? "(keiner)" : wunsch}`,
+  ].join("\n");
+  const bitte = `Lernziele:\n${liste}\n\n${einstellungen}\n\nSchreib die Karteikarten.`;
   const verlauf: VerlaufsEintrag[] = [
     ...(lage.material.length > 0 ? [{ rolle: "material" as const, text: materialText(lage.material) }] : []),
     { rolle: "person", text: bitte },
@@ -132,22 +168,7 @@ async function kartenLesen(tx: AppDb, themaId: string): Promise<Karteikarte[]> {
   return zeilen.map((z) => alsKarteikarte(z.karte, z.nr));
 }
 
-/**
- * Ein Feld einer Textdatei für Anki. Nach der Anleitung von Anki ("Importing > Text Files") steht ein Feld mit
- * Trennzeichen, Zeilenumbruch oder Anführungszeichen in Anführungszeichen, ein " darin verdoppelt. Ein Feld mit # am
- * Zeilenanfang auch, sonst läse Anki die Zeile als Kommentar.
- */
-function ankiFeld(text: string): string {
-  return /[\t\n\r"]|^#/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
-}
-
 const ANKI_SPALTEN: Record<Sprache, [string, string]> = { de: ["Vorderseite", "Rückseite"], en: ["Front", "Back"] };
-
-/** Die Karten als Textdatei für "Datei > Importieren" in Anki: Kopfzeilen, dann eine Zeile pro Karte, Frage vorn. */
-function ankiText(karten: Karteikarte[], sprache: Sprache): string {
-  const kopf = ["#separator:tab", "#html:false", `#columns:${ANKI_SPALTEN[sprache].join("\t")}`];
-  return [...kopf, ...karten.map((k) => `${ankiFeld(k.frage)}\t${ankiFeld(k.antwort)}`), ""].join("\n");
-}
 
 /** Wege zu den Karteikarten. */
 /**
@@ -218,10 +239,51 @@ export function karteikartenRouten({ db, gateway }: { db: Datenbank; gateway: Ga
     });
     if (!gelesen) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
     const dateiname = `${gelesen.name} - ${gelesen.sprache === "en" ? "Flashcards" : "Karteikarten"}.txt`;
-    return c.body(ankiText(gelesen.karten, gelesen.sprache), 200, {
+    return c.body(ankiText(gelesen.karten, ANKI_SPALTEN[gelesen.sprache]), 200, {
       "content-type": "text/plain; charset=utf-8",
       "content-disposition": `attachment; filename="karteikarten.txt"; filename*=UTF-8''${encodeURIComponent(dateiname)}`,
     });
+  });
+
+  // Ticket 673: Karten aus einer Textdatei von Anki, ohne Modellaufruf. Zuerst fragt die Oberfläche ohne `uebernehmen`, was
+  // die Datei enthält. Alle Karten kommen unter das Lernziel mit dem gewählten Namen, das bei Bedarf entsteht.
+  routen.post("/themen/:id/karten/anki", async (c) => {
+    const { personId } = c.var;
+    const themaId = idPflicht(c);
+    const { text, dateiname, name: gewaehlt, uebernehmen } = await eingabeLesen(c, ankiImportSchema);
+    const inhalt = ankiLesen(text);
+    if (!inhalt) return c.json<Fehler>({ code: "format_unbekannt" }, 400);
+    if (inhalt.karten.length > MEISTE_ANKI_KARTEN) return c.json<Fehler>({ code: "datei_zu_gross" }, 413);
+    const name = (gewaehlt ?? inhalt.stapel ?? dateiname).slice(0, 300);
+    const antwort = await alsPerson(db, personId, async (tx): Promise<AnkiImportAntwort | null> => {
+      // Die Sperre hält zwei gleichzeitige Importe derselben Datei auseinander.
+      const [t] = await tx.select({ id: thema.id }).from(thema).where(eq(thema.id, themaId)).for("update");
+      if (!t) return null;
+      const [ziel] = await tx
+        .select({ id: lernziel.id })
+        .from(lernziel)
+        .where(and(eq(lernziel.themaId, themaId), eq(lernziel.wortlaut, name)))
+        .orderBy(asc(lernziel.nr))
+        .limit(1);
+      const vorhandene = ziel ? await tx.select({ frage: karteikarte.frage }).from(karteikarte).where(eq(karteikarte.lernzielId, ziel.id)) : [];
+      const fragen = new Set(vorhandene.map((k) => k.frage));
+      const neu = inhalt.karten.filter((k) => !fragen.has(k.frage) && fragen.add(k.frage));
+      const { ohneText, zuLang, mitMedien, weitereFelder } = inhalt;
+      const uebersicht = { name, anzahl: neu.length, doppelt: inhalt.karten.length - neu.length, ohneText, zuLang, mitMedien, weitereFelder };
+      if (!uebernehmen || neu.length === 0) return { ...uebersicht, beispiele: neu.slice(0, 3), karten: [] };
+      const lernzielId =
+        ziel?.id ?? (await lernzieleAnlegen(tx, personId, themaId, [{ wortlaut: name, denkstufe: "remember", erkennbarAn: "", grundlagen: [] }]))?.[0];
+      if (!lernzielId) return null;
+      const [l] = await tx.select({ nr: lernziel.nr }).from(lernziel).where(eq(lernziel.id, lernzielId));
+      const jetzt = new Date();
+      const zeilen = await tx
+        .insert(karteikarte)
+        .values(neu.map((k) => ({ personId, lernzielId, ...k, gesperrt: true, ...neueKarte(jetzt) })))
+        .returning();
+      return { ...uebersicht, beispiele: [], karten: zeilen.map((z) => alsKarteikarte(z, l?.nr ?? 0)) };
+    });
+    if (!antwort) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    return c.json<AnkiImportAntwort>(antwort, antwort.karten.length > 0 ? 201 : 200);
   });
 
   // Ticket 490: Die Person schreibt die Karte selbst, ohne Modellaufruf. Passt kein Lernziel, entsteht mit der Karte ein
@@ -273,7 +335,7 @@ export function karteikartenRouten({ db, gateway }: { db: Datenbank; gateway: Ga
     if (lage.liestEin) return c.json<Fehler>({ code: "material_wird_eingelesen" }, 409);
     let antwort: z.infer<typeof kartenAntwortSchema>;
     try {
-      antwort = await gateway.geformt(kartenAuftrag(personId, lage, ziele, eingabe.wunsch), kartenAntwortSchema);
+      antwort = await gateway.geformt(kartenAuftrag(personId, lage, ziele, eingabe), kartenAntwortSchema);
     } catch (fehler) {
       const { code, status, grund } = modellFehler(fehler);
       return c.json<Fehler>({ code, grund }, status);

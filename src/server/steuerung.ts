@@ -128,7 +128,7 @@ function gewicht(stufe: Reglerstufe): number {
   return reglerstufeSchema.options.indexOf(stufe);
 }
 
-const STUFE_TEXT: Record<Reglerstufe, string> = { aus: "aus", wenig: "wenig", standard: "Standard", viel: "viel", maximal: "maximal" };
+export const STUFE_TEXT: Record<Reglerstufe, string> = { aus: "aus", wenig: "wenig", standard: "Standard", viel: "viel", maximal: "maximal" };
 
 /**
  * Die Denkstufe, die nach den Reglern am weitesten unter ihrem Anteil liegt, wenn noch eine Frage kommt. Bei Gleichstand

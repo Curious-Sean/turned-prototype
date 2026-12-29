@@ -1,6 +1,9 @@
-import { useEffect, useRef, useState } from "react";
-import type { Lernziel } from "../shared/schemas";
+import { useState } from "react";
+import { lernzielVorschlagListeSchema, type Lernziel, type LernzielVorschlag } from "../shared/schemas";
+import { useImHintergrund } from "./hintergrund";
+import type { Ergebnis } from "./api";
 import type { Schluessel } from "../shared/woerterbuch";
+import { Wartehinweis } from "./Atemuebung";
 import { lernzieleSpeichern, lernzielVorschlagHolen } from "./api";
 import {
   EigenesZielFeld,
@@ -40,14 +43,11 @@ export function LernzieleErgaenzen(props: {
   const [fehler, setFehler] = useState(false);
   const neue = zumSpeichern(ziele, eigenes);
 
-  // Ein Vorschlag, der nach dem Schliessen ankommt, ändert nichts mehr.
-  const offen = useRef(true);
-  useEffect(() => {
-    offen.current = true;
-    return () => {
-      offen.current = false;
-    };
-  }, []);
+  // Ticket 650: Ein Vorschlag, der nach dem Schliessen ankommt, steht beim nächsten Öffnen da.
+  const hintergrund = useImHintergrund(`/themen/${props.themaId}/lernziele/vorschlag`, lernzielVorschlagListeSchema, (e) => {
+    vorschlagAngekommen(e);
+  });
+  const laedt = vorschlag.art === "laedt" || hintergrund.laeuft;
 
   function eigenesAnfuegen() {
     if (eigenes.trim() === "") return;
@@ -58,8 +58,15 @@ export function LernzieleErgaenzen(props: {
   /** Ein neuer Vorschlag ersetzt den alten, eigene Lernziele bleiben darunter stehen. */
   async function vorschlagen() {
     setVorschlag({ art: "laedt" });
-    const ergebnis = await lernzielVorschlagHolen(props.themaId);
-    if (!offen.current) return;
+    const ergebnis = await hintergrund.starten(() => lernzielVorschlagHolen(props.themaId), {
+      fertig: "hintergrund.lernziele_da",
+      fehler: "lernziele.weitere_fehler",
+      aufheben: true,
+    });
+    if (ergebnis) vorschlagAngekommen(ergebnis);
+  }
+
+  function vorschlagAngekommen(ergebnis: Ergebnis<LernzielVorschlag[]>) {
     if (ergebnis.ok) {
       const neu = ergebnis.wert.map((v) => ({ ...v, an: true, eigen: false }));
       setZiele((alt) => [...neu, ...alt.filter((z) => z.eigen)]);
@@ -121,16 +128,17 @@ export function LernzieleErgaenzen(props: {
           <button
             type="button"
             className="neben klein-knopf"
-            disabled={vorschlag.art === "laedt"}
+            disabled={laedt}
             onClick={() => void vorschlagen()}
           >
             {t("lernziele.weitere_vorschlagen")}
           </button>
         </div>
-        {vorschlag.art === "laedt" && (
-          <span className="erklaerung" role="status">
-            {t("lernziele.weitere_laedt")}
-          </span>
+        {laedt && (
+          <>
+            <Wartehinweis satz={t("lernziele.weitere_laedt")} />
+            <p className="leise klein">{t("hintergrund.fenster_schliessen")}</p>
+          </>
         )}
         {vorschlag.art === "keine" && (
           <span className="erklaerung" role="status">
@@ -146,7 +154,7 @@ export function LernzieleErgaenzen(props: {
         {fehler && <Fehlermeldung text={t("fehler.allgemein")} />}
         <div className="dialog-fuss rechts">
           <button type="button" className="neben" onClick={props.schliessen}>
-            {t("karten.abbrechen")}
+            {t(laedt ? "karten.schliessen" : "karten.abbrechen")}
           </button>
           <button
             type="button"

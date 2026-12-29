@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { claudeCodeDesktopErstellen } from "../src/server/claude-code-desktop";
+import { lokaleUmschriftErstellen } from "../src/server/umschrift-lokal";
 import { umgebungErstellen, type Umgebung } from "./umgebung";
 
 // Ticket 446: Die Adresse eines Endpunkts steht als Route am Server und als Text in `src/web`. Die übrigen Tests rufen den
@@ -8,8 +9,11 @@ import { umgebungErstellen, type Umgebung } from "./umgebung";
 
 let u: Umgebung;
 beforeAll(async () => {
-  // Mit den Wegen der Desktop-App (Ticket 618). Der Ordner fehlt, der Test ruft sie nicht auf.
-  u = await umgebungErstellen([], undefined, { claudeCodeDesktop: claudeCodeDesktopErstellen({ ordner: "/gibt-es-nicht", kandidaten: () => [] }) });
+  // Mit den Wegen der Desktop-App (Tickets 618 und 662). Der Ordner fehlt, der Test ruft sie nicht auf.
+  u = await umgebungErstellen([], undefined, {
+    claudeCodeDesktop: claudeCodeDesktopErstellen({ ordner: "/gibt-es-nicht", kandidaten: () => [] }),
+    lokaleUmschrift: lokaleUmschriftErstellen({ ordner: "/gibt-es-nicht" }),
+  });
 });
 afterAll(async () => {
   await u.schliessen();

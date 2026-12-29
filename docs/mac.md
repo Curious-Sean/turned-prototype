@@ -7,15 +7,15 @@ You need macOS 13 or later and about 2 GB of free space.
 ## Installing
 
 1. **Find out which chip your Mac has.** Open the Apple menu at the top left, then "About This Mac". "Chip" with a name like "Apple M2" means Apple chip. "Processor" with "Intel" means Intel.
-2. **Get the file.** You receive it from the person who runs the test. Only open it if it comes from them.
-   - Apple chip: `Turned-0.5.0-Mac-Apple-Chip.zip`
-   - Intel: `Turned-0.5.0-Mac-Intel.zip`
+2. **Get the file.** Open [Releases](https://github.com/Curious-Sean/turned-prototype/releases) and download the file for your chip from the newest version. Only open a file that comes from there.
+   - Apple chip: `Turned-<version>-Mac-Apple-Chip.zip`
+   - Intel: `Turned-<version>-Mac-Intel.zip`
 3. **Unpack it.** Double-click the file, if your browser has not unpacked it already. You get the program "Turned".
 4. **Move "Turned" to the "Applications" folder.** Do this before you open it for the first time.
 5. **Open it once.** Double-click "Turned". macOS blocks it, because Apple has not checked this program. That check, called notarization, needs a paid account with Apple. Close the message. Do not choose "Move to Trash".
 6. **Allow it.** Open "System Settings", then "Privacy & Security", and scroll down. Next to the message about Turned, click "Open Anyway" and confirm. macOS can ask for your password. Apple describes the steps [here](https://support.apple.com/en-us/102445). From then on, a double-click is enough.
 7. **Create your account.** Type a username. Turned shows a start password once. Copy it, click "Continue to sign-in", sign in with it and choose your own password.
-8. **Connect a language model.** Turny needs one to answer. Follow "Entering API keys" or "ChatGPT plan instead of an API key" in the [README](../README.md#entering-api-keys). The sign-in at OpenAI opens in your normal browser. Return to Turned afterwards. For a Claude subscription, see [Claude Code](#claude-code).
+8. **Connect a language model.** Turny needs one to answer. See [Connecting a language model](language-model.md). The sign-in at OpenAI opens in your normal browser. Return to Turned afterwards. For a Claude subscription, see [Claude Code](#claude-code).
 
 The first start takes longer because Turned sets up its database. When you speak an answer for the first time, macOS asks whether Turned may use the microphone. You can change this later in "System Settings", "Privacy & Security", "Microphone".
 
@@ -60,16 +60,42 @@ Everything is in one folder: `~/Library/Application Support/Turned`. In Turned, 
 | `protokoll` | Logs |
 | `erinnerung.json`, `lernstand.json` | Study reminder: your choice, the day of the last one, the last check and until when your goal is reached. No names, no content. |
 | `aktualisierung.json` | Whether Turned checks for new versions by itself |
+| `sicherung.json` | Backup: the chosen folder, the time of the last backup, and whether Turned reminds you. Never the password. |
+| `vor-wiederherstellung-…` | What was in Turned before you restored a backup. Turned never deletes it. Delete it when you no longer need it. |
 | `claude-code` | Claude Code, only if Turned downloaded it for you |
 | `fenster` | Browser data of the window |
 
 Turned does not encrypt the folder. Anyone who can use your Mac account can read it.
 
-**Backing up.** Close Turned and copy the whole folder.
+### Backing up
 
-**Restoring.** Close Turned and replace the folder with your copy.
+Only an administrator of this Turned can back up, because a backup contains all accounts.
 
-**Going back after a failed update.** Close Turned. Rename `datenbank` to `datenbank-alt`. Move the newest folder from `sicherungen` here and name it `datenbank`. Then install the earlier version of Turned.
+1. Open "Settings", "Data", "Backup of all of Turned".
+2. Click "Choose folder", for example on a USB stick.
+3. Click "Back up now" and type a password twice, at least 12 characters. **Without this password the backup is useless.** Turned does not store it, and nobody can reset it.
+4. Turned closes, writes the backup, reads it back to check it and opens again. "Cancel" stops it and leaves no backup.
+
+The backup is one encrypted file, `Turned-Sicherung-<date>-<time>.turned-sicherung`. It contains the database, the uploaded documents and `turned.env` with the key that opens stored API keys. Without the password, a reader sees only the date, the versions of Turned and its database, the operating system and the type of processor.
+
+- Turned never deletes a backup. What you delete in Turned stays in older backups until you delete those files.
+- Turned never backs up by itself. After 30 days without a backup it shows a note when you open it. You can turn the note off in the same place.
+- A USB stick formatted as FAT32 cannot hold a file larger than 4 GB.
+
+### Restoring
+
+1. Install Turned on the new computer, in the same version as the backup or a newer one.
+2. In the window for the first account, click "Restore from backup". If you already have an account, use "Help", "Restore from backup …".
+3. Choose the file and type its password. Turned first checks the whole file. If something is wrong, nothing changes.
+4. Sign in with an account from the backup.
+
+The backup replaces all accounts and data. What was there before moves to a folder `vor-wiederherstellung-<date>-<time>` in the data folder.
+
+A backup cannot move from a Mac to Windows, or between a Mac with an Apple chip and one with an Intel chip. Turned says so before it changes anything.
+
+### Going back after a failed update
+
+Close Turned. Rename `datenbank` to `datenbank-alt`. Move the newest folder from `sicherungen` here and name it `datenbank`. Then install the earlier version of Turned.
 
 Do not copy the folder between Windows and a Mac. The two databases sort text differently, and the copy can give wrong results.
 
@@ -78,6 +104,8 @@ Do not copy the folder between Windows and a Mac. The two databases sort text di
 Turned checks for a new version at startup and once a day, from version 0.5.0 on. It then asks "Update to version …?". Click "Download", and your browser downloads the file. macOS only lets signed programs replace themselves, so you do the rest by hand.
 
 Open "Settings", "Help" to check yourself or to turn the automatic check off. Turned asks GitHub, which sees your IP address.
+
+The question only appears if the maintainer signed the details of the new version with a secret key, which is not on GitHub. Otherwise Turned offers nothing, and a check by hand tells you so. Your browser downloads the file, and Turned does not check it: someone who takes over the project's GitHub account could still replace the file itself. Version 0.5.0 does not check signatures yet.
 
 Close Turned, unpack the new file and replace "Turned" in "Applications". macOS blocks the new version once more, so repeat steps 5 and 6. Your data stays. If the new version changes the database, Turned makes a copy first. An older version does not open data from a newer one.
 
@@ -122,4 +150,4 @@ npm ci
 RCODESIGN=/path/to/rcodesign npm run bauen:mac
 ```
 
-The files end up in `desktop/ergebnis`. The build signs the program ad hoc, which means without a certificate. It then checks every program in the package: architecture, libraries, required macOS version and signature. It stops if anything is wrong. This does not replace a test on a Mac, where `codesign --verify --deep --strict --verbose=2 /Applications/Turned.app` checks the signature with Apple's own tool.
+The files end up in `desktop/ergebnis`. The build stops if the public main key for updates is missing, see [Publishing a new version](release.md). The build signs the program ad hoc, which means without a certificate. It then checks every program in the package: architecture, libraries, required macOS version and signature. It stops if anything is wrong. This does not replace a test on a Mac, where `codesign --verify --deep --strict --verbose=2 /Applications/Turned.app` checks the signature with Apple's own tool.

@@ -26,6 +26,11 @@ interface Station {
   ansicht?: "heute";
   /** Worauf die Station zeigt. Das erste sichtbare zählt. */
   ziel: string[];
+  /**
+   * Ticket 643: Worauf die Person drücken soll, dorthin zeigt die Hand. Fehlt es, ist es das Ziel selbst. `null`: Es gibt
+   * keine einzelne Stelle, dann ist nur das Ziel umrandet.
+   */
+  druck?: () => string | null;
   /** Dort darf die Person ausserdem klicken, etwa in einem Dialog, den das Ziel öffnet. */
   erlaubt?: string[];
   /** Ticket 527: Nur das reagiert auf Klicks. Fehlt die Liste, reagiert alles in `ziel` und `erlaubt`, bei einem Hinweis nur die Karte. */
@@ -63,6 +68,11 @@ const themaFertig = () => !da(DIALOG_THEMA) && da(THEMENSEITE);
  */
 const WEITERMACHEN = ".startkasten .start-gross";
 const THEMENKARTE = ".themenkarte";
+/** Ticket 643: der Knopf, der im Dialog weiterführt. */
+const HAUPT_THEMA = `${DIALOG_THEMA} .haupt`;
+const HAUPT_SESSION = `${DIALOG_SESSION} .haupt`;
+/** Zuerst das leere Namensfeld, dann "Weiter". */
+const nameOderWeiter = () => (document.querySelector<HTMLInputElement>(`${DIALOG_THEMA} input`)?.value.trim() ? HAUPT_THEMA : `${DIALOG_THEMA} input`);
 /** Eigene Antworten in der Session, im Abruf vor dem Plan und im Gespräch. */
 const ANTWORTEN = ".schritt-du";
 
@@ -109,11 +119,11 @@ export const STATIONEN: Station[] = [
     erlaubt: ['[data-tour="neu"]'],
     fertig: () => da(DIALOG_THEMA),
   },
-  { id: "thema", ziel: [DIALOG_THEMA], fertig: () => themaSchritt() >= 1 || themaFertig() },
-  { id: "rahmen", ziel: [DIALOG_THEMA], fertig: () => themaSchritt() >= 2 || themaFertig() },
-  { id: "material", ziel: [DIALOG_THEMA], fertig: () => themaSchritt() >= 3 || themaFertig(), warten: true },
+  { id: "thema", ziel: [DIALOG_THEMA], druck: nameOderWeiter, fertig: () => themaSchritt() >= 1 || themaFertig() },
+  { id: "rahmen", ziel: [DIALOG_THEMA], druck: () => HAUPT_THEMA, fertig: () => themaSchritt() >= 2 || themaFertig() },
+  { id: "material", ziel: [DIALOG_THEMA], druck: () => HAUPT_THEMA, fertig: () => themaSchritt() >= 3 || themaFertig(), warten: true },
   // Ticket 561: Hat die Person die Beispiel-PDFs abgewählt, lädt sie hier eines hoch, in einem eigenen Dialog.
-  { id: "lernziele", ziel: [DIALOG_THEMA], erlaubt: ['[aria-labelledby="upload-titel"]'], fertig: themaFertig, hinweise: ["lernziele"] },
+  { id: "lernziele", ziel: [DIALOG_THEMA], druck: () => HAUPT_THEMA, erlaubt: ['[aria-labelledby="upload-titel"]'], fertig: themaFertig, hinweise: ["lernziele"] },
   {
     id: "session",
     ziel: ['[data-tour="neue-session"]', THEMENKARTE],
@@ -123,18 +133,21 @@ export const STATIONEN: Station[] = [
   {
     id: "sessionWeiter",
     ziel: [DIALOG_SESSION],
+    druck: () => HAUPT_SESSION,
     fertig: () => sessionSchritt() >= 1 || da(DIALOG_ABLENKUNG) || da(SESSION_LAEUFT),
   },
   {
     id: "plan",
     ziel: [DIALOG_SESSION],
+    druck: () => HAUPT_SESSION,
     fertig: () => (!da(DIALOG_SESSION) && da(DIALOG_ABLENKUNG)) || da(SESSION_LAEUFT),
     warten: true,
   },
-  { id: "ablenkung", ziel: [DIALOG_ABLENKUNG], fertig: () => !da(DIALOG_ABLENKUNG), warten: true },
+  { id: "ablenkung", ziel: [DIALOG_ABLENKUNG], druck: () => `${DIALOG_ABLENKUNG} .haupt`, fertig: () => !da(DIALOG_ABLENKUNG), warten: true },
   {
     id: "antwort",
     ziel: ['.schritt .zug[role="tabpanel"]', ".planabruf", ".schritt", WEITERMACHEN],
+    druck: () => null,
     klickbar: ANTWORT_KLICKBAR,
     basis: () => anzahl(ANTWORTEN),
     fertig: (basis) => anzahl(ANTWORTEN) >= basis + 1,
@@ -145,6 +158,7 @@ export const STATIONEN: Station[] = [
   {
     id: "naechste",
     ziel: ['.schritt .zug[role="tabpanel"]', ".planabruf", ".schritt", WEITERMACHEN],
+    druck: () => null,
     klickbar: ANTWORT_KLICKBAR,
     basis: () => anzahl(ANTWORTEN),
     fertig: (basis) => anzahl(ANTWORTEN) >= basis + 1,
@@ -278,6 +292,30 @@ function zielElement(st: Station): Element | null {
   return null;
 }
 
+/** Ticket 643: die Stelle zum Drücken. `null`, solange der Knopf gesperrt ist oder ein anderes Fenster darüber liegt. */
+function druckStelle(st: Station, ziel: Element | null): Rechteck | null {
+  if (!st.fertig || st.frei) return null;
+  const sel = st.druck?.();
+  const el = st.druck ? sel && [...document.querySelectorAll(sel)].find((e) => rechteck(e) !== null) : ziel;
+  if (!el || el.matches(":disabled")) return null;
+  const r = rechteck(el);
+  if (!r) return null;
+  const oben = document.elementFromPoint(r.x + r.w / 2, r.y + r.h / 2);
+  return !oben || el.contains(oben) || oben.contains(el) || oben.closest("[data-demokarte]") ? r : null;
+}
+
+/** Eine Hand mit ausgestrecktem Zeigefinger, der Umriss aus "touch_app" der Material Symbols. */
+function Hand() {
+  return (
+    <svg viewBox="90 -830 750 790" aria-hidden="true" focusable="false">
+      <path d="M445-80q-29 0-56-12t-45-35L127-403l21-23q14-15 34.5-18.5T221-438l99 53v-365q0-12.75 8.68-21.38 8.67-8.62 21.5-8.62 12.82 0 21.32 8.62 8.5 8.63 8.5 21.38v230h299.65q50.14 0 85.25 35 35.1 35 35.1 85v170q0 63-43.5 106.5T650-80H445Z" />
+    </svg>
+  );
+}
+
+/** Höhe der Hand in Pixeln, wie in `.demo-hand`. */
+const HAND = 46;
+
 const KARTE_BREITE = 340;
 const ABSTAND = 10;
 
@@ -307,6 +345,7 @@ export function Demo(props: { uebersichtOeffnen: () => void }) {
   /** Zählt jeden Start, damit ein Neustart an Station 1 die Übersicht auch dann öffnet, wenn die Demo schon dort stand. */
   const [lauf, setLauf] = useState(0);
   const [ziel, setZiel] = useState<Rechteck | null>(null);
+  const [druck, setDruck] = useState<Rechteck | null>(null);
   const [fehlt, setFehlt] = useState(false);
   const [gesperrt, setGesperrt] = useState(false);
   /** Ticket 548: zählt die abgefangenen Klicks. Jeder zeigt die Meldung neu, 0 zeigt keine. */
@@ -380,6 +419,8 @@ export function Demo(props: { uebersichtOeffnen: () => void }) {
       const untereinander = window.innerWidth < 760 && !!el?.closest(".schritt");
       setPasst(!lage || (!untereinander && lage.top >= 0 && lage.bottom <= window.innerHeight));
       setZiel((alt) => (JSON.stringify(alt) === JSON.stringify(r) ? alt : r));
+      const d = druckStelle(station, el);
+      setDruck((alt) => (JSON.stringify(alt) === JSON.stringify(d) ? alt : d));
       setFehlt(!r && Date.now() - beginn.current > ZIEL_WARTEN_MS);
       const h = karte.current?.dataset.ganz === "1" ? karte.current.offsetHeight : 0;
       if (h) setHoehe((alt) => (alt === h ? alt : h));
@@ -488,6 +529,9 @@ export function Demo(props: { uebersichtOeffnen: () => void }) {
     ? `M0 0H${String(W)}V${String(H)}H0Z M${String(ziel.x)} ${String(ziel.y)}h${String(ziel.w)}v${String(ziel.h)}h${String(-ziel.w)}Z`
     : `M0 0H${String(W)}V${String(H)}H0Z`;
   const lage = kartenLage(ziel, hoehe);
+  const ring = druck ?? ziel;
+  // Unter dem Knopf ist am Fensterrand kein Platz, dann zeigt die Hand von oben.
+  const vonOben = !!druck && druck.y + druck.h + HAND > H;
   // Bei engem Platz steht die Karte knapp da: Aufgabe und Satz zur Wartezeit, der Text erst aufgeklappt.
   const ganz = lage.eng === umgeschaltet;
   const titel = t(`demo.${station.id}.titel` as Schluessel);
@@ -506,8 +550,21 @@ export function Demo(props: { uebersichtOeffnen: () => void }) {
           <path d={pfad} fillRule="evenodd" />
         </svg>
       )}
-      {ziel && (
-        <div className="tour-ring" style={{ left: ziel.x, top: ziel.y, width: ziel.w, height: ziel.h }} aria-hidden="true" />
+      {ring && (
+        <div
+          className={druck ? "tour-ring demo-druck" : "tour-ring"}
+          style={{ left: ring.x, top: ring.y, width: ring.w, height: ring.h }}
+          aria-hidden="true"
+        />
+      )}
+      {druck && (
+        <div
+          className={vonOben ? "demo-hand von-oben" : "demo-hand"}
+          style={{ left: druck.x + druck.w / 2, top: vonOben ? druck.y + Math.min(druck.h * 0.12, 8) : druck.y + druck.h - Math.min(druck.h * 0.12, 8) }}
+          aria-hidden="true"
+        >
+          <Hand />
+        </div>
       )}
       <div
         ref={karte}
@@ -570,7 +627,7 @@ export function Demo(props: { uebersichtOeffnen: () => void }) {
         {station.warten && <p className="demo-warten">{t("demo.warten")}</p>}
         {station.fertig && (
           <div className="tour-aufgabe">
-            <Icon name="chevron_right" groesse={18} />
+            {druck ? <Hand /> : <Icon name="chevron_right" groesse={18} />}
             <span>{t(`demo.${station.id}.aufgabe` as Schluessel)}</span>
           </div>
         )}

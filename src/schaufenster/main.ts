@@ -135,7 +135,16 @@ const KLICKBAR: Record<string, string[]> = {
   plan: [`${SESSION} .haupt`],
   ablenkung: ['[aria-labelledby="ablenkung-titel"] .haupt'],
 };
+/** Ticket 643: Im Schaufenster steht fest, womit die Person antwortet, also zeigt die Hand auch dort. */
+const SCHIEBER = '.schritt .zug-regler input[type="range"]';
+const regler = () => document.querySelector(".schritt .sicher-regler-fuellung") !== null;
+const DRUCK: Record<string, () => string> = {
+  antwort: () => ".schritt .zug-weiss",
+  naechste: () => (regler() ? '.schritt .senden-knopf[type="submit"]' : SCHIEBER),
+};
 for (const station of STATIONEN) {
+  const druck = DRUCK[station.id];
+  if (druck) station.druck = druck;
   // Ticket 527: zwei Antworten. Jede Antwortstation endet erst, wenn Turny fertig ist, sonst nennt die nächste Karte etwas,
   // das noch nicht dasteht. Die zweite Antwort berichtigt Turny mit Beleg.
   if (station.id === "antwort") station.fertig = () => (nachbau.weg ?? "-") !== "" && nachbau.ruhig;

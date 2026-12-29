@@ -1,6 +1,6 @@
 import { KartenErstellenOhneThema } from "./Karteikarten";
 import { Hinweise } from "./Hinweise";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type {
   GespeicherteVorlage,
   InhaltArt,
@@ -12,6 +12,7 @@ import type {
   ThemenUebersicht,
 } from "../shared/schemas";
 import { Ablenkungen } from "./Ablenkungen";
+import { aenderungMelden, useBeiAenderung } from "./aenderungen";
 import { useLernzeit } from "./aktiveMinuten";
 import {
   Dokumentansicht,
@@ -25,7 +26,6 @@ import {
   lernzieleSpeichern,
   notizAnlegen,
   profilLaden,
-  sessionLaden,
   sessionStarten,
   sessionUnterbrechen,
   wiederholenLaden,
@@ -50,12 +50,12 @@ import { NeuesThema } from "./NeuesThema";
 import { Demo } from "./Demo";
 import { Diagrammansicht } from "./Diagrammansicht";
 import { Aktualisierungsfrage } from "./Aktualisierung";
+import { Sicherungshinweis } from "./Sicherung";
 import { MeldenAnbieter, MeldenKnopf } from "./Meldefenster";
 import { Notizansicht } from "./Notizansicht";
-import { durchgangFortsetzen, letzteKartenLesen, letzteKartenSchreiben } from "./letzte-karten";
+import { lernortErstellen } from "./lernort";
 import { Pomodoro } from "./Pomodoro";
 
-const LETZTE_SESSION_SPEICHER = "turned.pomodoro.letzteSession";
 import {
   EinstellungenKontext,
   EinstellungenOeffnenKontext,
@@ -83,6 +83,7 @@ import { hochgeladen, HochladenDialog, hochladenMeldungen } from "./Dokumente";
 import { MeineFehler } from "./Fehler";
 import { Transparenzseite } from "./Transparenz";
 import { Impressum } from "./Impressum";
+import { hintergrundMelder } from "./hintergrund";
 import { useT } from "./sprache";
 import { TermineAnbieter } from "./Termine";
 import { Themenseite } from "./Themenseite";
@@ -183,8 +184,6 @@ export function Start(props: {
   abmelden: () => void;
 }) {
   const t = useT();
-  /** Ticket 221: zählt, wie oft eine Session in ein anderes Thema zog. Themenseite und Session laden dann neu. */
-  const [umzuege, setUmzuege] = useState(0);
   const [uebersicht, setUebersicht] = useState<ThemenUebersicht>({
     ordner: [],
     themen: [],
@@ -211,16 +210,11 @@ export function Start(props: {
     setAbbrueche((n) => n + 1);
   }, []);
   const offeneSession = ansicht.art === "session" ? ansicht.id : null;
-  /**
-   * Ticket 631, entschieden am 28.12.2026 vom Gründer: Kartenlernen wirkt im Pomodoro wie eine Session. Der gemerkte Stand
-   * des Durchgangs führt dorthin zurück, bis er fertig oder beendet ist oder die Person eine Session öffnet.
-   */
-  const [letzteKarten, setLetzteKarten] = useState(letzteKartenLesen);
-  useEffect(() => {
-    letzteKartenSchreiben(letzteKarten);
-  }, [letzteKarten]);
+  /** Wohin "Weiter" im Pomodoro führt (Tickets 327, 388 und 631). */
+  const [letzter] = useState(() => lernortErstellen());
+  const gemerkt = useSyncExternalStore(letzter.abonnieren, letzter.stand);
   const imDurchgang = ansicht.art === "durchgang";
-  const kartenLaufen = imDurchgang && letzteKarten !== null;
+  const kartenLaufen = imDurchgang && gemerkt.karten !== null;
   const lernort = offeneSession ?? (kartenLaufen ? "karten" : null);
   const lernortVorher = useRef(lernort);
   useEffect(() => {
@@ -229,41 +223,24 @@ export function Start(props: {
     // Nach der letzten Karte steht die Statistik da. Der Durchgang ist fertig, nicht abgebrochen.
     if (vorher !== null && vorher !== lernort && !(vorher === "karten" && imDurchgang)) abbrechen();
   }, [lernort, imDurchgang, abbrechen]);
-  /**
-   * Ticket 327, entschieden am 21.12.2026 vom Gründer: die zuletzt geöffnete Session. Ausserhalb einer Session führt
-   * "Weiter" im Pomodoro dorthin zurück. Eine abgeschlossene oder gelöschte Session vergisst die App.
-   */
-  const [letzteSession, setLetzteSession] = useState<string | null>(() => localStorage.getItem(LETZTE_SESSION_SPEICHER));
   useEffect(() => {
-    if (offeneSession === null) return;
-    setLetzteSession(offeneSession);
-    setLetzteKarten(null);
-  }, [offeneSession]);
+    if (offeneSession !== null) letzter.sessionGeoeffnet(offeneSession);
+  }, [offeneSession, letzter]);
   useEffect(() => {
-    if (sessionsteuerung?.abgeschlossen) setLetzteSession(null);
+    if (sessionsteuerung?.abgeschlossen && offeneSession !== null) letzter.sessionVergessen(offeneSession);
   }, [sessionsteuerung?.abgeschlossen]);
-  // Ticket 388, entschieden am 22.12.2026 vom Gründer: Die Session übersteht den Neustart, im Browser wie der Wert
-  // "Zeit sichtbar" des Pomodoro. Nach dem Neustart prüft die App einmal, ob es sie noch gibt und ob sie offen ist.
-  const [nachNeustart, setNachNeustart] = useState(letzteSession !== null || letzteKarten !== null);
   useEffect(() => {
-    if (lernort !== null) setNachNeustart(false);
-  }, [lernort]);
-  useEffect(() => {
-    if (letzteSession === null) localStorage.removeItem(LETZTE_SESSION_SPEICHER);
-    else localStorage.setItem(LETZTE_SESSION_SPEICHER, letzteSession);
-  }, [letzteSession]);
-  useEffect(() => {
-    const gemerkt = localStorage.getItem(LETZTE_SESSION_SPEICHER);
-    if (gemerkt === null) return;
-    void sessionLaden(gemerkt).then((r) => {
-      if (!r.ok ? r.status === 404 : r.wert.status === "abgeschlossen") setLetzteSession((s) => (s === gemerkt ? null : s));
-    });
-  }, []);
+    void letzter.pruefen();
+  }, [letzter]);
+  // Ticket 327: Mit einem Thema können seine Sessions gehen, "Weiter" soll in keine gelöschte führen.
+  useBeiAenderung(["sessions", "themen"], () => void letzter.pruefen());
   useGeoeffnet();
   useLernzeit(
     ((ansicht.art === "session" && !sessionRuht) || imDurchgang) && !pomodoroPause,
     imDurchgang,
     ansicht.art === "session" ? ansicht.id : null,
+    // Ticket 661: das Thema der Karte, die gerade dran ist.
+    ansicht.art === "durchgang" ? (ansicht.plan.karten.find((k) => k.id === gemerkt.karten?.karten[gemerkt.karten.stelle])?.themaId ?? null) : null,
   );
   const [reiter, setReiter] = useState<string[]>([]);
   const [leisteOffen, setLeisteOffen] = useState(false);
@@ -291,14 +268,10 @@ export function Start(props: {
   const [radOffen, setRadOffen] = useState(false);
   /** Ticket 314: "Neue Karteikarte" aus der grossen Ansicht der Liste. */
   const [karteOhneThema, setKarteOhneThema] = useState(false);
-  /** Ticket 498: steigt mit jeder so erstellten Karteikarte, dann lädt die grosse Ansicht neu. */
-  const [kartenfassung, setKartenfassung] = useState(0);
   /** Ticket 498: Der Reiter bleibt beim Wechsel zwischen Übersicht und grosser Ansicht. */
   const [listenreiter, setListenreiter] = useState<Reiter>("alles");
   /** Ticket 350: "Dokument hochladen" aus dem Plus an "Quellen" in der Seitenleiste. */
   const [hochladenOffen, setHochladenOffen] = useState(false);
-  /** Ticket 628: steigt mit jedem Hochladen, dann lädt die Seite "Quellen" neu. */
-  const [quellenfassung, setQuellenfassung] = useState(0);
   // Ticket 309: Die Vorwahl aus der Seitenleiste gilt nur für dieses eine Öffnen der Dialoge.
   useEffect(() => {
     if (!sessionOffen) setSessionVorwahl(null);
@@ -311,13 +284,13 @@ export function Start(props: {
   /** Die Felder aus "Neue Session", solange der Ablenkungs-Hinweis offen ist. */
   const [startbereit, setStartbereit] = useState<Startbereit | null>(null);
   const [kalenderOffen, setKalenderOffen] = useState(false);
-  /** Ticket 582: zählt Änderungen am Tagebuch. Heatmap und Inhalte laden dann neu. */
-  const [tagebuchStand, setTagebuchStand] = useState(0);
-  const tagebuchGeaendert = useCallback(() => {
-    setTagebuchStand((n) => n + 1);
-  }, []);
   const [hintergrund, setHintergrund] = useState(props.hintergrund);
   const [einstellungen, setEinstellungen] = useState(props.einstellungen);
+  // Ticket 649: Die Wahl beim Einrichten kommt nach dem ersten Zeichnen an.
+  const verwaltungBeimEinrichten = props.einstellungen.verwaltungAnzeigen;
+  useEffect(() => {
+    setEinstellungen((e) => ({ ...e, verwaltungAnzeigen: verwaltungBeimEinrichten }));
+  }, [verwaltungBeimEinrichten]);
   /** Ticket 484: die eigenen und geänderten Vorlagen der Übersicht. */
   const [vorlagen, setVorlagen] = useState(props.vorlagen);
   const vorlagenKontext = useMemo(() => ({ gespeichert: vorlagen, setGespeichert: setVorlagen }), [vorlagen]);
@@ -401,6 +374,18 @@ export function Start(props: {
     },
     [ausblenden],
   );
+  // Ticket 650: Was nach dem Schliessen eines Fensters fertig wird oder scheitert. `t` ist bei jedem Zeichnen neu.
+  const tJetzt = useRef(t);
+  useEffect(() => {
+    tJetzt.current = t;
+  });
+  useEffect(
+    () =>
+      hintergrundMelder((text, stoerung) => {
+        melden(tJetzt.current(text), stoerung);
+      }),
+    [melden],
+  );
 
   /**
    * Ticket 258: Ein Treffer der Lernsuche. Eine Session geht auf, eine pausierte läuft dabei weiter wie über
@@ -435,19 +420,10 @@ export function Start(props: {
 
   /** Ticket 631: "Weiter" im Pomodoro führt zu den Karten oder in die Session, je nachdem, was zuletzt offen war. */
   async function weiterlernen() {
-    if (letzteKarten !== null) {
-      const plan = await durchgangFortsetzen(letzteKarten);
-      if (plan === "fehler") {
-        melden(t("fehler.allgemein"), true);
-        return;
-      }
-      if (plan !== "leer") {
-        setAnsicht({ art: "durchgang", plan, zurueck: nachDurchgang(plan, { art: "heute" }) });
-        return;
-      }
-      setLetzteKarten(null);
-    }
-    if (letzteSession !== null) setAnsicht({ art: "session", id: letzteSession });
+    const ziel = await letzter.ziel();
+    if (ziel === "fehler") melden(t("fehler.allgemein"), true);
+    else if (ziel?.art === "durchgang") setAnsicht({ ...ziel, zurueck: nachDurchgang(ziel.plan, { art: "heute" }) });
+    else if (ziel) setAnsicht(ziel);
   }
   const kartensteuerung: Sessionsteuerung | null =
     kartenLaufen
@@ -564,11 +540,9 @@ export function Start(props: {
   /** Das Thema liegt im Papierkorb, gelöscht auf seiner Seite oder in der Seitenleiste (Ticket 576). */
   function themaGeloescht(id: string, name: string) {
     setReiter((r) => r.filter((x) => x !== id));
-    // Ticket 327: Mit dem Thema gehen seine Sessions, "Weiter" soll in keine gelöschte führen.
-    setLetzteSession(null);
     melden(t("thema.geloescht", { name }));
     if (ansicht.art === "thema" && ansicht.id === id) setAnsicht({ art: "heute" });
-    else setUmzuege((n) => n + 1);
+    aenderungMelden("themen");
     void neuLaden();
   }
 
@@ -857,9 +831,9 @@ export function Start(props: {
                   pause={setPomodoroPause}
                   abbrueche={abbrueche}
                   session={ansicht.art === "session" ? sessionsteuerung : kartensteuerung}
-                  zurSessionBeiNull={nachNeustart}
+                  zurSessionBeiNull={gemerkt.nachNeustart}
                   zurSession={
-                    lernort === null && (letzteKarten !== null || letzteSession !== null) ? () => void weiterlernen() : null
+                    lernort === null && (gemerkt.karten !== null || gemerkt.session !== null) ? () => void weiterlernen() : null
                   }
                 />
                 {/* Ticket 311, entschieden am 21.12.2026 vom Gründer: Kein Knopf "Auswahl" mehr in der Kopfleiste. Zum
@@ -888,7 +862,7 @@ export function Start(props: {
                 >
                   <Icon name="calendar_month" groesse={20} />
                 </button>
-                {props.administrator ? (
+                {props.administrator && einstellungen.verwaltungAnzeigen ? (
                   <a
                     href="/admin"
                     className="symbol hell"
@@ -906,8 +880,11 @@ export function Start(props: {
                   art={ansicht.was}
                   anfrage={ansicht.anfrage ?? ""}
                   neu={ansicht.neu ?? false}
-                  stand={tagebuchStand + kartenfassung + quellenfassung}
                   anlegen={neuAnlegen}
+                  geloescht={() => {
+                    melden(t("loeschen.geloescht"));
+                    void neuLaden();
+                  }}
                   oeffnen={(eintrag) => {
                     eintragOeffnen(ansicht.was, eintrag);
                   }}
@@ -929,7 +906,6 @@ export function Start(props: {
                 <TagebuchSeite
                   key={`${ansicht.wahl.art}-${ansicht.wahl.datum}`}
                   {...ansicht.wahl}
-                  geaendert={tagebuchGeaendert}
                   geloescht={() => {
                     melden(t("loeschen.geloescht"));
                     setAnsicht({ art: "inhalte", was: "tagebuch" });
@@ -998,7 +974,6 @@ export function Start(props: {
                     ? { nachrichtId: ansicht.nachrichtId }
                     : {})}
                   {...(ansicht.mitschrift ? { mitschriftZeigen: true } : {})}
-                  umzuege={umzuege}
                   themen={uebersicht.themen}
                   neuesThema={(angelegt) => {
                     themaFuerSession.current = angelegt;
@@ -1025,7 +1000,7 @@ export function Start(props: {
                     setAnsicht({ art: "heute" });
                   }}
                   geloescht={(name) => {
-                    setLetzteSession(null);
+                    letzter.sessionVergessen(ansicht.id);
                     melden(t("session.geloescht", { name }));
                     setAnsicht({ art: "heute" });
                     void neuLaden();
@@ -1049,12 +1024,9 @@ export function Start(props: {
                 />
               ) : ansicht.art === "liste" ? (
                 <GrosseListe
-                  // Ticket 516: Nach dem Löschen einer Session in der Seitenleiste liest die Liste neu.
-                  key={umzuege}
                   themen={uebersicht.themen}
                   reiter={listenreiter}
                   setReiter={setListenreiter}
-                  fassung={kartenfassung}
                   verkleinern={() => {
                     setAnsicht({ art: "heute" });
                   }}
@@ -1108,9 +1080,9 @@ export function Start(props: {
               ) : ansicht.art === "durchgang" ? (
                 <Durchgang
                   plan={ansicht.plan}
-                  merken={setLetzteKarten}
+                  merken={letzter.kartenMerken}
                   beenden={() => {
-                    setLetzteKarten(null);
+                    letzter.kartenMerken(null);
                     setAnsicht(ansicht.zurueck);
                   }}
                   melden={melden}
@@ -1118,14 +1090,11 @@ export function Start(props: {
               ) : ansicht.art === "streak" ? (
                 <Profilseite
                   profil={profil}
-                  themen={uebersicht.themen}
                   geaendert={() => void profilNeuLaden()}
                   zurueck={() => {
                     setAnsicht({ art: "heute" });
                   }}
                   melden={melden}
-                  tagebuchStand={tagebuchStand}
-                  tagebuchGeaendert={tagebuchGeaendert}
                   schachOeffnen={() => {
                     setAnsicht({ art: "schach" });
                   }}
@@ -1173,6 +1142,21 @@ export function Start(props: {
                   {/* Ticket 456: zuoberst die Suche, so breit wie der Startkasten darunter, rechts daneben Streak, XP und die Symbole. */}
                   {/* Die Begrüssung entfällt sichtbar wie im Mockup, Vorleseprogramme lesen sie als Überschrift der Seite. */}
                   <h1 className="nur-vorlesen">{t("start.hallo", { benutzername: props.benutzername })}</h1>
+                  {/* Ticket 661: nur am Sonntag und nur, wenn nicht gelernte Planzeit offen ist. Über der Suche, im Raster darunter risse der Kasten eine Lücke. */}
+                  {profil?.nachholen && (
+                    <div className="planung-nachholen">
+                      <span>{t("planung.nachholen_uebersicht")}</span>
+                      <button
+                        type="button"
+                        className="haupt"
+                        onClick={() => {
+                          setAnsicht({ art: "planung" });
+                        }}
+                      >
+                        {t("planung.nachholen_knopf")}
+                      </button>
+                    </div>
+                  )}
                   <div className="start-spalten">
                     <Lernsuche
                       neuesThema={() => {
@@ -1215,9 +1199,6 @@ export function Start(props: {
                       </span>
                     </div>
                     <Uebersichtskaesten
-                      // Ticket 516: Nach dem Löschen einer Session in der Seitenleiste liest die Liste neu, ebenso nach
-                      // "Karten erstellen" am Plus der Liste (Ticket 569).
-                      key={`${String(umzuege)}-${String(kartenfassung)}`}
                       kaestenWahl={
                         <KaestenWahl
                           ausgeblendet={einstellungen.uebersichtAusgeblendet}
@@ -1264,7 +1245,7 @@ export function Start(props: {
                 </main>
               ) : (
                 <Themenseite
-                  key={`${ansicht.id} ${String(umzuege)}`}
+                  key={ansicht.id}
                   id={ansicht.id}
                   {...(ansicht.lernzielId
                     ? { lernzielId: ansicht.lernzielId }
@@ -1316,15 +1297,12 @@ export function Start(props: {
                   zurSession={leisteZurSession}
                   zumELearning={leisteZumELearning}
                   uebersicht={uebersicht}
-                  sessionUmgezogen={() => {
-                    setUmzuege((n) => n + 1);
-                  }}
                   sessionGeloescht={(id, name) => {
-                    setLetzteSession((s) => (s === id ? null : s));
+                    letzter.sessionVergessen(id);
                     melden(t("session.geloescht", { name }));
                     // Die offene Session gibt es nicht mehr, jede andere Ansicht bleibt und liest neu.
                     if (offeneSession === id) setAnsicht({ art: "heute" });
-                    else setUmzuege((n) => n + 1);
+                    aenderungMelden("sessions");
                     void neuLaden();
                   }}
                   themaGeloescht={themaGeloescht}
@@ -1545,7 +1523,7 @@ export function Start(props: {
                     melden(meldung.text, meldung.stoerung);
                     if (hochgeladen(ergebnisse).length === 0) return;
                     setHochladenOffen(false);
-                    setQuellenfassung((n) => n + 1);
+                    aenderungMelden("quellen");
                     void neuLaden();
                   }}
                 />
@@ -1557,7 +1535,7 @@ export function Start(props: {
                   }}
                   erstellt={(neu) => {
                     setKarteOhneThema(false);
-                    setKartenfassung((n) => n + 1);
+                    aenderungMelden("karten");
                     melden(t("karten.erstellt", { anzahl: String(neu.length) }));
                   }}
                 />
@@ -1577,6 +1555,7 @@ export function Start(props: {
                   {...(einstellungenZiel ? { ziel: einstellungenZiel } : {})}
                   profil={profil}
                   benutzername={props.benutzername}
+                  administrator={props.administrator}
                   hintergrund={hintergrund}
                   hintergrundSpeichern={hintergrundSpeichern}
                   einstellungen={einstellungen}
@@ -1597,7 +1576,10 @@ export function Start(props: {
                   }}
                 />
               )}
-              <Aktualisierungsfrage verborgen={einstellungenOffen} />
+              <div className="fragen-unten">
+                <Sicherungshinweis verborgen={einstellungenOffen} oeffnen={() => { einstellungenAn({ bereich: "daten" }); }} />
+                <Aktualisierungsfrage verborgen={einstellungenOffen} />
+              </div>
               {meldung && !meldung.stoerung && !meldung.zurueck && (
                 <div className="meldung" role="status">
                   {meldung.text}

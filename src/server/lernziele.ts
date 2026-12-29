@@ -6,6 +6,7 @@ import { z } from "zod";
 import { anweisung, type Anweisungen } from "./anweisungen";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import { dokument, lernziel, thema, versuch } from "./db/schema";
+import { gehoert, type Besitzer } from "./lernziel-besitz";
 import { grundlagenIm, themenplanLesen, turnyPlantEin } from "./themenplan";
 import type { Auftrag, Gateway, VerlaufsEintrag, Werkzeuge } from "./gateway";
 import type { Bedeutung } from "./bedeutung";
@@ -257,14 +258,13 @@ function alsVorschlaege(antwort: z.infer<typeof vorschlagAntwortSchema>, materia
  * Alle Lernziele eines Themas, die `tx` sieht, nach Kurznummer, mit ihren Grundlagen aus dem Plan des Themas. Ticket 292,
  * ADR 0011: mit `{ sessionId }` die Lernziele einer Session ohne Thema, ohne Grundlagen, weil nur ein Thema einen Plan hat.
  */
-export async function lernzieleLesen(tx: AppDb, besitzer: string | { sessionId: string }): Promise<Lernziel[]> {
-  const imThema = typeof besitzer === "string";
+export async function lernzieleLesen(tx: AppDb, besitzer: Besitzer): Promise<Lernziel[]> {
   const zeilen = await tx
     .select()
     .from(lernziel)
-    .where(imThema ? eq(lernziel.themaId, besitzer) : eq(lernziel.sessionId, besitzer.sessionId))
+    .where(gehoert(lernziel, besitzer))
     .orderBy(asc(lernziel.nr));
-  const grundlagen = imThema ? grundlagenIm((await themenplanLesen(tx, besitzer)).plan) : new Map<string, string[]>();
+  const grundlagen = "themaId" in besitzer ? grundlagenIm((await themenplanLesen(tx, besitzer.themaId)).plan) : new Map<string, string[]>();
   const nrVon = new Map(zeilen.map((z) => [z.id, z.nr]));
   return zeilen.map((z) => ({
     id: z.id,
@@ -449,7 +449,7 @@ export function lernzielRouten({
     const themaId = idPflicht(c);
     const liste = await alsPerson(db, c.var.personId, async (tx) => {
       const [t] = await tx.select({ id: thema.id }).from(thema).where(eq(thema.id, themaId));
-      return t ? lernzieleLesen(tx, themaId) : null;
+      return t ? lernzieleLesen(tx, { themaId }) : null;
     });
     if (!liste) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
     return c.json<Lernziel[]>(liste);
@@ -463,7 +463,7 @@ export function lernzielRouten({
     const eingabe = await eingabeLesen(c, lernzieleSpeichernSchema);
     const liste = await alsPerson(db, personId, async (tx) => {
       if (!(await lernzieleAnlegen(tx, personId, themaId, eingabe.lernziele))) return null;
-      return lernzieleLesen(tx, themaId);
+      return lernzieleLesen(tx, { themaId });
     });
     if (!liste) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
     return c.json<Lernziel[]>(liste, 201);
@@ -504,7 +504,7 @@ export function lernzielRouten({
       if ("selbst" in aenderung) await schritteNachHaken(tx, id, aenderung.selbst);
       // Ticket 271: Der Stand vor dem Haken kann seither gefestigt sein oder nicht mehr.
       if ("selbst" in aenderung && !aenderung.selbst) await gefestigtNachfuehren(tx, id);
-      const besitzer = zeile.themaId ?? (zeile.sessionId === null ? null : { sessionId: zeile.sessionId });
+      const besitzer = zeile.themaId !== null ? { themaId: zeile.themaId } : zeile.sessionId !== null ? { sessionId: zeile.sessionId } : null;
       return besitzer === null ? undefined : (await lernzieleLesen(tx, besitzer)).find((l) => l.id === id);
     });
     if (!geaendert) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
@@ -549,7 +549,7 @@ export function lernzielRouten({
     const themaId = idPflicht(c);
     const gelesen = await alsPerson(db, personId, async (tx) => {
       const lage = await lageLesen(tx, personId, themaId);
-      return lage ? { lage, ziele: await lernzieleLesen(tx, themaId) } : null;
+      return lage ? { lage, ziele: await lernzieleLesen(tx, { themaId }) } : null;
     });
     if (!gelesen) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
     const { lage, ziele } = gelesen;

@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { ichSchema, profilSchema, sessionSchema, type Gespraech, type PlanSchritt } from "../src/shared/schemas";
 import { en } from "../src/shared/woerterbuch/en";
-import { de, expect, kartenEinfuegen, listeVergroessern, test, themaVorbereiten } from "./fixtures";
+import { de, expect, kartenEinfuegen, leisteOeffnen, listeVergroessern, menuePunkt, test, themaVorbereiten } from "./fixtures";
 
 // Ticket 37: Pomodoro und Lernzeit-Batterie in der oberen Leiste, siehe 04-oberflaeche.md, "Timer und Energie".
 // Die Uhr der Seite ist gestellt, so laufen Minuten in Millisekunden. Turny ist nicht erreichbar: Plan und Gespräch
@@ -532,6 +532,42 @@ test("nach dem Neuladen führt „Weiter“ nicht in eine gelöschte Session, nu
   await expect(page.getByRole("heading", { name: /^Hallo/ })).toBeVisible();
   await expect(timer(page)).toHaveText("24:00");
 });
+
+// Ticket 666: Nach dem Löschen eines Themas vergisst die App die letzte Session nur, wenn sie mit in den Papierkorb ging.
+for (const [wo, thema, mitgeloescht] of [
+  ["ohne Thema", undefined, false],
+  ["im gelöschten Thema, ohne Häkchen bei Sessions", "Niere", false],
+  ["im gelöschten Thema, mit Häkchen bei Sessions", "Niere", true],
+] as const) {
+  test(`nach dem Löschen eines Themas: „Weiter“ mit der letzten Session ${wo}`, async ({ person: { page } }) => {
+    await themaVorbereiten(page, "Niere");
+    await uhrStellen(page);
+    await sessionStarten(page, thema);
+    await page.clock.runFor(60_000);
+    await page.getByRole("banner").getByRole("button", { name: de["pomodoro.anhalten"] }).click();
+    await fenster(page).getByRole("button", { name: de["pomodoro.schliessen"], exact: true }).click();
+    await page.getByTitle(de["kopf.uebersicht"]).click();
+
+    const nav = await leisteOeffnen(page);
+    const zeile = nav.locator(".leiste-thema > .zeile").filter({ hasText: "Niere" });
+    await menuePunkt(zeile, de["leiste.thema_loeschen"]);
+    const frageZumLoeschen = page.getByRole("alertdialog");
+    if (mitgeloescht) await frageZumLoeschen.getByRole("checkbox", { name: de["thema.loeschen_sessions"].replace("{n}", "1") }).check();
+    await frageZumLoeschen.getByRole("button", { name: de["loeschen"], exact: true }).click();
+    await expect(zeile).toHaveCount(0);
+    await nav.getByRole("button", { name: de["leiste.schliessen"] }).click();
+
+    await (await fensterOeffnen(page)).getByRole("button", { name: de["pomodoro.weiter"] }).click();
+    const frage = page.getByText("Schreibe alles auf, was du über „Das EKG“ weisst und wo du dich unsicher fühlst.");
+    if (!mitgeloescht) await expect(frage).toBeVisible();
+    else {
+      // Der Timer läuft, und keine Session geht auf.
+      await expect(page.getByRole("banner").getByRole("button", { name: de["pomodoro.anhalten"] })).toBeVisible();
+      await expect(page.getByRole("heading", { name: /^Hallo/ })).toBeVisible();
+      await expect(frage).toHaveCount(0);
+    }
+  });
+}
 
 // Ticket 631, entschieden am 28.12.2026 vom Gründer: Kartenlernen wirkt im Pomodoro wie eine Session.
 test("Karten lernen startet den Timer, Pause führt hinaus, „Weiter“ nach dem Neuladen zur nächsten Karte", async ({ person: { page } }) => {

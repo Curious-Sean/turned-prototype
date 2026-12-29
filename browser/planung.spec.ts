@@ -48,7 +48,13 @@ for (const breite of [1280, 390]) {
 
     await weiter.click();
     await page.getByLabel(de["planung.frage.zielErkennbar"]).fill("Ich backe allein ein Sauerteigbrot.");
+    // Ticket 648: Stern an den wichtigen Fragen, die übrigen eingeklappt, bis jemand sie öffnet oder schon beantwortet hat.
+    await expect(page.getByRole("img", { name: de["planung.wichtig"] })).toHaveCount(2);
+    await expect(page.getByLabel(de["planung.frage.zielProblem"])).toBeHidden();
     await bild(page, `${String(breite)}-3-ziel`);
+    await page.getByText(de["planung.weitere_fragen"].replace("{n}", "2")).click();
+    await page.getByLabel(de["planung.frage.zielProblem"]).fill("Gekauftes Brot schmeckt nicht.");
+    await bild(page, `${String(breite)}-3-ziel-offen`);
     await weiter.click();
     await bild(page, `${String(breite)}-4-material`);
     // Ein externer Kalender, dessen letzter Abruf scheiterte. Attrappe wie in kalender-extern.spec.ts.
@@ -80,17 +86,43 @@ for (const breite of [1280, 390]) {
     await bild(page, `${String(breite)}-5-zeit-knapp`);
     await page.getByLabel(de["planung.hoechstens"]).selectOption("2");
     await weiter.click();
+    await expect(page.getByRole("img", { name: de["planung.wichtig"] })).toHaveCount(3);
+    await page.getByLabel(de["planung.frage.naechsterSchritt"]).fill("Mehl abwiegen");
     await bild(page, `${String(breite)}-6-umsetzung`);
     await weiter.click();
     await bild(page, `${String(breite)}-7-plan`);
 
+    // Ticket 670: "Am Anfang mehr" ist vorausgewählt, die andere Wahl rechnet sofort neu.
+    const verteilung = page.getByRole("group", { name: de["planung.verteilung"] });
+    await expect(verteilung.getByRole("button", { name: de["planung.verteilung.anfang"] })).toHaveAttribute("aria-pressed", "true");
+    const zeiten = () => page.locator(".planung-wann").allTextContents();
+    const vorher = await zeiten();
+    await verteilung.getByRole("button", { name: de["planung.verteilung.gleichmaessig"] }).click();
+    await expect.poll(zeiten).not.toEqual(vorher);
+
     const lerntermine = async () => ((await (await page.request.get("/api/termine")).json()) as { art: string }[]).filter((x) => x.art === "lerntermin").length;
     expect(await lerntermine()).toBe(0);
     await page.getByRole("button", { name: de["planung.in_kalender"] }).click();
-    await expect(page.getByRole("button", { name: de["planung.neu_rechnen"] })).toBeVisible();
+    // Ticket 661: Beim ersten Plan fragt Turned einmal, was daneben gilt. Das Routineziel ist vorausgewählt.
+    const zielfrage = page.getByRole("dialog", { name: de["profil.ziel_setzen"] });
+    await expect(zielfrage.getByRole("button", { name: de["profil.routineziel_behalten"] })).toHaveAttribute("aria-pressed", "true");
+    await expect(zielfrage.getByTestId("ziel-wert")).toHaveText("15");
+    await bild(page, `${String(breite)}-8-zielfrage`);
+    await zielfrage.getByRole("button", { name: de["profil.nur_plan"] }).click();
+    await expect(zielfrage.getByTestId("ziel-wert")).toBeHidden();
+    await bild(page, `${String(breite)}-9-nur-plan`);
+    await zielfrage.getByRole("button", { name: de["profil.ziel_speichern"] }).click();
+    await expect(zielfrage).toBeHidden();
+    // Ticket 648: Der Abschluss nennt den Anfang, "Fertig" führt zur Übersicht.
+    await expect(page.getByRole("heading", { name: de["planung.steht"] })).toBeVisible();
+    await expect(page.getByText("Mehl abwiegen")).toBeVisible();
+    await bild(page, `${String(breite)}-7-steht`);
     expect(await lerntermine()).toBeGreaterThan(2);
     // Nichts ragt über den Rand.
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+    await page.getByRole("button", { name: de["planung.fertig"] }).click();
+    await expect(page.locator(".planung-seite")).toHaveCount(0);
 
     // Der Plan bleibt: Er öffnet sich mit der Zusammenfassung und allen Angaben.
     await page.reload();
@@ -240,3 +272,34 @@ for (const breite of [1280, 390]) {
     await bild(page, `${String(breite)}-600-englisch`);
   });
 }
+
+// Ticket 661: Der Server bietet "Neu verteilen" nur am Sonntag an, darum kommt das Angebot hier aus einer Attrappe.
+test("die Übersicht bietet offene Planzeit an, der Vorschlag kommt zu den Lernterminen dazu", async ({ person: { page } }) => {
+  const thema = (await (await page.request.post("/api/themen", { headers: ursprung, data: { name: "Kardiologie" } })).json()) as { id: string };
+  const plan = (await (await page.request.post("/api/planung/themen", { headers: ursprung, data: { themaId: thema.id } })).json()) as { teile: { id: string }[] };
+  await page.request.patch(`/api/planung/themen/${plan.teile[0]?.id ?? ""}`, { headers: ursprung, data: { stunden: 6 } });
+  await page.request.patch("/api/planung/zeit", { headers: ursprung, data: { maxStunden: 2 } });
+  await page.request.put("/api/planung/lerntermine", { headers: ursprung, data: { lerntermine: [{ themaId: thema.id, name: "Lernen: Kardiologie", datum: inTagen(2), uhrzeit: "10:00", endeUhrzeit: "11:00" }] } });
+  await page.request.patch("/api/ich", { headers: ursprung, data: { zielWahl: "routine" } });
+  let offen = true;
+  await page.route("**/api/profil", async (route) => {
+    const antwort = await route.fetch();
+    await route.fulfill({ json: { ...((await antwort.json()) as object), nachholen: offen } });
+  });
+  await page.route("**/api/planung", async (route) => {
+    const antwort = await route.fetch();
+    await route.fulfill({ json: { ...((await antwort.json()) as object), nachholen: offen ? [{ themaId: thema.id, minuten: 90 }] : [] } });
+  });
+  await page.reload();
+  await expect(page.getByText(de["planung.nachholen_uebersicht"])).toBeVisible();
+  await bild(page, "661-uebersicht");
+  await page.getByRole("button", { name: de["planung.nachholen_knopf"] }).click();
+  await expect(page.getByText("Vom Plan noch offen: Kardiologie 1.5 h")).toBeVisible();
+  await bild(page, "661-angebot");
+  await page.getByRole("button", { name: de["planung.nachholen_knopf"] }).click();
+  await bild(page, "661-vorschlag");
+  offen = false;
+  await page.getByRole("button", { name: de["planung.in_kalender"] }).click();
+  await expect(page.getByText(/^Im Kalender stehen [2-9] künftige Lerntermine/)).toBeVisible();
+  await expect(page.getByRole("dialog", { name: de["profil.ziel_setzen"] })).toBeHidden();
+});

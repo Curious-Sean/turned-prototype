@@ -44,8 +44,6 @@ export function Seitenleiste(props: {
   zumELearning?: ZumELearning | null;
   uebersicht: ThemenUebersicht;
   /** Die Übersicht hat sich auf dem Server geändert. */
-  /** Ticket 221: Eine Session ist in ein anderes Thema gezogen, siehe `Ordnerreiter`. */
-  sessionUmgezogen: () => void;
   /** Ticket 516: Eine Session liegt im Papierkorb, gelöscht über das Menü ihrer Zeile. */
   sessionGeloescht: (id: string, name: string) => void;
   /** Ticket 576: Ein Thema liegt im Papierkorb. */
@@ -327,7 +325,6 @@ export function Seitenleiste(props: {
               <>
                 <Ordnerreiter
                   uebersicht={props.uebersicht}
-                  sessionUmgezogen={props.sessionUmgezogen}
                   sessionGeloescht={props.sessionGeloescht}
                   themaGeloescht={props.themaGeloescht}
                   geaendert={props.geaendert}

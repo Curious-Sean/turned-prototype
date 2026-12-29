@@ -7,8 +7,9 @@ import { uebersetzen } from "./woerterbuch";
  * `nicht_vertraulich` fragt turned ohnehin vor jedem Upload.
  */
 export const ZUSTIMMUNGSFASSUNG: Record<Zustimmungsart, string> = {
-  nutzungsbedingungen: "2026-12-09",
-  datenschutz: "2026-12-09",
+  // Ticket 644: Seither lassen sich beide Dokumente vor dem Zustimmen öffnen, der Wortlaut der Bedingungen ist neu.
+  nutzungsbedingungen: "2026-12-29",
+  datenschutz: "2026-12-29",
   // "b": Am 22.12.2026 gab es zwei Wortlaute, der zweite ohne den Satz zu Jev und Mistral (Ticket 370).
   nicht_vertraulich: "2026-12-22b",
   // Ticket 42: Häkchen beim Erstellen eines E-Learnings mit Dokumenten.

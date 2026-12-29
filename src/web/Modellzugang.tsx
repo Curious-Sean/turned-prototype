@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
-import { anbieterSchema, claudeCodeModellSchema, type Anbieter, type ClaudeCodeCli, type ClaudeCodeModell, type ClaudeCodeVorgang, type Dienst, type DienstschluesselStand, type Modellzugang, type StandardModell } from "../shared/schemas";
-import { claudeCodeAbbrechen, claudeCodeAnmelden, claudeCodeAusschalten, claudeCodeHolen, claudeCodeImFenster, claudeCodeSpeichern, claudeCodeVorgangLaden, dienstschluesselLoeschen, dienstschluesselSpeichern, modellzugangLaden, modellzugangLoeschen, modellzugangSpeichern } from "./api";
+import { anbieterSchema, claudeCodeModellSchema, type Anbieter, type ClaudeCodeCli, type ClaudeCodeModell, type ClaudeCodeVorgang, type Dienst, type DienstschluesselStand, type MikrofonStand, type Modellzugang, type StandardModell } from "../shared/schemas";
+import { claudeCodeAbbrechen, claudeCodeAnmelden, claudeCodeAusschalten, claudeCodeHolen, claudeCodeImFenster, claudeCodeSpeichern, claudeCodeVorgangLaden, dienstschluesselLoeschen, dienstschluesselSpeichern, mikrofonLaden, modellzugangLaden, modellzugangLoeschen, modellzugangSpeichern } from "./api";
 import { ChatGpt } from "./ChatGpt";
 import { Icon } from "./Icon";
 import { LokaleKi } from "./LokaleKi";
+import { Mikrofonweg } from "./Mikrofonweg";
 import { ANBIETERNAME, anbietername, Modellwahl } from "./Modellwahl";
 import { useT } from "./sprache";
 import { STATION_ICON, Weg, type Station } from "./Weg";
@@ -103,10 +104,18 @@ export function Modellbereich(props: {
   const t = useT();
   const [station, setStation] = useState<Station>("sprach");
   const { zugang, dienste } = props;
-  /** Eine Station ist an, wenn ein Schlüssel gilt: der eigene oder der von turned. */
+  // Ob das angebundene Modell Ton versteht, hängt vom Zugang ab.
+  const [mikrofon, setMikrofon] = useState<MikrofonStand | null>(null);
+  useEffect(() => {
+    let da = true;
+    void mikrofonLaden().then((ergebnis) => { if (da && ergebnis.ok) setMikrofon(ergebnis.wert); });
+    return () => { da = false; };
+  }, [zugang]);
+  const ueberDeepgram = mikrofon === null || mikrofon.weg === "deepgram";
+  /** Eine Station ist an, wenn ein Schlüssel gilt: der eigene oder der von turned. Die Spracherkennung auch ohne Deepgram. */
   const an = (s: Station) =>
-    s === "sprach" ? zugang.stand.modus !== "turned" || zugang.standard?.schluessel === true : dienste[s] !== null || dienste.vorgabe[s];
-  const zweck = station === "sprach" ? t("modellzugang.einleitung") : t(`${TEXTE[station]}.einleitung`);
+    s === "deepgram" && !ueberDeepgram ? (mikrofon.weg === "modell" ? mikrofon.modell !== null : mikrofon.rechner?.modelle.some((m) => m.id === mikrofon.rechner?.modell && m.geladen) === true) : s === "sprach" ? zugang.stand.modus !== "turned" || zugang.standard?.schluessel === true : dienste[s] !== null || dienste.vorgabe[s];
+  const zweck = station === "sprach" ? t("modellzugang.einleitung") : station === "deepgram" && !ueberDeepgram ? t("mikrofonweg.einleitung") : t(`${TEXTE[station]}.einleitung`);
   return (
     <>
       <span className="klein leise">{t("modellzugang.weg_einleitung")}</span>
@@ -131,7 +140,11 @@ export function Modellbereich(props: {
             {zugang.stand.modus !== "claudeCode" && zugang.stand.modus !== "chatgpt" && <Zugangsbereich weg="lokal" zugang={zugang} geaendert={props.geaendert} />}
           </>
         ) : (
-          <Dienstschluesselbereich key={station} dienst={station} stand={dienste} geaendert={props.diensteGeaendert} inTafel />
+          <>
+            {station === "deepgram" && mikrofon && <Mikrofonweg stand={mikrofon} geaendert={setMikrofon} />}
+            {/* Ein gespeicherter Deepgram-Schlüssel bleibt sichtbar, damit die Person ihn löschen kann. */}
+            {(station !== "deepgram" || ueberDeepgram || dienste.deepgram) && <Dienstschluesselbereich key={station} dienst={station} stand={dienste} geaendert={props.diensteGeaendert} inTafel />}
+          </>
         )}
       </section>
     </>

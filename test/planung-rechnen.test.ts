@@ -1,5 +1,5 @@
-import { expect, test } from "vitest";
-import { inGesperrterZeit, planungRechnen, STANDARD_ZEIT, todoBelegungen, type Belegung } from "../src/shared/planung";
+import { describe, expect, test } from "vitest";
+import { inGesperrterZeit, nachholenRechnen, planungRechnen, STANDARD_ZEIT, todoBelegungen, verteilungWaehlbar, type Belegung } from "../src/shared/planung";
 import type { InhaltEintrag, Planung, PlanungZeit, Termin } from "../src/shared/schemas";
 
 // Tickets 583 und 594: Vergleich der Stunden und Vorschlag für Lerntermine, ohne Modell.
@@ -9,7 +9,7 @@ const JETZT = new Date(2027, 0, 4, 9, 10); // Montag
 const LEER = { zielErkennbar: "", zielWichtig: "", zielNutzen: "", zielProblem: "", hindernisse: "", pruefer: "", ausloeser: "", vorankommen: "", naechsterSchritt: "" };
 
 function planung(stunden: number, zeit: Partial<PlanungZeit>): Planung {
-  return { zeit: { ...STANDARD_ZEIT, ...zeit }, teile: [{ id: THEMA, themaId: THEMA, themaName: "Brotbacken", stunden, ...LEER }], lerntermine: [] };
+  return { zeit: { ...STANDARD_ZEIT, ...zeit }, teile: [{ id: THEMA, themaId: THEMA, themaName: "Brotbacken", stunden, verteilung: "anfang", ...LEER }], lerntermine: [], nachholen: [] };
 }
 function termin(x: Partial<Termin>): Termin {
   return { id: "22222222-2222-4222-8222-222222222222", themaId: THEMA, themaName: "Brotbacken", name: "Prüfung", art: "pruefung", prioritaet: "normal", datum: "2027-01-11", uhrzeit: null, endeDatum: null, endeUhrzeit: null, ...x };
@@ -107,7 +107,9 @@ test("kein Lerntermin liegt auf einem externen Termin oder einem eingeplanten To
 
 test("eine Spanne, die schon läuft, lässt Lernzeit bis vor ihrem letzten Tag; ein vergangenes Bis zählt nicht", () => {
   const kurs = termin({ art: "uebrige", name: "Kurs", datum: "2027-01-01", endeDatum: "2027-01-08" });
-  const lage = planungRechnen(planung(4, { gesperrt: NACHTS, bis: "2027-01-02" }), [kurs], [], JETZT);
+  const p = planung(4, { gesperrt: NACHTS, bis: "2027-01-02" });
+  // Gleichmässig, damit der letzte Tag sicher einen Lerntermin hat (Ticket 670).
+  const lage = planungRechnen({ ...p, teile: p.teile.map((t) => ({ ...t, verteilung: "gleichmaessig" })) }, [kurs], [], JETZT);
   expect(lage).toMatchObject({ bis: "2027-01-07", fehlt: 0 });
   expect(lage.vorschlag.at(-1)?.datum).toBe("2027-01-07");
 });
@@ -129,4 +131,46 @@ test("20 Prozent Reserve kommen zur Lernzeit dazu, auch je Termin, und werden ke
   expect(rechnen(13, true).vorschlag).toEqual(rechnen(13, false).vorschlag);
   expect(rechnen(20, true)).toMatchObject({ fehlt: 6, reserveFehlt: 4 });
   expect(rechnen(0.5, true)).toMatchObject({ reserve: 0.1, noetig: 0.6 });
+});
+
+test("\"Neu verteilen\" legt nur die offene Zeit dazu und hält die Höchststunden mit den künftigen Lernterminen ein", () => {
+  const eigener = termin({ id: "44444444-4444-4444-8444-444444444444", art: "lerntermin", datum: "2027-01-05", uhrzeit: "10:00", endeDatum: "2027-01-05", endeUhrzeit: "11:30" });
+  const p = { ...planung(20, { bis: "2027-01-06", maxStunden: 2, ausnahmen: [{ datum: "2027-01-04", stunden: 0 }] }), lerntermine: [eigener.id] };
+  const lage = nachholenRechnen({ ...p, nachholen: [{ themaId: THEMA, minuten: 180 }] }, [eigener], [], JETZT);
+
+  const jeTag = (datum: string) => lage.vorschlag.filter((l) => l.datum === datum).reduce((n, l) => n + stunden(l.uhrzeit, l.endeUhrzeit), 0);
+  expect([jeTag("2027-01-04"), jeTag("2027-01-05"), jeTag("2027-01-06")]).toEqual([0, 0.5, 2]);
+  expect(lage.vorschlag.some((l) => l.datum === "2027-01-05" && l.uhrzeit < "11:30" && l.endeUhrzeit > "10:00")).toBe(false);
+  expect(lage.fehlt).toBe(0.5);
+});
+
+describe("Verteilung je Thema (Ticket 670)", () => {
+  // Dienstag bis Sonntag, sechs Tage vor der Prüfung am Montag.
+  const fall = (n: number, maxStunden: number, verteilung: "anfang" | "gleichmaessig"): Planung => {
+    const p = planung(n, { von: "2027-01-05", maxStunden, reserve: false });
+    return { ...p, teile: p.teile.map((t) => ({ ...t, verteilung })) };
+  };
+  const tage = (p: Planung) => {
+    const lage = planungRechnen(p, [termin({})], [], JETZT);
+    expect(lage.fehlt).toBe(0);
+    return ["05", "06", "07", "08", "09", "10"].map((tag) =>
+      lage.vorschlag.filter((l) => l.datum === `2027-01-${tag}`).reduce((n, l) => n + stunden(l.uhrzeit, l.endeUhrzeit), 0),
+    );
+  };
+
+  test("zuerst mehr, dann immer weniger, höchstens so viel wie erlaubt", () => {
+    expect(tage(fall(12, 3, "anfang"))).toEqual([3, 3, 2, 2, 1, 1]);
+    expect(tage(fall(12, 3, "gleichmaessig"))).toEqual([2, 2, 2, 2, 2, 2]);
+    expect(planungRechnen(fall(12, 3, "anfang"), [termin({})], [], JETZT).schnitt).toBe(2);
+    // Weniger Stunden als Tage: Die Abstände wachsen.
+    expect(tage(fall(3, 3, "anfang"))).toEqual([1, 0, 1, 0, 0, 1]);
+    // Was über der Grenze liegt, geht an den nächsten Tag.
+    expect(tage(fall(14, 2.5, "anfang"))).toEqual([2.5, 2.5, 2.5, 2.5, 2.5, 1.5]);
+  });
+
+  test("die Wahl gibt es nur, wenn sie etwas ändert", () => {
+    const waehlbar = (p: Planung) => verteilungWaehlbar(p, [termin({})], [], JETZT).length;
+    expect(waehlbar(fall(12, 3, "anfang"))).toBe(1);
+    expect(waehlbar(fall(12, 2, "anfang"))).toBe(0);
+  });
 });

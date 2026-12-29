@@ -6,7 +6,7 @@ import { appErstellen } from "../../src/server/app";
 import { authErstellen } from "../../src/server/auth";
 import { entscheiderFest } from "../../src/server/entscheider";
 import { alsPerson, datenbankVerbinden } from "../../src/server/db/client";
-import { attrappeKlick, mitschrift, mitschriftBlock, nachricht, planaenderung } from "../../src/server/db/schema";
+import { attrappeKlick, mitschrift, mitschriftBlock, nachricht, planaenderung, planErledigt, planungThema } from "../../src/server/db/schema";
 import { eq } from "drizzle-orm";
 import { ablageImOrdner } from "../../src/server/dokumente/ablage";
 import { einleserErstellen } from "../../src/server/dokumente/einleser";
@@ -665,6 +665,12 @@ async function testdatenAnlegen(verbindungen: Verbindungen): Promise<[string, st
         body: JSON.stringify({ themaId }),
       });
       if (planthema.status !== 200) throw new Error(`Testdaten: Thema planen gab ${String(planthema.status)}`);
+      // Ticket 669: ein abgehakter Lerntermin des Plans.
+      await alsPerson(db, personId, async (tx) => {
+        const [geplant] = await tx.select({ id: planungThema.id }).from(planungThema).where(eq(planungThema.personId, personId));
+        if (!geplant) throw new Error("Testdaten: geplantes Thema fehlt");
+        await tx.insert(planErledigt).values({ personId, planungThemaId: geplant.id, datum: "2026-01-05", minuten: 30 });
+      });
       const platz = await app.request(`${ursprung}/api/leiste/reihenfolge`, {
         method: "PUT",
         headers: { cookie, origin: ursprung, "content-type": "application/json" },

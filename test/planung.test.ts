@@ -1,5 +1,6 @@
+import pg from "pg";
 import { afterEach, describe, expect, test } from "vitest";
-import { papierkorbEintragSchema, planungSchema, terminErledigtSchema, terminSchema } from "../src/shared/schemas";
+import { einladungSchema, papierkorbEintragSchema, planungSchema, terminErledigtSchema, terminSchema } from "../src/shared/schemas";
 import { cohereAttrappe } from "./cohere-attrappe";
 import { personAnmelden, personMitPasswort, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
 import { zipLesen } from "./zip";
@@ -258,6 +259,10 @@ test("der Datenexport enth채lt die Planung, auch die im Papierkorb, und Konto l�
   await planen(cookie, "Kardiologie", 6);
   const { id } = await planen(cookie, "Brotbacken", 4);
   await u.anfrage("/api/planung/zeit", { cookie, methode: "PATCH", body: { maxStunden: 3.5 } });
+  // Ticket 670: "Am Anfang mehr" ist vorausgew채hlt, die Wahl gilt je Thema.
+  expect((await plan(cookie)).teile.map((t) => t.verteilung)).toEqual(["anfang", "anfang"]);
+  expect((await u.anfrage(`/api/planung/themen/${id}`, { cookie, methode: "PATCH", body: { verteilung: "gleichmaessig" } })).status).toBe(204);
+  expect((await plan(cookie)).teile.map((t) => t.verteilung)).toEqual(["anfang", "gleichmaessig"]);
   await u.anfrage(`/api/planung/themen/${id}`, { cookie, methode: "DELETE" });
 
   const dateien = zipLesen(new Uint8Array(await (await u.anfrage("/api/export", { cookie })).arrayBuffer()));
@@ -269,4 +274,105 @@ test("der Datenexport enth채lt die Planung, auch die im Papierkorb, und Konto l�
   expect((await u.anfrage("/api/konto", { cookie, methode: "DELETE", body: { passwort } })).status).toBeLessThan(300);
   // Scheitert, falls noch eine Zeile da ist: 1 / 0.
   await u.alsVerwaltung("SELECT 1 / (CASE WHEN (SELECT count(*) FROM planung) + (SELECT count(*) FROM planung_thema) = 0 THEN 1 ELSE 0 END)");
+});
+
+describe("Planungsziel und \"Neu verteilen\" (Ticket 661)", () => {
+  /** Lernminuten in einem Thema ab dieser Zeit, wie das Wiederholen sie meldet. */
+  const gelernt = (themaId: string, ab: string, anzahl: number) =>
+    u.alsVerwaltung(`INSERT INTO aktivitaet (person_id, minute, lernen, thema_id)
+      SELECT person_id, '${ab}'::timestamptz + n * interval '1 minute', true, id FROM thema, generate_series(0, ${String(anzahl - 1)}) AS n WHERE id = '${themaId}'`);
+
+  test("nur am Sonntag, je Thema und Tag nur das Fehlende, bis die Person antwortet", async () => {
+    await starten();
+    const cookie = await personAnmelden(u, "nia");
+    const kardio = await planen(cookie, "Kardio", 4);
+    const neuro = await planen(cookie, "Neuro", 4);
+    expect(await bestaetigen(cookie, [
+      lerntermin(kardio.themaId, "2027-01-05"),
+      lerntermin(kardio.themaId, "2027-01-06"),
+      lerntermin(neuro.themaId, "2027-01-06", "14:00", "15:00"),
+      lerntermin(neuro.themaId, "2027-01-12"),
+    ])).toBe(204);
+    // Dienstag doppelt so viel Kardio wie geplant, am Mittwoch nichts davon und 30 Minuten Neuro.
+    await gelernt(kardio.themaId, "2027-01-05T10:00:00+01:00", 120);
+    await gelernt(neuro.themaId, "2027-01-06T14:00:00+01:00", 30);
+
+    jetzt = new Date("2027-01-09T12:00:00+01:00");
+    expect((await plan(cookie)).nachholen).toEqual([]);
+    jetzt = new Date("2027-01-10T12:00:00+01:00");
+    const offen = (await plan(cookie)).nachholen;
+    expect(offen).toHaveLength(2);
+    expect(offen).toEqual(expect.arrayContaining([{ themaId: kardio.themaId, minuten: 60 }, { themaId: neuro.themaId, minuten: 30 }]));
+
+    // "dazu" l채sst den k체nftigen Lerntermin stehen.
+    const dazu = await u.anfrage("/api/planung/lerntermine", { cookie, methode: "PUT", body: { lerntermine: [lerntermin(kardio.themaId, "2027-01-11")], dazu: true } });
+    expect(dazu.status).toBe(204);
+    const danach = await plan(cookie);
+    expect(danach.nachholen).toEqual([]);
+    expect(danach.lerntermine).toHaveLength(2);
+  });
+
+  test("ein abgehakter Lerntermin z채hlt weiter f체r seinen Tag, aber nicht f체r \"Neu verteilen\" (Ticket 669)", async () => {
+    await starten();
+    const cookie = await personAnmelden(u, "ida");
+    const { themaId } = await planen(cookie, "Kardio", 4);
+    expect(await bestaetigen(cookie, [
+      lerntermin(themaId, "2027-01-05"),
+      lerntermin(themaId, "2027-01-05", "14:00", "15:00"),
+      lerntermin(themaId, "2027-01-06"),
+    ])).toBe(204);
+    const abhaken = async (datum: string) => {
+      const alle = (await (await u.anfrage("/api/termine", { cookie })).json()) as { id: string; datum: string }[];
+      const id = alle.find((t) => t.datum === datum)?.id ?? "";
+      expect((await u.anfrage(`/api/termine/${id}/erledigt`, { cookie, methode: "POST" })).status).toBe(200);
+    };
+    // Die Seite "Streak" rechnet mit der Uhr der Datenbank, darum hier dieselbe Funktion mit festem Tag.
+    const ziel = async (tag: string): Promise<unknown[]> => {
+      const c = new pg.Client({ connectionString: u.verwaltungUrl });
+      await c.connect();
+      try {
+        return (await c.query<{ geplant: number; gelernt: number }>("SELECT geplant, gelernt FROM person, plantage(person.id, 'Europe/Zurich', $1, $1) WHERE username = 'ida'", [tag])).rows;
+      } finally {
+        await c.end();
+      }
+    };
+
+    jetzt = new Date("2027-01-05T18:00:00+01:00");
+    expect(await ziel("2027-01-05")).toEqual([{ geplant: 120, gelernt: 0 }]);
+    await abhaken("2027-01-05");
+    expect(await ziel("2027-01-05")).toEqual([{ geplant: 120, gelernt: 0 }]);
+    // Vor seinem Tag abgehakt: Der Tag hat danach kein Ziel.
+    await abhaken("2027-01-06");
+    expect(await ziel("2027-01-06")).toEqual([]);
+
+    jetzt = new Date("2027-01-10T12:00:00+01:00");
+    expect((await plan(cookie)).nachholen).toEqual([{ themaId, minuten: 60 }]);
+  });
+
+  test("das Planungsziel z채hlt nur das geplante Thema, Freunde sehen es ohne Lerntermin nicht", async () => {
+    await starten();
+    jetzt = new Date();
+    const cookie = await personAnmelden(u, "mio");
+    const freundin = await personAnmelden(u, "lea");
+    const { token } = einladungSchema.parse(await (await u.anfrage("/api/freunde/einladungen", { cookie, methode: "POST" })).json());
+    expect((await u.anfrage(`/api/einladung/${token}`, { cookie: freundin, methode: "POST" })).status).toBe(204);
+    const { themaId, id } = await planen(cookie, "Kardio", 4);
+    const anderes = await themaAnlegen(u, cookie, "Neuro");
+    const stand = async () => {
+      const p = (await (await u.anfrage("/api/profil", { cookie })).json()) as { plan: unknown };
+      const [f] = (await (await u.anfrage("/api/freunde", { cookie: freundin })).json()) as { zielErreicht: boolean | null }[];
+      return [p.plan, f?.zielErreicht];
+    };
+    expect((await u.anfrage("/api/ich", { cookie, methode: "PATCH", body: { zielWahl: "plan" } })).status).toBe(200);
+    expect(await stand()).toEqual([null, null]);
+
+    await u.alsVerwaltung(`INSERT INTO termin (person_id, thema_id, planung_thema_id, name, art, datum, uhrzeit, ende_datum, ende_uhrzeit)
+      SELECT person_id, thema_id, id, 'Lernen', 'lerntermin', h, '00:00', h, '00:02' FROM planung_thema, (SELECT (now() AT TIME ZONE 'Europe/Zurich')::date AS h) x WHERE id = '${id}'`);
+    await u.anfrage("/api/aktivitaet", { cookie, body: { lernen: true, themaId: anderes } });
+    expect(await stand()).toEqual([{ geplant: 2, gelernt: 0 }, false]);
+    // Dieselbe Minute geht an das Thema der n채chsten Karte.
+    await u.anfrage("/api/aktivitaet", { cookie, body: { lernen: true, themaId } });
+    await gelernt(themaId, new Date(Date.now() - 60_000).toISOString().slice(0, 16) + "Z", 1);
+    expect(await stand()).toEqual([{ geplant: 2, gelernt: 2 }, true]);
+  });
 });

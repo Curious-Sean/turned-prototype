@@ -2,7 +2,7 @@
 REM Starts Turned in Docker on Windows. Double-click this file.
 REM The first run sets Turned up, every later run shows a menu.
 REM The script needs no administrator rights and downloads no other scripts. Docker downloads the images that
-REM compose.yaml and the Dockerfile name. The README lists the same commands for doing it by hand.
+REM compose.yaml and the Dockerfile name. docs/docker.md lists the same commands for doing it by hand.
 setlocal
 title Turned
 
@@ -75,7 +75,7 @@ goto end
 
 :update
 REM The script does not fetch new code itself, it builds the code in this folder.
-echo First get the new code: with "git pull" or as a new ZIP, see "Updating" in README.md.
+echo First get the new code: with "git pull" or as a new ZIP, see "Updating" in docs/docker.md.
 choice /c YN /m "Is the new code in this folder"
 if errorlevel 2 goto end
 docker compose build --pull
@@ -198,7 +198,7 @@ exit /b 1
 :password_missing
 echo Turned already has a database, but the file .env contains no POSTGRES_PASSWORD.
 echo If you moved Turned to a new folder, copy .env from the old one.
-echo Otherwise see "Changing the database password" in README.md.
+echo Otherwise see "Changing the database password" in docs/docker.md.
 pause
 exit /b 1
 

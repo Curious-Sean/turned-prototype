@@ -71,7 +71,7 @@ const SZENEN: Record<AblaufId, (f: Werkzeug) => void> = {
       { ort: stelle("nt-material", "dialog"), rahmen: stelle("nt-material", "haken"), eng: [325, 320, 400, 230] },
       { ort: stelle("nt-material", "dialog"), klick: stelle("nt-material", "weiter") },
     ]);
-    szene("Turny liest das Skript und schlägt Lernziele vor: was du am Ende können willst.", "Turny reads the notes and suggests learning goals: what you want to be able to do in the end.", "nt-lernziele", [{ ort: stelle("nt-lernziele", "dialog"), rahmen: stelle("nt-lernziele", "ziele") }]);
+    szene("Drück auf „Turny schlägt Lernziele vor“. Turny liest das Skript und nennt, was du am Ende können sollst.", "Press “Turny suggests goals”. Turny reads the notes and lists what you should be able to do in the end.", "nt-lernziele", [{ ort: stelle("nt-lernziele", "dialog"), rahmen: stelle("nt-lernziele", "ziele") }]);
     szene("Wähl ab, was nicht passt, oder schreib eigene dazu. Dann legst du das Thema an.", "Untick what does not fit, or add your own. Then you create the topic.", "nt-lernziele", [
       { ort: stelle("nt-lernziele", "dialog"), rahmen: stelle("nt-lernziele", "eigenes") },
       { ort: stelle("nt-lernziele", "dialog"), klick: stelle("nt-lernziele", "anlegen") },

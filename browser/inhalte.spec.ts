@@ -452,3 +452,35 @@ test("Karten, Sessions und Quellen haben auf ihrer Seite ein Plus", async ({ per
     await page.reload();
   }
 });
+
+test("In den Übersichten direkt löschen, nach einer Rückfrage (Ticket 654)", async ({ person: { page } }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  const { lernziele } = await themaMitLernzielen(page);
+  await kartenEinfuegen(lernziele, [{ frage: "Was senkt die Nachlast?", antwort: "ACE-Hemmer" }]);
+  await notizAnlegen(page, "Klappenfehler", "Stenose");
+  await notizAnlegen(page, "Vitien", "Insuffizienz");
+  const d = diagrammSchema.parse(await (await page.request.post("/api/diagramme", { headers: ursprung, data: {} })).json());
+  await page.request.patch(`/api/diagramme/${d.id}`, { headers: ursprung, data: { titel: "Frank-Starling" } });
+  await page.request.post("/api/sessions", { headers: ursprung, data: { themaId: null, schwerpunkt: "Alveolen" } });
+  await page.reload();
+
+  const arten = [
+    ["diagramme", ".skizzen-karte", "Frank-Starling"],
+    ["sessions", ".skizzen-karte", "Alveolen"],
+    ["notizen", ".inhalte-liste > li", "Klappenfehler"],
+    ["karten", ".karten-tabelle tbody tr", "Nachlast"],
+    ["lernziele", ".lernziel-zeile-mit", "die Ursachen nennen"],
+  ] as const;
+  for (const [art, zeile, text] of arten) {
+    const seite = await seiteOeffnen(page, de[`leiste.inhalte.${art}`]);
+    const eintrag = seite.locator(zeile).filter({ hasText: text });
+    await eintrag.getByRole("button", { name: de.loeschen, exact: true }).click();
+    const frage = eintrag.getByRole("alertdialog", { name: de.loeschen });
+    await expect(frage).toBeInViewport({ ratio: 1 });
+    if (process.env.TURNED_BILDER_654) await page.screenshot({ path: `${process.env.TURNED_BILDER_654}/${art}.png` });
+    await frage.getByRole("button", { name: de.loeschen, exact: true }).click();
+    await expect(eintrag).toHaveCount(0);
+  }
+  const papierkorb = await (await page.request.get("/api/papierkorb")).text();
+  for (const text of ["Frank-Starling", "Klappenfehler"]) expect(papierkorb).toContain(text);
+});

@@ -9,6 +9,7 @@ import { fehlvorstellungZuerst } from "./hinweise";
 import { type Angemeldet, idPflicht } from "./http";
 import { mitPapierkorb } from "./papierkorb";
 import { lernzieleLesen } from "./lernziele";
+import { besitzerInSession, besitzerSpalten, gehoert } from "./lernziel-besitz";
 import { modellFehler } from "./modellfehler";
 import { rahmenZumThema } from "./themenlage";
 import { exaktWerteFuerTurny, type ExaktWerteDesThemas } from "./exakt-werte";
@@ -174,7 +175,7 @@ export async function lageLesen(tx: AppDb, personId: string, sessionId: string):
     themenplan,
     sessionPfeile: t ? [] : (ab?.pfeile ?? []),
     exaktOhneThema: { exaktWerte: ab?.exaktWerte ?? "", exaktVorschlaege: ab?.exaktVorschlaege ?? [] },
-    lernziele: await lernzieleLesen(tx, t ? t.id : { sessionId }),
+    lernziele: await lernzieleLesen(tx, besitzerInSession(sessionId, t?.id ?? null)),
   };
 }
 
@@ -433,12 +434,11 @@ function planAusGruppen(lage: Lage, pflicht: Lernziel[]): PlanAntwort | null {
 /** Die Kurznummern der Lernziele, an deren Konzepten eine Fehlvorstellung hängt. Ohne Thema die Konzepte der Session. */
 async function mitFehlvorstellung(tx: AppDb, lage: Lage): Promise<Set<string>> {
   if (lage.lernziele.length === 0) return new Set();
-  const ort = lage.thema ? eq(konzept.themaId, lage.thema.id) : eq(konzept.sessionId, lage.session.id);
   const zeilen = await tx
     .selectDistinct({ lernzielId: versuch.lernzielId })
     .from(konzept)
     .innerJoin(versuch, eq(versuch.id, konzept.fehlvorstellungVersuchId))
-    .where(and(ort, isNotNull(versuch.lernzielId)));
+    .where(and(gehoert(konzept, besitzerInSession(lage.session.id, lage.thema?.id ?? null)), isNotNull(versuch.lernzielId)));
   const ids = new Set(zeilen.map((z) => z.lernzielId));
   return new Set(lage.lernziele.filter((l) => ids.has(l.id)).map((l) => l.kurznummer));
 }
@@ -458,6 +458,7 @@ export async function grundlagenAnlegen(
   if (!mitLernzielen(lage) || neueGrundlagen.length === 0) return idVon;
   const themaId = lage.thema?.id ?? null;
   const sessionId = lage.session.id;
+  const besitzer = besitzerInSession(sessionId, themaId);
   // Sperrt Thema oder Session: Gleichzeitiges Speichern vergibt die Kurznummern nacheinander.
   if (themaId === null) await tx.select({ id: session.id }).from(session).where(eq(session.id, sessionId)).for("update");
   else await tx.select({ id: thema.id }).from(thema).where(eq(thema.id, themaId)).for("update");
@@ -466,7 +467,7 @@ export async function grundlagenAnlegen(
     tx
       .select({ nr: max(lernziel.nr) })
       .from(lernziel)
-      .where(themaId === null ? eq(lernziel.sessionId, sessionId) : eq(lernziel.themaId, themaId)),
+      .where(gehoert(lernziel, besitzer)),
   );
   const erste = (hoechste?.nr ?? 0) + 1;
   const angelegt = await tx
@@ -474,7 +475,7 @@ export async function grundlagenAnlegen(
     .values(
       neueGrundlagen.map((g, stelle) => ({
         personId,
-        ...(themaId === null ? { sessionId } : { themaId }),
+        ...besitzerSpalten(besitzer),
         nr: erste + stelle,
         wortlaut: g.wortlaut,
         denkstufe: g.denkstufe,

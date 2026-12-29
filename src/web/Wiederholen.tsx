@@ -3,7 +3,7 @@ import type { Abschluss, Ergebnis, KarteAendern, Sicherheit, WiederholenAuswahl,
 import { nacherzaehlfrage, Nacherzaehlung, Rueckmeldungskarte } from "./Abschluss";
 import { kartenFrageLaden, karteAendern, wiederholungSenden } from "./api";
 import { Icon } from "./Icon";
-import type { LetzteKarten } from "./letzte-karten";
+import type { LetzteKarten } from "./lernort";
 import { SESSION_SYMBOL } from "./inhalt-symbole";
 import { KarteBearbeiten } from "./Karteikarten";
 import { Sicherheitsregler, sicherheitAus } from "./Sicherheitsregler";
@@ -133,8 +133,8 @@ export function Abfrage(props: {
   const [aufgedeckt, setAufgedeckt] = useState(false);
   const [bewertung, setBewertung] = useState<Bewertung | null>(null);
   const [sendet, setSendet] = useState(false);
-  // Ticket 142: Stift und Skizze als Antwort wie im Mockup (pToggleEdit, pSketch). Der Stift bearbeitet nur die Frage und
-  // meldet bei gesperrter Karte das Schloss (Entscheid des Gründers vom 16.12.2026).
+  // Ticket 142: Stift und Skizze als Antwort wie im Mockup (pToggleEdit, pSketch). Der Stift bearbeitet nur die Frage. Das
+  // Schloss gilt nur für Turny, nicht für die Person (Ticket 644).
   const [bearbeiten, setBearbeiten] = useState(false);
   const [zeichnet, setZeichnet] = useState(false);
   const [skizze, setSkizze] = useState<string | null>(null);
@@ -203,8 +203,7 @@ export function Abfrage(props: {
           title={t("karten.bearbeiten")}
           aria-label={t("karten.bearbeiten")}
           onClick={() => {
-            if (k.gesperrt) props.melden(t("wiederholen.gesperrt_bearbeiten"));
-            else setBearbeiten(!bearbeiten);
+            setBearbeiten(!bearbeiten);
           }}
         >
           <Icon name="edit" groesse={16} />

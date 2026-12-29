@@ -17,7 +17,7 @@ const INHALTE = [
   "challenge_teilnahme", "diagramm", "dokument", "e_learning", "e_learning_kopie", "externer_kalender", "externer_termin",
   "gluecksrad_dreh", "hinweis", "karteikarte", "konzept", "leistenplatz", "lernhandlung", "lernziel", "lernzielplan",
   "leserwahl", "link", "markierung", "mitschrift", "mitschrift_block", "nacherzaehlung", "nachricht", "nebenfrage", "notiz",
-  "notiz_bild", "ordner", "planaenderung", "planung", "planung_thema", "reibung", "schachpartie", "schritt", "schritt_lernziel", "seite",
+  "notiz_bild", "ordner", "plan_erledigt", "planaenderung", "planung", "planung_thema", "reibung", "schachpartie", "schritt", "schritt_lernziel", "seite",
   "session", "session_dokument", "session_lernziel", "session_mitschrift", "session_notiz", "skizze", "socke", "tagebuch",
   "termin", "thema", "todo", "ueberspringen", "versuch", "vorbild",
 ];
@@ -37,8 +37,8 @@ const SPALTEN_EINSTELLUNGEN = [
   "sprache", "hintergrund", "ablenkungs_hinweis", "pomodoro_pause", "pausenton", "countdown", "countdown_sekunden",
   "mitschrift_automatisch", "zwischenfrage", "zwischenfrage_sekunden", "zusammenfassen_ab", "karteikarten_alle_themen", "zahlen_im_zusammenhang",
   "xp_anzeigen", "streak_anzeigen", "kontext_getrennt", "nachfrage_bei_stille", "stricken", "socken_anzeigen", "turny_begeistert",
-  "turny_ermutigend", "turny_eigener_text", "uebersicht_ausgeblendet", "leitlinien_websites", "bildkriterium", "mistral_ocr",
-  "tag_endet_um", "zeitfaktor", "ressourcen", "feiern", "begruessung_gesehen", "lernzeitziel_art", "lernzeitziel_minuten",
+  "turny_ermutigend", "turny_eigener_text", "uebersicht_ausgeblendet", "leitlinien_websites", "bildkriterium", "mistral_ocr", "mikrofon_weg", "mikrofon_sprache", "mikrofon_modell",
+  "tag_endet_um", "zeitfaktor", "ressourcen", "feiern", "begruessung_gesehen", "verwaltung_anzeigen", "lernzeitziel_art", "lernzeitziel_minuten", "ziel_wahl",
 ];
 
 /** Werte, die eine Bedingung der Tabelle verlangt. Alles andere füllt `ueberallEineZeile` nach dem Typ der Spalte. */
@@ -182,7 +182,9 @@ describe.each([
   test("leert genau diese Tabellen und Dateien, das Konto bleibt angemeldet, eine zweite Person verliert nichts", async () => {
     const { cookie, passwort } = await personMitPasswort(u, namen.ich);
     const andere = await personMitPasswort(u, namen.andere);
-    await personMitPasswort(u, namen.neu);
+    const neues = await personMitPasswort(u, namen.neu);
+    // Die Testanmeldung schaltet die automatische Mitschrift aus, ein neues Konto hat sie an (Ticket 658).
+    await u.anfrage("/api/ich", { cookie: neues.cookie, methode: "PATCH", body: { mitschriftAutomatisch: true } });
     const [ich, fremd, neu] = [await personId(namen.ich), await personId(namen.andere), await personId(namen.neu)];
     // Echte Inhalte mit Verweisen, auch ohne "on delete cascade": Dokument und Thema im Ordner, Ordner im Ordner.
     const ordner = ordnerSchema.parse(await (await u.anfrage("/api/ordner", { cookie, body: { name: "Jahr 5" } })).json());

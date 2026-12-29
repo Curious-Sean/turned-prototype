@@ -1,15 +1,16 @@
 import type { Sprache } from "../shared/schemas";
 import { einstellungenAendern } from "./api";
+import { LERNORT_SPEICHER } from "./lernort";
 import { spracheDesBrowsers } from "./sprache";
 
 /** Was Turned im Browser speichert, beginnt mit diesem Wort. */
 const TURNED = "turned";
-/** Davon gehört zu den Inhalten: die Station der Demo und was sich auf eine gelöschte Session bezieht. Der Rest ist eine Einstellung. */
-const INHALTE = ["turned-demo", "turned.pomodoro.letzteSession", "turned.viewer.zu."];
+/** Davon gehört zu den Inhalten: die Station der Demo und was sich auf gelöschte Sessions und Karten bezieht. Der Rest ist eine Einstellung. */
+const INHALTE = ["turned-demo", LERNORT_SPEICHER, "turned.viewer.zu."];
 
 /**
  * Ticket 623: Räumt auf, was "Turned zurücksetzen" auf dem Server nicht erreicht: den Speicher des Browsers und mit
- * `einstellungen` die Erinnerungen und die Suche nach Updates in der Desktop-App. Die Sprache folgt dann wieder dem Browser wie beim ersten Öffnen, der
+ * `einstellungen` die Erinnerungen, auch die an die Sicherung, und die Suche nach Updates in der Desktop-App. Die Sprache folgt dann wieder dem Browser wie beim ersten Öffnen, der
  * Server kennt nur seinen Startwert Deutsch. Scheitert ein Schritt davon, ist der Rest trotzdem zurückgesetzt.
  */
 export async function browserZuruecksetzen(einstellungen: boolean): Promise<void> {
@@ -18,7 +19,7 @@ export async function browserZuruecksetzen(einstellungen: boolean): Promise<void
   }
   if (!einstellungen) return;
   const sprache: Sprache = spracheDesBrowsers();
-  await Promise.allSettled([einstellungenAendern({ sprache }), erinnerungAus(), window.turnedAktualisierung?.setzen(true)]);
+  await Promise.allSettled([einstellungenAendern({ sprache }), erinnerungAus(), window.turnedAktualisierung?.setzen(true), window.turnedSicherung?.erinnern(true)]);
 }
 
 async function erinnerungAus(): Promise<void> {

@@ -16,6 +16,8 @@ import {
   type Thema,
   type Tiefe,
   type Vorwissen,
+  lernzielVorschlagListeSchema,
+  type LernzielVorschlag,
 } from "../shared/schemas";
 import { einlesestand, startlage } from "../shared/einlesestand";
 import type { Schluessel } from "../shared/woerterbuch";
@@ -37,6 +39,8 @@ import { Fragearten } from "./Fragearten";
 import { ExaktListe } from "./ExaktVorschlaege";
 import { Steuerwahl, Wahl } from "./Steuerfelder";
 import { useT } from "./sprache";
+import { useImHintergrund } from "./hintergrund";
+import type { Ergebnis } from "./api";
 import { useEinstellungen } from "./Einstellungen";
 import { demoLaeuft, demoVorwahl } from "./Demo";
 import { angepassteMinuten } from "./themenstand";
@@ -155,6 +159,11 @@ export function NeueSession(props: {
   /** Das Thema, zu dem ein Vorschlag gilt. Kommt er nach einem Wechsel an, zählt er nicht mehr. */
   const aktuellesThema = useRef(themaId);
   aktuellesThema.current = themaId;
+  // Ticket 650: Vorschläge, die nach dem Schliessen ankommen, stehen beim nächsten Öffnen da.
+  const hintergrund = useImHintergrund(themaId === null ? "/lernziele/vorschlag" : null, lernzielVorschlagListeSchema, (e) => {
+    vorschlagAngekommen(e);
+  });
+  const vorschlagLaedt = vorschlag.laedt || hintergrund.laeuft;
 
   // Lädt Thema, Dokumente und Lernziele und setzt die Vorauswahl. Eine Antwort zu einem anderen Thema zählt nicht mehr.
   // Bei "Keine" nur die Dokumente ohne Thema.
@@ -323,7 +332,16 @@ export function NeueSession(props: {
   /** Ticket 294: Ein neuer Vorschlag ersetzt den alten, eigene Lernziele bleiben darunter stehen. */
   async function vorschlagen() {
     setVorschlag({ laedt: true, text: null });
-    const ergebnis = await lernzielVorschlagOhneThema({ dokumentIds: gewaehlteDokumente, schwerpunkt: schwerpunkt.trim() });
+    const ergebnis = await hintergrund.starten(() => lernzielVorschlagOhneThema({ dokumentIds: gewaehlteDokumente, schwerpunkt: schwerpunkt.trim() }), {
+      fertig: "hintergrund.lernziele_da",
+      fehler: "lernziele.weitere_fehler",
+      aufheben: true,
+    });
+    if (ergebnis) vorschlagAngekommen(ergebnis);
+    else setVorschlag({ laedt: false, text: null });
+  }
+
+  function vorschlagAngekommen(ergebnis: Ergebnis<LernzielVorschlag[]>) {
     if (aktuellesThema.current !== null) return;
     if (ergebnis.ok) {
       const neu = ergebnis.wert.map((v) => ({ ...v, an: true, eigen: false }));
@@ -370,7 +388,7 @@ export function NeueSession(props: {
     <DialogHintergrund>
       {atmen && (
         <Atemuebung
-          meldung={vorschlag.laedt ? null : t(vorschlag.text ?? "atem.fertig")}
+          meldung={vorschlagLaedt ? null : t(vorschlag.text ?? "atem.fertig")}
           schliessen={() => {
             setAtmen(false);
           }}
@@ -525,18 +543,22 @@ export function NeueSession(props: {
                         <button
                           type="button"
                           className="neben klein-knopf"
-                          disabled={vorschlag.laedt}
+                          disabled={vorschlagLaedt}
                           onClick={() => void vorschlagen()}
                         >
                           {t("neue_session.vorschlagen")}
                         </button>
                       </div>
-                      {vorschlag.laedt && (
-                        <Wartehinweis
-                          atmen={() => {
-                            setAtmen(true);
-                          }}
-                        />
+                      {vorschlagLaedt && (
+                        <>
+                          <Wartehinweis
+                            satz={t("neue_session.vorschlag_laedt")}
+                            atmen={() => {
+                              setAtmen(true);
+                            }}
+                          />
+                          <p className="leise klein">{t("hintergrund.fenster_schliessen")}</p>
+                        </>
                       )}
                       {vorschlag.text === "lernziele.weitere_keine" && (
                         <span className="leise klein" role="status">
@@ -685,7 +707,7 @@ export function NeueSession(props: {
           {schritt === 0 ? (
             <>
               <button type="button" className="neben" onClick={() => void schliessen()}>
-                {t("neue_session.abbrechen")}
+                {t(vorschlagLaedt ? "karten.schliessen" : "neue_session.abbrechen")}
               </button>
               <button type="button" className="haupt" disabled={daten === null} onClick={weiter}>
                 {t("neue_session.weiter")}

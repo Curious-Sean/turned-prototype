@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "vitest";
-import { karteikarteListeSchema, karteikarteSchema, lernzielListeSchema, papierkorbEintragSchema } from "../src/shared/schemas";
+import { ankiImportAntwortSchema, karteikarteListeSchema, karteikarteSchema, lernzielListeSchema, papierkorbEintragSchema } from "../src/shared/schemas";
 import { hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
 
 // Karteikarten, Ticket 25. Siehe 03-lernablauf.md ("Karteikarten"), 02-datenmodell.md ("karteikarte") und das Mockup,
@@ -69,6 +69,22 @@ describe("Turny schreibt Karteikarten auf Wunsch", () => {
     expect(anfrage).toContain("[S. 1]");
     expect(anfrage).toContain("L2: erklären, warum ACE-Hemmer helfen");
     expect(anfrage).toContain("kurze Antworten");
+  });
+
+  test("Ticket 657: Schwerpunkt, Tiefe und Fragearten stehen im Auftrag, die Regler verteilen die Denkstufen", async () => {
+    u = await umgebungErstellen(["karteikarten-schreiben.sse"]);
+    const cookie = await personAnmelden(u, "tim");
+    const { themaId, ziele } = await themaMitLernzielen(u, cookie);
+    const regler = { remember: "aus", understand: "aus", apply: "maximal", analyse: "maximal", evaluate: "aus", create: "aus", integrativ: "aus", transfer: "viel", freieAntwort: "maximal" };
+
+    await u.anfrage(`/api/themen/${themaId}/karten`, { cookie, body: { lernzielIds: ziele, schwerpunkt: "ACE-Hemmer", tiefe: "detail", regler } });
+
+    const anfrage = JSON.stringify(u.api.anfragen[0]);
+    expect(anfrage).toContain("Schwerpunkt: ACE-Hemmer");
+    expect(anfrage).toContain("Tiefe: detail");
+    expect(anfrage).toContain("Fragearten: integrativ aus, Transfer viel");
+    expect(anfrage).toContain("die Ursachen der Herzinsuffizienz nennen (Denkstufe apply)");
+    expect(anfrage).toContain("erklären, warum ACE-Hemmer helfen (Denkstufe analyse)");
   });
 
   test("Ticket 419: Die Regeln zu Zahlen stehen im Auftrag, bis die Person sie in den Einstellungen ausschaltet", async () => {
@@ -321,9 +337,10 @@ describe("Export nach Anki", () => {
       [
         "#separator:tab",
         "#html:false",
-        "#columns:Vorderseite\tRückseite",
-        '"#1 Was heisst ""Nachlast""?"\t"Widerstand\tgegen den Auswurf"',
-        'Warum entlastet ein ACE-Hemmer das insuffiziente Herz?\t"Er senkt die Nachlast,\ndas Herz pumpt gegen weniger Widerstand."',
+        "#guid column:1",
+        "#columns:ID\tVorderseite\tRückseite",
+        `${l1?.id ?? ""}\t"#1 Was heisst ""Nachlast""?"\t"Widerstand\tgegen den Auswurf"`,
+        `${karten.find((k) => k.kurznummer === "L2")?.id ?? ""}\tWarum entlastet ein ACE-Hemmer das insuffiziente Herz?\t"Er senkt die Nachlast,\ndas Herz pumpt gegen weniger Widerstand."`,
         "",
       ].join("\n"),
     );
@@ -336,6 +353,63 @@ describe("Export nach Anki", () => {
     const fremd = await personAnmelden(u, "mara");
 
     expect((await u.anfrage(`/api/themen/${themaId}/karten/anki`, { cookie: fremd })).status).toBe(404);
+  });
+});
+
+describe("Import aus Anki (Ticket 673)", () => {
+  const DATEI = [
+    "#separator:tab",
+    "#html:true",
+    "#guid column:1",
+    "#notetype column:2",
+    "#deck column:3",
+    "#tags column:6",
+    'a1\tEinfach\tMedizin::Herz\tWas heisst Vorlast?\t"Füllung,<br>am Ende der ""Diastole"""\tkreislauf',
+    'a2\tEinfach\tMedizin::Herz\tWas ist Nachlast?\t"<div>Widerstand</div>\n<img src=""x.png"">"\t',
+    "a3\tEinfach\tMedizin::Herz\tWas ist Nachlast?\tdoppelt\t",
+    'a4\tEinfach\tMedizin::Herz\t"<img src=""y.png"">"\tein Bild\t',
+    "",
+  ].join("\n");
+  const importieren = (umgebung: Umgebung, cookie: string, themaId: string, body: object) =>
+    umgebung.anfrage(`/api/themen/${themaId}/karten/anki`, { cookie, body: { text: DATEI, dateiname: "Notizen", ...body } });
+
+  test("zuerst eine Vorschau, dann gesperrte Karten unter einem Lernziel, beim zweiten Mal keine", async () => {
+    u = await umgebungErstellen([]);
+    const cookie = await personAnmelden(u, "anki673");
+    const themaId = await themaAnlegen(u, cookie, "Herz");
+    const umgebung = u;
+    const lernziele = async () => lernzielListeSchema.parse(await (await umgebung.anfrage(`/api/themen/${themaId}/lernziele`, { cookie })).json());
+
+    const vorschau = ankiImportAntwortSchema.parse(await (await importieren(u, cookie, themaId, {})).json());
+    expect(vorschau).toMatchObject({ name: "Herz", anzahl: 2, doppelt: 1, ohneText: 1, mitMedien: 1, karten: [] });
+    expect(await lernziele()).toEqual([]);
+
+    const antwort = await importieren(u, cookie, themaId, { name: "Kreislauf", uebernehmen: true });
+    expect(antwort.status).toBe(201);
+    const { karten } = ankiImportAntwortSchema.parse(await antwort.json());
+    expect(karten.map((k) => [k.kurznummer, k.frage, k.antwort, k.gesperrt])).toEqual([
+      ["L1", 'Was heisst Vorlast?', 'Füllung,\nam Ende der "Diastole"', true],
+      ["L1", "Was ist Nachlast?", "Widerstand", true],
+    ]);
+    expect((await lernziele()).map((l) => l.wortlaut)).toEqual(["Kreislauf"]);
+
+    const nochmals = await importieren(u, cookie, themaId, { name: "Kreislauf", uebernehmen: true });
+    expect(ankiImportAntwortSchema.parse(await nochmals.json())).toMatchObject({ anzahl: 0, doppelt: 3 });
+    expect(await lernziele()).toHaveLength(1);
+    expect(u.api.anfragen).toHaveLength(0);
+  });
+
+  test("eine falsche oder zu grosse Datei und ein fremdes Thema lehnt der Server ab", async () => {
+    u = await umgebungErstellen([]);
+    const cookie = await personAnmelden(u, "anki674");
+    const themaId = await themaAnlegen(u, cookie, "Herz");
+    const paket = await importieren(u, cookie, themaId, { text: "PK\u0003\u0004collection" });
+    expect(paket.status).toBe(400);
+    expect(await paket.json()).toMatchObject({ code: "format_unbekannt" });
+    const text = Array.from({ length: 2001 }, (_, i) => `Frage ${String(i)}\tAntwort`).join("\n");
+    expect((await importieren(u, cookie, themaId, { text })).status).toBe(413);
+    const fremd = await personAnmelden(u, "anki675");
+    expect((await importieren(u, fremd, themaId, {})).status).toBe(404);
   });
 });
 

@@ -4,6 +4,8 @@ import { vorbildAnlegen, vorbildEntfernen, vorbilderLaden } from "./api";
 import { useT } from "./sprache";
 import { Icon } from "./Icon";
 
+// Seit dem 29.12.2026 ausgeblendet, entschieden vom Gründer: Keine Ansicht zeigt den Abschnitt. Zum Einschalten steht
+// <Vorbilder themen melden /> wieder unter dem Schach in Profil.tsx, dazu die Sätze auf Transparenzseite und Impressum.
 // Ticket 38: der Abschnitt "Vorbilder" der Ansicht "Streak" wie im Mockup. "Echt" ist nur eine Markierung: kein
 // Benutzername, keine Einladung, keine Nachrichten, darum fehlen die Texte des Mockups dazu (00-ueberblick.md,
 // "Echte Vorbilder"). Erfundene Vorbilder tragen in der Liste "· erfunden".

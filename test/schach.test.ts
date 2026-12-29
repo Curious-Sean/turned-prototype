@@ -129,6 +129,12 @@ describe("Schachuhr", () => {
     expect(restMs(p, "w", 90_000 + KARTENPAUSE_MS)).toBe(150_000);
   });
 
+  test("steht, bis der Zug des Bots zu sehen ist", () => {
+    const p = freierZug(partie({ uhrMinuten: 3 }, "7k/8/8/8/8/8/8/K6r b - - 0 1"), { von: "h1", nach: "h2" }, 2_000);
+    expect(restMs(p, "w", 1_000)).toBe(180_000);
+    expect(restMs(p, "w", 5_000)).toBe(177_000);
+  });
+
   test("ist die Zeit um, gewinnt die andere Seite, mit dem König allein ist es remis", () => {
     expect(zeitAbrechnen(partie({ uhrMinuten: 3 }), 179_000).ende).toBeNull();
     expect(zugWaehlen(partie({ uhrMinuten: 3 }), E4, 180_000)?.ende).toEqual({ art: "zeit", sieger: "b" });
@@ -199,6 +205,8 @@ describe("Partie über den Server", () => {
     expect(danach.karte).toBeNull();
     // Weiss ist wieder am Zug, der Bot hat gezogen.
     expect(danach.fen).toMatch(/ w .* 2$/);
+    expect(danach.botDenktMs).toBeGreaterThan(900);
+    expect(danach.botDenktMs).toBeLessThanOrEqual(3000);
   });
 
   test("nur die erste Antwort zu einer Karte zählt für das Lernen, eine doppelte Sendung gar nicht", async () => {

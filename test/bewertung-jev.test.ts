@@ -14,6 +14,7 @@ function lehrmodell(antworten: unknown[]) {
   const gateway: Gateway = {
     antworten: () => Promise.reject(new Error("nicht erwartet")),
     liestBilder: () => Promise.resolve(true),
+    tonModell: () => Promise.resolve(null),
     geformt: <T>(auftrag: Auftrag, schema: z.ZodType<T>) => {
       auftraege.push(auftrag);
       return Promise.resolve(schema.parse(antworten.shift()));

@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { aenderungMelden, useStand } from "./aenderungen";
 import type { Dokument, Lernziel, Lernzielplan, ThemaKurz, Thema, ThemenSession, Themenkarte, WiederholSession } from "../shared/schemas";
 import { lernzielplanLaden, themaAendern, themaLaden, themenSessionsLaden } from "./api";
 import { Dokumentansicht } from "./Dokumentansicht";
@@ -37,7 +38,12 @@ const FAKTOR_MAX = 1000;
  * geschätzten Minuten, bis alles sitzt. "Gross öffnen" im Startkasten zeigt alle Sessions oder Karten des Themas über die
  * ganze Breite, mit Umschalter (Ticket 167).
  */
-export function Themenseite(props: {
+export function Themenseite(props: Parameters<typeof Seite>[0]) {
+  // Ticket 221: Zieht eine Session um oder ändert sich das Thema in der Seitenleiste, baut sich die Seite neu auf.
+  return <Seite key={useStand("sessions", "themen")} {...props} />;
+}
+
+function Seite(props: {
   id: string;
   zurueck: () => void;
   melden: (text: string, stoerung?: boolean) => void;
@@ -79,9 +85,6 @@ export function Themenseite(props: {
   const [gross, setGross] = useState(false);
   const [ansichtArt, setAnsichtArt] = useState<Art>("sessions");
   const [kartenDialog, setKartenDialog] = useState(false);
-  // Zählt nach jedem "Karten erstellen" hoch, damit die Liste der Karten neu lädt. Ticket 490: auch die der Lernziele, denn
-  // mit einer eigenen Karte kann ein Lernziel entstanden sein.
-  const [kartenStand, setKartenStand] = useState(0);
   // Ticket 155: zählt nach dem Übernehmen einer neuen Fassung hoch, damit Lernziele, Karten und Dokumente neu laden.
   const [fassungStand, setFassungStand] = useState(0);
   // Ticket 236: der Name, solange die Person ihn ändert, sonst null.
@@ -339,7 +342,7 @@ export function Themenseite(props: {
           />
         ) : (
           <Karteikarten
-            key={`karten-${String(kartenStand)}-${String(fassungStand)}`}
+            key={`karten-${String(fassungStand)}`}
             themaId={props.id}
             melden={props.melden}
             erstellen={kartenErstellen}
@@ -356,7 +359,7 @@ export function Themenseite(props: {
           </div>
           <div className="start-spalte">
             <StartkastenImThema
-              key={`start-${String(fassungStand)}-${String(kartenStand)}`}
+              key={`start-${String(fassungStand)}`}
               themaId={props.id}
               thema={
                 ziele === null || (ziele.length > 0 && plan === undefined) ? null : {
@@ -386,7 +389,7 @@ export function Themenseite(props: {
               neueKarte={kartenErstellen}
             />
             <Lernziele
-              key={`ziele-${String(fassungStand)}-${String(kartenStand)}`}
+              key={`ziele-${String(fassungStand)}`}
               themaId={props.id}
               geaendert={setZiele}
               planGeaendert={setPlan}
@@ -419,7 +422,7 @@ export function Themenseite(props: {
           }}
           erstellt={(neu) => {
             setKartenDialog(false);
-            setKartenStand((n) => n + 1);
+            aenderungMelden("karten");
             setAnsichtArt("karten");
             setGross(true);
             props.melden(t("karten.erstellt", { anzahl: String(neu.length) }));

@@ -26,7 +26,16 @@ const VORSCHLAG = [
 test("Vorschlag abwählen, eigenes ergänzen, auf der Themenseite mit Kurznummer und erkennbar an", async ({
   person: { page },
 }) => {
-  await page.route("**/lernziele/vorschlag", (route) => route.fulfill({ json: VORSCHLAG }));
+  let anfragen = 0;
+  let antworten = () => {};
+  const frei = new Promise<void>((fertig) => {
+    antworten = fertig;
+  });
+  await page.route("**/lernziele/vorschlag", async (route) => {
+    anfragen += 1;
+    await frei;
+    await route.fulfill({ json: VORSCHLAG });
+  });
   await page.route("**/kurzbeschreibung", (route) => route.fulfill({ status: 502, json: { code: "turny_fehler" } }));
   await page.getByRole("button", { name: de["kopf.neu"] }).click();
   await page.getByRole("menuitem", { name: de["kopf.neu.thema"] }).click();
@@ -38,6 +47,13 @@ test("Vorschlag abwählen, eigenes ergänzen, auf der Themenseite mit Kurznummer
   await dialog.getByRole("checkbox", { name: de["zustimmung.nicht_vertraulich.text"] }).check();
   await dialog.getByRole("button", { name: de["neues_thema.weiter"] }).click();
 
+  // Ticket 645: Turny sucht erst auf Klick, und solange steht da, dass er sucht.
+  await expect(dialog.getByRole("button", { name: de["neue_session.vorschlagen"] })).toBeVisible();
+  expect(anfragen).toBe(0);
+  await dialog.getByRole("button", { name: de["neue_session.vorschlagen"] }).click();
+  await expect(dialog.getByRole("status").filter({ hasText: "skript.txt" })).toBeInViewport();
+  if (process.env["TURNED_BILDER"]) await page.screenshot({ path: "test-results/lernziele-laden.png" });
+  antworten();
   await expect(dialog.getByText(de["lernziele.aus_datei"].replace("{datei}", "skript.txt"))).toBeVisible();
   await dialog.getByRole("checkbox", { name: /die Stadien nach NYHA einteilen/ }).uncheck();
   const eigenes = dialog.getByRole("textbox", { name: de["lernziele.eigenes_platzhalter"] });
@@ -97,6 +113,7 @@ test("zwei Dokumente: die Fundstelle trägt eine Farbe je Dokument, ohne Dokumen
   await dialog.getByRole("checkbox", { name: de["zustimmung.nicht_vertraulich.text"] }).check();
   await dialog.getByRole("button", { name: de["neues_thema.weiter"] }).click();
 
+  await dialog.getByRole("button", { name: de["neue_session.vorschlagen"] }).click();
   const marken = dialog.locator(".lernziel-marke");
   await expect(marken).toHaveCount(4);
   await expect(marken).toHaveText(["S. 1", "S. 1", "S. 1", "S. 1"]);
@@ -133,6 +150,7 @@ test("Zurück ab Lernziele: ein Thema mit neuem Namen und Termin, eigene Lernzie
   await upload.getByLabel(de["upload.datei_waehlen"]).setInputFiles(SKRIPT);
   await upload.getByRole("checkbox", { name: de["zustimmung.nicht_vertraulich.text"] }).check();
   await upload.getByRole("button", { name: de["upload.hochladen"], exact: true }).click();
+  await dialog.getByRole("button", { name: de["neue_session.vorschlagen"] }).click();
   await expect(dialog.getByRole("checkbox", { name: /Ursachen der Herzinsuffizienz.*S\. 1/ })).toBeChecked();
   await expect(dialog.getByRole("checkbox", { name: /ein EKG selbst befunden/ })).toBeChecked();
   await knopf(de["neues_thema.zurueck"]).click();

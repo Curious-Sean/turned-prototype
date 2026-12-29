@@ -17,11 +17,13 @@ import { KONTEXT_HAEKCHEN_FASSUNG } from "../shared/zustimmungen";
 import {
   MELDEKATEGORIEN,
   meldungEingabeSchema,
+  meldungEntwicklungSchema,
   type ZweckDesAufrufs,
   type Fehler,
   type Meldekontext,
   type Meldung,
   type MeldungEingabe,
+  type MeldungEntwicklung,
   type MeldungLeser,
   type MeldungVorschau,
 } from "../shared/schemas";
@@ -259,7 +261,7 @@ async function meldungLesen(c: Context<Angemeldet>): Promise<{ eingabe: unknown;
  * POST /api/meldungen für jede angemeldete Person, GET /api/admin/meldungen nur für den Administrator. Ticket 316:
  * POST /api/meldungen/vorschau zeigt den Kontext vor dem Absenden, GET /api/meldungen/leser die Administratoren.
  */
-export function meldungenRouten({ db }: { db: Datenbank }) {
+export function meldungenRouten({ db, anEntwicklung }: { db: Datenbank; anEntwicklung: (m: MeldungEntwicklung) => Promise<boolean> }) {
   const routen = new Hono<Angemeldet>();
 
   const grenze = bodyLimit({
@@ -303,6 +305,12 @@ export function meldungenRouten({ db }: { db: Datenbank }) {
     });
     if (!gespeichert) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
     return c.body(null, 204);
+  });
+
+  // Ticket 663: Der Server reicht nur weiter, was die Person im Fenster gelesen hat, und speichert es nicht.
+  routen.post("/meldungen/entwicklung", async (c) => {
+    const eingabe = await eingabeLesen(c, meldungEntwicklungSchema);
+    return (await anEntwicklung(eingabe)) ? c.body(null, 204) : c.json<Fehler>({ code: "entwicklung_nicht_erreicht" }, 502);
   });
 
   routen.post("/meldungen/vorschau", async (c) => {

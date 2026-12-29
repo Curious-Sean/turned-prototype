@@ -1,4 +1,4 @@
-# Turned als Container (Ticket 417). Bauen und starten: docker compose up, siehe README, "Betrieb mit Docker".
+# Turned als Container (Ticket 417). Bauen und starten: docker compose up, siehe docs/docker.md.
 # Feste Fassung mit Prüfsumme (Ticket 520). Dependabot schlägt neue vor.
 FROM node:22.24.0-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
 WORKDIR /app

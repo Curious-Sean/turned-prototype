@@ -2,7 +2,8 @@ import { and, asc, eq, inArray, isNull, ne, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import type { AppDb } from "./db/client";
 import { bewertungspunkt, dokument, karteikarte, konzept, lernziel, schritt, schrittLernziel, session, sessionLernziel, thema, versuch } from "./db/schema";
-import { besitzerSpalten, mitSessionWandernd, themaWechseln } from "./dokumente/besitz";
+import { besitzerSpalten as dokumentBesitzerSpalten, mitSessionWandernd, themaWechseln } from "./dokumente/besitz";
+import { besitzerSpalten, gehoert, type Besitzer } from "./lernziel-besitz";
 import { mitPapierkorb } from "./papierkorb";
 import { lernzieleEntfernen, lernzieleUmziehen, themenplanLesen, turnyPlantEin } from "./themenplan";
 import type { SessionUmzug } from "../shared/schemas";
@@ -134,12 +135,6 @@ async function nummernVergeben(tx: AppDb, ziele: Zeile[], themaId: string): Prom
   return nummern;
 }
 
-/** Wohin Lernziele und Konzepte ziehen: in ein Thema oder zu einer Session ohne Thema. */
-type Ort = { themaId: string } | { sessionId: string };
-
-const amOrt = (ort: Ort) =>
-  "themaId" in ort ? eq(konzept.themaId, ort.themaId) : and(isNull(konzept.themaId), eq(konzept.sessionId, ort.sessionId));
-
 /** Stellt die Session vom Lernziel `alt` auf seine Kopie `neu` um: Wahl, Schritte, Versuche und Karten. */
 async function aufKopieUmstellen(tx: AppDb, sessionId: string, alt: string, neu: string): Promise<void> {
   const schritte = tx.select({ id: schritt.id }).from(schritt).where(eq(schritt.sessionId, sessionId));
@@ -160,8 +155,8 @@ async function aufKopieUmstellen(tx: AppDb, sessionId: string, alt: string, neu:
  * Konzept, und das neue Thema bekommt eine Kopie. Gibt es den Namen dort schon, gilt der Stand von dort; eine
  * Fehlvorstellung übernimmt es nur, wenn es keine hat.
  */
-async function konzepteUmziehen(tx: AppDb, s: SessionMitThema, nach: Ort): Promise<void> {
-  const spalten = "themaId" in nach ? { themaId: nach.themaId, sessionId: null } : { themaId: null, sessionId: nach.sessionId };
+async function konzepteUmziehen(tx: AppDb, s: SessionMitThema, nach: Besitzer): Promise<void> {
+  const spalten = besitzerSpalten(nach);
   const punkte = await tx
     .select({ id: bewertungspunkt.id, konzeptId: konzept.id, sessionId: versuch.sessionId })
     .from(bewertungspunkt)
@@ -173,7 +168,7 @@ async function konzepteUmziehen(tx: AppDb, s: SessionMitThema, nach: Ort): Promi
   const versuche = new Set((await tx.select({ id: versuch.id }).from(versuch).where(eq(versuch.sessionId, s.id))).map((v) => v.id));
   for (const k of await tx.select().from(konzept).where(inArray(konzept.id, [...eigene]))) {
     const geteilt = punkte.some((p) => p.konzeptId === k.id && p.sessionId !== s.id);
-    const [dort] = await tx.select().from(konzept).where(and(amOrt(nach), eq(konzept.name, k.name)));
+    const [dort] = await tx.select().from(konzept).where(and(gehoert(konzept, nach), eq(konzept.name, k.name)));
     if (!geteilt && !dort) {
       await tx.update(konzept).set(spalten).where(eq(konzept.id, k.id));
       continue;
@@ -262,18 +257,18 @@ export async function sessionHerausziehen(tx: AppDb, personId: string, s: Sessio
     await lernzieleEntfernen(tx, personId, s.themaId, new Set(ziele.filter((z) => !andere.has(z.id)).map((z) => z.id)));
     for (const z of ziele) {
       if (!andere.has(z.id)) {
-        await tx.update(lernziel).set({ themaId: null, sessionId: s.id }).where(eq(lernziel.id, z.id));
+        await tx.update(lernziel).set(besitzerSpalten({ sessionId: s.id })).where(eq(lernziel.id, z.id));
         continue;
       }
       const id = crypto.randomUUID();
-      await tx.insert(lernziel).values({ ...z, id, themaId: null, sessionId: s.id, challengeLernzielId: null });
+      await tx.insert(lernziel).values({ ...z, id, ...besitzerSpalten({ sessionId: s.id }), challengeLernzielId: null });
       await aufKopieUmstellen(tx, s.id, z.id, id);
     }
     await konzepteUmziehen(tx, s, { sessionId: s.id });
     if (dokumente.length > 0) {
       await tx
         .update(dokument)
-        .set(besitzerSpalten({ art: "session", sessionId: s.id }))
+        .set(dokumentBesitzerSpalten({ art: "session", sessionId: s.id }))
         .where(inArray(dokument.id, dokumente.map((d) => d.id)));
     }
     await tx.update(session).set({ themaId: null, ordnerId: null }).where(eq(session.id, s.id));
@@ -290,15 +285,15 @@ export async function sessionInsThema(tx: AppDb, personId: string, sessionId: st
   if (ziele.length > 0) {
     const nummern = await nummernVergeben(tx, ziele, themaId);
     for (const z of ziele) {
-      await tx.update(lernziel).set({ themaId, sessionId: null, nr: nummern.get(z.id) ?? z.nr }).where(eq(lernziel.id, z.id));
+      await tx.update(lernziel).set({ ...besitzerSpalten({ themaId }), nr: nummern.get(z.id) ?? z.nr }).where(eq(lernziel.id, z.id));
     }
     await turnyPlantEin(tx, personId, themaId, ziele.map((z) => z.id), []);
   }
-  const eigene = await tx.select().from(konzept).where(amOrt({ sessionId }));
+  const eigene = await tx.select().from(konzept).where(gehoert(konzept, { sessionId }));
   for (const k of eigene) {
-    const [dort] = await tx.select().from(konzept).where(and(amOrt({ themaId }), eq(konzept.name, k.name)));
+    const [dort] = await tx.select().from(konzept).where(and(gehoert(konzept, { themaId }), eq(konzept.name, k.name)));
     if (!dort) {
-      await tx.update(konzept).set({ themaId, sessionId: null }).where(eq(konzept.id, k.id));
+      await tx.update(konzept).set(besitzerSpalten({ themaId })).where(eq(konzept.id, k.id));
       continue;
     }
     if (k.fehlvorstellungWortlaut !== null && dort.fehlvorstellungWortlaut === null) {

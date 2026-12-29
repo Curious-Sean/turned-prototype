@@ -37,6 +37,7 @@ import { Hilfebereich } from "./Hilfe";
 import { useEscape } from "./escape";
 import { GUTTUN_ANKER, Guttunliste } from "./Guttun";
 import { VORLAGEN_ANKER } from "./Filterwahl";
+import { Sicherungsbereich } from "./Sicherung";
 import { Vorlagenzeile, type Verlassen } from "./Vorlagen";
 import { useSprache, useT } from "./sprache";
 import { Icon, type IconName } from "./Icon";
@@ -65,6 +66,7 @@ export type Einstellungen = Pick<
   | "zahlenImZusammenhang"
   | "xpAnzeigen"
   | "streakAnzeigen"
+  | "verwaltungAnzeigen"
   | "kontextGetrennt"
   | "stricken"
   | "nachfrageBeiStille"
@@ -88,7 +90,7 @@ const STANDARD: Einstellungen = {
   pausenton: true,
   countdown: false,
   countdownSekunden: 90,
-  mitschriftAutomatisch: false,
+  mitschriftAutomatisch: true,
   zwischenfrage: true,
   zwischenfrageSekunden: 5,
   zusammenfassenAb: ZUSAMMENFASSEN_AB_MAX,
@@ -96,6 +98,7 @@ const STANDARD: Einstellungen = {
   zahlenImZusammenhang: true,
   xpAnzeigen: true,
   streakAnzeigen: true,
+  verwaltungAnzeigen: true,
   kontextGetrennt: false,
   stricken: true,
   nachfrageBeiStille: true,
@@ -165,6 +168,8 @@ export function Einstellungsfenster(props: {
   /** Ticket 38: Verbrauch für die Kacheln im Konto, `null` solange er lädt. */
   profil: Profil | null;
   benutzername: string;
+  /** Ticket 649: Nur Administratoren sehen den Schalter für das Symbol "Verwaltung". */
+  administrator: boolean;
   hintergrund: string;
   hintergrundSpeichern: (neu: string) => Promise<boolean>;
   einstellungen: Einstellungen;
@@ -270,6 +275,16 @@ export function Einstellungsfenster(props: {
               {gescheitert && <span className="klein fehler">{t("einstellungen.ungespeichert")}</span>}
               <Blockierte melden={props.melden} />
               {v && <Wochenverbrauch verbrauch={v} modus={modus} />}
+              {props.administrator && (
+                <Schalterzeile
+                  name="einstellungen.verwaltung"
+                  hilfe="einstellungen.verwaltung_hilfe"
+                  an={e.verwaltungAnzeigen}
+                  umschalten={(an) => {
+                    props.aendern({ verwaltungAnzeigen: an });
+                  }}
+                />
+              )}
               <button type="button" className="einstellungen-abmelden" onClick={props.abmelden}>
                 {t("start.abmelden")}
               </button>
@@ -538,6 +553,7 @@ export function Einstellungsfenster(props: {
                 <Icon name="download" groesse={17} />
                 {t("einstellungen.herunterladen")}
               </a>
+              <Sicherungsbereich />
               <Loeschfrage
                 name="einstellungen.zuruecksetzen"
                 frage="einstellungen.zuruecksetzen_frage"
@@ -1267,6 +1283,7 @@ export function einstellungenAus(ich: Ich): Einstellungen {
     zahlenImZusammenhang: ich.zahlenImZusammenhang,
     xpAnzeigen: ich.xpAnzeigen,
     streakAnzeigen: ich.streakAnzeigen,
+    verwaltungAnzeigen: ich.verwaltungAnzeigen,
     kontextGetrennt: ich.kontextGetrennt,
     stricken: ich.stricken,
     nachfrageBeiStille: ich.nachfrageBeiStille,

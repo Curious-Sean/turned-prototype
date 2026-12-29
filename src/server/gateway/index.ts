@@ -171,6 +171,8 @@ export interface Gateway {
    * ohne Schlüssel, `true`: Dann meldet der Aufruf selbst, was fehlt.
    */
   liestBilder: (personId: string) => Promise<boolean>;
+  /** Das Modell, das jetzt für die Person gilt, wenn es laut Modellkatalog Ton versteht (Ticket 662). Sonst null. */
+  tonModell: (personId: string) => Promise<string | null>;
 }
 
 /** Ticket 379: Die Person hat den Aufruf abgebrochen. Kein Fehler, nur das Ende ohne Ergebnis. */
@@ -718,6 +720,7 @@ export function gatewayErstellen({
       mitAnbieterfehler(() => mitBildfehler(auftrag, () => mitKompaktierung(auftrag, (a) => geformtOhneKompaktierung(auftrag.abbruch ? { ...a, abbruch: auftrag.abbruch } : a, schema), () => false))),
 
     liestBilder: () => Promise.resolve(bilder()),
+    tonModell: () => Promise.resolve(katalog.ton(zugang.anbieter, zugang.modell) ? zugang.modell : null),
   };
 
   async function geformtOhneKompaktierung<T>(auftrag: Auftrag, schema: z.ZodType<T>): Promise<T> {
@@ -819,6 +822,13 @@ export function gatewayMitWahl({ zugang, fetch, ...rest }: GatewayMitWahlEinstel
       } catch {
         // Ohne gültigen Zugang scheitert der Aufruf selbst und nennt den Grund.
         return true;
+      }
+    },
+    tonModell: async (personId) => {
+      try {
+        return await (await jetzt(personId)).tonModell(personId);
+      } catch {
+        return null;
       }
     },
   };

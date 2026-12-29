@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { inhalteFiltern } from "../shared/inhalte-suche";
 import type { InhaltEintrag, TagebuchArt } from "../shared/schemas";
+import { inPapierkorbLegen } from "./api";
+import { Loeschen } from "./Loeschen";
 import { useSprache, useT } from "./sprache";
 import { mitTagebuchTitel } from "./Tagebuch";
 
@@ -8,7 +10,7 @@ import { mitTagebuchTitel } from "./Tagebuch";
  * Inhalte, Tagebuch (Ticket 582): die Rückblicke, neueste zuerst, umschaltbar zwischen Tagen und Wochen. Die Suche
  * findet auch Wochentag, Datum, Nummer der Woche und Stufe.
  */
-export function Tagebuchliste(props: { name: string; eintraege: InhaltEintrag[]; anfrage: string; oeffnen: (eintrag: InhaltEintrag) => void }) {
+export function Tagebuchliste(props: { name: string; eintraege: InhaltEintrag[]; anfrage: string; oeffnen: (eintrag: InhaltEintrag) => void; geloescht: () => void }) {
   const t = useT();
   const { sprache } = useSprache();
   const [art, setArt] = useState<TagebuchArt>("tag");
@@ -49,6 +51,7 @@ export function Tagebuchliste(props: { name: string; eintraege: InhaltEintrag[];
                 <span className="inhalte-liste-titel">{e.titel}</span>
                 {e.text !== "" && <span className="inhalte-liste-text">{e.text.replace(/\s+/g, " ")}</span>}
               </button>
+              <Loeschen nurIcon frage="tagebuch.loeschen_frage" loeschen={() => inPapierkorbLegen("tagebuch", e.id)} geloescht={props.geloescht} />
             </li>
           ))}
         </ul>

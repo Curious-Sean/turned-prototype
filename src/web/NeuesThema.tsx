@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { LEISTENNAME_MAX, LERNZIELE_MAX, rahmenSchema, zweckSchema, type Dokument, type DokumentHochgeladen, type Ordner, type Rahmen, type Zweck, type Thema } from "../shared/schemas";
+import { LEISTENNAME_MAX, LERNZIELE_MAX, lernzielVorschlagListeSchema, rahmenSchema, zweckSchema, type Dokument, type DokumentHochgeladen, type Ordner, type Rahmen, type Zweck, type LernzielVorschlag, type Thema } from "../shared/schemas";
 import { einlesestand } from "../shared/einlesestand";
 import type { Schluessel } from "../shared/woerterbuch";
 import {
@@ -26,6 +26,7 @@ import { Info, Rahmenfelder } from "./Rahmenfelder";
 import { FachzeichenWahl } from "./FachzeichenWahl";
 import { ExaktVorschlaege } from "./ExaktVorschlaege";
 import { useT } from "./sprache";
+import { useImHintergrund } from "./hintergrund";
 import { abstandText, heuteIso, tageBis } from "../shared/termine";
 import { useTermine } from "./Termine";
 import { Fehlermeldung } from "./Meldefenster";
@@ -136,6 +137,8 @@ export function NeuesThema(props: {
   }, []);
   // Als Funktion, damit die Prüfung nach jedem await den aktuellen Wert liest.
   const geschlossen = () => !offen.current;
+  // Ticket 650: Schliesst die Person das Fenster, schlägt Turny weiter vor. Die Lernziele stehen dann unter "+" im Thema.
+  const hintergrund = useImHintergrund(null, lernzielVorschlagListeSchema, () => undefined);
   /** Zählt die Vorschläge. Kommt Material dazu oder weg, gilt nur noch der neuste. */
   const lauf = useRef(0);
 
@@ -184,49 +187,55 @@ export function NeuesThema(props: {
     const dieser = ++lauf.current;
     const veraltet = () => geschlossen() || lauf.current !== dieser;
     setVorschlag({ art: "laedt" });
-    let gelesen = material;
-    for (let versuch = 0; versuch < VERSUCHE; versuch++) {
-      if (material.length > 0) {
-        const liste = await dokumenteLaden(themaId);
-        if (veraltet()) return;
-        const stand = new Map(liste.ok ? liste.wert.map((d) => [d.id, d]) : []);
-        setDokumente((alt) => alt.map((d) => stand.get(d.id) ?? d));
-        gelesen = material.map((d) => stand.get(d.id) ?? d).filter((d) => einlesestand(d.status) !== "gescheitert");
-        // Ohne lesbaren Text schlüge der Server aus Name, Zweck und Rahmen vor, und hier stünde "aus dem Dokument".
-        if (gelesen.length === 0) {
-          setVorschlag({ art: "fehler", text: "lernziele.dokument_ohne_text" });
-          return;
+    const stand = { gelesen: material };
+    // Ticket 650: Auch das Warten aufs Einlesen läuft nach dem Schliessen weiter. Nur ein neuerer Lauf beendet es.
+    const aufruf = async (): Promise<Ergebnis<LernzielVorschlag[]>> => {
+      let ergebnis: Ergebnis<LernzielVorschlag[]> = { ok: false, status: 0, code: null };
+      for (let versuch = 0; versuch < VERSUCHE && lauf.current === dieser; versuch++) {
+        if (versuch > 0) await new Promise((fertig) => setTimeout(fertig, WARTEN_MS));
+        if (material.length > 0) {
+          const liste = await dokumenteLaden(themaId);
+          if (lauf.current !== dieser) break;
+          const neuste = new Map(liste.ok ? liste.wert.map((d) => [d.id, d]) : []);
+          setDokumente((alt) => alt.map((d) => neuste.get(d.id) ?? d));
+          stand.gelesen = material.map((d) => neuste.get(d.id) ?? d).filter((d) => einlesestand(d.status) !== "gescheitert");
+          // Ohne lesbaren Text schlüge der Server aus Name, Zweck und Rahmen vor, und hier stünde "aus dem Dokument".
+          if (stand.gelesen.length === 0) break;
         }
+        ergebnis = await lernzielVorschlagHolen(themaId, { entwuerfe: zieleJetzt.current.map((z) => z.wortlaut) });
+        if (ergebnis.ok || ergebnis.code !== "material_wird_eingelesen") break;
       }
-      const ergebnis = await lernzielVorschlagHolen(themaId, { entwuerfe: zieleJetzt.current.map((z) => z.wortlaut) });
+      return ergebnis;
+    };
+    const ergebnis = await hintergrund.starten(
+      aufruf,
+      { fertig: "hintergrund.lernziele_da", fehler: "lernziele.vorschlag_fehler", aufheben: true },
+      `/themen/${themaId}/lernziele/vorschlag`,
+    );
+    if (!ergebnis || veraltet()) return;
+    const { gelesen } = stand;
+    if (ergebnis.ok) {
+      const neu = ergebnis.wert.map((v) => {
+        const dokumentId = v.dokument === undefined && gelesen.length > 1 ? undefined : gelesen[v.dokument ?? 0]?.id;
+        return dokumentId === undefined ? v : { ...v, dokumentId };
+      });
+      setZiele((alt) => mitVorschlag(alt, neu));
+      // Ticket 555: Mit den Lernzielen schlug Turned Fachzeichen vor, sie stehen im Thema.
+      const frisch = await themaLaden(themaId);
       if (veraltet()) return;
-      if (ergebnis.ok) {
-        const neu = ergebnis.wert.map((v) => {
-          const dokumentId = v.dokument === undefined && gelesen.length > 1 ? undefined : gelesen[v.dokument ?? 0]?.id;
-          return dokumentId === undefined ? v : { ...v, dokumentId };
-        });
-        setZiele((alt) => mitVorschlag(alt, neu));
-        // Ticket 555: Mit den Lernzielen schlug Turned Fachzeichen vor, sie stehen im Thema.
-        const frisch = await themaLaden(themaId);
-        if (veraltet()) return;
-        if (frisch.ok) setThema((alt) => (alt ? { ...alt, fachzeichen: frisch.wert.fachzeichen } : alt));
-        setVorschlag({ art: neu.length === 0 ? "nichts_neues" : "ruht" });
-        return;
-      }
-      if (ergebnis.code !== "material_wird_eingelesen") {
-        const text =
-          ergebnis.code === "kostenlimit_erreicht"
-            ? "lernziele.kostenlimit"
-            : ergebnis.code === "kein_schluessel"
-              ? "lernziele.kein_schluessel"
-              : "lernziele.vorschlag_fehler";
-        setVorschlag({ art: "fehler", text });
-        return;
-      }
-      await new Promise((fertig) => setTimeout(fertig, WARTEN_MS));
-      if (veraltet()) return;
+      if (frisch.ok) setThema((alt) => (alt ? { ...alt, fachzeichen: frisch.wert.fachzeichen } : alt));
+      setVorschlag({ art: neu.length === 0 ? "nichts_neues" : "ruht" });
+      return;
     }
-    setVorschlag({ art: "fehler", text: "lernziele.vorschlag_fehler" });
+    const text =
+      material.length > 0 && gelesen.length === 0
+        ? "lernziele.dokument_ohne_text"
+        : ergebnis.code === "kostenlimit_erreicht"
+          ? "lernziele.kostenlimit"
+          : ergebnis.code === "kein_schluessel"
+            ? "lernziele.kein_schluessel"
+            : "lernziele.vorschlag_fehler";
+    setVorschlag({ art: "fehler", text });
   }
 
   /** Bringt den Termin "Prüfung <Name>" auf den Stand von Schritt 1. Falsch, wenn das Speichern scheitert. */
@@ -240,7 +249,7 @@ export function NeuesThema(props: {
 
   /**
    * "Weiter" nach dem Material: legt das Thema an oder ändert das schon angelegte, dazu Termin und neue Dokumente, und
-   * geht zu den Lernzielen. Mit neuen Dokumenten holt es gleich den Vorschlag.
+   * geht zu den Lernzielen.
    */
   async function themaSpeichern() {
     // Mit Datei geht es nur mit Häkchen, wie im Dialog "Dokument hinzufügen".
@@ -289,7 +298,10 @@ export function NeuesThema(props: {
     if (neu.length === 0) return;
     const alle = [...dokumente, ...neu];
     setDokumente(alle);
-    void vorschlagHolen(themaId, alle);
+    // Ticket 645, entschieden am 29.12.2026 vom Gründer: Turny sucht erst, wenn die Person drückt. In der Demo liegen
+    // die Lernziele der Beispiel-PDFs fertig bei, dort stehen sie gleich da.
+    if (demo) void vorschlagHolen(themaId, alle);
+    else setVorschlag({ art: "ruht" });
   }
 
   /** Nach dem Entfernen eines Dokuments. Lernziele daraus bleiben, ein laufender Vorschlag beginnt ohne es neu. */

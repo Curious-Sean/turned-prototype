@@ -113,7 +113,7 @@ test("Tag und Woche unter der Heatmap eintragen, unter Inhalte finden und lösch
   await page.getByRole("button", { name: `${de["tagebuch.wochen"]} · 1` }).click();
   await expect(liste.getByText("Kardiologie vor Statistik")).toBeVisible();
   await page.getByRole("button", { name: `${de["tagebuch.tage"]} · 1` }).click();
-  await liste.getByRole("button").click();
+  await liste.getByRole("button").first().click();
   const eintrag = page.getByRole("main").getByRole("textbox", { name: de["tagebuch.satz"] });
   await gespeichert(page, () => eintrag.fill("Nachlast und Vorlast sitzen."));
   await bild(page, "eintrag");

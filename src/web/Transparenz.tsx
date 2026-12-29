@@ -1,6 +1,7 @@
 import { useId, type ReactNode } from "react";
 import type { Schluessel } from "../shared/woerterbuch";
 import { ClaudeAbschnitt } from "./ClaudeAbschnitt";
+import { Nutzungsbedingungen } from "./Nutzungsbedingungen";
 import { useT } from "./sprache";
 
 /**
@@ -81,6 +82,8 @@ export function Transparenzseite() {
       <Abschnitt titel="transparenz.attrappen.titel">
         <p>{t("transparenz.attrappen.text")}</p>
       </Abschnitt>
+
+      <Nutzungsbedingungen />
 
       <ClaudeAbschnitt />
 
