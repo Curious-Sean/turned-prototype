@@ -43,7 +43,7 @@ Zurück geht es, indem du die Sicherung wieder hochlädst.
 
 ## Programme zum Herunterladen
 
-Im Archiv der Landingpage liegen die Programme für Windows und Mac.
+Im Archiv der Landingpage liegen die Programme für Windows und Mac, ab 0.9.0 auch für Linux. Vorher steht auf der Linux-Box "Folgt bald".
 
 1. Veröffentliche die Dateien, siehe [windows.md](windows.md) und [mac.md](mac.md).
 2. Warte 15 Minuten. Danach zeigt die Landingpage die neue Version und verlinkt ihre Dateien. Neu hochladen musst du sie nicht.
@@ -85,7 +85,7 @@ Danach prüfen:
 
 ## Quellen
 
-- PDF "Brot lagern": Auszug aus "The Sourdough Framework" von Hendrik Kleinwächter, CC BY-SA 4.0. Der Nachweis steht am Ende der offenen Schachteln Windows und Mac.
+- PDF "Brot lagern": Auszug aus "The Sourdough Framework" von Hendrik Kleinwächter, CC BY-SA 4.0. Der Nachweis steht am Ende der offenen Schachteln Windows, Mac und Linux.
 - Musik der Landingpage: "Meditation Impromptu 02" von Kevin MacLeod, CC BY 4.0. Der Nachweis steht im Keller.
 
 ## Fahrt durch die Tür

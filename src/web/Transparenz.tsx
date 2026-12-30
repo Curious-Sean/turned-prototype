@@ -1,80 +1,128 @@
 import { useId, type ReactNode } from "react";
 import type { Schluessel } from "../shared/woerterbuch";
-import { ClaudeAbschnitt } from "./ClaudeAbschnitt";
 import { Nutzungsbedingungen } from "./Nutzungsbedingungen";
 import { useT } from "./sprache";
 
+/** Alles, was den Computer verlassen kann, je mit Anlass, Inhalt und Empfänger. */
+const WEGE = ["turny", "umschrift", "suche", "bildseiten", "websuche", "handyfoto", "kalender", "version", "modelle", "meldung"] as const;
+
 /**
- * Ticket 41: die Seite "Transparenz und Datenschutz" nach 05-transparenz-datenschutz.md, Abschnitt "Was die
- * Transparenzseite nennen muss". Aufbau wie die Datenschutzerklärung im Mockup: Titel, Abschnitte mit Überschrift, am Ende
- * der Stand. Die Tabelle "Anbieter und Modelle" nennt jeden Anbieter, an den Texte der Person gehen können: die fünf für
- * das Sprachmodell (ADR 0007, `anbieterSchema`), Mistral OCR, Cohere (ADR 0004), Deepgram und Tavily.
+ * Beispiele zum Umgang mit Daten. Die Angaben in `transparenz.beispiel.*` stammen von den verlinkten Seiten. Wer sie neu
+ * liest, führt Angaben, Links und das Abrufdatum in `transparenz.beispiele.quelle` zusammen nach.
+ */
+const BEISPIELE = [
+  {
+    name: "anthropic_api",
+    training: "https://privacy.claude.com/en/articles/7996868-is-my-data-used-for-model-training",
+    dauer: "https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data",
+  },
+  {
+    name: "anthropic_abo",
+    training: "https://code.claude.com/docs/en/data-usage",
+    dauer: "https://privacy.claude.com/en/articles/10023548-how-long-do-you-store-my-data",
+  },
+  {
+    name: "openai_api",
+    training: "https://developers.openai.com/api/docs/guides/your-data",
+    dauer: "https://developers.openai.com/api/docs/guides/your-data",
+  },
+  {
+    name: "openai_abo",
+    training: "https://help.openai.com/en/articles/5722486-how-your-data-is-used-to-improve-model-performance",
+    dauer: "https://help.openai.com/en/articles/8983778-chat-and-file-retention-policies-in-chatgpt",
+  },
+  {
+    name: "google",
+    training: "https://ai.google.dev/gemini-api/terms",
+    dauer: "https://ai.google.dev/gemini-api/docs/usage-policies",
+  },
+  {
+    name: "mistral",
+    training: "https://help.mistral.ai/en/articles/347617-do-you-use-my-user-data-to-train-your-artificial-intelligence-models",
+    dauer: "https://legal.mistral.ai/terms/privacy-policy",
+  },
+  {
+    name: "openrouter",
+    training: "https://openrouter.ai/docs/guides/privacy/provider-logging",
+    dauer: "https://openrouter.ai/docs/guides/privacy/data-collection",
+  },
+  {
+    name: "cohere",
+    training: "https://cohere.com/privacy",
+    dauer: "https://cohere.com/enterprise-data-commitments",
+  },
+  {
+    name: "deepgram",
+    training: "https://developers.deepgram.com/docs/the-deepgram-model-improvement-partnership-program",
+    dauer: "https://developers.deepgram.com/docs/the-deepgram-model-improvement-partnership-program",
+  },
+  { name: "tavily", training: "https://www.tavily.com/privacy", dauer: "https://www.tavily.com/privacy" },
+] as const;
+
+/**
+ * Die Seite "Transparenz und Datenschutz" nach 05-transparenz-datenschutz.md, Abschnitt "Was die Transparenzseite nennen
+ * muss" (Ticket 41, neu gegliedert mit Ticket 716). Ändert sich ihr Inhalt, bekommt `ZUSTIMMUNGSFASSUNG.datenschutz` eine
+ * neue Fassung.
  */
 export function Transparenzseite() {
   const t = useT();
   return (
     <main className="textseite">
       <h1>{t("transparenz.titel")}</h1>
-      <p>{t("transparenz.einleitung")}</p>
 
-      <Abschnitt titel="transparenz.login.titel">
+      <Abschnitt titel="transparenz.kurz.titel">
         <ul>
-          <li>{t("transparenz.login.konto")}</li>
-          <li>{t("transparenz.login.speichern")}</li>
+          <li>{t("transparenz.kurz.computer")}</li>
+          <li>{t("transparenz.kurz.ki")}</li>
+          <li>{t("transparenz.zusagen.sichtbarkeit_inhalt")}</li>
+          <li>{t("transparenz.kurz.login")}</li>
         </ul>
       </Abschnitt>
 
-      <Abschnitt titel="transparenz.anbieter.titel">
-        <p>{t("transparenz.anbieter.einleitung")}</p>
-        <p>{t("transparenz.anbieter.eigener")}</p>
-        <Tabelle
-          kopf={["transparenz.anbieter.zweck", "transparenz.anbieter.modell", "transparenz.anbieter.anbieter"]}
-          zeilen={(["lehren", "guenstig", "einlesen", "umschrift", "suche", "websuche"] as const).map((z) => [
-            `transparenz.anbieter.${z}.zweck`,
-            `transparenz.anbieter.${z}.modell`,
-            `transparenz.anbieter.${z}.anbieter`,
-          ])}
-        />
-        <h3>{t("transparenz.cohere.titel")}</h3>
-        <Tabelle
-          kopf={["transparenz.cohere.frage", "transparenz.cohere.antwort"]}
-          zeilen={(["sitz", "ort", "training", "speicherdauer", "missbrauch", "unterauftrag", "vertrag"] as const).map((z) => [
-            `transparenz.cohere.${z}.frage`,
-            `transparenz.cohere.${z}.antwort`,
-          ])}
-        />
-        <p className="klein leise">{t("transparenz.cohere.quelle")}</p>
-        <h3>{t("transparenz.deepgram.titel")}</h3>
-        <p>{t("transparenz.deepgram.text")}</p>
-        <h3>{t("transparenz.tavily.titel")}</h3>
-        <p>{t("transparenz.tavily.text")}</p>
-        <p>{t("transparenz.weitere.text")}</p>
-        <h3>{t("transparenz.github.titel")}</h3>
-        <p>{t("transparenz.github.text")}</p>
-        <h3>{t("transparenz.cloudflare.titel")}</h3>
-        <p>{t("transparenz.cloudflare.text")}</p>
+      <Abschnitt titel="transparenz.wege.titel">
+        <p>{t("transparenz.wege.einleitung")}</p>
+        <Tabelle kopf={["transparenz.wege.wann", "transparenz.wege.was", "transparenz.wege.wohin"]}>
+          {WEGE.map((w) => (
+            <tr key={w}>
+              <td>{t(`transparenz.weg.${w}.wann`)}</td>
+              <td>{t(`transparenz.weg.${w}.was`)}</td>
+              <td>{t(`transparenz.weg.${w}.wohin`)}</td>
+            </tr>
+          ))}
+        </Tabelle>
+        <ul>
+          <li>{t("transparenz.wege.lokal")}</li>
+          <li>{t("transparenz.wege.handyfoto")}</li>
+          <li>{t("transparenz.wege.herunterladen")}</li>
+        </ul>
       </Abschnitt>
 
-      <Abschnitt titel="transparenz.infrastruktur.titel">
-        <Tabelle
-          kopf={["transparenz.infrastruktur.was", "transparenz.infrastruktur.stand_spalte"]}
-          zeilen={[
-            ["transparenz.infrastruktur.hoster", "transparenz.infrastruktur.hoster_stand"],
-            ["transparenz.infrastruktur.datenbank", "transparenz.infrastruktur.offen"],
-            ["transparenz.infrastruktur.backups", "transparenz.infrastruktur.offen"],
-            ["transparenz.infrastruktur.zugriff", "transparenz.infrastruktur.offen"],
-          ]}
-        />
+      <Abschnitt titel="transparenz.beispiele.titel">
+        <p>{t("transparenz.beispiele.einleitung")}</p>
+        <Tabelle kopf={["transparenz.beispiele.anbieter", "transparenz.beispiele.training", "transparenz.beispiele.dauer"]}>
+          {BEISPIELE.map((b) => (
+            <tr key={b.name}>
+              <td>{t(`transparenz.beispiel.${b.name}.name`)}</td>
+              <td>
+                {t(`transparenz.beispiel.${b.name}.training`)} <Quelle href={b.training} />
+              </td>
+              <td>
+                {t(`transparenz.beispiel.${b.name}.dauer`)} <Quelle href={b.dauer} />
+              </td>
+            </tr>
+          ))}
+        </Tabelle>
+        <p>{t("transparenz.beispiele.ort")}</p>
+        <p className="klein leise">{t("transparenz.beispiele.quelle")}</p>
       </Abschnitt>
 
-      <Abschnitt titel="transparenz.zusagen.titel">
-        <Tabelle
-          kopf={["transparenz.zusagen.bereich", "transparenz.zusagen.inhalt"]}
-          zeilen={(["speicherung", "loeschung", "herausgabe", "weitergabe", "verkauf", "sichtbarkeit", "messungen", "meldungen"] as const).map((z) => [
-            `transparenz.zusagen.${z}`,
-            `transparenz.zusagen.${z}_inhalt`,
-          ])}
-        />
+      <Abschnitt titel="transparenz.daten.titel">
+        <ul>
+          <li>{t("transparenz.daten.herunterladen")}</li>
+          <li>{t("transparenz.daten.loeschen")}</li>
+          <li>{t("transparenz.daten.sicherungen")}</li>
+          <li>{t("transparenz.daten.messungen")}</li>
+        </ul>
       </Abschnitt>
 
       <Abschnitt titel="transparenz.attrappen.titel">
@@ -82,8 +130,6 @@ export function Transparenzseite() {
       </Abschnitt>
 
       <Nutzungsbedingungen />
-
-      <ClaudeAbschnitt />
 
       <p className="klein leise">{t("transparenz.stand")}</p>
     </main>
@@ -102,7 +148,7 @@ function Abschnitt(props: { titel: Schluessel; children: ReactNode }) {
   );
 }
 
-function Tabelle(props: { kopf: Schluessel[]; zeilen: Schluessel[][] }) {
+function Tabelle(props: { kopf: Schluessel[]; children: ReactNode }) {
   const t = useT();
   return (
     <table className="textseite-tabelle">
@@ -113,15 +159,16 @@ function Tabelle(props: { kopf: Schluessel[]; zeilen: Schluessel[][] }) {
           ))}
         </tr>
       </thead>
-      <tbody>
-        {props.zeilen.map((zeile) => (
-          <tr key={zeile[0]}>
-            {zeile.map((k, i) => (
-              <td key={i}>{t(k)}</td>
-            ))}
-          </tr>
-        ))}
-      </tbody>
+      <tbody>{props.children}</tbody>
     </table>
+  );
+}
+
+function Quelle({ href }: { href: string }) {
+  const t = useT();
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer">
+      {t("transparenz.beispiele.nachlesen")}
+    </a>
   );
 }

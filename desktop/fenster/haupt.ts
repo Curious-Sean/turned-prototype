@@ -23,10 +23,12 @@ import { texteFuer } from "./texte";
 /** Etwas länger als die Geduld des Dienstes und das Stoppen der Datenbank. */
 const ENDE_MS = 80_000;
 const MAC = process.platform === "darwin";
+const LINUX = process.platform === "linux";
 
 /**
  * Unter Windows `%LOCALAPPDATA%\Turned`: im Profil der Person, aber nicht in dem Teil, den Firmen und Hochschulen beim
- * Anmelden über das Netz abgleichen. Auf dem Mac `~/Library/Application Support/Turned`. TURNED_DATEN nennt für Versuche
+ * Anmelden über das Netz abgleichen. Auf dem Mac `~/Library/Application Support/Turned`, unter Linux
+ * `~/.config/Turned`. TURNED_DATEN nennt für Versuche
  * einen anderen Ordner.
  */
 const DATEN = process.env.TURNED_DATEN ?? join(process.env.LOCALAPPDATA ?? app.getPath("appData"), "Turned");
@@ -48,13 +50,13 @@ if (process.platform === "win32") {
   app.setToastActivatorCLSID("{6B0C1B0E-4C0B-4B7E-9D1F-2F6E61D0A611}");
 }
 
-/** Ticket 633. Null: Dieses Turned kam nicht vom Installationshelfer, also kann er es auch nicht ersetzen. */
+/** Ticket 633. Null: Dieses Turned kam unter Windows nicht vom Installationshelfer, also kann er es auch nicht ersetzen. */
 const aktualisierung =
-  MAC || (process.platform === "win32" && existsSync(join(dirname(process.execPath), "Uninstall Turned.exe")))
+  MAC || LINUX || (process.platform === "win32" && existsSync(join(dirname(process.execPath), "Uninstall Turned.exe")))
     ? aktualisierer({
         daten: DATEN,
         version: app.getVersion(),
-        system: MAC ? "mac" : "windows",
+        system: MAC ? "mac" : LINUX ? "linux" : "windows",
         prozessor: process.arch,
         quelle: QUELLE,
         // Über das Netz von Chromium, damit der Proxy des Computers gilt. Ohne Cookies.
@@ -176,7 +178,7 @@ async function turnedZeigen(): Promise<void> {
     title: "Turned",
     // Das Preload gibt der Seite nur die Erinnerung, das Aktualisieren und die Sicherung, sonst hat sie keinen Weg zu Node oder Electron.
     // Die Rechtschreibprüfung lüde Wörterbücher bei Google.
-    webPreferences: { ...(aufgabe ? { preload: join(import.meta.dirname, "preload-turned.cjs") } : {}), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false },
+    webPreferences: { preload: join(import.meta.dirname, "preload-turned.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false },
   });
   turnedFenster = fenster;
   fenster.on("closed", () => (turnedFenster = null));
@@ -559,7 +561,8 @@ ipcMain.handle("aktualisierung-suchen", async (ereignis) => {
 });
 ipcMain.handle("aktualisierung-ausfuehren", async (ereignis): Promise<boolean> => {
   if (!aktualisierung || !vonTurned(ereignis)) return false;
-  if (MAC) {
+  // Auf dem Mac und unter Linux ersetzt die Person Turned selbst durch die geladene Datei.
+  if (MAC || LINUX) {
     const adresse = aktualisierung.adresse();
     if (adresse !== null) await shell.openExternal(adresse);
     return adresse !== null;

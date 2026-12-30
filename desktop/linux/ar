@@ -1,0 +1,16 @@
+#!/usr/bin/env node
+// Ersatz für das Programm `ar`, das `.deb`-Dateien zusammensetzt und auf manchen Computern fehlt (Ticket 718). bauen.ts hängt
+// diesen Ordner hinten an den PATH, ein vorhandenes `ar` geht vor. Kann nur, was fpm braucht: ar -qc <Ziel> <Dateien…>
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { basename } from "node:path";
+
+const [schalter, ziel, ...dateien] = process.argv.slice(2);
+if (schalter !== "-qc" || dateien.length === 0) throw new Error(`Dieser Ersatz kennt nur "ar -qc <Ziel> <Dateien…>", nicht: ${process.argv.slice(2).join(" ")}`);
+writeFileSync(ziel, "!<arch>\n");
+for (const datei of dateien) {
+  const inhalt = readFileSync(datei);
+  const kopf = [[basename(datei), 16], ["0", 12], ["0", 6], ["0", 6], ["100644", 8], [String(inhalt.length), 10]];
+  appendFileSync(ziel, `${kopf.map(([wert, breite]) => wert.padEnd(breite)).join("")}\`\n`);
+  appendFileSync(ziel, inhalt);
+  if (inhalt.length % 2 === 1) appendFileSync(ziel, "\n");
+}

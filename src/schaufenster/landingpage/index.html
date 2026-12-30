@@ -314,6 +314,8 @@ body.handy #buch .lauf .foto{width:86% !important;margin:30px auto 14px !importa
 .kn:disabled{background:#2b241922;color:#2b2419b0;filter:none;cursor:default}
 .papier .holen{display:flex;flex-wrap:wrap;gap:12px;margin-top:18px}.holen .kn{font-size:18px;padding:14px 28px}
 .holen .bald{display:block;font-size:13px;font-weight:500;margin-top:2px}
+/* Ticket 720: der Befehl für Linux, ein Klick markiert ihn ganz */
+.papier code{font:600 15px "JetBrains Mono",monospace;background:#2b2419;color:#fbf3e0;border-radius:6px;padding:7px 10px;display:inline-block;margin:6px 0;user-select:all;overflow-wrap:anywhere}
 /* Ticket 640: Welche Datei passt zu welchem Mac. Je Karte das Fenster "Über diesen Mac" und ihr Knopf */
 .papier .chips{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:18px;margin:16px 0 14px;max-width:620px}
 .chips>div{display:flex;flex-direction:column;gap:12px}.chips .kn{text-align:center;padding:14px 12px}
@@ -545,9 +547,15 @@ const kasten = (x, w, y, kante, ax, tx, ty, html, k = '') => `<g class="sprech $
   const paket = (x, y, w, h) => `<g class="paket"><title>${X.archiv.herunterladen}</title><g class="karton">` + R(x, y - h, w, h, '#c99562', 3) + R(x + w / 2 - 8, y - h, 16, h, '#e7d1a9') + R(x - 3, y - h - 3, w + 6, 12, '#b07f4e', 2) + '</g>' +
     `<g transform="rotate(-2 ${x + w / 2} ${y - h / 2})">` + R(x + w * .06, y - h * .72, w * .88, h * .54, '#fbf3e0', 2) + schrift(x + w / 2, y - h * .405, w * .112, X.archiv.herunterladen, '#2b2419', 800) + '</g></g>';
   // Archiv: Box mit losem Deckel, darin ein Blatt. Schublade mit Schild und Griff. Die übrigen Schachteln sind Schmuck.
+  // Ticket 720: ein schwaches Symbol je System auf dem Karton. Eigene Zeichnungen, keine Firmenlogos: ein Fenster, ein ganzer Apfel, ein Pinguin
+  const SYMBOL = { win: 'M14 10H47V45H14ZM53 10H86V45H53ZM14 51H47V84H14ZM53 51H86V84H53ZM6 89H94V96H6Z',
+    mac: 'M50 30C40 22 16 22 14 50C12 76 32 97 42 94C47 92.500 53 92.500 58 94C68 97 88 76 86 50C84 22 60 22 50 30ZM50 24C50 10 60 4 70 4C70 16 62 24 50 24Z',
+    linux: 'M50 4C34 4 30 16 30 30C30 42 14 54 14 76C14 90 30 96 50 96C70 96 86 90 86 76C86 54 70 42 70 30C70 16 66 4 50 4ZM50 44C38 44 30 60 30 74C30 84 38 88 50 88C62 88 70 84 70 74C70 60 62 44 50 44ZM39 20a4 4 0 1 0 8 0a4 4 0 1 0-8 0ZM53 20a4 4 0 1 0 8 0a4 4 0 1 0-8 0ZM43 29H57L50 38Z' };
+  const symbol = (os, mx, my, g, f, o) => `<path d="${SYMBOL[os]}" fill="${f}" fill-rule="evenodd" opacity="${o}" transform="translate(${mx - g / 2} ${my - g / 2}) scale(${g / 100})"/>`;
   const box = (x, y, w, h, os) => { const f = BOXFARBE[os], b = X.archiv.boxen[os]; return `<g class="box" data-box="${os}"><title>${b.name}: ${X.archiv.boxAuf}</title>` + R(x + 4, y - h, w - 8, h, '#2e1d10', 3) +
     '<g class="blaettchen">' + R(x + w * .14, y - h + 14, w * .72, h * .7, '#fbf3e0', 2) + `<path d="M${x + w * .22} ${y - h + 32} h${w * .4} M${x + w * .22} ${y - h + 46} h${w * .54}" stroke="#2b241955" stroke-width="4"/></g>` +
-    R(x, y - h + 26, w, h - 26, f, 4) + R(x + w * .14, y - h * .68, w * .72, h * .54, '#fbf3e0', 3) + schrift(x + w / 2, y - h * .43, w * .125, b.name, '#2b2419', 800) + schrift(x + w / 2, y - h * .25, w * .078, `${X.archiv.beta} ${DOWNLOAD.version}`, '#a8452c') +
+    R(x, y - h + 26, w, h - 26, f, 4) + R(x + w * .14, y - h * .47, w * .72, h * .38, '#fbf3e0', 3) + symbol(os, x + w / 2, y - (h - 34 + h * .47) / 2, (h * .53 - 34) * .8, '#fbf3e0', .5) +
+    schrift(x + w / 2, y - h * .27, w * .125, b.name, '#2b2419', 800) + schrift(x + w / 2, y - h * .145, w * .078, DOWNLOAD[os] ? `${X.archiv.beta} ${DOWNLOAD.version}` : X.archiv.baldDa, '#a8452c') +
     '<g class="deckel">' + R(x - 5, y - h - 4, w + 10, 38, mix(f, '#ffffff', .08), 4) + `<rect x="${x + w / 2 - 20}" y="${y - h + 11}" width="40" height="9" rx="4.5" fill="#0004"/></g></g>`; };
   const schublade = (x, y, w, h, i, g) => `<g class="fach" data-fach="${i}"><title>${X.archiv.faecher[i][0]}</title><g class="karton">` + R(x, y, w, h, S.holz, 4) + '</g>' + R(x + w * .07, y + h * .16, w * .86, h * .4, '#fbf3e0', 2) +
     schrift(x + w / 2, y + h * .36 + g * .36, g, X.archiv.faecher[i][0]) + `<rect x="${x + w / 2 - 17}" y="${y + h * .7}" width="34" height="8" rx="4" fill="#e9b872"/></g>`;
@@ -619,7 +627,7 @@ const kasten = (x, w, y, kante, ax, tx, ty, html, k = '') => `<g class="sprech $
     R(-60, -60, 1720, 800, S.wand) + R(-60, 560, 1720, 170, S.wand2) + R(-60, 720, 1720, 130, S.boden) + platte + L(.02, loch(780), false) +
     L(.02, R(520, 96, 740, 636, S.holzD, 5) + R(534, 110, 712, 610, '#54371f') +
       schachteln(552, 232, [[86, 96, '#8a7a5a'], [74, 84, '#2a7a6a'], [104, 100, '#d9a05a'], [80, 88, '#b8653f'], [92, 98, '#1f5a52'], [84, 80, '#8a7a5a'], [100, 96, '#2a7a6a']]) + R(520, 232, 740, 14, S.holz) +
-      box(588, 478, 270, 200, 'win') + box(922, 478, 270, 200, 'mac') + R(520, 478, 740, 14, S.holz) +
+      box(550, 478, 212, 186, 'win') + box(784, 478, 212, 186, 'mac') + box(1018, 478, 212, 186, 'linux') + R(520, 478, 740, 14, S.holz) +
       X.archiv.faecher.map((_, i) => schublade(538 + i % 2 * 354, 498 + (i >> 1) * 111, i === 2 ? 704 : 350, 107, i, 20)).join('')) +
     L(.02, treppeLoch(2, -60, 780) + weiser(424, X.stock[1], 1, -1, -60, 452) + weiser(480, X.stock[3], 3, 1, 452, 830), false) +
     L(.03, lampe(400, 110, 140) + ranke(80, 210) + ranke(1300, 110)) +
@@ -717,7 +725,7 @@ const kasten = (x, w, y, kante, ax, tx, ty, html, k = '') => `<g class="sprech $
     /* Archiv: oben die Boxen auf einem Wandbrett, unten die Schubladen, darauf Turny */
     const hA = svg(
       boden(S.wand, S.wand2, S.boden) + L(.02, schacht, false) +
-      L(.02, box(52, 262, 136, 128, 'win') + box(202, 262, 136, 128, 'mac') + R(42, 262, 306, 11, S.holz, 2) + R(66, 273, 9, 18, S.holzD) + R(314, 273, 9, 18, S.holzD)) +
+      L(.02, box(48, 262, 94, 112, 'win') + box(148, 262, 94, 112, 'mac') + box(248, 262, 94, 112, 'linux') + R(42, 262, 306, 11, S.holz, 2) + R(66, 273, 9, 18, S.holzD) + R(314, 273, 9, 18, S.holzD)) +
       L(.03, turny(60, g - 296, .6, S.strich) + schachteln(168, g - 187, [[46, 66, '#8a7a5a'], [40, 54, '#d9a05a'], [48, 72, '#1f5a52']]) + R(44, g - 187, 304, 187, S.holzD, 4) + X.archiv.faecher.map((_, i) => schublade(50 + i % 2 * 148, g - 181 + (i >> 1) * 89, i === 2 ? 292 : 144, 85, i, 15)).join('')) +
       L(.02, treppeH(2, -60) + schild(m1 - 36, X.stock[1], 1, -1, -60, m1) + schild(m1 + 36, X.stock[3], 3, 1, m1, f + 90), false),
       '', kasten(46, 296, g - 322, 'u', 100, 96, g - 301, klapp(X.blasen.archiv), 'klappt'));
@@ -753,7 +761,7 @@ const kasten = (x, w, y, kante, ax, tx, ty, html, k = '') => `<g class="sprech $
 const $ = q => document.querySelector(q);
 const buehne = $('#buehne'), rahmen = $('#rahmen');
 // Handy: hochkant und schmal. Beim Drehen zeichnet sich die Seite neu.
-const BOXFARBE = { win: '#2a7a6a', mac: '#b8653f' };
+const BOXFARBE = { win: '#2a7a6a', mac: '#85888a', linux: '#a67a2c' };
 const HOCHKANT = matchMedia('(max-width:600px) and (orientation:portrait)');
 let handy = HOCHKANT.matches;
 function geraetSetzen() { document.body.classList.toggle('handy', handy); document.body.classList.toggle('computer', !handy); }

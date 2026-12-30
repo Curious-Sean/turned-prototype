@@ -50,6 +50,14 @@ export function erklaerfilmBauen(sprache: Sprache, schmal: boolean): Film {
     const zuerst = sag("Turny fragt zuerst. Du versuchst es selbst.", "Turny asks first. You try it yourself.");
     const frage = stelle("session-zuerst", "frage");
     zeig("session-zuerst", zuerst.von, zuerst.bis, [{ ab: zuerst.von + 1, ort: anteil(frage, 0, 0, 1, 0.75), eng: frage }]);
+    // Ticket 719, vom Gründer gewünscht am 30.12.2026: warum Turny auch nach Unbekanntem fragt. "Oft", weil die Grösse des
+    // Effekts schwankt (Richland, Kornell und Kao 2009; Pan und Carpenter 2023).
+    const raten = sag("Turny fragt auch, was du noch nicht oder nicht mehr weisst. Rate einfach.", "Turny also asks what you do not know yet or have forgotten. Just guess.");
+    const effekt = sag("Wer zuerst rät und dann die Antwort liest, merkt sie sich oft besser: der Pretesting-Effekt.", "If you guess first and then read the answer, you often remember it better: the pretesting effect.");
+    el(raten.von + 0.4, effekt.bis, [40, 50, 520, 110], "blase gross", w("Wozu braucht es Dampf im Ofen?", "Why do you need steam in the oven?"));
+    el(raten.von + 2, effekt.bis, [160, 190, 520, 130], "blase ich gross", `<div><span class="du">${w("Du rätst", "You guess")}</span><br>${w("Damit das Brot weich bleibt?", "To keep the bread soft?")}</div>`);
+    el(effekt.von + 0.4, effekt.bis, [40, 350, 520, 130], "blase gross", `<div><span class="du">${w("Die Antwort", "The answer")}</span><br>${w("Die Kruste bleibt länger dehnbar.", "The crust stays stretchy for longer.")}</div>`);
+    el(effekt.von + 3, effekt.bis, [160, 510, 520, 76], "gut gross", w("Bleibt oft besser hängen", "Often sticks better"));
     const tipp = sag("Kommst du nicht weiter, bekommst du einen Hinweis.", "If you get stuck, you get a hint.");
     const dialog = stelle("session", "gespraech");
     const hinweis = stelle("session", "hinweis");

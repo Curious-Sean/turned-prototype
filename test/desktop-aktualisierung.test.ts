@@ -16,7 +16,7 @@ const angaben: Angaben = { system: "windows", version: "0.6.0", datei: "Turned-S
 const mac: Angaben = { ...angaben, system: "mac-arm64", datei: "Turned-0.6.0-Mac-Apple-Chip.zip" };
 const unterschrieben = (a: Angaben, mit = haupt) => ({ ...a, unterschrift: unterschreiben(a, mit.privateKey) });
 
-function aufbauen(dateien: Record<string, string>, version = "0.5.0", system: "windows" | "mac" = "windows") {
+function aufbauen(dateien: Record<string, string>, version = "0.5.0", system: "windows" | "mac" | "linux" = "windows") {
   const daten = mkdtempSync(join(tmpdir(), "aktualisierung-"));
   const geholt: string[] = [];
   const gemeldet: Aktualisierung[] = [];
@@ -93,12 +93,15 @@ test("von selbst gesucht bleibt ein Fehler still, ein Angebot bleibt stehen", as
   expect(await a.installationsdatei()).not.toBeNull();
 });
 
-test("Mac: bietet die neue Version an, ohne sie zu laden", async () => {
-  const { a, geholt } = aufbauen({ "turned-mac-arm64.json": JSON.stringify(unterschrieben(mac)) }, "0.5.0", "mac");
+test.each<["mac" | "linux", Angaben]>([
+  ["mac", mac],
+  ["linux", { ...angaben, system: "linux", datei: "Turned-0.6.0-Linux.deb" }],
+])("%s: bietet die neue Version an, ohne sie zu laden", async (system, neu) => {
+  const { a, geholt } = aufbauen({ [angabenDatei(neu.system)]: JSON.stringify(unterschrieben(neu)) }, "0.5.0", system);
   await a.suchen();
   expect(a.lesen().stand).toEqual({ art: "neu", version: "0.6.0" });
-  expect(a.adresse()).toBe(`https://quelle.test/${mac.datei}`);
-  expect(geholt).toEqual(["turned-mac-arm64.json"]);
+  expect(a.adresse()).toBe(`https://quelle.test/${neu.datei}`);
+  expect(geholt).toEqual([angabenDatei(neu.system)]);
 });
 
 test("die Suche von selbst ist an, bis die Person sie ausschaltet", () => {

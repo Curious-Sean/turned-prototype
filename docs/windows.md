@@ -129,4 +129,4 @@ npm ci
 npm run bauen
 ```
 
-The file ends up in `desktop/ergebnis`. The build stops if the public main key for updates is missing in `desktop/fenster/oeffentliche-schluessel.json`. [Publishing a new version](release.md) explains how to create the keys and how to sign a version. `node bauen.ts linux` packs the app for Linux without an installation file, to check start and stop.
+The file ends up in `desktop/ergebnis`. The build stops if the public main key for updates is missing in `desktop/fenster/oeffentliche-schluessel.json`. [Publishing a new version](release.md) explains how to create the keys and how to sign a version.

@@ -20,7 +20,7 @@ function holen(): string
     return (string) @file_get_contents(QUELLE, false, stream_context_create(['http' => ['header' => $kopf, 'timeout' => WARTET_SEKUNDEN]]));
 }
 
-/** Die Version aus der Antwort von GitHub. Leer, solange eine der drei Programmdateien fehlt. */
+/** Die Version aus der Antwort von GitHub. Leer, solange eine Programmdatei fehlt. Linux gibt es ab 0.9.0. */
 function versionAus(string $antwort): string
 {
     $release = json_decode($antwort, true);
@@ -36,6 +36,9 @@ function versionAus(string $antwort): string
         }
     }
     $noetig = ["Turned-Setup-$version.exe", "Turned-$version-Mac-Apple-Chip.zip", "Turned-$version-Mac-Intel.zip"];
+    if (version_compare($version, '0.9.0', '>=')) {
+        $noetig[] = "Turned-$version-Linux.deb";
+    }
     return array_diff($noetig, $da) ? '' : $version;
 }
 

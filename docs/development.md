@@ -42,7 +42,7 @@ Code comments, commands and terminal messages are in German.
 | `test`, `browser` | Tests |
 | `eval` | Sample cases that `npm run eval:entscheider` uses to measure the language model |
 | `scripts` | Tools for development and operation |
-| `desktop` | Packaging as a Windows and Mac app with Electron, see [docs/windows.md](windows.md) and [docs/mac.md](mac.md) |
+| `desktop` | Packaging as a Windows, Mac and Linux app with Electron, see [docs/windows.md](windows.md), [docs/mac.md](mac.md) and [docs/linux.md](linux.md) |
 
 Every text of the interface is in [`src/shared/woerterbuch`](../src/shared/woerterbuch), every setting with an explanation in [`src/server/konfiguration.ts`](../src/server/konfiguration.ts).
 

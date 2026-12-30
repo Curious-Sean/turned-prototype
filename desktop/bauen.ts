@@ -7,15 +7,18 @@
 // `npm run bauen:mac`: für den Mac, eine Datei für Apple-Chips und eine für Intel, docs/mac.md nennt das Werkzeug dafür.
 // Ergebnis: desktop/ergebnis/Turned-<Version>-Mac-<Chip>.zip. Läuft unter Linux.
 //
+// `npm run bauen:linux`: ein Paket für Debian, Ubuntu und verwandte Systeme (Ticket 718).
+// Ergebnis: desktop/ergebnis/Turned-<Version>-Linux.deb. Läuft unter Linux.
+//
 // Eine Installationsdatei entsteht nur, wenn der öffentliche Hauptschlüssel im Code steht. Danach unterschreibt der Gründer die
 // Angaben zur Version mit unterschreiben.ts, erst dann nimmt Turned sie an (Ticket 659, docs/release.md).
 //
 // `--schnell` nutzt die Pakete vom letzten Bau weiter.
-// `node bauen.ts linux` packt dieselbe App ohne Installationsdatei für Linux, um Start und Ende ohne Windows zu prüfen.
+// Der gepackte Ordner desktop/ergebnis/linux/linux-unpacked startet auch ohne Installieren, um Start und Ende zu prüfen.
 import { Arch, build as packen, Platform, type Configuration } from "electron-builder";
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { build } from "vite";
 import { cloudflaredBeilegen, type DATEIEN } from "./cloudflared.ts";
 import { angabenDatei, OEFFENTLICHE, schluesselVerlangen, systemName, unsignierteDatei, type Angaben } from "./fenster/unterschrift.ts";
@@ -217,7 +220,7 @@ async function fensterBauen(): Promise<void> {
   for (const datei of ["start.html", "start.css", "start.js", "preload.cjs", "preload-turned.cjs"]) cpSync(join(HIER, "fenster", datei), join(FENSTER, datei));
   writeFileSync(
     join(FENSTER, "package.json"),
-    JSON.stringify({ name: "turned", productName: "Turned", version: paket.version, description: "Turned", author: "Turned", license: paket.license, type: "module", main: "haupt.js" }),
+    JSON.stringify({ name: "turned", productName: "Turned", version: paket.version, description: "Turned", author: "Turned", license: paket.license, type: "module", main: "haupt.js", homepage: "https://turned.ch/", desktopName: "turned.desktop" }),
   );
 }
 
@@ -248,25 +251,25 @@ function helferSchreiben(gepackt: string): void {
 }
 
 let hinweis: string | null = null;
-if (system !== "linux") {
-  try {
-    hinweis = schluesselVerlangen(OEFFENTLICHE);
-  } catch (fehler) {
-    console.error((fehler as Error).message);
-    process.exit(1);
-  }
+try {
+  hinweis = schluesselVerlangen(OEFFENTLICHE);
+} catch (fehler) {
+  console.error((fehler as Error).message);
+  process.exit(1);
 }
 for (const ordner of [TURNED, FENSTER, LIZENZEN]) rmSync(ordner, { recursive: true, force: true });
 if (!process.argv.includes("--schnell")) paketeHolen();
 execFileSync(process.execPath, [join(WURZEL, "node_modules", "vite", "bin", "vite.js"), "build", "--logLevel", "error"], { cwd: WURZEL, stdio: "inherit" });
 const pakete = await dienstBauen();
 /** Programme für andere Systeme, die liteparse in jedes Paket legt. `.bare` lädt nur die Laufzeit Bare, nie Node. */
-const fremd = { windows: /\.(so|dylib)$|\.(linux|darwin)-[^/\\]+\.node$/, mac: /\.(so|dll|bare)$|\.(linux|win32)-[^/\\]+\.node$/, linux: null }[system];
+const fremd = { windows: /\.(so|dylib)$|\.(linux|darwin)-[^/\\]+\.node$/, mac: /\.(so|dll|bare)$|\.(linux|win32)-[^/\\]+\.node$/, linux: /\.bare$/ }[system];
 for (const ordner of mitAbhaengigkeiten(pakete)) {
+  // Trotz `--libc=glibc` kommen Pakete für die C-Bibliothek musl mit. Debian und Ubuntu nutzen glibc.
+  if (ordner.endsWith("-musl")) continue;
   cpSync(ordner, join(TURNED, ordner.slice(PAKETE.length + 1)), {
     recursive: true,
     // Ein Paket im Paket kopiert die Schleife selbst, falls der Server es braucht. Typen und Quellkarten liest niemand.
-    filter: (pfad) => pfad === ordner || (basename(pfad) !== "node_modules" && !/\.(map|d\.[cm]?ts)$/.test(pfad) && !fremd?.test(pfad)),
+    filter: (pfad) => pfad === ordner || (basename(pfad) !== "node_modules" && !/\.(map|d\.[cm]?ts)$/.test(pfad) && !fremd.test(pfad)),
   });
 }
 postgresKopieren();
@@ -317,7 +320,19 @@ const einstellungen: Configuration = {
       NSAudioCaptureUsageDescription: null,
     },
   },
-  linux: { target: "dir", icon: join(HIER, "fenster", "logo.png"), category: "Education" },
+  linux: {
+    target: "dir",
+    icon: join(HIER, "fenster", "logo.png"),
+    category: "Education",
+    synopsis: "Learning platform with an AI tutor",
+    maintainer: "Turned <info@turned.ch>",
+    vendor: "Turned",
+    // Mit `desktopName` oben ordnet Linux das Fenster dem Eintrag im Menü zu.
+    syncDesktopName: true,
+    artifactName: "Turned-${version}-Linux.${ext}",
+  },
+  // Die Vorgabe xz bräuchte beim Bauen ein Programm, das oft fehlt.
+  deb: { compression: "gz" },
   afterPack: ({ appOutDir }) => {
     if (windows) helferSchreiben(appOutDir);
     return Promise.resolve();
@@ -336,26 +351,28 @@ const einstellungen: Configuration = {
   },
 };
 if (process.platform === "linux") process.env.ELECTRON_BUILDER_WINE_TOOLSET_DIR = join(HIER, "wine-ersatz");
+if (system === "linux") process.env.PATH = [process.env.PATH, join(HIER, "linux")].join(delimiter);
+const fertigPacken = (ziel: "zip" | "deb", prepackaged: string) =>
+  packen({ targets: plattform.createTarget(ziel, Arch[prozessor]), prepackaged, publish: "never", config: { ...einstellungen, directories: { ...einstellungen.directories, output: join(HIER, "ergebnis") } } });
 const plattform = { windows: Platform.WINDOWS, linux: Platform.LINUX, mac: Platform.MAC }[system];
 let ergebnis = await packen({ targets: plattform.createTarget(null, Arch[prozessor]), publish: "never", config: einstellungen });
 if (mac) {
   const app = join(HIER, "ergebnis", `mac-${prozessor}`, prozessor === "arm64" ? "mac-arm64" : "mac", "Turned.app");
   signieren(app);
   console.log(`${paketPruefen(app, prozessor, KLEINSTES_MACOS)} Programme geprüft: Architektur, Bibliotheken und Signatur`);
-  ergebnis = await packen({ targets: plattform.createTarget("zip", Arch[prozessor]), prepackaged: app, publish: "never", config: { ...einstellungen, directories: { ...einstellungen.directories, output: join(HIER, "ergebnis") } } });
+  ergebnis = await fertigPacken("zip", app);
 }
+if (system === "linux") ergebnis = await fertigPacken("deb", join(HIER, "ergebnis", "linux", "linux-unpacked"));
 // Ticket 633: Damit findet Turned die neue Version. Zu GitHub gehört erst die Datei, die unterschreiben.ts daraus macht.
-const installation = ergebnis.find((datei) => /\.(exe|zip)$/.test(datei));
-if (!installation && system !== "linux") throw new Error("Die Installationsdatei fehlt im Ergebnis.");
-if (installation && system !== "linux") {
-  const name = systemName(system, prozessor);
-  const angaben: Angaben = { system: name, version: paket.version, datei: basename(installation), bytes: statSync(installation).size, sha512: await pruefsummeVon(installation) };
-  // Eine Unterschrift vom letzten Bau gehört nicht zu dieser Datei.
-  rmSync(join(HIER, "ergebnis", angabenDatei(name)), { force: true });
-  const ziel = join(HIER, "ergebnis", unsignierteDatei(name));
-  writeFileSync(ziel, `${JSON.stringify(angaben, null, 2)}\n`);
-  ergebnis = [...ergebnis, ziel];
-}
+const installation = ergebnis.find((datei) => /\.(exe|zip|deb)$/.test(datei));
+if (!installation) throw new Error("Die Installationsdatei fehlt im Ergebnis.");
+const name = systemName(system, prozessor);
+const angaben: Angaben = { system: name, version: paket.version, datei: basename(installation), bytes: statSync(installation).size, sha512: await pruefsummeVon(installation) };
+// Eine Unterschrift vom letzten Bau gehört nicht zu dieser Datei.
+rmSync(join(HIER, "ergebnis", angabenDatei(name)), { force: true });
+const ziel = join(HIER, "ergebnis", unsignierteDatei(name));
+writeFileSync(ziel, `${JSON.stringify(angaben, null, 2)}\n`);
+ergebnis = [...ergebnis, ziel];
 for (const datei of ergebnis) console.log(resolve(datei));
-if (installation && system !== "linux") console.log("Als Nächstes unterschreibt der Gründer die Version, siehe docs/release.md. Ohne Unterschrift nimmt Turned sie nicht an.");
+console.log("Als Nächstes unterschreibt der Gründer die Version, siehe docs/release.md. Ohne Unterschrift nimmt Turned sie nicht an.");
 if (hinweis !== null) console.warn(hinweis);

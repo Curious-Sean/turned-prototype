@@ -11,7 +11,7 @@
   <a href="https://github.com/Curious-Sean/turned-prototype/issues">Report a problem</a>
 </p>
 
-Turned is a personalised learning platform for Windows and Mac. You upload your documents and learn in conversation with Turny, the AI tutor. Turny explains little and asks a lot, so that you work out the material yourself. Every statement about your material links to the page it comes from.
+Turned is a personalised learning platform for Windows, Mac and Linux. You upload your documents and learn in conversation with Turny, the AI tutor. Turny explains little and asks a lot, so that you work out the material yourself. Every statement about your material links to the page it comes from.
 
 ![Session with an answer, its assessment and the cited source](docs/session.png)
 
@@ -30,8 +30,9 @@ Get the newest version under [Releases](https://github.com/Curious-Sean/turned-p
 | Windows 10 or 11, 64-bit, Intel or AMD processor | `Turned-Setup-<version>.exe` | [Windows](docs/windows.md) |
 | Mac with Apple chip, macOS 13 or later | `Turned-<version>-Mac-Apple-Chip.zip` | [Mac](docs/mac.md) |
 | Mac with Intel processor, macOS 13 or later | `Turned-<version>-Mac-Intel.zip` | [Mac](docs/mac.md) |
+| Ubuntu 22.04, Debian 12 or later, 64-bit, Intel or AMD processor | `Turned-<version>-Linux.deb` | [Linux](docs/linux.md) |
 
-Windows and macOS warn you when you open the file, because it has no paid certificate. The guides show each step. Nobody has opened the Mac app on a Mac yet.
+Windows and macOS warn you when you open the file, because it has no paid certificate. The guides show each step. Nobody has opened the Mac app on a Mac or installed the Linux app on a Linux desktop yet.
 
 The app takes about 2 GB of disk space. It asks you when there is a new version.
 
@@ -43,13 +44,13 @@ Turny needs a language model. You can use an API key from Anthropic, OpenAI, Goo
 
 Further services are optional, for example for search by meaning and the microphone. See [Connecting a language model and other services](docs/language-model.md).
 
-To change the code or to run Turned on Linux, see [Development](docs/development.md).
+To change the code, see [Development](docs/development.md).
 
 ## Guides
 
 | Guide | Content |
 |---|---|
-| [Windows](docs/windows.md), [Mac](docs/mac.md) | Installing, backing up, updating, uninstalling |
+| [Windows](docs/windows.md), [Mac](docs/mac.md), [Linux](docs/linux.md) | Installing, backing up, updating, uninstalling |
 | [Language model and other services](docs/language-model.md) | API keys, ChatGPT plan, Claude Code |
 | [Development](docs/development.md) | Starting, checks, structure of the code |
 

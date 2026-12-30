@@ -3,10 +3,13 @@
 // haupt.ts prüft Absender und Werte.
 const { contextBridge, ipcRenderer } = require("electron");
 
-contextBridge.exposeInMainWorld("turnedErinnerung", {
-  lesen: () => ipcRenderer.invoke("erinnerung-lesen"),
-  setzen: (an, uhrzeit) => ipcRenderer.invoke("erinnerung-setzen", an === true, String(uhrzeit)),
-});
+// Unter Linux gibt es die Erinnerung nicht, ohne diesen Zugang zeigen die Einstellungen sie nicht.
+if (process.platform !== "linux") {
+  contextBridge.exposeInMainWorld("turnedErinnerung", {
+    lesen: () => ipcRenderer.invoke("erinnerung-lesen"),
+    setzen: (an, uhrzeit) => ipcRenderer.invoke("erinnerung-setzen", an === true, String(uhrzeit)),
+  });
+}
 
 contextBridge.exposeInMainWorld("turnedAktualisierung", {
   lesen: () => ipcRenderer.invoke("aktualisierung-lesen"),

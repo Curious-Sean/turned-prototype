@@ -73,7 +73,7 @@ async function sessionOeffnen(page: Page, ohneBilder = false) {
       const bild = e.skizzeId ? { skizzeId: e.skizzeId, ...(e.weitereSkizzen?.length ? { weitereSkizzen: e.weitereSkizzen } : {}) } : {};
       const nachricht = { id: crypto.randomUUID(), rolle: "turny" as const, text: "Ich sehe eine ST-Hebung.", sicherheit: null, zeitpunkt: new Date().toISOString() };
       if (ziel === "turny") gespraech.nachrichten.push({ ...nachricht, id: crypto.randomUUID(), rolle: "person", text: e.text, ...bild }, nachricht);
-      else gespraech.nebenfragen?.push({ id: crypto.randomUUID(), frage: e.text, rueckfrage: nachricht.text, gedanke: null, antwort: null, ...bild });
+      else gespraech.nebenfragen?.push({ id: crypto.randomUUID(), zeitpunkt: nachricht.zeitpunkt, frage: e.text, rueckfrage: nachricht.text, gedanke: null, antwort: null, ...bild });
       await route.fulfill({
         headers: { "content-type": "text/event-stream" },
         body: `event: fertig\ndata: ${JSON.stringify({ art: "fertig", nachricht })}\n\n`,

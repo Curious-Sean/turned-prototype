@@ -9,6 +9,7 @@
   "scripts": {
     "bauen": "node bauen.ts",
     "bauen:mac": "node bauen.ts mac arm64 && node bauen.ts mac x64",
+    "bauen:linux": "node bauen.ts linux",
     "typen": "tsc --noEmit -p ."
   },
   "devDependencies": {

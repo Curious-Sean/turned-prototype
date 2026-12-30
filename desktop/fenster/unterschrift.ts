@@ -3,8 +3,8 @@
 import { createPublicKey, sign, verify, type KeyObject } from "node:crypto";
 import oeffentliche from "./oeffentliche-schluessel.json" with { type: "json" };
 
-export type System = "windows" | "mac-arm64" | "mac-x64";
-export const systemName = (system: "windows" | "mac", prozessor: string): System => (system === "windows" ? "windows" : prozessor === "arm64" ? "mac-arm64" : "mac-x64");
+export type System = "windows" | "mac-arm64" | "mac-x64" | "linux";
+export const systemName = (system: "windows" | "mac" | "linux", prozessor: string): System => (system !== "mac" ? system : prozessor === "arm64" ? "mac-arm64" : "mac-x64");
 /** Name der Datei mit den Angaben, je Installationsdatei eine. */
 export const angabenDatei = (system: System) => `turned-${system}.json`;
 /** So heissen die Angaben nach dem Bauen. Erst das Unterschreiben erzeugt die Datei, die zu GitHub gehört. */
@@ -19,8 +19,8 @@ export interface Angaben {
 }
 
 const VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/;
-const DATEI = /^Turned-[A-Za-z0-9.-]+\.(exe|zip)$/;
-/** Mehr nimmt Turned nie an, die Installationsdatei hat rund 160 MB. */
+const DATEI = /^Turned-[A-Za-z0-9.-]+\.(exe|zip|deb)$/;
+/** Mehr nimmt Turned nie an, die grösste Installationsdatei hat rund 340 MB. */
 const BYTES_MAX = 1024 ** 3;
 
 /** Die Angaben für genau dieses System. Wirft, wenn etwas fehlt oder nicht passt. */

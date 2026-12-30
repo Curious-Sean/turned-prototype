@@ -3,10 +3,10 @@
 The desktop app looks for new versions on the [releases page](https://github.com/Curious-Sean/turned-prototype/releases) of this repository. A version reaches people only after you publish it there.
 
 1. Raise the version in `package.json` and add an entry to `src/shared/neuerungen.ts`. [Versions](development.md#versions) explains the numbers.
-2. Build the files, see [Windows](windows.md#building-the-installation-file) and [Mac](mac.md#building-the-files). They end up in `desktop/ergebnis`.
+2. Build the files, see [Windows](windows.md#building-the-installation-file), [Mac](mac.md#building-the-files) and [Linux](linux.md#building-the-file). They end up in `desktop/ergebnis`.
 3. Install the Windows file on a real computer and start it once.
 4. Sign the version, see [Signing a version](#signing-a-version).
-5. On GitHub, create a release with the tag `v` plus the version, for example `v0.5.0`, and upload these six files:
+5. On GitHub, create a release with the tag `v` plus the version, for example `v0.5.0`, and upload these eight files:
 
 | File | Purpose |
 |---|---|
@@ -16,6 +16,8 @@ The desktop app looks for new versions on the [releases page](https://github.com
 | `turned-mac-arm64.json` | Tells Turned on these Macs about the version |
 | `Turned-<version>-Mac-Intel.zip` | Mac with Intel |
 | `turned-mac-x64.json` | Tells Turned on these Macs about the version |
+| `Turned-<version>-Linux.deb` | Linux |
+| `turned-linux.json` | Tells Turned on Linux about the version |
 
 6. Do not tick "Set as a pre-release" and leave "Set as the latest release" on. Turned ignores drafts and pre-releases.
 
@@ -54,7 +56,7 @@ Do this yourself, in a terminal you opened, never through an AI agent. Do not ty
    node unterschreiben.ts E:\turned-schluessel-haupt.json
    ```
 
-4. The script checks that the files have not changed since the build, signs all of them and lists them. It creates `turned-windows.json`, `turned-mac-arm64.json` and `turned-mac-x64.json`. Unplug the stick.
+4. The script checks that the files have not changed since the build, signs all of them and lists them. It creates `turned-windows.json`, `turned-mac-arm64.json`, `turned-mac-x64.json` and `turned-linux.json`. Unplug the stick.
 
 If you build again, sign again.
 

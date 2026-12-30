@@ -11,6 +11,15 @@ export interface Neuerung {
 
 export const NEUERUNGEN: Neuerung[] = [
   {
+    version: "0.9.0",
+    datum: "2026-12-30",
+    punkte: [
+      { de: "Turned gibt es jetzt auch für Linux, als Paket für Ubuntu, Debian und verwandte Systeme.", en: "Turned is now also available for Linux, as a package for Ubuntu, Debian and related systems." },
+      { de: "\"Transparenz und Datenschutz\" ist neu gegliedert. Bei jedem Anbieter stehen Links zum Nachlesen und wann sie abgerufen wurden.", en: "\"Transparency and privacy\" has a new structure. Each provider has links for further reading and the date they were checked." },
+      { de: "Der Erklärfilm zeigt, warum Turny auch nach Dingen fragt, die du noch nicht weisst.", en: "The explainer film shows why Turny also asks about things you do not know yet." },
+    ],
+  },
+  {
     version: "0.8.0",
     datum: "2026-12-30",
     punkte: [

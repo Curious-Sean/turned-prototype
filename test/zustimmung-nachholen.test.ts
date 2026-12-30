@@ -12,7 +12,7 @@ afterAll(async () => {
 /** Tut so, als hätte sich der Datenschutztext geändert: Die gespeicherte Zustimmung trägt ein älteres Datum. */
 async function datenschutzVeraltet(benutzername: string): Promise<void> {
   await u.alsVerwaltung(`
-    UPDATE einwilligung SET textfassung = regexp_replace(textfassung, '/[0-9]{4}-[0-9]{2}-[0-9]{2}/', '/2000-01-01/')
+    UPDATE einwilligung SET textfassung = regexp_replace(textfassung, '/[0-9]{4}-[0-9]{2}-[0-9]{2}[a-z]?/', '/2000-01-01/')
     WHERE art = 'datenschutz' AND person_id = (SELECT id FROM person WHERE username = '${benutzername}')`);
 }
 

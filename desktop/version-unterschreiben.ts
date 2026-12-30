@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { angabenDatei, angabenLesen, unsignierteDatei, unterschreiben, type Angaben, type System } from "./fenster/unterschrift.ts";
 
-export const SYSTEME: readonly System[] = ["windows", "mac-arm64", "mac-x64"];
+export const SYSTEME: readonly System[] = ["windows", "mac-arm64", "mac-x64", "linux"];
 
 export async function pruefsummeVon(pfad: string): Promise<string> {
   const hash = createHash("sha512");

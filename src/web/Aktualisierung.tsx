@@ -25,16 +25,16 @@ function useAktualisierung(): Aktualisierung | null {
   return wert;
 }
 
-/** Die Frage mit ihrem Knopf. Auf dem Mac lädt der Knopf nur die Datei, danach steht da, was die Person damit tut. */
-function Angebot(props: { mac: boolean; version: string }) {
+/** Die Frage mit ihrem Knopf. Auf dem Mac und unter Linux (Ticket 718) lädt der Knopf nur die Datei, danach steht da, was die Person damit tut. */
+function Angebot(props: { vonHand: boolean; version: string }) {
   const t = useT();
   const [stand, setStand] = useState<"frage" | "laeuft" | "geholt" | "fehler">("frage");
-  if (stand === "geholt") return <span className="wachsen">{t("aktualisierung.mac_weiter")}</span>;
+  if (stand === "geholt") return <span className="wachsen">{t(navigator.userAgent.includes("Linux") ? "aktualisierung.linux_weiter" : "aktualisierung.mac_weiter")}</span>;
   return (
     <>
       <span className="wachsen">
         {t(stand === "fehler" ? "aktualisierung.fehler" : "aktualisierung.frage", { version: props.version })}
-        {!props.mac && <small className="aktualisierung-ablauf">{t("aktualisierung.ablauf")}</small>}
+        {!props.vonHand && <small className="aktualisierung-ablauf">{t("aktualisierung.ablauf")}</small>}
       </span>
       <button
         type="button"
@@ -44,11 +44,11 @@ function Angebot(props: { mac: boolean; version: string }) {
           setStand("laeuft");
           void window.turnedAktualisierung?.ausfuehren().then((geklappt) => {
             if (!geklappt) setStand("fehler");
-            else if (props.mac) setStand("geholt");
+            else if (props.vonHand) setStand("geholt");
           });
         }}
       >
-        {t(props.mac ? "aktualisierung.laden" : "aktualisierung.ja")}
+        {t(props.vonHand ? "aktualisierung.laden" : "aktualisierung.ja")}
       </button>
     </>
   );
@@ -63,7 +63,7 @@ export function Aktualisierungsfrage(props: { verborgen: boolean }) {
   if (props.verborgen || !stand || (stand.art !== "geladen" && stand.art !== "neu") || weg === stand.version) return null;
   return (
     <div className="aktualisierungsfrage" role="status">
-      <Angebot key={stand.version} mac={stand.art === "neu"} version={stand.version} />
+      <Angebot key={stand.version} vonHand={stand.art === "neu"} version={stand.version} />
       <button
         type="button"
         className="symbol"
@@ -90,7 +90,7 @@ export function Aktualisierungszeilen() {
     <>
       <div className="einstellungen-zeile hilfe-aktualisierung">
         {stand.art === "geladen" || stand.art === "neu" ? (
-          <Angebot key={stand.version} mac={stand.art === "neu"} version={stand.version} />
+          <Angebot key={stand.version} vonHand={stand.art === "neu"} version={stand.version} />
         ) : (
           <>
             <button type="button" className="neben klein-knopf" disabled={sucht} onClick={() => void window.turnedAktualisierung?.suchen()}>

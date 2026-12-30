@@ -50,7 +50,7 @@ The sign-in follows the code of [LearnHarness](https://github.com/amosblomqvist/
 
 Turny can run through Claude Code, Anthropic's program for the command line. It then uses the Claude subscription that Claude Code is signed in with.
 
-In the Windows or Mac app, Turned finds Claude Code or downloads it for you, see [Windows](windows.md#claude-code) and [Mac](mac.md#claude-code). Otherwise:
+In the app, Turned finds Claude Code or downloads it for you, see [Windows](windows.md#claude-code), [Mac](mac.md#claude-code) and [Linux](linux.md#claude-code). Otherwise:
 
 1. Install Claude Code 2.1.259 or later on the computer that runs Turned.
 2. Run `claude` once in the terminal there and sign in. Turned does not read or store this login.

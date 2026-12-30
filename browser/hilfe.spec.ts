@@ -40,7 +40,7 @@ test("Datenschutz öffnet die Transparenzseite, sie nennt jeden Anbieter aus dem
   await expect(page.getByRole("dialog", { name: de["einstellungen.titel"] })).toBeHidden();
   const seite = page.getByRole("main");
   await expect(seite.getByRole("heading", { level: 1, name: de["transparenz.titel"] })).toBeVisible();
-  const anbieter = seite.getByRole("region", { name: de["transparenz.anbieter.titel"] });
+  const anbieter = seite.getByRole("region", { name: de["transparenz.beispiele.titel"] });
   for (const name of ANBIETER) await expect(anbieter).toContainText(name);
 });
 
@@ -50,29 +50,6 @@ test("Zur Datenschutzerklärung in den häufigen Fragen öffnet dieselbe Seite",
   await hilfe.getByRole("button", { name: de["hilfe.faq.daten.frage"] }).click();
   await hilfe.getByRole("button", { name: de["hilfe.zur_datenschutzerklaerung"] }).click();
   await expect(page.getByRole("main").getByRole("heading", { level: 1, name: de["transparenz.titel"] })).toBeVisible();
-});
-
-// 05-transparenz-datenschutz.md, "Claude-Abschnitt": ein abgeschlossener Block, den turned ganz löscht, wenn es Claude nicht
-// mehr nutzt. Andere Abschnitte verweisen nicht auf ihn.
-test("Der Claude-Abschnitt ist ein eigener Block mit beiden Zusätzen, kein anderer Abschnitt verweist auf ihn", async ({ person: { page } }) => {
-  const hilfe = await hilfeOeffnen(page);
-  await hilfe.getByRole("button", { name: de["hilfe.datenschutz"] }).click();
-  const seite = page.getByRole("main");
-  const claude = seite.getByRole("region", { name: de["claude_abschnitt.titel"] });
-  await expect(claude.getByRole("heading", { name: de["claude_abschnitt.nutzungsbedingungen"] })).toBeVisible();
-  await expect(claude.getByRole("heading", { name: de["claude_abschnitt.datenschutz"] })).toBeVisible();
-  await expect(claude.getByRole("link", { name: "Usage Policy" })).toHaveAttribute("href", "https://www.anthropic.com/legal/aup");
-  await expect(claude.getByRole("link", { name: "Commercial Terms" })).toHaveAttribute("href", "https://www.anthropic.com/legal/commercial-terms");
-
-  // Ohne den Block bleibt eine Seite ohne Verweis auf ihn: keine Sprungmarke, kein Text über den Abschnitt.
-  const ohneBlock = await seite.evaluate((main, titel) => {
-    const kopie = main.cloneNode(true) as HTMLElement;
-    for (const s of kopie.querySelectorAll("section")) if (s.querySelector("h2")?.textContent === titel) s.remove();
-    return { text: kopie.innerText, sprungmarken: kopie.querySelectorAll('a[href^="#"]').length, bloecke: kopie.querySelectorAll("section").length };
-  }, de["claude_abschnitt.titel"]);
-  expect(ohneBlock.bloecke).toBeGreaterThan(0);
-  expect(ohneBlock.sprungmarken).toBe(0);
-  expect(ohneBlock.text).not.toContain(de["claude_abschnitt.titel"]);
 });
 
 test("Impressum öffnet die Seite mit Betreiber und Kontakt wie im Mockup", async ({ person: { page } }) => {

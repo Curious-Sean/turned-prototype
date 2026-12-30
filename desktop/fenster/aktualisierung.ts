@@ -43,7 +43,7 @@ export interface Aktualisierer {
 export function aktualisierer(u: {
   daten: string;
   version: string;
-  system: "windows" | "mac";
+  system: "windows" | "mac" | "linux";
   prozessor: string;
   quelle: string;
   /** Für Tests. */
