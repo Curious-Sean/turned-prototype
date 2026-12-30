@@ -32,7 +32,10 @@ function Angebot(props: { mac: boolean; version: string }) {
   if (stand === "geholt") return <span className="wachsen">{t("aktualisierung.mac_weiter")}</span>;
   return (
     <>
-      <span className="wachsen">{t(stand === "fehler" ? "aktualisierung.fehler" : "aktualisierung.frage", { version: props.version })}</span>
+      <span className="wachsen">
+        {t(stand === "fehler" ? "aktualisierung.fehler" : "aktualisierung.frage", { version: props.version })}
+        {!props.mac && <small className="aktualisierung-ablauf">{t("aktualisierung.ablauf")}</small>}
+      </span>
       <button
         type="button"
         className="haupt klein-knopf"

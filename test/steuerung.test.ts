@@ -3,7 +3,7 @@ import type { Aufnahme } from "../scripts/aufnahme";
 import { anstehendesLernziel, denkstufeNachReglern, lernzieleImSchritt, steuern, type GestellteFrage, type Steuerlage } from "../src/server/steuerung";
 import { versucheLesen } from "../src/server/versuch";
 import { gespraechSchema, lernzielListeSchema, sessionSchema, startregler, type Regler, type SchrittEingabe } from "../src/shared/schemas";
-import { alleEreignisse, hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
+import { idAus, alleEreignisse, hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
 
 // Steuerung der Fragen, Ticket 18. Siehe 03-lernablauf.md, "Steuerung der Fragen", und 01-architektur.md, "Was der Code
 // dem Modell mitgibt", Zeile 4 "Zustand der Session". Die Messages-API ist durch Aufnahmen ersetzt.
@@ -108,10 +108,8 @@ function anfrage(umgebung: Umgebung, nr: number): string {
   return JSON.stringify(umgebung.api.anfragen[nr]);
 }
 
-async function personVon(umgebung: Umgebung, cookie: string): Promise<string> {
-  const sitzung = await umgebung.auth.api.getSession({ headers: new Headers({ cookie }) });
-  if (!sitzung) throw new Error("Keine Sitzung");
-  return sitzung.user.id;
+function personVon(umgebung: Umgebung, cookie: string): string {
+  return idAus(cookie);
 }
 
 describe("Untergrenzen pro Session", () => {
@@ -133,7 +131,7 @@ describe("Untergrenzen pro Session", () => {
 
     expect(anfrage(u, 3)).toContain("Untergrenze: Diese Lernzielfrage ist die erste Inhaltsfrage der Session.");
     expect(anfrage(u, 4)).toContain("Die Vorgabe verlangte eine Frage mit der Eigenschaft big_picture.");
-    const [, frage] = await versucheLesen(u.db, await personVon(u, cookie), id);
+    const [, frage] = await versucheLesen(u.db, personVon(u, cookie), id);
     expect(frage).toMatchObject({ eigenschaften: ["big_picture"], anlaeufe: 2, maengel: [] });
   });
 
@@ -183,7 +181,7 @@ describe("Untergrenzen pro Session", () => {
     expect(anfrage(u, 7)).toContain("Stelle die Frage auf der Denkstufe understand des Lernziels.");
     // Der Plan hat noch Schritte nach diesem, den Zeitpunkt wählt Turny.
     expect(anfrage(u, 7)).not.toContain("Untergrenze:");
-    const [, erste, , zweite] = await versucheLesen(u.db, await personVon(u, cookie), id);
+    const [, erste, , zweite] = await versucheLesen(u.db, personVon(u, cookie), id);
     expect(erste).toMatchObject({ lernziel: "L1", denkstufe: "remember" });
     expect(zweite).toMatchObject({ lernziel: "L2", denkstufe: "understand", eigenschaften: ["integrativ"], anlaeufe: 1 });
   });
@@ -213,7 +211,7 @@ describe("Untergrenzen pro Session", () => {
       "Untergrenze: Diese Lernzielfrage trägt die Eigenschaft integrativ oder transfer, denn die Lernzielgruppe ist die letzte des Plans.",
     );
     expect(anfrage(u, 8)).toContain("Die Vorgabe verlangte eine Frage mit der Eigenschaft integrativ oder transfer.");
-    const [, , , zweite] = await versucheLesen(u.db, await personVon(u, cookie), id);
+    const [, , , zweite] = await versucheLesen(u.db, personVon(u, cookie), id);
     expect(zweite).toMatchObject({ eigenschaften: ["integrativ", "transfer"], anlaeufe: 2, maengel: [] });
   });
 });

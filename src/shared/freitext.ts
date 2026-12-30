@@ -30,7 +30,7 @@ export function anfrageZerlegen(anfrage: string): Anfrage {
   };
 }
 
-/** Die ganze Anfrage ohne Anführungszeichen, für die Ranglisten der Dokumentsuche und für Jev. */
+/** Die ganze Anfrage ohne Anführungszeichen, für die Ranglisten der Dokumentsuche. */
 export function ohneAnfuehrungszeichen(a: Anfrage): string {
   return [a.frei, ...a.genau.map((p) => p.replace(/\s+/g, " ").trim())].filter((x) => x !== "").join(" ");
 }

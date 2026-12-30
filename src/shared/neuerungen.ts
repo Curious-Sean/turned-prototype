@@ -11,6 +11,22 @@ export interface Neuerung {
 
 export const NEUERUNGEN: Neuerung[] = [
   {
+    version: "0.8.0",
+    datum: "2026-12-30",
+    punkte: [
+      { de: "Turned öffnet ohne Benutzername und Passwort. Deine Lerndaten und Schlüssel bleiben.", en: "Turned opens without a username and password. Your study data and keys stay." },
+      { de: "Verwaltung und Entscheidungsmodelle wie Jev entfallen. Die Prüfungen übernimmt dein Sprachmodell.", en: "The administration and decision models such as Jev are gone. Your language model does the checks." },
+      { de: "Du fotografierst mit dem Handy eine Notiz, und das Foto erscheint in der Session. Der erste QR-Code braucht manchmal einige Minuten.", en: "You photograph a note with your phone, and the photo appears in the session. The first QR code sometimes takes a few minutes." },
+      { de: "Turny sucht für dich im Web nach Quellen oder liest eine Website. Das geht über Claude Code, ein ChatGPT-Abo oder Tavily.", en: "Turny searches the web for sources for you or reads a website. This works through Claude Code, a ChatGPT plan or Tavily." },
+      { de: "Turny schlägt auch in \"Neue Session\" Lernziele vor, aus den Dokumenten, die du wählst.", en: "Turny also suggests learning goals in \"New session\", from the documents you choose." },
+      { de: "Du siehst, wie weit das Hochladen ist, und brichst es jederzeit ab. Schliesst du Turned vorher, fragt es nach.", en: "You see how far an upload is and can cancel it at any time. If you close Turned before it is done, Turned asks first." },
+      { de: "Fragt Turny nach, ob du noch da bist, genügt ein Klick auf \"Ja, ich bin noch dran\". Klappst du den Computer zu, pausiert die Session.", en: "When Turny asks whether you are still there, one click on \"Yes, I'm still here\" is enough. When you close your laptop, the session pauses." },
+      { de: "Die Suche auf der Übersicht und der Themenseite findet mit einem Cohere-Schlüssel auch andere Wortlaute, sonst Stichwörter.", en: "With a Cohere key, the search on the overview and the topic page also finds different wordings, otherwise keywords." },
+      { de: "Beim Aktualisieren unter Windows zeigt ein Fenster den Fortschritt. Danach öffnet sich Turned von selbst.", en: "When updating on Windows, a window shows the progress. Turned then opens by itself." },
+      { de: "Freunde, Challenges und das Teilen von E-Learnings gibt es vorerst nicht. Sie stehen als \"Später\" da.", en: "Friends, challenges and sharing e-learnings are not available for now. They are marked \"Later\"." },
+    ],
+  },
+  {
     version: "0.7.0",
     datum: "2026-12-29",
     punkte: [

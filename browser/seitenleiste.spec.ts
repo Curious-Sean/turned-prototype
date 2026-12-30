@@ -93,31 +93,7 @@ test("Zweite Person sieht die Themen der ersten nicht", async ({ person: { page 
   await expect(nav.getByRole("button", { name: "Geheimes Thema" })).toHaveCount(0);
 });
 
-// Ticket 72: Der Eintrag "Feedback" öffnet das Feedback-Fenster mit Fehler, Wunsch und Sonstiges. Text allein reicht zum
-// Absenden. Die Meldung geht an den echten Server.
-test("Feedback in der Seitenleiste: Fenster mit Kategorien, Absenden mit Text allein, dann die Bestätigung", async ({
-  person: { page },
-}) => {
-  const nav = await leisteOeffnen(page);
-  await nav.getByRole("button", { name: de["leiste.feedback"] }).click();
-
-  const fenster = page.getByRole("dialog", { name: de["melden.titel.feedback"] });
-  for (const k of ["fehler", "wunsch", "sonstiges"] as const) {
-    await expect(fenster.getByRole("button", { name: de[`melden.kategorie.${k}`] })).toBeVisible();
-  }
-  await expect(fenster.getByRole("checkbox", { name: de["melden.kontext"] })).toBeChecked();
-  await expect(fenster.getByText(de["melden.kontext.feedback"])).toBeVisible();
-  const absenden = fenster.getByRole("button", { name: de["melden.absenden"] });
-  await expect(absenden).toBeDisabled();
-  await fenster.getByRole("textbox", { name: de["melden.freitext"] }).fill("Die Suche ist langsam.");
-  await expect(absenden).toBeEnabled();
-  await absenden.click();
-
-  await expect(fenster).toBeHidden();
-  await expect(page.getByRole("status").filter({ hasText: de["melden.danke"] })).toBeVisible();
-});
-
-test("Feedback geht auf Wunsch auch an die Entwicklung, scheitert es, bleibt der Text zum Kopieren (Ticket 663)", async ({ person: { page } }) => {
+test("Feedback geht an die Entwicklung, scheitert es, bleibt der Text zum Kopieren (Tickets 663 und 693)", async ({ person: { page } }) => {
   // Kein Test schickt etwas an turned.ch.
   const gesendet: { text: string }[] = [];
   await page.route("**/api/meldungen/entwicklung", (route) => {
@@ -127,10 +103,11 @@ test("Feedback geht auf Wunsch auch an die Entwicklung, scheitert es, bleibt der
   const nav = await leisteOeffnen(page);
   await nav.getByRole("button", { name: de["leiste.feedback"] }).click();
   const fenster = page.getByRole("dialog", { name: de["melden.titel.feedback"] });
+  for (const k of ["fehler", "wunsch", "sonstiges"] as const) {
+    await expect(fenster.getByRole("button", { name: de[`melden.kategorie.${k}`] })).toBeVisible();
+  }
+  await expect(fenster.getByRole("button", { name: de["melden.absenden"] })).toBeDisabled();
   await fenster.getByRole("textbox", { name: de["melden.freitext"] }).fill("Die Suche ist langsam.");
-  const wahl = fenster.getByRole("checkbox", { name: de["melden.entwicklung"] });
-  await expect(wahl).not.toBeChecked();
-  await wahl.check();
   const text = await fenster.locator(".meldefenster-text").innerText();
   expect(text).toContain("Die Suche ist langsam.");
   await bild(page, "663-meldefenster");

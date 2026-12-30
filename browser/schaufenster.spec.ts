@@ -200,7 +200,8 @@ async function demoDurchspielen(page: Page, app: FrameLocator, sprache: "de" | "
   for (const [name, oeffner] of [
     ["thema", app.locator(".themenkarte")],
     ["streak", app.locator(".streak-knopf")],
-    ["gemeinsam", app.getByRole("button", { name: buch["gemeinsam.oeffnen"] })],
+    // Ticket 698: In der App heisst der Knopf anders, das Schaufenster behält seinen Text.
+    ["gemeinsam", app.getByRole("button", { name: sprache === "de" ? "Gemeinsam lernen: Challenges und E-Learnings" : "Learn together: challenges and e-learnings" })],
   ] as const) {
     await oeffner.click();
     await expect(app.locator("main:not(.themenseite) > .start-spalten")).toHaveCount(0);
@@ -238,7 +239,7 @@ test("Die Landingpage steht ohne Wahl deutsch da, die Wahl gilt auch im Schaufen
   // Ticket 532: Der Text steht schon im Quelltext, bevor ein Skript läuft, und wechselt mit der Sprache.
   const quelltext = await (await page.request.get(`${webserver}index.html`)).text();
   expect(quelltext).toContain("<h1>Turned: Der KI-Tutor, der fragt statt antwortet</h1>");
-  expect(quelltext).toContain("Turned ist eine Lernplattform im Browser");
+  expect(quelltext).toContain("Turned ist ein Lernprogramm für deinen Computer");
   await page.goto(`${webserver}index.html`);
   await expect(page.locator("html")).toHaveAttribute("lang", "de");
   await page.getByRole("button", { name: "EN", exact: true }).click();
@@ -256,6 +257,7 @@ test("Die Landingpage steht ohne Wahl deutsch da, die Wahl gilt auch im Schaufen
 test("Durch die Tür geht es ohne Pause", async ({ page }) => {
   await page.goto(`${webserver}index.html`);
   const fassade = page.locator(".aussenSvg");
+  await expect(page.locator("#menueBtn")).toBeHidden();
   await page.locator('[data-ein="still"]').click();
   // Ticket 537: Die Kamera fährt schon, solange die Tür noch aufgeht. Vorher stand das Bild gut eine Sekunde still.
   await expect(fassade).not.toHaveAttribute("style", /scale\(1\.0000\)/, { timeout: 1800 });
@@ -272,8 +274,16 @@ for (const [geraet, viewport] of [
     const fremd = mithoeren(page, webserver);
     await page.goto(`${webserver}index.html?sprache=en`);
     await page.locator(".paket").click();
+    // Ticket 689: Über das Haus oben rechts geht es in jeden Stock.
+    await page.getByRole("button", { name: "Floors" }).click();
+    await expect(page.getByRole("button", { name: "Archive", exact: true })).toHaveAttribute("aria-current", "true");
+    await page.getByRole("button", { name: "Basement", exact: true }).click();
+    await expect(page.locator("#st3")).toBeInViewport({ ratio: 0.9 });
+    await expect(page.locator("#haus")).toBeHidden();
+    await page.getByRole("button", { name: "Floors" }).click();
+    await page.getByRole("button", { name: "Archive", exact: true }).click();
     const akte = page.getByRole("dialog");
-    await page.locator('[data-fach="1"]').click();
+    await page.locator('[data-fach="0"]').click();
     await expect(akte).toContainText("ChatGPT plan");
     await akte.getByRole("button", { name: "Close" }).click();
     await expect(akte).toHaveCount(0);
@@ -316,7 +326,7 @@ test("Die Landingpage bietet die Version an, die der Server nennt", async ({ pag
     await page.locator(".paket").click();
     await page.locator('[data-box="win"]').click();
     const akte = page.getByRole("dialog");
-    await expect(akte.locator(".stempel")).toContainText("7.8.9");
+    await expect(page.locator('[data-box="win"]')).toContainText("7.8.9");
     await expect(akte.getByRole("link", { name: "Herunterladen" })).toHaveAttribute("href", /\/v7\.8\.9\/Turned-Setup-7\.8\.9\.exe$/);
   } finally {
     neusteVersion = "";

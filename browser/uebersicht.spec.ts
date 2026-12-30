@@ -407,7 +407,7 @@ async function hinweiseEin(page: Page, gesehen: string[]) {
     if (localStorage.getItem("turned-hinweise") === null) localStorage.setItem("turned-hinweise", JSON.stringify(ids));
   }, gesehen);
 }
-const hinweis = (page: Page, id: "thema" | "wiederholen" | "filter" | "termin" | "ordner" | "elearning") =>
+const hinweis = (page: Page, id: "thema" | "wiederholen" | "filter" | "termin" | "ordner") =>
   page.getByRole("dialog", { name: de[`hinweis.${id}.titel`], exact: true });
 
 /** Der Hinweis steht bei beiden Breiten da, der Ring umrandet genau seine Stelle. Dann "Verstanden". */
@@ -461,7 +461,6 @@ test("die Hinweise der Übersicht erscheinen, wenn die Person die Funktion gebra
   await hinweisPruefen(page, "wiederholen", start(page).getByRole("listitem").first());
   await hinweisPruefen(page, "filter", start(page).locator(".liste-knoepfe"));
   await hinweisPruefen(page, "ordner", page.getByRole("button", { name: de["kopf.menue"] }));
-  await hinweisPruefen(page, "elearning", page.getByRole("button", { name: de["gemeinsam.oeffnen"] }));
 
   // Der Hinweis zu den Ordnern stimmt: Auch mit Themen legt die Seitenleiste den ersten Ordner an.
   await page.getByRole("button", { name: de["kopf.menue"] }).click();
@@ -497,7 +496,7 @@ test("tippt die Person, wartet der Hinweis 3 Sekunden, danach steht der Cursor w
 });
 
 // Ticket 258: Die Eingabe auf der Übersicht zeigt, was dazu passt. Der Server antwortet hier nachgestellt, die
-// Reihenfolge von Jev und der Stichwortsuche prüft `test/lernsuche.test.ts`.
+// Reihenfolge der Stichwortsuche prüft `test/lernsuche.test.ts`.
 test("die Eingabe zeigt passende Sessions und Kartendecks, das Passendste als „Empfohlen“, ein Klick öffnet die Session", async ({ person: { page } }) => {
   await page.setViewportSize({ width: 1280, height: 1000 });
   const antwort = await page.request.post("/api/sessions", {
@@ -507,7 +506,6 @@ test("die Eingabe zeigt passende Sessions und Kartendecks, das Passendste als �
   const { id } = sessionSchema.parse(await antwort.json());
   const anfragen: string[] = [];
   const ergebnis: Lernsuche = {
-    geordnetVon: "jev",
     treffer: [
       { art: "session", id, name: "Herzinsuffizienz verstehen", thema: "Kardiologie", status: "laeuft", karten: 4 },
       { art: "deck", id, name: "Herzinsuffizienz verstehen", thema: "Kardiologie", status: "laeuft", karten: 4 },
@@ -517,7 +515,7 @@ test("die Eingabe zeigt passende Sessions und Kartendecks, das Passendste als �
   await page.route("**/api/lernsuche?*", async (route) => {
     const q = new URL(route.request().url()).searchParams.get("q") ?? "";
     anfragen.push(q);
-    await route.fulfill({ json: q === "Quantenphysik" ? { geordnetVon: "jev", treffer: [] } : ergebnis });
+    await route.fulfill({ json: q === "Quantenphysik" ? { treffer: [] } : q === "Vulkane" ? { ...ergebnis, nurBedeutung: true } : ergebnis });
   });
 
   // Ticket 289: ein Suchfeld, kein Chat. An Turny geht nichts.
@@ -527,7 +525,7 @@ test("die Eingabe zeigt passende Sessions und Kartendecks, das Passendste als �
     await route.fulfill({ status: 200, contentType: "text/event-stream", body: "" });
   });
 
-  // Ticket 272, entschieden am 20.12.2026 vom Gründer: Tippen allein fragt Jev nicht, erst Enter oder "Senden".
+  // Ticket 272, entschieden am 20.12.2026 vom Gründer: Tippen allein sucht nicht, erst Enter oder "Senden".
   const feld = page.getByRole("searchbox", { name: de["lernsuche.feld"] });
   const senden = page.getByRole("search").getByRole("button", { name: de["lernsuche.suchen"], exact: true });
   await page.screenshot({ path: `${BILDER_289}/app-leer.png`, fullPage: true });
@@ -588,6 +586,12 @@ test("die Eingabe zeigt passende Sessions und Kartendecks, das Passendste als �
   await dialog.getByRole("button", { name: de["neues_thema.schliessen"], exact: true }).click();
   await expect(dialog).toBeHidden();
 
+  // Ticket 712: Passt nur die Bedeutung, empfiehlt die Liste nichts.
+  await feld.fill("Vulkane");
+  await feld.press("Enter");
+  await expect(treffer).toHaveCount(3);
+  await expect(liste).not.toContainText(de["lernsuche.empfohlen"]);
+
   // Das Deck fragt genau die Karten dieser Session ab.
   let gewaehlt: string | null = null;
   await page.route("**/api/wiederholen?*sets=*", async (route) => {
@@ -614,12 +618,29 @@ test("die Eingabe zeigt passende Sessions und Kartendecks, das Passendste als �
   await expect(page.getByRole("heading", { name: "Herzinsuffizienz verstehen", level: 1 })).toBeVisible();
 });
 
+// Ticket 697: Feld und "i" sagen, ob die Suche gerade nach Bedeutung findet.
+test("mit Cohere beschreiben Feld und „i“ die Suche nach Bedeutung, auf der Übersicht und der Themenseite", async ({ person: { page } }) => {
+  const name = "Kardiologie";
+  await page.request.post("/api/themen", { headers: { origin: new URL(page.url()).origin }, data: { name } });
+  await page.route("**/api/dienstschluessel", async (route) => {
+    const echt = (await (await route.fetch()).json()) as object;
+    await route.fulfill({ json: { ...echt, cohere: { endung: "abcd" } } });
+  });
+  await page.reload();
+  const info = page.locator(".lernfeld-zeile .info");
+  await expect(page.getByRole("searchbox", { name: de["lernsuche.feld_bedeutung"] })).toBeVisible();
+  await expect(info).toHaveAttribute("title", de["lernsuche.hinweis_bedeutung"]);
+  await kasten(page, de["start.themen"]).getByRole("button", { name: new RegExp(`^${name}`) }).first().click();
+  await expect(page.getByRole("searchbox", { name: de["lernsuche.feld_thema"] })).toBeVisible();
+  await expect(info).toHaveAttribute("title", de["lernsuche.hinweis_thema_bedeutung"]);
+});
+
 test("scheitert die Suche, steht genau eine Zeile unter dem Feld", async ({ person: { page } }) => {
   await page.setViewportSize({ width: 1280, height: 1000 });
   let scheitert = true;
   await page.route("**/api/lernsuche?*", async (route) => {
     if (scheitert) await route.fulfill({ status: 500, json: { code: "intern" } });
-    else await route.fulfill({ json: { geordnetVon: "stichwort", treffer: [] } satisfies Lernsuche });
+    else await route.fulfill({ json: { treffer: [] } satisfies Lernsuche });
   });
   const feld = page.getByRole("searchbox", { name: de["lernsuche.feld"] });
   await feld.fill("Herzschwäche");

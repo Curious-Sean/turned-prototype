@@ -5,15 +5,15 @@
 // Einbetten von rund 224 Seiten und je Frage zwei Suchen. Kein Sprachmodell: Bildbeschreibungen fehlen, also sind Fragen
 // der Art B ohne sie gemessen. Die Datenbank ist ein frischer Postgres, der danach verschwindet.
 // Ordner der PDFs: TURNED_WORKSPACE, Standard /workspace, darunter die Orte aus der Tabelle "Material" des Testsatzes.
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { appErstellen } from "../src/server/app";
-import { authErstellen } from "../src/server/auth";
 import { cohereErstellen, EMBEDDING_MODELL, RERANK_MODELL, type Bedeutung } from "../src/server/bedeutung";
 import { alsPerson, datenbankVerbinden } from "../src/server/db/client";
 import { migrieren } from "../src/server/db/migrieren";
+import { poolOeffnen } from "../src/server/db/pool";
 import { rollenFreischalten } from "../src/server/db/rollen";
 import { ablageImOrdner } from "../src/server/dokumente/ablage";
 import { einleserErstellen } from "../src/server/dokumente/einleser";
@@ -24,8 +24,8 @@ import { katalogAus, kopieLesen } from "../src/server/gateway/katalog";
 import { cohereSchluessel, umgebungLaden } from "../src/server/konfiguration";
 import { kontoAnlegen } from "../src/server/konto";
 import { suchen } from "../src/server/suche";
+import { MERKMAL_KOPF } from "../src/server/zugang";
 import { postgresStarten } from "./db/embedded";
-import { cookieAus } from "./http";
 import { testordnerAnlegen } from "./testablage";
 
 const schluessel = cohereSchluessel(umgebungLaden());
@@ -76,13 +76,12 @@ try {
   await migrieren(pg.url);
   const verbindungen = await rollenFreischalten(pg.url, randomBytes(32).toString("hex"));
   const db = datenbankVerbinden(verbindungen.app);
-  const anmeldung = authErstellen(verbindungen.auth, {
-    secret: randomBytes(32).toString("hex"),
-    baseURL: URSPRUNG,
-    vertrauteUrspruenge: [],
-  });
-  // Kein Sprachmodell: Das Kostenlimit 0 hält die Bildbeschreibung vor dem ersten Aufruf an.
-  const kostenlimit = kostenlimitAusDatenbank(db, { startwert: 0, zeitzone: "Europe/Zurich" });
+  const personen = poolOeffnen(verbindungen.auth);
+  const { personId } = await kontoAnlegen(personen.pool);
+  // Kein Sprachmodell: Das Wochenlimit 0 hält die Bildbeschreibung vor dem ersten Aufruf an.
+  await personen.pool.query("UPDATE person SET kostenlimit_dollar = 0");
+  const merkmal = randomBytes(32).toString("hex");
+  const kostenlimit = kostenlimitAusDatenbank(db, { zeitzone: "Europe/Zurich" });
   const gateway = gatewayErstellen({
     anbieter: "anthropic",
     modell: "claude-opus-5-5",
@@ -92,12 +91,15 @@ try {
     protokoll: verbrauchInDatenbank(db),
     kostenlimit,
   });
-  const bedeutung: Bedeutung = cohereErstellen({ schluessel });
+  const bedeutung: Bedeutung = cohereErstellen({ schluessel: () => Promise.resolve(schluessel) });
   const ablage = ablageImOrdner(ablageOrdner);
   const warteschlange = warteschlangeSofort(einleserErstellen({ db, ablage, guenstig: gateway, bedeutung }));
   const app = appErstellen({
     db,
-    auth: anmeldung.auth,
+    personen: personen.pool,
+    merkmal,
+    konto: () => Promise.resolve(personId),
+    vertrauteUrspruenge: [URSPRUNG],
     gateway,
     wochenkosten: kostenlimit.woche,
     dokumente: { ablage, warteschlange },
@@ -112,10 +114,9 @@ try {
     fundstellen: null,
     bedeutung,
   });
-  const anfrage = async (pfad: string, body: unknown, cookie?: string) => {
-    const headers = new Headers({ origin: URSPRUNG });
+  const anfrage = async (pfad: string, body: unknown) => {
+    const headers = new Headers({ origin: URSPRUNG, [MERKMAL_KOPF]: merkmal });
     if (!(body instanceof FormData)) headers.set("content-type", "application/json");
-    if (cookie) headers.set("cookie", cookie);
     return app.request(`${URSPRUNG}${pfad}`, {
       method: "POST",
       headers,
@@ -123,22 +124,15 @@ try {
     });
   };
 
-  const passwort = `start-${randomUUID()}`;
-  const { personId } = await kontoAnlegen(anmeldung.auth, { benutzername: "messung", startpasswort: passwort });
-  const cookie = cookieAus(await anfrage("/api/auth/sign-in/username", { username: "messung", password: passwort }));
-  await anfrage(
-    "/api/erster-login",
-    { neuesPasswort: randomUUID(), sprache: "de", zustimmungen: { nutzungsbedingungen: true, datenschutz: true } },
-    cookie,
-  );
-  const thema = z.object({ id: z.uuid() }).parse(await (await anfrage("/api/themen", { name: "ORL" }, cookie)).json());
+  await anfrage("/api/zustimmungen", { sprache: "de", arten: ["nutzungsbedingungen", "datenschutz"] });
+  const thema = z.object({ id: z.uuid() }).parse(await (await anfrage("/api/themen", { name: "ORL" })).json());
 
   const kurzVon = new Map<string, string>();
   for (const m of material) {
     const formular = new FormData();
     formular.set("datei", new File([new Uint8Array(readFileSync(m.pfad))], m.pfad.split("/").at(-1) ?? "x.pdf"));
     formular.set("nichtVertraulich", "true");
-    const antwort = await anfrage(`/api/themen/${thema.id}/dokumente`, formular, cookie);
+    const antwort = await anfrage(`/api/themen/${thema.id}/dokumente`, formular);
     if (antwort.status !== 201) throw new Error(`Upload von ${m.pfad} gab ${String(antwort.status)}`);
     kurzVon.set(z.object({ id: z.uuid() }).parse(await antwort.json()).id, m.kurz);
     console.log(`Eingelesen und eingebettet: ${m.kurz}`);
@@ -180,7 +174,7 @@ try {
   }
   const verfehlt = gemessen.filter((f) => !treffer[varianten[2].name]?.get(f.nr)).map((f) => f.nr);
   console.log(`\nMit Embeddings und Reranker nicht unter den ersten fünf: Fragen ${verfehlt.join(", ") || "keine"}`);
-  await Promise.all([db.schliessen(), anmeldung.schliessen()]);
+  await Promise.all([db.schliessen(), personen.schliessen()]);
 } finally {
   await pg.stoppen();
   rmSync(verzeichnis, { recursive: true, force: true });

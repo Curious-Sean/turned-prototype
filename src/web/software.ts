@@ -23,13 +23,13 @@ export const SOFTWARE = [
   { paket: "@resvg/resvg-wasm", lizenz: "MPL-2.0" },
   { paket: "abcjs", lizenz: "MIT" },
   { paket: "ai", lizenz: "Apache-2.0" },
-  { paket: "better-auth", lizenz: "MIT" },
   { paket: "chess.js", lizenz: "BSD-2-Clause" },
   { paket: "drizzle-orm", lizenz: "Apache-2.0" },
   { paket: "hono", lizenz: "MIT" },
   { paket: "jose", lizenz: "MIT" },
   { paket: "katex", lizenz: "MIT" },
   { paket: "node-tikzjax", lizenz: "LPPL-1.3c" },
+  { paket: "parse5", lizenz: "MIT" },
   { paket: "pdfjs-dist", lizenz: "Apache-2.0" },
   { paket: "pele", lizenz: "MIT" },
   { paket: "pg", lizenz: "MIT" },
@@ -43,8 +43,11 @@ export const SOFTWARE = [
   { paket: "zod", lizenz: "MIT" },
 ] as const satisfies readonly { paket: string; lizenz: Lizenz }[];
 
-/** Ticket 602: was turned mitliefert, ohne dass es ein Paket ist. `diagram-design`: die Zeichenregeln in diagramm-anleitung.ts. */
-export const VORLAGEN = [{ paket: "diagram-design", lizenz: "MIT" }] as const satisfies readonly { paket: string; lizenz: Lizenz }[];
+/**
+ * Ticket 602: was turned mitliefert, ohne dass es ein Paket ist. `diagram-design`: die Zeichenregeln in diagramm-anleitung.ts.
+ * `cloudflared`: das Programm für "Foto vom Handy" in der Desktop-App (Ticket 694).
+ */
+export const VORLAGEN = [{ paket: "diagram-design", lizenz: "MIT" }, { paket: "cloudflared", lizenz: "Apache-2.0" }] as const satisfies readonly { paket: string; lizenz: Lizenz }[];
 
 export type Lizenz = "MIT" | "Apache-2.0" | "MPL-2.0" | "LPPL-1.3c" | "BSD-2-Clause";
 

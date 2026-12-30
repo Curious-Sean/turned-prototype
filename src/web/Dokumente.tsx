@@ -1,8 +1,9 @@
-import { useEffect, useState, type DragEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
 import { zeitstempelformatSchema, zeitstempelPositionSchema, type Dokument, type Dokumentart, type DokumentHochgeladen } from "../shared/schemas";
 import type { Schluessel } from "../shared/woerterbuch";
 import { useStand } from "./aenderungen";
-import { dokumentEinordnen, dokumentHochladen, probePdfsHinzufuegen, dokumenteLaden, ordnerAnlegen, type Ergebnis, type TranskriptAngabe } from "./api";
+import { ABGEBROCHEN, useHochladen, type Hochladezahl } from "./hintergrund";
+import { dokumentEinordnen, dokumentHochladen, fundHinzufuegen, probePdfsHinzufuegen, dokumenteLaden, ordnerAnlegen, type Ergebnis, type TranskriptAngabe } from "./api";
 import { ausGezogenem, ausOrdnerwahl, einzelneDatei, seitenzahl, type Auswahl } from "./hochladeauswahl";
 import { DokumentLoeschen } from "./DokumentLoeschen";
 import { useT } from "./sprache";
@@ -13,6 +14,7 @@ import { Seitenwahl } from "./Seitenwahl";
 import { Fehlermeldung } from "./Meldefenster";
 import { Icon, type IconName } from "./Icon";
 import { DialogHintergrund } from "./DialogHintergrund";
+import { AusDemWeb, Dokumentreiterzeile, useEvidenzSuche, useHinzufuegenName, type EvidenzVorgabe, type Fund } from "./ExterneEvidenz";
 
 /** Bis zu so vielen Seiten geht ein Dokument ganz in den Kontext, darüber sucht Turny darin (01-architektur.md). */
 const GANZ_IM_KONTEXT = 30;
@@ -43,6 +45,7 @@ export function hochladenMeldung(
   ergebnis: Ergebnis<DokumentHochgeladen>,
   t: (s: Schluessel, werte?: Record<string, string>) => string,
 ): string {
+  if (ergebnis === ABGEBROCHEN) return t("upload.abgebrochen_eine");
   if (!ergebnis.ok) {
     const schluessel = ergebnis.code ? FEHLER[ergebnis.code] : undefined;
     return t(schluessel ?? "fehler.allgemein");
@@ -58,7 +61,7 @@ export function hochladenMeldung(
  * Datei selbst behebt. Nur dann trägt die Einblendung den Knopf "Melden".
  */
 export function hochladenStoerung(ergebnis: Ergebnis<DokumentHochgeladen>): boolean {
-  return !ergebnis.ok && !(ergebnis.code && FEHLER[ergebnis.code]);
+  return !ergebnis.ok && ergebnis !== ABGEBROCHEN && !(ergebnis.code && FEHLER[ergebnis.code]);
 }
 
 /**
@@ -74,7 +77,8 @@ export function hochladenMeldungen(
   if (ergebnisse.length === 1 && erstes) return { text: hochladenMeldung(erstes, t), stoerung };
   const fehler = ergebnisse.find((e) => !e.ok);
   const text = t("upload.ordner.fertig", { n: String(ergebnisse.filter((e) => e.ok).length), von: String(ergebnisse.length) });
-  return { text: fehler ? `${text}. ${hochladenMeldung(fehler, t)}` : text, stoerung };
+  const grund = fehler === ABGEBROCHEN ? t("upload.abgebrochen") : fehler && hochladenMeldung(fehler, t);
+  return { text: grund ? `${text}. ${grund}` : text, stoerung };
 }
 
 /** Die hochgeladenen Dokumente aus den Ergebnissen eines Dialogs. */
@@ -307,11 +311,32 @@ export async function ausschnittBilden(
   }
 }
 
+/** Ticket 704: wie viele Dateien schon oben sind. Ticket 707: Abbrechen geht immer und trifft auch die laufende Datei. */
+export function HochladenStand(props: { zahl: Hochladezahl; abbrechen: () => void }) {
+  const t = useT();
+  const { n, von } = props.zahl;
+  const text = t("upload.laeuft", { n: String(n), von: String(von) });
+  return (
+    <div className="wartehinweis">
+      <span role="status">{text}</span>
+      <progress className="claudecode-fortschritt" value={n} max={von} aria-label={text} />
+      <div className="wartehinweis-ende">
+        <span className="leise klein">{t("upload.fenster_schliessen")}</span>
+        <button type="button" className="neben klein-knopf" onClick={props.abbrechen}>
+          {t("hintergrund.abbrechen")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /**
  * Dialog "Dokument hinzufügen". "Hochladen" geht erst mit Datei und Häkchen. Lädt ins Thema `themaId` und gibt die
  * Ergebnisse an `fertig`, je hochgeladene Datei eines. Die Themenseite und "Neue Session" (Ticket 60) öffnen ihn.
  * Ticket 395: Ein Ordner geht flach ins Thema oder in die Session. Mit `ordnerstruktur` legt der Dialog die Ordner des
- * gewählten Ordners in der Seitenleiste an und die Dokumente hinein.
+ * gewählten Ordners in der Seitenleiste an und die Dokumente hinein. Ticket 704: Schliessen bricht nichts ab, `fertig`
+ * kommt auch danach. Nach einem Upload schliesst der Dialog sich selbst. Ticket 709: Der Reiter "Aus dem Web" gibt jeden
+ * hinzugefügten Fund einzeln an `fertig`, der Dialog bleibt dabei offen.
  */
 export function HochladenDialog(props: {
   /** Null: ohne Thema, aus "Neue Session" bei Thema "Keine" (Ticket 68). */
@@ -320,6 +345,10 @@ export function HochladenDialog(props: {
   ordnerstruktur?: boolean;
   /** Ticket 681: bietet auch die Beispiel-PDFs zum Brotbacken an. */
   beispiele?: boolean;
+  /** Ticket 709: die laufende Session, aus der die Person sucht. Ihre Kosten zählen zu ihr. */
+  sessionId?: string;
+  /** Ticket 709: öffnet den Reiter "Aus dem Web", ausgefüllt. */
+  vorgabe?: EvidenzVorgabe | undefined;
   schliessen: () => void;
   fertig: (ergebnisse: Ergebnis<DokumentHochgeladen>[]) => void;
 }) {
@@ -332,6 +361,20 @@ export function HochladenDialog(props: {
   const [seitentext, setSeitentext] = useState("");
   const [nichtVertraulich, setNichtVertraulich] = useState(false);
   const [sendet, setSendet] = useState(false);
+  const upload = useHochladen();
+  const suche = useEvidenzSuche({
+    aktiv: true,
+    ort: { themaId: props.themaId, ...(props.sessionId === undefined ? {} : { sessionId: props.sessionId }) },
+    vorgabe: props.vorgabe,
+  });
+  const imWeb = suche.reiter === "web";
+  const montiert = useRef(true);
+  useEffect(() => {
+    montiert.current = true;
+    return () => {
+      montiert.current = false;
+    };
+  }, []);
   /** Warum der Dialog den Upload vor dem Senden abgelehnt hat, etwa eine Seite, die es im PDF nicht gibt. */
   const [abgelehnt, setAbgelehnt] = useState<string | null>(null);
   /** Nur .txt und .md lassen sich als Transkript angeben. */
@@ -342,6 +385,13 @@ export function HochladenDialog(props: {
   // Die Beispiel-PDFs kommen von Turned. Das Häkchen braucht es nur für eigene Dateien.
   const bereit = (eigene ? nichtVertraulich : probe) && !sendet && angabeVollstaendig(textdatei ? transkript : null);
 
+  /** Schliesst nach Erfolg den Dialog, aber keinen, den die Person inzwischen neu geöffnet hat. */
+  function zuEnde(ergebnisse: Ergebnis<DokumentHochgeladen>[]) {
+    setSendet(false);
+    if (montiert.current && hochgeladen(ergebnisse).length > 0) props.schliessen();
+    props.fertig(ergebnisse);
+  }
+
   async function beispieleHinzufuegen(): Promise<Ergebnis<DokumentHochgeladen>[]> {
     if (!probe) return [];
     const e = await probePdfsHinzufuegen(props.themaId);
@@ -351,7 +401,7 @@ export function HochladenDialog(props: {
   /** Ticket 395: lädt die Dateien eines Ordners nacheinander hoch. Ordner entstehen erst mit ihrem ersten Dokument. */
   async function ordnerHochladen(gewaehlt: Auswahl) {
     setSendet(true);
-    const ergebnisse = await beispieleHinzufuegen();
+    const beispiele = await beispieleHinzufuegen();
     /** Angelegte Ordner nach ihrem Pfad, etwa "Skripte/Teil 2". */
     const angelegt = new Map<string, string>();
     async function ordnerFuer(pfad: string[]): Promise<string | null> {
@@ -369,17 +419,17 @@ export function HochladenDialog(props: {
       }
       return oben;
     }
-    for (const { datei: d, ordner } of gewaehlt.dateien) {
-      const ergebnis = await dokumentHochladen(props.themaId, d, true);
-      ergebnisse.push(ergebnis);
+    const ergebnisse = await upload.starten(props.themaId, gewaehlt.dateien.length, async (i, signal) => {
+      const { datei: d, ordner } = gewaehlt.dateien[i] as Auswahl["dateien"][number];
+      const ergebnis = await dokumentHochladen(props.themaId, d, true, null, null, signal);
       if (ergebnis.ok && props.ordnerstruktur && ordner.length > 0) {
         // Scheitert ein Ordner, bleibt das Dokument unter "Nicht zugeordnet".
         const ordnerId = await ordnerFuer(ordner);
         if (ordnerId) await dokumentEinordnen(ergebnis.wert.id, { ordnerId });
       }
-    }
-    setSendet(false);
-    props.fertig(ergebnisse);
+      return ergebnis;
+    });
+    zuEnde([...beispiele, ...ergebnisse]);
   }
 
   async function hochladen() {
@@ -390,9 +440,7 @@ export function HochladenDialog(props: {
     if (!bereit) return;
     setSendet(true);
     if (!datei) {
-      const ergebnisse = await beispieleHinzufuegen();
-      setSendet(false);
-      props.fertig(ergebnisse);
+      zuEnde(await beispieleHinzufuegen());
       return;
     }
     setAbgelehnt(null);
@@ -403,51 +451,69 @@ export function HochladenDialog(props: {
       return;
     }
     const beispiele = await beispieleHinzufuegen();
-    const ergebnis = await dokumentHochladen(props.themaId, geschnitten.datei, true, textdatei ? transkript : null, geschnitten.ausschnitt);
-    setSendet(false);
-    props.fertig([...beispiele, ergebnis]);
+    const ergebnisse = await upload.starten(props.themaId, 1, (_, signal) =>
+      dokumentHochladen(props.themaId, geschnitten.datei, true, textdatei ? transkript : null, geschnitten.ausschnitt, signal),
+    );
+    zuEnde([...beispiele, ...ergebnisse]);
+  }
+
+  async function ausDemWeb(fund: Fund): Promise<string | null> {
+    const e = await fundHinzufuegen(props.themaId, fund);
+    if (!e.ok) return hochladenMeldung(e, t);
+    props.fertig([e]);
+    return null;
   }
 
   return (
     <DialogHintergrund>
-      <div className="dialog schmal" role="dialog" aria-modal="true" aria-labelledby="upload-titel">
+      <div className={imWeb && suche.evidenz ? "dialog" : "dialog schmal"} role="dialog" aria-modal="true" aria-labelledby="upload-titel">
         <div className="dialog-kopf">
           <h3 id="upload-titel">{t("upload.titel")}</h3>
           <button type="button" className="symbol" onClick={props.schliessen} aria-label={t("upload.schliessen")}>
             <Icon name="close" groesse={18} />
           </button>
         </div>
-        <span className="erklaerung">{t("upload.erklaerung")}</span>
-        <DateiWahl
-          auswahl={auswahl}
-          waehlen={(neu) => {
-            setAuswahl(neu);
-            setSeitentext("");
-            setAbgelehnt(null);
-          }}
-        />
-        {pdf && <Seitenwahl datei={datei} text={seitentext} aendern={setSeitentext} />}
-        {textdatei && <TranskriptWahl angabe={transkript} aendern={setTranskript} />}
-        {(eigene || !probe) && <NichtVertraulich an={nichtVertraulich} aendern={setNichtVertraulich} />}
-        {props.beispiele && <ProbePdfWahl an={probe} aendern={setProbe} />}
-        {abgelehnt && (
-          <p className="fehler" role="alert">
-            {abgelehnt}
-          </p>
+        {suche.zugang && <Dokumentreiterzeile reiter={suche.reiter} waehlen={suche.setReiter} />}
+        {imWeb && <AusDemWeb suche={suche} hinzufuegen={ausDemWeb} />}
+        {!imWeb && upload.zahl && <HochladenStand zahl={upload.zahl} abbrechen={upload.abbrechen} />}
+        {!imWeb && !upload.zahl && (
+          <>
+            <span className="erklaerung">{t("upload.erklaerung")}</span>
+            <DateiWahl
+              auswahl={auswahl}
+              waehlen={(neu) => {
+                setAuswahl(neu);
+                setSeitentext("");
+                setAbgelehnt(null);
+              }}
+            />
+            {pdf && <Seitenwahl datei={datei} text={seitentext} aendern={setSeitentext} />}
+            {textdatei && <TranskriptWahl angabe={transkript} aendern={setTranskript} />}
+            {(eigene || !probe) && <NichtVertraulich an={nichtVertraulich} aendern={setNichtVertraulich} />}
+            {props.beispiele && <ProbePdfWahl an={probe} aendern={setProbe} />}
+            {abgelehnt && (
+              <p className="fehler" role="alert">
+                {abgelehnt}
+              </p>
+            )}
+          </>
         )}
-        <div className="dialog-fuss rechts">
-          <button type="button" className="neben" onClick={props.schliessen}>
-            {t("upload.abbrechen")}
-          </button>
-          <button
-            type="button"
-            className="haupt"
-            disabled={!bereit}
-            onClick={() => void hochladen()}
-          >
-            {t("upload.hochladen")}
-          </button>
-        </div>
+        {imWeb ? (
+          <div className="dialog-fuss rechts">
+            <button type="button" className="haupt" onClick={props.schliessen}>
+              {t("evidenz.fertig")}
+            </button>
+          </div>
+        ) : (
+          <div className="dialog-fuss rechts">
+            <button type="button" className="neben" onClick={props.schliessen}>
+              {t(upload.zahl ? "upload.schliessen" : "upload.abbrechen")}
+            </button>
+            <button type="button" className="haupt" disabled={!bereit} onClick={() => void hochladen()}>
+              {t("upload.hochladen")}
+            </button>
+          </div>
+        )}
       </div>
     </DialogHintergrund>
   );
@@ -463,14 +529,9 @@ export function lesbar(d: Dokument): boolean {
   return d.status === "bereit" || (d.status === "ohne_textschicht" && d.art === "pdf");
 }
 
-/**
- * Abschnitt "Dokumente" der Themenseite: Liste mit Art, Seitenzahl und Stand des Einlesens, dazu das Plus zum Hochladen (Ticket 570).
- * Klick auf den Namen öffnet das Dokument.
- */
-export function Dokumente(props: { themaId: string; melden: (text: string, stoerung?: boolean) => void; oeffnen: (d: Dokument) => void }) {
-  const t = useT();
+/** Die Dokumente eines Themas, null bis zum ersten Laden. Fragt alle 2 s nach, solange eines eingelesen wird. */
+export function useThemaDokumente(themaId: string): { liste: Dokument[] | null; neuLaden: () => void } {
   const [liste, setListe] = useState<Dokument[] | null>(null);
-  const [dialogOffen, setDialogOffen] = useState(false);
   const [stand, setStand] = useState(0);
   /** Etwa ein Dokument, das die Person in der Seitenleiste diesem Thema zuordnet. */
   const quellenstand = useStand("quellen");
@@ -478,15 +539,14 @@ export function Dokumente(props: { themaId: string; melden: (text: string, stoer
 
   useEffect(() => {
     let aktuell = true;
-    void dokumenteLaden(props.themaId).then((ergebnis) => {
+    void dokumenteLaden(themaId).then((ergebnis) => {
       if (aktuell && ergebnis.ok) setListe(ergebnis.wert);
     });
     return () => {
       aktuell = false;
     };
-  }, [props.themaId, stand, quellenstand]);
+  }, [themaId, stand, quellenstand]);
 
-  // Solange ein Dokument eingelesen wird, fragt die Liste alle 2 s nach.
   useEffect(() => {
     if (!liestEin) return;
     const zeit = setTimeout(() => {
@@ -497,6 +557,24 @@ export function Dokumente(props: { themaId: string; melden: (text: string, stoer
     };
   }, [liestEin, liste]);
 
+  return {
+    liste,
+    neuLaden: () => {
+      setStand((s) => s + 1);
+    },
+  };
+}
+
+/**
+ * Abschnitt "Dokumente" der Themenseite: Liste mit Art, Seitenzahl und Stand des Einlesens, dazu das Plus zum Hochladen (Ticket 570).
+ * Klick auf den Namen öffnet das Dokument.
+ */
+export function Dokumente(props: { themaId: string; melden: (text: string, stoerung?: boolean) => void; oeffnen: (d: Dokument) => void }) {
+  const t = useT();
+  const { liste, neuLaden } = useThemaDokumente(props.themaId);
+  const [dialogOffen, setDialogOffen] = useState(false);
+  const hinzufuegenName = t(useHinzufuegenName("start.erstellen.dokument"));
+
   return (
     <section className="flaeche" aria-labelledby="dokumente-titel">
       <div className="flaeche-titel">
@@ -506,8 +584,8 @@ export function Dokumente(props: { themaId: string; melden: (text: string, stoer
         <button
           type="button"
           className="kasten-plus"
-          title={t("start.erstellen.dokument")}
-          aria-label={t("start.erstellen.dokument")}
+          title={hinzufuegenName}
+          aria-label={hinzufuegenName}
           onClick={() => {
             setDialogOffen(true);
           }}
@@ -516,7 +594,7 @@ export function Dokumente(props: { themaId: string; melden: (text: string, stoer
         </button>
       </div>
       {liste?.length === 0 && <span className="leise klein">{t("dokumente.keine")}</span>}
-      <ul className="dokumente">
+      <ul className="dokumente loeschen-bei-maus">
         {(liste ?? []).map((d) => (
           <li key={d.id}>
             <div className="dokument-zeile">
@@ -543,7 +621,7 @@ export function Dokumente(props: { themaId: string; melden: (text: string, stoer
                 dateiname={d.dateiname}
                 geloescht={(ok) => {
                   props.melden(ok ? t("leiste.nicht_zugeordnet.geloescht", { name: d.dateiname }) : t("fehler.allgemein"), !ok);
-                  setStand((s) => s + 1);
+                  neuLaden();
                 }}
               />
             </div>
@@ -569,9 +647,7 @@ export function Dokumente(props: { themaId: string; melden: (text: string, stoer
           fertig={(ergebnisse) => {
             const meldung = hochladenMeldungen(ergebnisse, t);
             props.melden(meldung.text, meldung.stoerung);
-            if (hochgeladen(ergebnisse).length === 0) return;
-            setDialogOffen(false);
-            setStand((s) => s + 1);
+            if (hochgeladen(ergebnisse).length > 0) neuLaden();
           }}
         />
       )}

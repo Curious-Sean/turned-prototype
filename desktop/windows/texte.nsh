@@ -22,6 +22,8 @@
 
   !insertmacro turnedText turnedLaeuftTitel "Turned wird installiert" "Installing Turned"
   !insertmacro turnedText turnedLaeuftText "Das dauert ein bis zwei Minuten." "This takes a minute or two."
+  !insertmacro turnedText turnedAktualisierenTitel "Turned wird aktualisiert" "Updating Turned"
+  !insertmacro turnedText turnedAktualisierenText "Das dauert ein bis zwei Minuten. Turned öffnet sich danach von selbst." "This takes a minute or two. Turned opens by itself afterwards."
 
   !insertmacro turnedText turnedFehlerPfad "Gib einen ganzen Pfad an, zum Beispiel D:\Programme." "Enter a full path, for example D:\Programs."
   !insertmacro turnedText turnedFehlerLang "Dieser Pfad ist zu lang für Windows. Wähl einen Ordner mit kürzerem Pfad." "This path is too long for Windows. Choose a folder with a shorter path."

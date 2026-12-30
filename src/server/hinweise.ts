@@ -15,8 +15,8 @@ export interface Glied {
   /** Die Frage fragte nach einem ihrer Punkte nicht (Ticket 89, "Frage zu eng"). */
   zuEng?: boolean;
   /**
-   * Jevs Urteil, ob diese Schleifenantwort Fortschritt brachte (Ticket 20). Fehlt es, etwa unter der Schwelle, leitet
-   * der Code den Fortschritt aus den Urteilen pro Punkt ab.
+   * Ein gespeichertes Urteil von Jev aus der Zeit vor Ticket 693, ob diese Schleifenantwort Fortschritt brachte. Sonst
+   * leitet der Code den Fortschritt aus den Urteilen pro Punkt ab.
    */
   fortschritt?: boolean;
   /**
@@ -44,7 +44,7 @@ const BEI_LUECKE: readonly HinweisKategorie[] = ["spiegeln", "eingrenzen", "anke
 
 /**
  * Fortschritt heisst: Ein Bewertungspunkt, der vorher fehlte oder falsch war, ist jetzt vorhanden. Vor der ersten
- * Antwort war jeder Punkt offen. Hat Jev geurteilt, gilt sein Urteil.
+ * Antwort war jeder Punkt offen. Ein gespeichertes Urteil von Jev gilt weiter.
  */
 function fortschritt(vorher: Map<string, Urteil | null>, g: Glied): boolean {
   if (g.fortschritt !== undefined) return g.fortschritt;

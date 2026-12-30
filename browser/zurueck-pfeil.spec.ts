@@ -1,8 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, hochladenBisBereit, leisteOeffnen, test } from "./fixtures";
 
-// Ticket 565: Der Pfeil zurück steht im Kästchen links vom Titel. Am Handy bricht der Titel daneben um, der Pfeil
-// bleibt oben links.
+// Der Weg zurück steht als kleine Zeile über dem Titel. Am Handy bricht der Titel darunter um, der Pfeil bleibt oben links.
 
 const THEMA = "Herzinsuffizienz und ihre Folgen im hohen Alter";
 const DATEI = "Vorlesung_Kardiologie_Herzinsuffizienz_Diagnostik_und_Therapie_2026.txt";
@@ -13,10 +12,10 @@ async function pfeilObenLinks(page: Page, pfeil: Locator, titel: string) {
   const p = await pfeil.boundingBox();
   const t = await text.boundingBox();
   if (!p || !t) throw new Error("Pfeil oder Titel fehlt");
-  // Der Titel ist mehrzeilig, steht rechts vom Pfeil und beginnt auf dessen Höhe, ohne aus dem Bild zu ragen.
+  // Der Titel ist mehrzeilig, steht unter dem Pfeil und ragt nicht aus dem Bild.
   expect(t.height).toBeGreaterThan(p.height * 1.5);
-  expect(t.x).toBeGreaterThanOrEqual(p.x + p.width);
-  expect(Math.abs(t.y - p.y)).toBeLessThan(10);
+  expect(p.x).toBeLessThan(40);
+  expect(t.y).toBeGreaterThanOrEqual(p.y + p.height);
   expect(t.x + t.width).toBeLessThanOrEqual(360);
 }
 

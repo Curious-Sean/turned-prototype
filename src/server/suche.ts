@@ -391,9 +391,9 @@ async function neuOrdnen(
 
 /**
  * Stand der Suche nach Bedeutung im Suchbereich: "wird_vorbereitet", solange ein eingelesenes Dokument dort noch keine
- * Abschnitte hat. Ohne `bedeutung` "aus". Mit `personId` zählt ihr eigener Cohere-Schlüssel (Ticket 332).
+ * Abschnitte hat. Ohne `bedeutung` "aus". Es zählt der Cohere-Schlüssel der Person (Ticket 332).
  */
-export async function bedeutungsstand(tx: AppDb, bereich: Suchbereich, bedeutung: Bedeutung | null, personId?: string): Promise<Bedeutungsstand> {
+export async function bedeutungsstand(tx: AppDb, bereich: Suchbereich, bedeutung: Bedeutung | null, personId: string): Promise<Bedeutungsstand> {
   if (bedeutung === null || !(await bedeutung.eingerichtet(personId))) return "aus";
   if (bereich.dokumentIds?.length === 0) return "bereit";
   const ergebnis = await tx.execute<{ offen: boolean }>(sql`

@@ -112,6 +112,8 @@ export function dokumentRouten({
         if (!(await besitzerVorhanden(tx, besitzer))) return "nicht_gefunden";
         const [p] = await tx.select({ sprache: person.sprache }).from(person).where(eq(person.id, personId));
         const sprache = p?.sprache ?? "de";
+        // Ticket 707: Die Person hat abgebrochen, während der Server die Datei las. Dann entsteht kein Dokument.
+        if (c.req.raw.signal.aborted) return "ungueltige_eingabe";
         await zustimmungenSpeichern(tx, personId, ["nicht_vertraulich"], sprache);
 
         const [neu] = await tx

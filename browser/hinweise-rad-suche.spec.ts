@@ -4,7 +4,7 @@ import { de, expect, leisteOeffnen, test } from "./fixtures";
 // Ticket 564, entschieden am 27.12.2026 vom Gründer: Hinweise zum Glücksrad und zu den beiden Suchfeldern
 // (04-oberflaeche.md, "Demo und Hinweise").
 
-const ANDERE = ["thema", "lernziele", "plan", "session", "antwort", "beleg", "abschliessen", "wiederholen", "gross", "filter", "termin", "ordner", "elearning"];
+const ANDERE = ["thema", "lernziele", "plan", "session", "antwort", "beleg", "abschliessen", "wiederholen", "gross", "filter", "termin", "ordner"];
 
 /** Hinweise an, alle ausser denen aus Ticket 564 schon gesehen. Die Fixture schaltet sie bei jedem Laden ab. */
 async function nurNeueHinweise(page: Page) {

@@ -1,23 +1,10 @@
 import type { Partiewahl, Schachzug } from "../shared/schach-formen";
 import { schachAntwortSchema, type SchachAntwort, type SchachkarteEingabe } from "../shared/schemas";
 import { betreiberAntwortSchema, type BetreiberAntwort } from "../shared/betreiber";
-import { kontenSchema, startpasswortSchema, type Konten, type KontoAendern, type KontoAnlegen, type Startpasswort } from "../shared/schemas";
 import { z } from "zod";
 import {
   abrufantwortSchema,
   type Abrufantwort,
-  meldungenSchema,
-  beispieldokumentSchema,
-  bildkriteriumVorschlagSchema,
-  type Beispieldokument,
-  type Beispielseite,
-  type BildkriteriumVorschlag,
-  meldungLeserSchema,
-  meldungVorschauSchema,
-  type MeldungLeser,
-  type MeldungVorschau,
-  type Meldung,
-  type MeldungEingabe,
   type MeldungEntwicklung,
   lernzielSchema,
   themenplanSchema,
@@ -33,7 +20,6 @@ import {
   schaltplanSchema,
   type Schaltplan,
   type Diagramm,
-  type KontoLoeschen,
   type TurnedZuruecksetzen,
   type BefindenEingabe,
   type ZwischenfrageAntwortEingabe,
@@ -49,14 +35,17 @@ import {
   skizzeSchema,
   mikrofonSchema,
   umschriftSchema,
-  websucheSchema,
+  evidenzDokumentSchema,
+  evidenzSchema,
+  evidenzStandSchema,
   websucheVorschlagSchema,
   type MikrofonAendern,
   type MikrofonStand,
   type Umschrift,
-  type Webfund,
-  type Websuche,
-  type WebsucheAnfrage,
+  type Evidenz,
+  type EvidenzAnfrage,
+  type EvidenzHinzufuegen,
+  type EvidenzStand,
   type WebsucheVorschlag,
   inhaltEintragSchema,
   planungSchema,
@@ -133,7 +122,6 @@ import {
   vorbildSchema,
   vorbilderSchema,
   einladungSchema,
-  einladungVorschauSchema,
   freundSchema,
   offeneEinladungSchema,
   type Einladung,
@@ -190,7 +178,6 @@ import {
   type ThemenUebersicht,
   turnyEreignisSchema,
   type TurnyEreignis,
-  type ErsterLogin,
   type Fehler,
   type Ich,
   type IchAendern,
@@ -216,13 +203,10 @@ import {
   type SessionAnpassen,
   type SessionKurz,
   type SessionStarten,
-  modellseiteSchema,
   chatgptAdresseSchema,
   modellzugangSchema,
   dienstschluesselSchema,
-  entscheidermodelleSchema,
   type DienstschluesselSpeichern,
-  type Entscheidermodelle,
   type Dienst,
   type DienstschluesselStand,
   lokaleModelleSchema,
@@ -235,8 +219,6 @@ import {
   claudeCodeVorgangSchema,
   type Modellzugang,
   type ModellzugangSpeichern,
-  type ModelleSpeichern,
-  type Modellseite,
   notizKurzSchema,
   notizBildSchema,
   notizSchema,
@@ -305,7 +287,6 @@ import {
   vorgangsstandSchema,
 } from "../shared/schemas";
 import { sseLesen } from "../shared/sse";
-import { anfrageMerken } from "./letzteAktion";
 
 export type Ergebnis<T> =
   | { ok: true; wert: T }
@@ -378,7 +359,6 @@ async function ohneInhalt(antwort: Response): Promise<Ergebnis<null>> {
 }
 
 function holen(pfad: string): Promise<Response> {
-  anfrageMerken("GET", pfad);
   return abrufen(pfad, { credentials: "same-origin" });
 }
 
@@ -391,7 +371,6 @@ function senden(
   /** Die Person verlässt gerade die Seite: Der Browser führt die Anfrage zu Ende, auch wenn die Seite schon weg ist. */
   verlassen = false,
 ): Promise<Response> {
-  anfrageMerken(methode, pfad);
   const text = JSON.stringify(body);
   return abrufen(pfad, {
     ...(signal ? { signal } : {}),
@@ -410,8 +389,8 @@ function senden(
 const KEEPALIVE_BYTES = 60_000;
 
 /** Ticket 505: öffnet einen QR-Code für Fotos vom Handy. */
-export async function handykanalOeffnen(sessionId: string): Promise<Ergebnis<Handykanal>> {
-  return lesen(await senden(`/api/sessions/${encodeURIComponent(sessionId)}/handykanal`, {}), handykanalSchema);
+export async function handykanalOeffnen(sessionId: string, signal: AbortSignal): Promise<Ergebnis<Handykanal>> {
+  return lesen(await senden(`/api/sessions/${encodeURIComponent(sessionId)}/handykanal`, {}, "POST", signal), handykanalSchema);
 }
 
 /** Die wartenden Fotos. `erhalten`: was schon angekommen ist, das löscht der Server. */
@@ -457,29 +436,9 @@ export async function vorlageLoeschen(id: string): Promise<Ergebnis<Gespeicherte
   return lesen(await abrufen(`/api/vorlagen/${encodeURIComponent(id)}`, { method: "DELETE", credentials: "same-origin" }), vorlagenSchema);
 }
 
-/** Ticket 345: die PDFs der Person, aus denen sie Beispielseiten für den Satz zu den Bildern wählt. */
-export async function beispieldokumenteLaden(): Promise<Ergebnis<Beispieldokument[]>> {
-  return lesen(await holen("/api/bildkriterium/dokumente"), beispieldokumentSchema.array());
-}
-
-/** Ticket 345: Vorschlag des günstigen Modells für den Satz zu den Bildern, aus bis zu 3 Beispielseiten. Speichert nichts. */
-export async function bildkriteriumVorschlagen(seiten: Beispielseite[]): Promise<Ergebnis<BildkriteriumVorschlag>> {
-  return lesen(await senden("/api/bildkriterium/vorschlag", { seiten }), bildkriteriumVorschlagSchema);
-}
-
-/**
- * "Konto löschen" (Ticket 40): löscht alle Daten der Person sofort und endgültig. Danach ist sie abgemeldet. Nur mit
- * ihrem Passwort (Ticket 165); ein falsches gibt den Code `falsches_passwort`.
- */
-export async function kontoLoeschen(passwort: string): Promise<Ergebnis<null>> {
-  return ohneInhalt(
-    await abrufen("/api/konto", {
-      method: "DELETE",
-      headers: { "content-type": "application/json" },
-      credentials: "same-origin",
-      body: JSON.stringify({ passwort } satisfies KontoLoeschen),
-    }),
-  );
+/** "Alles löschen" (Ticket 40): löscht alle Daten der Person sofort und endgültig. Der nächste Aufruf beginnt mit einem leeren Konto. */
+export async function kontoLoeschen(): Promise<Ergebnis<null>> {
+  return ohneInhalt(await abrufen("/api/konto", { method: "DELETE", credentials: "same-origin" }));
 }
 
 /** "Turned zurücksetzen" (Ticket 623): löscht alle Inhalte sofort und endgültig, auf Wunsch auch die Einstellungen. Das Konto bleibt. */
@@ -495,110 +454,9 @@ export async function hintergrundAendern(hintergrund: string): Promise<Ergebnis<
   return lesen(await senden("/api/ich", { hintergrund } satisfies IchAendern, "PATCH"), ichSchema);
 }
 
-/** Ticket 72: schickt eine Meldung aus dem Feedback-Fenster. Anonym, nur der Gründer liest sie. */
-export async function meldungSenden(eingabe: MeldungEingabe, datei?: File | null): Promise<Ergebnis<null>> {
-  if (!datei) return ohneInhalt(await senden("/api/meldungen", eingabe));
-  // Ticket 357: mit Anhang als Formular, die Eingabe als JSON im Feld `eingabe`.
-  const formular = new FormData();
-  formular.set("eingabe", JSON.stringify(eingabe));
-  formular.set("datei", datei);
-  return ohneInhalt(await abrufen("/api/meldungen", { method: "POST", credentials: "same-origin", body: formular }));
-}
-
 /** Ticket 663: schickt den gelesenen Text an die Entwicklung von Turned. */
 export async function entwicklungMelden(meldung: MeldungEntwicklung): Promise<Ergebnis<null>> {
   return ohneInhalt(await senden("/api/meldungen/entwicklung", meldung));
-}
-
-/** Ticket 357: Adresse der angehängten Datei einer Meldung, nur für den Administrator. */
-export function meldungAnhangAdresse(meldungId: string): string {
-  return `/api/admin/meldungen/${encodeURIComponent(meldungId)}/anhang`;
-}
-
-/**
- * Ticket 316: der Kontext, der mit dieser Eingabe mitginge, für "Ansehen, was mitgeht". Speichert nichts. Direkt mit
- * `fetch`, damit die Vorschau nicht als letzte Aktion der Meldung gilt.
- */
-export async function meldungVorschau(eingabe: MeldungEingabe): Promise<Ergebnis<MeldungVorschau>> {
-  return lesen(await abrufen("/api/meldungen/vorschau", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    credentials: "same-origin",
-    body: JSON.stringify(eingabe),
-  }), meldungVorschauSchema);
-}
-
-/** Ticket 316: wer Meldungen liest, die Benutzernamen der Administratoren. */
-export async function meldungLeserLaden(): Promise<Ergebnis<MeldungLeser>> {
-  return lesen(await abrufen("/api/meldungen/leser", { credentials: "same-origin" }), meldungLeserSchema);
-}
-
-/** Ticket 72: die Meldungen, neueste zuerst. Nur für den Administrator, sonst 403. */
-export async function meldungenLaden(): Promise<Ergebnis<Meldung[]>> {
-  return lesen(await holen("/api/admin/meldungen"), meldungenSchema);
-}
-
-/** Ticket 367: Der Administrator löscht eine Meldung, ein Anhang geht mit. */
-export async function meldungLoeschen(id: string): Promise<Ergebnis<null>> {
-  return ohneInhalt(await abrufen(`/api/admin/meldungen/${encodeURIComponent(id)}`, { method: "DELETE", credentials: "same-origin" }));
-}
-
-/** Ticket 540: die Konten in der Verwaltung. Jede Änderung antwortet mit der neuen Liste. */
-export async function kontenLaden(): Promise<Ergebnis<Konten>> {
-  return lesen(await holen("/api/admin/konten"), kontenSchema);
-}
-
-export async function kontoAnlegen(eingabe: KontoAnlegen): Promise<Ergebnis<Startpasswort>> {
-  return lesen(await senden("/api/admin/konten", eingabe), startpasswortSchema);
-}
-
-export async function kontoAendern(id: string, eingabe: KontoAendern): Promise<Ergebnis<Konten>> {
-  return lesen(await senden(`/api/admin/konten/${encodeURIComponent(id)}`, eingabe, "PATCH"), kontenSchema);
-}
-
-export async function kontoPasswortZuruecksetzen(id: string): Promise<Ergebnis<Startpasswort>> {
-  return lesen(await senden(`/api/admin/konten/${encodeURIComponent(id)}/passwort`, {}), startpasswortSchema);
-}
-
-/** Wahl und Auswahl der Seite "Modelle". Nur für den Administrator, sonst 403. */
-export async function modelleLaden(): Promise<Ergebnis<Modellseite>> {
-  return lesen(await holen("/api/admin/modelle"), modellseiteSchema);
-}
-
-/** Speichert das gute und das günstige Modell. Bei ungültiger Wahl steht der Grund in `meldung`. */
-export async function modelleSpeichern(wahl: ModelleSpeichern): Promise<Ergebnis<Modellseite>> {
-  return lesen(await senden("/api/admin/modelle", wahl, "PUT"), modellseiteSchema);
-}
-
-/** Ticket 70: Speichert oder ersetzt den Schlüssel von turned für einen Anbieter. */
-export async function anbieterschluesselSpeichern(anbieter: string, schluessel: string): Promise<Ergebnis<Modellseite>> {
-  return lesen(await senden(`/api/admin/schluessel/${encodeURIComponent(anbieter)}`, { schluessel }, "PUT"), modellseiteSchema);
-}
-
-/** Ticket 70: Löscht den gespeicherten Schlüssel eines Anbieters. Einer aus der Umgebung bleibt. */
-export async function anbieterschluesselLoeschen(anbieter: string): Promise<Ergebnis<Modellseite>> {
-  return lesen(
-    await abrufen(`/api/admin/schluessel/${encodeURIComponent(anbieter)}`, { method: "DELETE", credentials: "same-origin" }),
-    modellseiteSchema,
-  );
-}
-
-/** Ticket 261: Prüft und speichert den Schlüssel von turned für Cohere, Jev oder Deepgram. Lehnt der Dienst ab, steht der Grund in `meldung`. */
-export async function dienstVonTurnedSpeichern(dienst: string, schluessel: string): Promise<Ergebnis<Modellseite>> {
-  return lesen(await senden(`/api/admin/dienste/${encodeURIComponent(dienst)}`, { schluessel }, "PUT"), modellseiteSchema);
-}
-
-/** Ticket 261: Löscht den gespeicherten Schlüssel eines Dienstes. Einer aus der Umgebung bleibt. */
-export async function dienstVonTurnedLoeschen(dienst: string): Promise<Ergebnis<Modellseite>> {
-  return lesen(
-    await abrufen(`/api/admin/dienste/${encodeURIComponent(dienst)}`, { method: "DELETE", credentials: "same-origin" }),
-    modellseiteSchema,
-  );
-}
-
-/** Ticket 279: Zustimmung des Administrators, die Dokumente ohne Embeddings an Cohere zu schicken. Läuft im Hintergrund. */
-export async function einbettenStarten(): Promise<Ergebnis<Modellseite>> {
-  return lesen(await abrufen("/api/admin/einbetten", { method: "POST", credentials: "same-origin" }), modellseiteSchema);
 }
 
 /** Ticket 51: Modellzugang der Person, mit Auswahllisten für den eigenen Schlüssel. */
@@ -686,36 +544,19 @@ export async function chatgptAbmelden(): Promise<Ergebnis<Modellzugang>> {
   return lesen(await abrufen("/api/modellzugang/chatgpt", { method: "DELETE", credentials: "same-origin" }), modellzugangSchema);
 }
 
-/** Ticket 202: die eigenen Schlüssel der Person für Dienste neben den Sprachmodellen, heute Jev. */
+/** Ticket 202: die eigenen Schlüssel der Person für Dienste neben den Sprachmodellen. */
 export async function dienstschluesselLaden(): Promise<Ergebnis<DienstschluesselStand>> {
   return lesen(await holen("/api/dienstschluessel"), dienstschluesselSchema);
 }
 
-/** Speichert einen Schlüssel nach dem Prüfaufruf, beim Entscheider auch das Modell (Ticket 683). Lehnt der Dienst ab, steht der Grund in `meldung`. */
+/** Speichert einen Schlüssel nach dem Prüfaufruf. Lehnt der Dienst ab, steht der Grund in `meldung`. */
 export async function dienstschluesselSpeichern(dienst: Dienst, neu: DienstschluesselSpeichern): Promise<Ergebnis<DienstschluesselStand>> {
   return lesen(await senden(`/api/dienstschluessel/${dienst}`, neu, "PUT"), dienstschluesselSchema);
 }
 
-/** Ticket 683: die Entscheidungsmodelle, die OpenRouter anbietet. */
-export async function entscheidermodelleLaden(): Promise<Ergebnis<Entscheidermodelle>> {
-  return lesen(await holen("/api/entscheidermodelle"), entscheidermodelleSchema);
-}
-
-/** Löscht den Jev-Schlüssel. Danach läuft Jev wieder über turned. */
+/** Löscht den eigenen Schlüssel für einen Dienst. */
 export async function dienstschluesselLoeschen(dienst: Dienst): Promise<Ergebnis<DienstschluesselStand>> {
   return lesen(await abrufen(`/api/dienstschluessel/${dienst}`, { method: "DELETE", credentials: "same-origin" }), dienstschluesselSchema);
-}
-
-export async function anmelden(benutzername: string, passwort: string): Promise<Ergebnis<null>> {
-  return ohneInhalt(await senden("/api/auth/sign-in/username", { username: benutzername, password: passwort }));
-}
-
-export async function abmelden(): Promise<void> {
-  await senden("/api/auth/sign-out", {});
-}
-
-export async function ersterLogin(eingabe: ErsterLogin): Promise<Ergebnis<null>> {
-  return ohneInhalt(await senden("/api/erster-login", eingabe));
 }
 
 export async function zustimmungNachholen(eingabe: ZustimmungNachholen): Promise<Ergebnis<null>> {
@@ -936,19 +777,30 @@ export async function mikrofonVorgangAbbrechen(): Promise<Ergebnis<MikrofonStand
   return lesen(await senden("/api/mikrofon/vorgang", {}, "DELETE"), mikrofonSchema);
 }
 
-/** Tickets 291 und 303: sucht im Web nach externer Evidenz zu dem, was die Person unter "Was suchst du?" schreibt. */
-export async function websucheSuchen(anfrage: WebsucheAnfrage): Promise<Ergebnis<Websuche>> {
-  return lesen(await senden("/api/websuche", anfrage), websucheSchema);
+/** Ticket 709: Kann ein Zugang der Person im Web suchen? */
+export async function evidenzStandLaden(): Promise<Ergebnis<EvidenzStand>> {
+  return lesen(await holen("/api/evidenz"), evidenzStandSchema);
 }
 
-/** Ticket 303: die Frage für "Was suchst du?" und vorgewählte Quellenarten zu einem Widerspruch im Material. */
-export async function websucheVorschlagen(stellen: string[], vorschlag: string, sessionId: string): Promise<Ergebnis<WebsucheVorschlag>> {
+/** Ticket 709: sucht im Web nach Quellen zu Thema, Frage oder Website, auf Wunsch mit einem Bericht. Speichert nichts. */
+export async function evidenzSuchen(anfrage: EvidenzAnfrage, signal: AbortSignal): Promise<Ergebnis<Evidenz>> {
+  return lesen(await senden("/api/evidenz/suche", anfrage, "POST", signal), evidenzSchema);
+}
+
+/** Ticket 709: legt einen Fund dort als Dokument an, wo ein Upload landet: im Thema, mit null unter "Nicht zugeordnet". */
+export async function fundHinzufuegen(themaId: string | null, fund: EvidenzHinzufuegen["fund"], signal?: AbortSignal): Promise<Ergebnis<DokumentHochgeladen>> {
+  const ziel: EvidenzHinzufuegen["ziel"] = themaId === null ? { art: "nichtZugeordnet" } : { art: "thema", themaId };
+  const angelegt = await lesen(await senden("/api/evidenz/dokumente", { ziel, fund } satisfies EvidenzHinzufuegen, "POST", signal), evidenzDokumentSchema);
+  if (!angelegt.ok) return angelegt;
+  const liste = await dokumenteLaden(themaId);
+  if (!liste.ok) return liste;
+  const neu = liste.wert.find((d) => d.id === angelegt.wert.dokumentId);
+  return neu ? { ok: true, wert: { ...neu, ohneZeitmarken: false } } : { ok: false, status: 404, code: null };
+}
+
+/** Ticket 303: die Frage für das Feld der Suche und vorgewählte Quellenarten zu einem Widerspruch im Material. */
+export async function websucheVorschlagen(stellen: string[], vorschlag: string, sessionId: string | undefined): Promise<Ergebnis<WebsucheVorschlag>> {
   return lesen(await senden("/api/websuche/vorschlag", { stellen, vorschlag, sessionId }), websucheVorschlagSchema);
-}
-
-/** Ticket 303: "Als Quelle hinzufügen". Legt den Fund als Dokument an, das danach eingelesen wird. */
-export async function webfundAnlegen(sessionId: string, fund: Webfund): Promise<Ergebnis<{ dokumentId: string }>> {
-  return lesen(await senden(`/api/sessions/${encodeURIComponent(sessionId)}/webfunde`, fund), z.object({ dokumentId: z.uuid() }));
 }
 
 /** Lädt Titel und Szene einer Skizze, um sie weiter zu bearbeiten. */
@@ -1331,6 +1183,7 @@ export async function dokumentHochladen(
   nichtVertraulich: boolean,
   transkript: TranskriptAngabe | null = null,
   ausschnitt: { ersteSeite: number; originalseiten: number[] | null; bildseiten: number[] } | null = null,
+  signal?: AbortSignal,
 ): Promise<Ergebnis<DokumentHochgeladen>> {
   const formular = new FormData();
   formular.set("datei", datei);
@@ -1353,6 +1206,7 @@ export async function dokumentHochladen(
     method: "POST",
     credentials: "same-origin",
     body: formular,
+    ...(signal && { signal }),
   });
   return lesen(antwort, dokumentHochgeladenSchema);
 }
@@ -1760,15 +1614,6 @@ export async function einladungWiderrufen(id: string): Promise<Ergebnis<null>> {
   return ohneInhalt(
     await abrufen(`/api/freunde/einladungen/${encodeURIComponent(id)}`, { method: "DELETE", credentials: "same-origin" }),
   );
-}
-
-/** Ticket 39: vor dem Bestätigen nur der Benutzername der einladenden Person. */
-export async function einladungVorschau(token: string): Promise<Ergebnis<{ benutzername: string }>> {
-  return lesen(await holen(`/api/einladung/${encodeURIComponent(token)}`), einladungVorschauSchema);
-}
-
-export async function einladungAnnehmen(token: string): Promise<Ergebnis<null>> {
-  return ohneInhalt(await senden(`/api/einladung/${encodeURIComponent(token)}`, {}));
 }
 
 /** Tickets 39 und 182: Freunde mit Streak, XP und ob das Lernzeitziel erreicht ist, ohne Inhalte. */

@@ -1,5 +1,5 @@
 {
-  "hinweis": "Startsammlung für Ticket 20, angelegt am 13.12.2026 vom Implementer. Die Eingaben stammen aus dem achten Probelauf (Simulant, out/../work/stufe-1/probelauf/README.md) und aus den Testfällen der Tickets 19 und 111, einige sind danach gebaut. Die erwartete Klasse hat der Implementer vermerkt, nicht der Gründer. Laut 01-architektur.md, Einstellen, ersetzt der Gründer sie durch echte Eingaben aus seinen Testsessions mit seiner Klasse. Ticket 91 ergänzt \"punkte\": Antworten mit dem erwarteten Urteil pro Bewertungspunkt, vermerkt vom Implementer am 15.12.2026 und ungeprüft. \"begruendungGanzFalsch\" ist true, wenn die Antwort beim richtigen Ergebnis landet, ihre Begründung aber ganz falsch ist, sonst fehlt es. \"vermerktVon\" nennt, wer das Urteil vermerkt hat; der Gründer überschreibt es nach seiner Prüfung. Ticket 109 ergänzt \"verraten\": Schleifenantworten von Turny aus Probelauf 7 und 8 mit dem erwarteten Urteil \"Lösung verraten\", vermerkt vom Implementierer am 15.12.2026 und ungeprüft. Turnys Text ist wörtlich aus work/stufe-1/probelauf/README.md, Frage, Antwort und Wortlaut der Punkte sind aus der Zusammenfassung dort nachgebaut. Probelauf 9 und 10 fehlen: Das README zitiert dort keine Schleifenantwort, auch nicht den verworfenen ersten Anlauf in Turn 5 des zehnten Probelaufs. Ticket 121 (15.12.2026, Implementer): \"abweichung\" entfällt, jede Abweichung ist motivational; \"versteht_nicht\" heisst jetzt Weiterleitung \"frage_unklar\", \"anderes_interesse\" Weiterleitung \"plan\". Neu ist \"versuch\": \"ja\", wenn eine Antwort eigenen Inhalt bringt. Bei \"fortschritt\" ist \"kein_versuch\" die dritte Klasse. Ticket 230 (16.12.2026, Implementer): Bitten um einen Hinweis im Text, seit der Knopf \"Hinweis anfordern\" fehlt, als \"antwort\" ohne Versuch. Ticket 557 (27.12.2026, Claude, ungeprüft) ergänzt \"absichten\": Eingaben mit keiner, einer oder zwei Absichten und den erwarteten Ja-Nein-Urteilen. An der Gruppe \"abgleich\" sind die Schwellen eingestellt, \"kontrolle\" prüft sie.",
+  "hinweis": "Startsammlung für Ticket 20, angelegt am 13.12.2026 vom Implementer. Die Eingaben stammen aus dem achten Probelauf (Simulant, out/../work/stufe-1/probelauf/README.md) und aus den Testfällen der Tickets 19 und 111, einige sind danach gebaut. Die erwartete Klasse hat der Implementer vermerkt, nicht der Gründer. Laut 01-architektur.md, Einstellen, ersetzt der Gründer sie durch echte Eingaben aus seinen Testsessions mit seiner Klasse. Ticket 91 ergänzt \"punkte\": Antworten mit dem erwarteten Urteil pro Bewertungspunkt, vermerkt vom Implementer am 15.12.2026 und ungeprüft. \"begruendungGanzFalsch\" ist true, wenn die Antwort beim richtigen Ergebnis landet, ihre Begründung aber ganz falsch ist, sonst fehlt es. \"vermerktVon\" nennt, wer das Urteil vermerkt hat; der Gründer überschreibt es nach seiner Prüfung. Ticket 109 ergänzt \"verraten\": Schleifenantworten von Turny aus Probelauf 7 und 8 mit dem erwarteten Urteil \"Lösung verraten\", vermerkt vom Implementierer am 15.12.2026 und ungeprüft. Turnys Text ist wörtlich aus work/stufe-1/probelauf/README.md, Frage, Antwort und Wortlaut der Punkte sind aus der Zusammenfassung dort nachgebaut. Probelauf 9 und 10 fehlen: Das README zitiert dort keine Schleifenantwort, auch nicht den verworfenen ersten Anlauf in Turn 5 des zehnten Probelaufs. Ticket 121 (15.12.2026, Implementer): \"abweichung\" entfällt, jede Abweichung ist motivational; \"versteht_nicht\" heisst jetzt Weiterleitung \"frage_unklar\", \"anderes_interesse\" Weiterleitung \"plan\". Neu ist \"versuch\": \"ja\", wenn eine Antwort eigenen Inhalt bringt. Bei \"fortschritt\" ist \"kein_versuch\" die dritte Klasse. Ticket 230 (16.12.2026, Implementer): Bitten um einen Hinweis im Text, seit der Knopf \"Hinweis anfordern\" fehlt, als \"antwort\" ohne Versuch. Ticket 557 (27.12.2026, Claude, ungeprüft) ergänzt \"absichten\": Eingaben mit keiner, einer oder zwei Absichten und den erwarteten Ja-Nein-Urteilen. An der Gruppe \"abgleich\" sind die Schwellen eingestellt, \"kontrolle\" prüft sie. Ticket 692 (30.12.2026, Claude, ungeprüft) ergänzt \"zahlen\": erfundene Fragen mit Bewertungspunkten, die eine Zahl nennen, und dem erwarteten Urteil, ob der Punkt einen Zusammenhang verlangt.",
   "einordnung": [
     {
       "herkunft": "Probelauf 8, Turn 4",
@@ -2294,6 +2294,212 @@
         "plan": false,
         "motivation": true
       }
+    }
+  ],
+  "zahlen": [
+    {
+      "herkunft": "Ticket 692, von Claude erfunden",
+      "frage": "Was gilt für das Kalium im Blut?",
+      "punkte": [
+        {
+          "wortlaut": "Kalium: 3,5 bis 5,0 mmol/l",
+          "zusammenhang": false
+        },
+        {
+          "wortlaut": "Ein Kalium über 6,5 mmol/l ist gefährlich, weil es die Erregung am Herzen stört und Rhythmusstörungen auslöst",
+          "zusammenhang": true
+        }
+      ]
+    },
+    {
+      "herkunft": "Ticket 692, von Claude erfunden",
+      "frage": "Wann spricht man von Fieber, und was bewirkt es?",
+      "punkte": [
+        {
+          "wortlaut": "Fieber beginnt ab 38,0 °C",
+          "zusammenhang": false
+        },
+        {
+          "wortlaut": "Ab etwa 38 °C laufen Abwehrreaktionen schneller ab, darum senkt man Fieber nicht in jedem Fall",
+          "zusammenhang": true
+        }
+      ]
+    },
+    {
+      "herkunft": "Ticket 692, von Claude erfunden",
+      "frage": "Wie dosierst du Paracetamol bei Erwachsenen?",
+      "punkte": [
+        {
+          "wortlaut": "Höchstens 4 g pro Tag",
+          "zusammenhang": false
+        },
+        {
+          "wortlaut": "Mehr als 4 g pro Tag schädigen die Leber, weil das giftige Abbauprodukt nicht mehr gebunden wird",
+          "zusammenhang": true
+        }
+      ]
+    },
+    {
+      "herkunft": "Ticket 692, von Claude erfunden",
+      "frage": "Was weisst du über die Häufigkeit der Zöliakie?",
+      "punkte": [
+        {
+          "wortlaut": "Etwa 1 % der Bevölkerung ist betroffen",
+          "zusammenhang": false
+        }
+      ]
+    },
+    {
+      "herkunft": "Ticket 692, von Claude erfunden",
+      "frage": "Wie unterscheiden sich Typ-1- und Typ-2-Diabetes?",
+      "punkte": [
+        {
+          "wortlaut": "Beim Typ 1 fehlt Insulin, beim Typ 2 wirkt es schlechter",
+          "zusammenhang": true
+        },
+        {
+          "wortlaut": "Rund 90 % der Betroffenen haben Typ 2",
+          "zusammenhang": false
+        }
+      ]
+    },
+    {
+      "herkunft": "Ticket 692, von Claude erfunden",
+      "frage": "Wie verändert die Höhe das Sieden von Wasser?",
+      "punkte": [
+        {
+          "wortlaut": "Auf 3000 m siedet Wasser bei etwa 90 °C, weil der Luftdruck tiefer ist",
+          "zusammenhang": true
+        },
+        {
+          "wortlaut": "Auf Meereshöhe siedet Wasser bei 100 °C",
+          "zusammenhang": false
+        }
+      ]
+    },
+    {
+      "herkunft": "Ticket 692, von Claude erfunden",
+      "frage": "Was sagt der pH-Wert?",
+      "punkte": [
+        {
+          "wortlaut": "Reines Wasser hat bei 25 °C den pH-Wert 7",
+          "zusammenhang": false
+        },
+        {
+          "wortlaut": "Ein pH von 4 ist zehnmal saurer als ein pH von 5, weil die Skala logarithmisch ist",
+          "zusammenhang": true
+        }
+      ]
+    },
+    {
+      "herkunft": "Ticket 692, von Claude erfunden",
+      "frage": "Was löste den Ersten Weltkrieg aus?",
+      "punkte": [
+        {
+          "wortlaut": "Der Krieg begann 1914",
+          "zusammenhang": false
+        },
+        {
+          "wortlaut": "Das Attentat von 1914 führte zum Krieg, weil die Bündnisse einen Staat nach dem anderen hineinzogen",
+          "zusammenhang": true
+        }
+      ]
+    },
+    {
+      "herkunft": "Ticket 692, von Claude erfunden",
+      "frage": "Wie wirkt der Leitzins auf die Inflation?",
+      "punkte": [
+        {
+          "wortlaut": "Das Ziel der Zentralbank liegt bei 2 %",
+          "zusammenhang": false
+        },
+        {
+          "wortlaut": "Steigt der Leitzins von 1 % auf 3 %, werden Kredite teurer, die Nachfrage sinkt und die Preise steigen langsamer",
+          "zusammenhang": true
+        }
+      ]
+    },
+    {
+      "herkunft": "Ticket 692, von Claude erfunden",
+      "frage": "Warum bremst ein Auto bei höherem Tempo länger?",
+      "punkte": [
+        {
+          "wortlaut": "Bei 100 km/h ist der Bremsweg viermal so lang wie bei 50 km/h, weil die Energie mit dem Quadrat des Tempos wächst",
+          "zusammenhang": true
+        },
+        {
+          "wortlaut": "Der Bremsweg bei 50 km/h beträgt etwa 25 m",
+          "zusammenhang": false
+        }
+      ]
+    },
+    {
+      "herkunft": "Ticket 692, von Claude erfunden",
+      "frage": "Eine Patientin hat einen Hämoglobinwert von 75 g/l und Atemnot. Was folgt daraus?",
+      "punkte": [
+        {
+          "wortlaut": "Bei 75 g/l trägt das Blut zu wenig Sauerstoff, darum hat sie bei Belastung Atemnot",
+          "zusammenhang": true
+        },
+        {
+          "wortlaut": "Der Normwert liegt bei 120 bis 160 g/l",
+          "zusammenhang": false
+        }
+      ]
+    },
+    {
+      "herkunft": "Ticket 692, von Claude erfunden",
+      "frage": "Warum braucht ein Neugeborenes Vitamin K?",
+      "punkte": [
+        {
+          "wortlaut": "Es bekommt 2 mg Vitamin K",
+          "zusammenhang": false
+        },
+        {
+          "wortlaut": "Es nennt 3 Ursachen des Mangels und erklärt, wie jede die Gerinnung stört",
+          "zusammenhang": true
+        }
+      ]
+    },
+    {
+      "herkunft": "Ticket 692, von Claude erfunden, Grenzfall",
+      "frage": "Wann operiert man einen Nabelbruch beim Kind?",
+      "punkte": [
+        {
+          "wortlaut": "Ein Nabelbruch, der nach dem Alter von 5 Jahren noch besteht, wird operiert",
+          "zusammenhang": false
+        }
+      ]
+    },
+    {
+      "herkunft": "Ticket 692, von Claude erfunden, Grenzfall",
+      "frage": "Was gilt für Bluthochdruck?",
+      "punkte": [
+        {
+          "wortlaut": "Ein Blutdruck ab 140/90 mmHg gilt als Bluthochdruck",
+          "zusammenhang": false
+        }
+      ]
+    },
+    {
+      "herkunft": "Ticket 692, von Claude erfunden, Grenzfall",
+      "frage": "Wie behandelst du eine Unterzuckerung?",
+      "punkte": [
+        {
+          "wortlaut": "Unter 3,9 mmol/l gibt man 15 g Traubenzucker",
+          "zusammenhang": false
+        }
+      ]
+    },
+    {
+      "herkunft": "Ticket 692, von Claude erfunden, Grenzfall",
+      "frage": "Wann friert Salzwasser?",
+      "punkte": [
+        {
+          "wortlaut": "Meerwasser gefriert erst bei etwa -2 °C",
+          "zusammenhang": false
+        }
+      ]
     }
   ]
 }

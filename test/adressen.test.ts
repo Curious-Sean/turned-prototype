@@ -70,8 +70,7 @@ test("jede Adresse in src/web hat eine Route am Server", () => {
     .filter((r) => !r.path.includes("*"))
     .map((r) => r.path.split("/").filter(Boolean).map((teil) => (teil.startsWith(":") ? OFFEN : teil)));
   const adressen = adressenImBrowser();
-  // Die Anmeldung bedient Better Auth unter einer Route mit Stern.
-  const ohneRoute = adressen.filter((a) => !a.adresse.startsWith("/api/auth/") && !routen.some((r) => passt(a.teile, r)));
+  const ohneRoute = adressen.filter((a) => !routen.some((r) => passt(a.teile, r)));
 
   expect(adressen.length).toBeGreaterThan(150);
   expect(ohneRoute.map((a) => `${a.datei}: ${a.adresse}`)).toEqual([]);

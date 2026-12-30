@@ -7,8 +7,8 @@ import { useT } from "./sprache";
 /**
  * Ticket 41: die Seite "Transparenz und Datenschutz" nach 05-transparenz-datenschutz.md, Abschnitt "Was die
  * Transparenzseite nennen muss". Aufbau wie die Datenschutzerklärung im Mockup: Titel, Abschnitte mit Überschrift, am Ende
- * der Stand. Die Tabelle "Anbieter und Modelle" nennt jeden Anbieter, an den Texte der Person gehen können: die fünf, aus
- * denen der Administrator die Modelle wählt (ADR 0007, `anbieterSchema`), Cohere (ADR 0004) und TypeSafe (ADR 0002).
+ * der Stand. Die Tabelle "Anbieter und Modelle" nennt jeden Anbieter, an den Texte der Person gehen können: die fünf für
+ * das Sprachmodell (ADR 0007, `anbieterSchema`), Mistral OCR, Cohere (ADR 0004), Deepgram und Tavily.
  */
 export function Transparenzseite() {
   const t = useT();
@@ -20,9 +20,7 @@ export function Transparenzseite() {
       <Abschnitt titel="transparenz.login.titel">
         <ul>
           <li>{t("transparenz.login.konto")}</li>
-          <li>{t("transparenz.login.verwaltung")}</li>
           <li>{t("transparenz.login.speichern")}</li>
-          <li>{t("transparenz.login.sitzung")}</li>
         </ul>
       </Abschnitt>
 
@@ -31,7 +29,7 @@ export function Transparenzseite() {
         <p>{t("transparenz.anbieter.eigener")}</p>
         <Tabelle
           kopf={["transparenz.anbieter.zweck", "transparenz.anbieter.modell", "transparenz.anbieter.anbieter"]}
-          zeilen={(["lehren", "guenstig", "einlesen", "umschrift", "entscheider", "suche", "websuche"] as const).map((z) => [
+          zeilen={(["lehren", "guenstig", "einlesen", "umschrift", "suche", "websuche"] as const).map((z) => [
             `transparenz.anbieter.${z}.zweck`,
             `transparenz.anbieter.${z}.modell`,
             `transparenz.anbieter.${z}.anbieter`,
@@ -46,8 +44,6 @@ export function Transparenzseite() {
           ])}
         />
         <p className="klein leise">{t("transparenz.cohere.quelle")}</p>
-        <h3>{t("transparenz.jev.titel")}</h3>
-        <p>{t("transparenz.jev.text")}</p>
         <h3>{t("transparenz.deepgram.titel")}</h3>
         <p>{t("transparenz.deepgram.text")}</p>
         <h3>{t("transparenz.tavily.titel")}</h3>
@@ -55,6 +51,8 @@ export function Transparenzseite() {
         <p>{t("transparenz.weitere.text")}</p>
         <h3>{t("transparenz.github.titel")}</h3>
         <p>{t("transparenz.github.text")}</p>
+        <h3>{t("transparenz.cloudflare.titel")}</h3>
+        <p>{t("transparenz.cloudflare.text")}</p>
       </Abschnitt>
 
       <Abschnitt titel="transparenz.infrastruktur.titel">

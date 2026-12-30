@@ -25,6 +25,7 @@ export default async function setup(): Promise<() => Promise<void>> {
   process.env.TURNED_BROWSER_URL = umgebung.adresse;
   process.env.TURNED_BROWSER_DATENBANK = umgebung.datenbank;
   process.env.TURNED_BROWSER_GEHEIMNIS = umgebung.geheimnis;
+  process.env.TURNED_BROWSER_MERKMAL = umgebung.merkmal;
   return async () => {
     if (kind.exitCode === null) kind.kill("SIGTERM");
     await beendet;

@@ -3,7 +3,7 @@ import pg from "pg";
 
 /**
  * Die beiden Datenbank-Rollen, mit denen der Server arbeitet. Die Migrationen legen sie an.
- * `auth`: nur Better Auth, sieht die Tabellen für die Anmeldung.
+ * `auth`: legt die Person an, öffnet und löscht sie (konto.ts), sieht nur die Tabelle `person`.
  * `app`: alle übrigen Abfragen, unter Row-Level Security pro Person.
  * Keine der beiden ist Superuser oder hat BYPASSRLS. Der Superuser spielt nur Migrationen ein
  * und schaltet die Rollen frei.
@@ -20,7 +20,7 @@ export interface Verbindungen {
 /**
  * Passwort einer Rolle, abgeleitet aus dem Geheimnis des Servers (HMAC-SHA256).
  * So braucht es keine weitere Einstellung, und jeder Prozess mit demselben Geheimnis
- * (Server, Skript `konto:anlegen`) kommt auf dasselbe Passwort.
+ * (Server, Skripte) kommt auf dasselbe Passwort.
  */
 function rollenPasswort(geheimnis: string, rolle: Rolle): string {
   return createHmac("sha256", geheimnis).update(`datenbank-rolle:${rolle}`).digest("hex");

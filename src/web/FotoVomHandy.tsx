@@ -1,11 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import qrcode from "qrcode-generator";
-import type { Handykanal } from "../shared/schemas";
+import { HANDYFOTOS_JE_CODE, type Handykanal } from "../shared/schemas";
 import { handyfotosAbholen, handykanalOeffnen, handykanalSchliessen } from "./api";
 import { DialogHintergrund } from "./DialogHintergrund";
 import { Icon } from "./Icon";
 import { Fehlermeldung } from "./Meldefenster";
 import { useT } from "./sprache";
+
+/** Ticket 702: Die Session hält den QR-Code und gibt Fotos an das Eingabefeld, das gerade da ist. */
+export interface Handyfotoablage {
+  offen: boolean;
+  oeffnen: () => void;
+  /** Angekommene Fotos, die noch über keinem Eingabefeld stehen. */
+  fotos: Blob[];
+  uebernommen: () => void;
+}
 
 /** So oft fragt der Computer nach neuen Fotos, solange der QR-Code offen ist. */
 const ABFRAGE_MS = 2000;
@@ -38,10 +47,11 @@ function QrCode(props: { inhalt: string; name: string }) {
 
 /**
  * Ticket 505, entschieden am 25.12.2026 vom Gründer: Der QR-Code öffnet am Handy eine Seite zum Hochladen. Jedes Foto
- * erscheint gleich über dem Eingabefeld. Jedes Öffnen erzeugt einen neuen QR-Code, Schliessen beendet ihn. Nach dem
- * Ablauf holt ein Knopf den nächsten.
+ * erscheint gleich über dem Eingabefeld. Ticket 702, entschieden am 30.12.2026 vom Gründer: Der QR-Code gilt, bis die
+ * Session pausiert oder die Person sie verlässt. Darum bleibt die Komponente nach dem Schliessen des Fensters stehen,
+ * `offen` ist dann falsch, und holt weiter Fotos. Nach 50 Fotos holt ein Knopf den nächsten QR-Code.
  */
-export function FotoVomHandy(props: { sessionId: string; angekommen: (fotos: Blob[]) => void; schliessen: () => void }) {
+export function FotoVomHandy(props: { sessionId: string; offen: boolean; angekommen: (fotos: Blob[]) => void; schliessen: () => void }) {
   const t = useT();
   const { sessionId } = props;
   const [kanal, setKanal] = useState<Handykanal | null>(null);
@@ -59,6 +69,8 @@ export function FotoVomHandy(props: { sessionId: string; angekommen: (fotos: Blo
     let offen: string | null = null;
     let uhr: number | undefined;
     let erhalten: string[] = [];
+    let empfangen = 0;
+    const abbruch = new AbortController();
 
     /** Holt die wartenden Fotos. Falsch: Der QR-Code gilt nicht mehr. */
     async function abholen(id: string): Promise<boolean> {
@@ -68,6 +80,7 @@ export function FotoVomHandy(props: { sessionId: string; angekommen: (fotos: Blo
       const neue = ergebnis.wert.filter((f) => !erhalten.includes(f.id));
       erhalten = ergebnis.wert.map((f) => f.id);
       if (neue.length > 0) {
+        empfangen += neue.length;
         setAnzahl((alt) => alt + neue.length);
         angekommen.current(neue.map((f) => new Blob([Uint8Array.from(atob(f.jpeg), (z) => z.charCodeAt(0))], { type: "image/jpeg" })));
       }
@@ -75,7 +88,9 @@ export function FotoVomHandy(props: { sessionId: string; angekommen: (fotos: Blo
     }
 
     async function lauf() {
-      const ergebnis = await handykanalOeffnen(sessionId);
+      let ergebnis = await handykanalOeffnen(sessionId, abbruch.signal);
+      // In der App dauert der Aufbau der Verbindung Minuten (Ticket 694). Der Dialog wartet, solange er offen ist.
+      while (!ergebnis.ok && ergebnis.code === "tunnel_verbindet") ergebnis = await handykanalOeffnen(sessionId, abbruch.signal);
       if (!ergebnis.ok) {
         if (!beendet) setStand(ergebnis.code === "tunnel_nicht_bereit" ? "nicht_bereit" : "fehler");
         return;
@@ -96,12 +111,20 @@ export function FotoVomHandy(props: { sessionId: string; angekommen: (fotos: Blo
           return;
         }
         if (beendet) break;
+        if (empfangen >= HANDYFOTOS_JE_CODE) {
+          setKanal(null);
+          setStand("abgelaufen");
+          break;
+        }
       }
       await handykanalSchliessen(id);
       offen = null;
     }
     let wecken: () => void = () => undefined;
-    void lauf();
+    // Ohne Fang: Abbrechen lässt sich nur die erste Anfrage, danach ist der Dialog schon zu.
+    lauf().catch((fehler: unknown) => {
+      if (!abbruch.signal.aborted) throw fehler;
+    });
 
     const seiteZu = () => {
       if (offen !== null) void handykanalSchliessen(offen);
@@ -109,12 +132,15 @@ export function FotoVomHandy(props: { sessionId: string; angekommen: (fotos: Blo
     window.addEventListener("pagehide", seiteZu);
     return () => {
       beendet = true;
+      // Der Server baut die Verbindung trotzdem fertig auf, das nächste Öffnen findet sie vor.
+      if (offen === null) abbruch.abort();
       window.clearTimeout(uhr);
       wecken();
       window.removeEventListener("pagehide", seiteZu);
     };
   }, [sessionId, runde]);
 
+  if (!props.offen) return null;
   const eigene = window.location.origin;
   const basis = kanal?.adresse && !nurHier(kanal.adresse) ? kanal.adresse : eigene;
   return (
@@ -126,13 +152,14 @@ export function FotoVomHandy(props: { sessionId: string; angekommen: (fotos: Blo
             <Icon name="close" groesse={18} />
           </button>
         </div>
-        {stand === "offen" && (
+        {stand === "offen" && !kanal && <span className="handy-qr verbindet" role="status">{t("handyfoto.verbindet")}</span>}
+        {stand === "offen" && kanal && (
           <>
             <span className="erklaerung">{t("handyfoto.anleitung")}</span>
             {/* Token und Schlüssel stehen hinter dem #: Diesen Teil schickt der Browser nie an einen Server. */}
-            {kanal ? <QrCode inhalt={`${new URL("/foto", basis).href}#${kanal.token}.${kanal.schluessel}`} name={t("handyfoto.qr")} /> : <span className="handy-qr" />}
-            {kanal?.ueberCloudflare && <span className="erklaerung" role="note">{t("handyfoto.cloudflare")}</span>}
-            {kanal && nurHier(basis) && <span className="erklaerung" role="note">{t("handyfoto.nur_hier")}</span>}
+            <QrCode inhalt={`${new URL("/foto", basis).href}#${kanal.token}.${kanal.schluessel}`} name={t("handyfoto.qr")} />
+            {kanal.ueberCloudflare && <span className="erklaerung" role="note">{t("handyfoto.cloudflare")}</span>}
+            {nurHier(basis) && <span className="erklaerung" role="note">{t("handyfoto.nur_hier")}</span>}
           </>
         )}
         {stand === "abgelaufen" && <span className="erklaerung" role="status">{t("handyfoto.abgelaufen")}</span>}

@@ -1,15 +1,13 @@
-import type { DienstVonTurned } from "../shared/schemas";
 import { Icon, type IconName } from "./Icon";
 import { useT } from "./sprache";
 
 /**
  * Ticket 318: die Stationen im Weg einer Eingabe. `sprach` steht für alle Sprachmodelle, die übrigen sind je ein Dienst.
- * Im Code heisst das günstigere Modell weiter "guenstig", der Entscheider Jev weiter "typesafe".
+ * Im Code heisst das günstigere Modell weiter "guenstig".
  */
-export type Station = "sprach" | DienstVonTurned;
+export type Station = "sprach" | "deepgram" | "cohere" | "tavily";
 export const STATION_ICON: Record<Station, IconName> = {
   deepgram: "mic",
-  typesafe: "alt_route",
   sprach: "chat_bubble",
   cohere: "search",
   tavily: "travel_explore",
@@ -18,8 +16,8 @@ export const STATION_ICON: Record<Station, IconName> = {
 /**
  * Ticket 318: der Weg einer Eingabe als Kästen und Pfeile auf einem festen Raster. Die Spracherkennung führt von oben in
  * die Eingabe, unter dem Sprachmodell hängen die zwei Suchen an einem Doppelpfeil: Das Modell fragt, die Suche liefert
- * Stellen zurück. Ein gestrichelter Kasten hat keinen Schlüssel. Seit Ticket 332 auch in den Einstellungen der Person,
- * dort zählt ihr eigener Schlüssel und die Vorgabe der Verwaltung.
+ * Stellen zurück. Ein gestrichelter Kasten hat keinen Schlüssel. Es zählt der eigene Schlüssel der Person
+ * oder einer von Turned (Ticket 332).
  */
 export function Weg(props: { an: (s: Station) => boolean; gewaehlt: Station; waehlen: (s: Station) => void }) {
   const t = useT();
@@ -51,12 +49,10 @@ export function Weg(props: { an: (s: Station) => boolean; gewaehlt: Station; wae
         {pfeil("arrow_downward", "2 / 1")}
         <div className="admin-ende" style={{ gridArea: "3 / 1" }}>{t("modelle.weg.eingabe")}</div>
         {pfeil("arrow_forward", "3 / 2")}
-        <div style={{ gridArea: "3 / 3" }}>{kasten("typesafe")}</div>
+        <div style={{ gridArea: "3 / 3" }}>{kasten("sprach")}</div>
         {pfeil("arrow_forward", "3 / 4")}
-        <div style={{ gridArea: "3 / 5" }}>{kasten("sprach")}</div>
-        {pfeil("arrow_forward", "3 / 6")}
-        <div className="admin-ende" style={{ gridArea: "3 / 7" }}>{t("modelle.weg.antwort")}</div>
-        {pfeil("height", "4 / 5", t("modelle.weg.suche"))}
+        <div className="admin-ende" style={{ gridArea: "3 / 5" }}>{t("modelle.weg.antwort")}</div>
+        {pfeil("height", "4 / 3", t("modelle.weg.suche"))}
         <div className="admin-klammer" aria-hidden="true" />
         <div className="admin-unten">
           {kasten("cohere")}

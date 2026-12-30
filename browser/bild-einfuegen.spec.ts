@@ -201,14 +201,13 @@ test("die Einstellungen sagen bei einem Modell ohne Bilder, dass Bilder und Skiz
   await nav.getByRole("button", { name: de["einstellungen.titel"] }).click();
   const fenster = page.getByRole("dialog", { name: de["einstellungen.titel"] });
   await fenster.getByRole("navigation").getByRole("button", { name: de["einstellungen.bereich_schluessel"], exact: true }).click();
-  // Ticket 332: Erst ein eingegebener Schlüssel gibt die Modellwahl frei.
   await fenster.getByLabel(de["modellzugang.schluessel"]).fill("mistral-test-1234");
   await fenster.getByRole("combobox", { name: de["modelle.anbieter"] }).selectOption("mistral");
   const hinweis = fenster.getByText(de["modellzugang.ohne_bilder"]);
   await expect(hinweis).toHaveCount(0);
 
   // Ticket 331: Die Suche findet das Modell auch über seine Kennung.
-  await fenster.getByRole("button", { name: de["modelle.sprach.gut"] }).click();
+  await fenster.getByRole("form", { name: de["modelle.station.sprach.name"], exact: true }).getByRole("button", { name: de["modelle.sprach.gut"] }).click();
   const suche = fenster.getByRole("combobox", { name: de["modellwahl.suchen"] });
   await suche.fill("codestral-2508");
   await expect(fenster.getByRole("listbox").getByRole("option")).toHaveCount(1);

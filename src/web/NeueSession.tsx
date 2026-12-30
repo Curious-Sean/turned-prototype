@@ -32,6 +32,7 @@ import {
   uploadAbbrechen,
 } from "./api";
 import { dokumentIcon, hochgeladen, HochladenDialog, hochladenMeldungen, NACHSCHAUEN_MS } from "./Dokumente";
+import { vorschlagNachEinlesen } from "./LernzieleErgaenzen";
 import { eigenesZiel, zumSpeichern, type ZielEntwurf } from "./LernzielWahl";
 import { Info } from "./Rahmenfelder";
 import { MaterialtreueFeld, WeglassenUndFilter, type Sessionwerte } from "./Sessionwerte";
@@ -39,6 +40,7 @@ import { Fragearten } from "./Fragearten";
 import { ExaktListe } from "./ExaktVorschlaege";
 import { Steuerwahl, Wahl } from "./Steuerfelder";
 import { useT } from "./sprache";
+import { useHinzufuegenName } from "./ExterneEvidenz";
 import { useImHintergrund } from "./hintergrund";
 import { AUSZUEGE, auszugDateiname } from "../shared/probe-pdfs";
 import type { Ergebnis } from "./api";
@@ -86,7 +88,7 @@ async function materialLaden(themaId: string | null): Promise<Dokument[] | null>
 /**
  * "Neue Session" in zwei Schritten wie im Mockup. Schritt 1: Thema oder "Keine", Material, Lernziele, Schwerpunkt,
  * Vorwissen. Schritt 2: Ziel (Fokus), Tiefe, Abfrage-Abstand, aufklappbar Weglassen und Filter sowie die Regler.
- * Vorausgewählt sind alle Dokumente ausser denen in Ordnern und die Lernziele, die noch nicht sitzen. Weglassen, Tiefenfilter und Materialtreue
+ * Vorausgewählt sind die Lernziele, die noch nicht sitzen, und die Dokumente, siehe `dokumenteZuZielen`. Weglassen, Tiefenfilter und Materialtreue
  * starten mit den Startwerten des Themas, je mit Häkchen "Für alle Sessions dieses Themas", auch ohne Thema (Ticket 87).
  * Ticket 294, ADR 0011: Ohne Thema schreibt die Person eigene Lernziele oder lässt Turny aus dem gewählten Material und dem
  * Schwerpunkt welche vorschlagen. Sie gehen mit der Eingabe an den Server und gehören danach der Session.
@@ -129,7 +131,8 @@ export function NeueSession(props: {
   const [schritt, setSchritt] = useState(0);
   const [themaId, setThemaId] = useState<string | null>(props.themaId);
   const [daten, setDaten] = useState<ThemaDaten | null>(null);
-  const [dokumentIds, setDokumentIds] = useState<string[]>([]);
+  /** Die Dokumente, die die Person selbst gewählt hat. Null: Es gilt die Vorwahl. */
+  const [eigeneWahl, setEigeneWahl] = useState<string[] | null>(null);
   const [lernzielIds, setLernzielIds] = useState<string[]>([]);
   const [neueZiele, setNeueZiele] = useState<ZielEntwurf[]>([]);
   const [eigenes, setEigenes] = useState("");
@@ -147,6 +150,7 @@ export function NeueSession(props: {
   const [regler, setRegler] = useState<Regler>(() => startregler("verstehen"));
   const [meldung, setMeldung] = useState<Schluessel | null>(null);
   const [hochladenOffen, setHochladenOffen] = useState(false);
+  const hinzufuegenName = useHinzufuegenName("neue_session.hochladen");
   /** Ticket 399: zählt hoch, wenn ein Upload unter "Nicht zugeordnet" landet, damit die Zeile aufklappt. */
   const [loseOeffnen, setLoseOeffnen] = useState(0);
   /** Die Dokumente, die die Person in diesem Dialog ohne Thema hochgeladen hat. Ohne Start liegen sie unter "Nicht zugeordnet". */
@@ -162,7 +166,7 @@ export function NeueSession(props: {
   aktuellesThema.current = themaId;
   // Ticket 650: Vorschläge, die nach dem Schliessen ankommen, stehen beim nächsten Öffnen da.
   const hintergrund = useImHintergrund(themaId === null ? "/lernziele/vorschlag" : null, lernzielVorschlagListeSchema, (e) => {
-    vorschlagAngekommen(e);
+    vorschlagAngekommen(e, null);
   });
   const vorschlagLaedt = vorschlag.laedt || hintergrund.laeuft;
 
@@ -170,6 +174,7 @@ export function NeueSession(props: {
   // Bei "Keine" nur die Dokumente ohne Thema.
   useEffect(() => {
     setDaten(null);
+    setEigeneWahl(null);
     setNeueZiele([]);
     setEigenes("");
     setBearbeitet(null);
@@ -190,14 +195,13 @@ export function NeueSession(props: {
       // Gescheiterte Dokumente werden nie mehr eingelesen und stehen nicht zur Wahl, solche im Einlesen schon.
       const dokumente = geladen.dokumente.filter((x) => einlesestand(x.status) !== "gescheitert");
       setDaten({ ...geladen, dokumente });
-      setDokumentIds(themaId === null ? [] : dokumente.map((x) => x.id));
       const offene = geladen.lernziele.filter((x) => !sitzt(x.stand)).map((x) => x.id);
       const vorgewaehlt = offene.filter((id) => id === props.lernzielId);
       setLernzielIds(vorgewaehlt.length > 0 ? vorgewaehlt : offene);
       if (themaId !== null && demoLaeuft())
         void demoVorwahl(themaId, dokumente).then((wahl) => {
           if (!gilt || !wahl) return;
-          setDokumentIds(wahl.dokumentIds);
+          setEigeneWahl(wahl.dokumentIds);
           setLernzielIds(wahl.lernzielIds);
         });
       const { rahmen } = geladen.thema ?? { rahmen: null };
@@ -221,6 +225,10 @@ export function NeueSession(props: {
   }, [themaId]);
 
   const wartet = daten?.dokumente.some((d) => einlesestand(d.status) === "wartet") ?? false;
+  // Ticket 705: Nur Lernziele, die gewählt sind, bestimmen die Vorwahl und die Seiten am Dokument.
+  const gewaehlteZiele = [...(daten?.lernziele ?? []).filter((l) => lernzielIds.includes(l.id)), ...neueZiele.filter((z) => z.an)];
+  const zuZielen = themaId === null ? null : dokumenteZuZielen(gewaehlteZiele, daten?.dokumente ?? []);
+  const dokumentIds = eigeneWahl ?? (themaId === null ? [] : (zuZielen?.ids ?? (daten?.dokumente ?? []).map((d) => d.id)));
   const lage = startlage((daten?.dokumente ?? []).filter((d) => dokumentIds.includes(d.id)));
 
   // Solange ein Dokument eingelesen wird, holt der Dialog alle 2 s den Stand. Die Auswahl bleibt dabei.
@@ -308,18 +316,23 @@ export function NeueSession(props: {
   }
 
   function materialKnopf(d: Dokument) {
+    const gewaehlt = dokumentIds.includes(d.id);
+    const nebensache = !gewaehlt && zuZielen?.vollstaendig === true && !zuZielen.ids.includes(d.id);
+    const stellen = stellenIm(d.id, gewaehlteZiele);
     return (
       <button
         key={d.id}
         type="button"
-        aria-pressed={dokumentIds.includes(d.id)}
-        className={dokumentIds.includes(d.id) ? "an" : ""}
+        aria-pressed={gewaehlt}
+        className={gewaehlt ? "an" : nebensache ? "nebensache" : ""}
+        title={nebensache ? t("neue_session.material_nebensache") : stellen === "" ? undefined : t("neue_session.material_stellen", { stellen })}
         onClick={() => {
-          setDokumentIds((ids) => umschalten(ids, d.id));
+          setEigeneWahl(umschalten(dokumentIds, d.id));
         }}
       >
         <Icon name={dokumentIcon(d)} groesse={15} className="leise-symbol" />
         <span className="material-name">{d.dateiname}</span> <span className="leise klein">{t("neue_session.material_seiten", { n: String(d.seitenzahl) })}</span>
+        {stellen !== "" && <span className="material-stellen">{stellen}</span>}
         {einlesestand(d.status) === "wartet" && <span className="leise klein"> · {t("dokumente.status.wird_eingelesen")}</span>}
         {einlesestand(d.status) === "gescheitert" && (
           <span className="warnung klein"> · {t("neue_session.material_gescheitert")}</span>
@@ -330,20 +343,27 @@ export function NeueSession(props: {
 
   const gewaehlteDokumente = (daten?.dokumente ?? []).filter((d) => dokumentIds.includes(d.id)).map((d) => d.id);
 
-  /** Ticket 294: Ein neuer Vorschlag ersetzt den alten, eigene Lernziele bleiben darunter stehen. */
+  /**
+   * Ticket 294: Ein neuer Vorschlag ersetzt den alten, eigene Lernziele bleiben darunter stehen. Ticket 705: Mit Thema
+   * schlägt Turny vor, was dem Thema fehlt. Schliesst die Person das Fenster, steht das Ergebnis unter "+" bei den
+   * Lernzielen des Themas.
+   */
   async function vorschlagen() {
     setVorschlag({ laedt: true, text: null });
-    const ergebnis = await hintergrund.starten((signal) => lernzielVorschlagOhneThema({ dokumentIds: gewaehlteDokumente, schwerpunkt: schwerpunkt.trim() }, signal), {
-      fertig: "hintergrund.lernziele_da",
-      fehler: "lernziele.weitere_fehler",
-      aufheben: true,
-    });
-    if (ergebnis) vorschlagAngekommen(ergebnis);
-    else setVorschlag({ laedt: false, text: null });
+    const ergebnis = await hintergrund.starten(
+      (signal) =>
+        themaId === null
+          ? lernzielVorschlagOhneThema({ dokumentIds: gewaehlteDokumente, schwerpunkt: schwerpunkt.trim() }, signal)
+          : vorschlagNachEinlesen(themaId, gewaehlteDokumente, signal),
+      { fertig: "hintergrund.lernziele_da", fehler: "lernziele.weitere_fehler", aufheben: true },
+      themaId === null ? undefined : `/themen/${themaId}/lernziele/vorschlag`,
+    );
+    if (ergebnis) vorschlagAngekommen(ergebnis, themaId);
+    else if (aktuellesThema.current === themaId) setVorschlag({ laedt: false, text: null });
   }
 
-  function vorschlagAngekommen(ergebnis: Ergebnis<LernzielVorschlag[]>) {
-    if (aktuellesThema.current !== null) return;
+  function vorschlagAngekommen(ergebnis: Ergebnis<LernzielVorschlag[]>, fuer: string | null) {
+    if (aktuellesThema.current !== fuer) return;
     if (ergebnis.ok) {
       const neu = ergebnis.wert.map((v) => ({ ...v, an: true, eigen: false }));
       setNeueZiele((alt) => [...neu, ...alt.filter((z) => z.eigen)]);
@@ -359,6 +379,8 @@ export function NeueSession(props: {
           ? "lernziele.kein_schluessel"
           : ergebnis.code === "material_wird_eingelesen"
             ? "lernziele.weitere_wird_eingelesen"
+            : ergebnis.code === "datei_unlesbar"
+              ? "lernziele.auswahl_ohne_text"
             : "lernziele.weitere_fehler";
     setVorschlag({ laedt: false, text });
   }
@@ -413,6 +435,8 @@ export function NeueSession(props: {
               <select
                 value={themaId ?? ""}
                 onChange={(e) => {
+                  // Ein Vorschlag zum bisherigen Thema käme hier nicht mehr an.
+                  if (themaId !== null && vorschlagLaedt) hintergrund.abbrechen();
                   if (e.target.value === NEUES_THEMA) props.neuesThema();
                   else setThemaId(e.target.value === "" ? null : e.target.value);
                 }}
@@ -446,7 +470,7 @@ export function NeueSession(props: {
                       }}
                     >
                       <Icon name="add" groesse={15} />
-                      {t("neue_session.hochladen")}
+                      {t(hinzufuegenName)}
                     </button>
                   </div>
                   {themaId === null && daten.dokumente.length > 0 && (
@@ -538,7 +562,7 @@ export function NeueSession(props: {
                       min: String(angepassteMinuten(anzahlZiele * MINUTEN_PRO_ZIEL, null, zeitfaktor)),
                     })}
                   </span>
-                  {themaId === null && gewaehlteDokumente.length > 0 && (
+                  {(gewaehlteDokumente.length > 0 || vorschlagLaedt) && (
                     <>
                       <div>
                         <button
@@ -556,7 +580,7 @@ export function NeueSession(props: {
                               hintergrund.abbrechen();
                               setVorschlag({ laedt: false, text: null });
                             }}
-                            satz={t("neue_session.vorschlag_laedt")}
+                            satz={t(themaId !== null && lage.wartet.length > 0 ? "lernziele.wartet_auf_einlesen" : "neue_session.vorschlag_laedt")}
                             atmen={() => {
                               setAtmen(true);
                             }}
@@ -746,18 +770,38 @@ export function NeueSession(props: {
             props.melden(meldung.text, meldung.stoerung);
             const liste = hochgeladen(ergebnisse);
             if (liste.length === 0) return;
-            setHochladenOffen(false);
             // Ticket 395: Ein Ordner kommt flach in die Session, jedes Dokument wie ein einzeln hochgeladenes.
             const lose = liste.filter((neu) => neu.themaId === null && neu.sessionId === null).map((neu) => neu.id);
             setNichtZugeordnetHochgeladen((ids) => [...ids, ...lose]);
             setDaten((alt) => (alt ? { ...alt, dokumente: [...alt.dokumente, ...liste.filter((neu) => neu.themaId === alt.themaId)] } : alt));
-            setDokumentIds((ids) => [...ids, ...liste.map((neu) => neu.id)]);
+            setEigeneWahl([...dokumentIds, ...liste.map((neu) => neu.id)]);
             if (liste.some((neu) => neu.themaId === null && neu.ordnerId === null)) setLoseOeffnen((n) => n + 1);
           }}
         />
       )}
     </DialogHintergrund>
   );
+}
+
+type MitHerkunft = { dokumentId?: string | undefined; fundstelle?: string | null | undefined };
+
+/**
+ * Tickets 705 und 707, entschieden am 30.12.2026 vom Gründer: die Dokumente, aus denen die gewählten Lernziele stammen.
+ * Ein Lernziel ohne Dokument, etwa ein eigenes, wählt keines vor. Dann ist die Liste nicht `vollstaendig`, und kein
+ * Dokument gilt als unnötig. Null, wenn kein Lernziel gewählt ist: Dann sind alle Dokumente vorgewählt.
+ */
+function dokumenteZuZielen(ziele: MitHerkunft[], dokumente: Dokument[]): { ids: string[]; vollstaendig: boolean } | null {
+  if (ziele.length === 0) return null;
+  const da = new Set(dokumente.map((d) => d.id));
+  const ids = ziele.flatMap((z) => (z.dokumentId && da.has(z.dokumentId) ? [z.dokumentId] : []));
+  return { ids: [...new Set(ids)], vollstaendig: ids.length === ziele.length };
+}
+
+/** Ticket 705: die Stellen der gewählten Lernziele im Dokument als ein Text, etwa "S. 3, 12". Leer ohne Stelle. */
+function stellenIm(dokumentId: string, ziele: MitHerkunft[]): string {
+  const stellen = new Set(ziele.flatMap((z) => (z.dokumentId === dokumentId && z.fundstelle ? [z.fundstelle] : [])));
+  const seiten = [...stellen].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  return seiten.map((s, i) => (i > 0 && s.startsWith("S. ") && seiten[0]?.startsWith("S. ") ? s.slice(3) : s)).join(", ");
 }
 
 const LOSE = "__lose__";

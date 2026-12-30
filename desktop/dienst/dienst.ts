@@ -10,22 +10,17 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
-import pg from "pg";
-import { authErstellen } from "../../src/server/auth";
 import { migrieren } from "../../src/server/db/migrieren";
-import { verbindungenAbleiten } from "../../src/server/db/rollen";
 import { desktopApp } from "../../src/server/desktop";
 import { EINSTELLUNGEN, umgebungLaden } from "../../src/server/konfiguration";
-import { kontoAnlegen, passwortZuruecksetzen, startpasswortErzeugen } from "../../src/server/konto";
-import { benutzernameSchema } from "../../src/shared/schemas";
 import { datenbankAnlegen, datenbankStarten, datenbankSteht, datenbankStoppen, datenbankVorhanden, juengsteMigration, standMerken, vorMigrationSichern, type Ort } from "./datenbank";
 import { lernstandHinterlegen } from "./lernstand";
-import { Startfehler, type Ablehnung, type AnDienst, type VomDienst } from "./nachrichten";
+import { Startfehler, type AnDienst, type VomDienst } from "./nachrichten";
 import { aufraeumen } from "./wiederherstellen";
 
 /**
  * Turned bleibt möglichst auf demselben Port: Der Browser-Speicher des Fensters und die Anmeldung bei ChatGPT hängen an
- * der Adresse. 3000 und 5173 nutzen `npm run dev` und Docker.
+ * der Adresse. 3000 und 5173 nutzt `npm run dev`.
  */
 const ERSTER_PORT = 47600;
 const PORTS = 50;
@@ -35,6 +30,8 @@ const LERNSTAND_MS = 60_000;
 const GEDULD_MS = 15_000;
 
 const MIGRATIONEN = fileURLToPath(new URL("../../drizzle", import.meta.url));
+/** Von desktop/cloudflared.ts beigelegt (Ticket 694). */
+const CLOUDFLARED = fileURLToPath(new URL("../../cloudflared", import.meta.url));
 
 function ausUmgebung(name: string): string {
   const wert = process.env[name];
@@ -85,7 +82,7 @@ async function adressePort(): Promise<number> {
  */
 function geheimnisseLaden(): string {
   for (const name of Object.keys(process.env)) {
-    if (EINSTELLUNGEN.includes(name) || name === "TAVILY_API_KEY" || /^PG[A-Z]+$/.test(name)) Reflect.deleteProperty(process.env, name);
+    if (EINSTELLUNGEN.includes(name) || /^PG[A-Z]+$/.test(name)) Reflect.deleteProperty(process.env, name);
   }
   const datei = join(ort.daten, "turned.env");
   const gespeichert = existsSync(datei) ? parseEnv(readFileSync(datei, "utf8")) : {};
@@ -139,23 +136,16 @@ async function starten(): Promise<void> {
     ABLAGE_ORDNER: join(ort.daten, "ablage"),
   });
   desktopApp.claudeCodeOrdner = join(ort.daten, "claude-code");
+  desktopApp.cloudflared = { programm: join(CLOUDFLARED, process.platform === "win32" ? "cloudflared.exe" : "cloudflared"), einstellungen: join(CLOUDFLARED, "einstellungen.yml") };
+  // Bei jedem Start neu. Nur das Fenster erfährt es, über die Verbindung zwischen den beiden Prozessen (Ticket 696).
+  const merkmal = randomBytes(32).toString("base64url");
+  desktopApp.merkmal = merkmal;
   await import("../../src/server/index");
   while (!(await fetch(adresse).then((r) => r.ok, () => false))) await new Promise((weiter) => setTimeout(weiter, 100));
 
-  const verwaltung = new pg.Client({ connectionString: url });
-  await verwaltung.connect();
-  const { rows } = await verwaltung.query<{ da: boolean; startpasswort: boolean }>("SELECT count(*) > 0 AS da, coalesce(bool_and(muss_passwort_wechseln), false) AS startpasswort FROM person");
-  await verwaltung.end();
-
-  const { auth } = authErstellen(verbindungenAbleiten(url, ausUmgebung("BETTER_AUTH_SECRET")).auth, {
-    secret: ausUmgebung("BETTER_AUTH_SECRET"),
-    baseURL: adresse,
-    vertrauteUrspruenge: [],
-  });
   process.on("message", (nachricht: AnDienst) => {
-    if (nachricht.art === "konto" || nachricht.art === "passwort") void kontoWunsch(auth, nachricht).then(senden);
     // Ohne Antwort erinnert Turned nicht.
-    else if (nachricht.art === "lernstand") void lernstand().then((stand) => (stand ? senden({ art: "lernstand", ...stand }) : undefined));
+    if (nachricht.art === "lernstand") void lernstand().then((stand) => (stand ? senden({ art: "lernstand", ...stand }) : undefined));
   });
   lernstand = () => lernstandHinterlegen(url, ort.daten).catch((fehler: unknown) => {
     console.error(fehler);
@@ -163,29 +153,7 @@ async function starten(): Promise<void> {
   });
   void lernstand();
   setInterval(() => void lernstand(), LERNSTAND_MS).unref();
-  await senden({ art: "bereit", adresse, kontoFehlt: !rows[0]?.da, startpasswortGilt: rows[0]?.startpasswort ?? false });
-}
-
-/** Das erste Konto und das vergessene Passwort, wie im Startskript für Docker. Weitere Konten legt die Verwaltung an. */
-async function kontoWunsch(auth: Parameters<typeof kontoAnlegen>[0], wunsch: { art: "konto" | "passwort"; benutzername: string }): Promise<VomDienst> {
-  const abgelehnt = (grund: Ablehnung): VomDienst => ({ art: "abgelehnt", grund });
-  const name = benutzernameSchema.safeParse(wunsch.benutzername.trim().toLowerCase());
-  if (!name.success) return abgelehnt("ungueltig");
-  const benutzername = name.data;
-  try {
-    const vorhanden = await (await auth.$context).adapter.findOne({ model: "user", where: [{ field: "username", value: benutzername }] });
-    if (wunsch.art === "passwort") {
-      if (!vorhanden) return abgelehnt("unbekannt");
-      return { art: "startpasswort", benutzername, startpasswort: (await passwortZuruecksetzen(auth, benutzername)).startpasswort };
-    }
-    if (vorhanden) return abgelehnt("vergeben");
-    const startpasswort = startpasswortErzeugen();
-    await kontoAnlegen(auth, { benutzername, startpasswort, administrator: true });
-    return { art: "startpasswort", benutzername, startpasswort };
-  } catch (fehler) {
-    console.error(fehler);
-    return abgelehnt("fehler");
-  }
+  await senden({ art: "bereit", adresse, merkmal });
 }
 
 let endet = false;

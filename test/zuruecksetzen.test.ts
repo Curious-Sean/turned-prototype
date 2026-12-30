@@ -3,7 +3,7 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { dokumentSchema, ordnerSchema, type Ich } from "../src/shared/schemas";
 import { pdfBauen } from "./pdf";
-import { hochladen, personMitPasswort, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
+import { hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
 
 // Ticket 623: "Turned zurücksetzen" (02-datenmodell.md, "Zurücksetzen"). Die Inhalte gehen immer, die Einstellungen nur
 // mit dem Häkchen, das Konto bleibt.
@@ -16,21 +16,20 @@ const INHALTE = [
   "abschnitt", "aenderung", "aktivitaet", "attrappe_klick", "befinden", "bewertungspunkt", "bildbeschreibung",
   "challenge_teilnahme", "diagramm", "dokument", "e_learning", "e_learning_kopie", "externer_kalender", "externer_termin",
   "gluecksrad_dreh", "hinweis", "karteikarte", "konzept", "leistenplatz", "lernhandlung", "lernziel", "lernzielplan",
-  "leserwahl", "link", "markierung", "mitschrift", "mitschrift_block", "nacherzaehlung", "nachricht", "nebenfrage", "notiz",
+  "link", "markierung", "mitschrift", "mitschrift_block", "nacherzaehlung", "nachricht", "nebenfrage", "notiz",
   "notiz_bild", "ordner", "plan_erledigt", "planaenderung", "planung", "planung_thema", "reibung", "schachpartie", "schritt", "schritt_lernziel", "seite",
   "session", "session_dokument", "session_lernziel", "session_mitschrift", "session_notiz", "skizze", "socke", "tagebuch",
   "termin", "thema", "todo", "ueberspringen", "versuch", "vorbild",
 ];
 const EINSTELLUNGEN = ["anweisung", "uebersicht_vorlage", "eigener_schluessel", "dienstschluessel", "claude_code_zugang", "chatgpt_zugang", "lokaler_zugang"];
-const KONTO = ["sitzung", "zugang", "einwilligung", "tokenverbrauch"];
+const KONTO = ["einwilligung", "tokenverbrauch"];
 /** Gehören auch anderen Personen, siehe die eigenen Tests. */
 const GETEILT = ["freundschaft", "challenge"];
 /** Ohne person_id: für alle Konten, anonym oder nur zum Anmelden. */
-const OHNE_PERSON = ["person", "verifikation", "modellkatalog", "modellwahl", "anbieterschluessel", "challenge_lernziel", "meldung", "meldung_anhang"];
+const OHNE_PERSON = ["person", "modellkatalog", "modellwahl", "anbieterschluessel", "challenge_lernziel", "meldung", "meldung_anhang"];
 
 const SPALTEN_KONTO = [
-  "id", "username", "name", "email", "email_verified", "image", "muss_passwort_wechseln", "kostenlimit_dollar", "administrator",
-  "gesperrt", "passwort_zurueckgesetzt_am", "created_at", "updated_at",
+  "id", "username", "administrator", "created_at", "updated_at",
 ];
 const SPALTEN_INHALTE = ["strickstuecke"];
 const SPALTEN_EINSTELLUNGEN = [
@@ -38,7 +37,7 @@ const SPALTEN_EINSTELLUNGEN = [
   "mitschrift_automatisch", "zwischenfrage", "zwischenfrage_sekunden", "zusammenfassen_ab", "karteikarten_alle_themen", "zahlen_im_zusammenhang",
   "xp_anzeigen", "streak_anzeigen", "kontext_getrennt", "nachfrage_bei_stille", "stricken", "socken_anzeigen", "turny_begeistert",
   "turny_ermutigend", "turny_eigener_text", "uebersicht_ausgeblendet", "leitlinien_websites", "bildkriterium", "mistral_ocr", "mikrofon_weg", "mikrofon_sprache", "mikrofon_modell",
-  "tag_endet_um", "zeitfaktor", "ressourcen", "feiern", "begruessung_gesehen", "verwaltung_anzeigen", "lernzeitziel_art", "lernzeitziel_minuten", "ziel_wahl",
+  "tag_endet_um", "zeitfaktor", "ressourcen", "feiern", "begruessung_gesehen", "kostenlimit_dollar", "umzug", "lernzeitziel_art", "lernzeitziel_minuten", "ziel_wahl",
 ];
 
 /** Werte, die eine Bedingung der Tabelle verlangt. Alles andere füllt `ueberallEineZeile` nach dem Typ der Spalte. */
@@ -48,8 +47,7 @@ const VERLANGT: Record<string, Record<string, unknown>> = {
   bildbeschreibung: { art: "nichts_noetig" },
   tagebuch: { stufe: 1, art: "tag" },
   termin: { art: "pruefung" },
-  sitzung: { expires_at: "2099-01-01" },
-  tokenverbrauch: { modus: "turned", kosten_dollar: 1 },
+  tokenverbrauch: { modus: "eigenerSchluessel", kosten_dollar: 1 },
 };
 
 let u: Umgebung;
@@ -130,7 +128,7 @@ async function allesVerstellen(personId: string): Promise<void> {
       if (typ === "text") return `"${name}" = CASE "${name}" WHEN 'de' THEN 'en' WHEN 'tag' THEN 'woche' ELSE 'anders' END`;
       if (typ === "_text") return `"${name}" = '{anders}'`;
       if (typ === "time") return `"${name}" = '03:00'`;
-      return `"${name}" = "${name}" + 1`;
+      return `"${name}" = coalesce("${name}", 0) + 1`;
     });
   await db.query(`UPDATE person SET ${setzen.join(", ")} WHERE id = $1`, [personId]);
 }
@@ -179,12 +177,12 @@ describe.each([
 ])("Turned zurücksetzen, Einstellungen auch: $einstellungen", ({ einstellungen, bleibt }) => {
   const namen = einstellungen ? { ich: "mara", andere: "ben", neu: "neu1" } : { ich: "lea", andere: "tom", neu: "neu2" };
 
-  test("leert genau diese Tabellen und Dateien, das Konto bleibt angemeldet, eine zweite Person verliert nichts", async () => {
-    const { cookie, passwort } = await personMitPasswort(u, namen.ich);
-    const andere = await personMitPasswort(u, namen.andere);
-    const neues = await personMitPasswort(u, namen.neu);
+  test("leert genau diese Tabellen und Dateien, das Konto bleibt, eine zweite Person verliert nichts", async () => {
+    const cookie = await personAnmelden(u, namen.ich);
+    const andere = await personAnmelden(u, namen.andere);
+    const neues = await personAnmelden(u, namen.neu);
     // Die Testanmeldung schaltet die automatische Mitschrift aus, ein neues Konto hat sie an (Ticket 658).
-    await u.anfrage("/api/ich", { cookie: neues.cookie, methode: "PATCH", body: { mitschriftAutomatisch: true } });
+    await u.anfrage("/api/ich", { cookie: neues, methode: "PATCH", body: { mitschriftAutomatisch: true } });
     const [ich, fremd, neu] = [await personId(namen.ich), await personId(namen.andere), await personId(namen.neu)];
     // Echte Inhalte mit Verweisen, auch ohne "on delete cascade": Dokument und Thema im Ordner, Ordner im Ordner.
     const ordner = ordnerSchema.parse(await (await u.anfrage("/api/ordner", { cookie, body: { name: "Jahr 5" } })).json());
@@ -193,28 +191,27 @@ describe.each([
     await db.query("INSERT INTO ordner (person_id, name, reihenfolge, oberordner_id) VALUES ($1, 'Innere', 5, $2)", [ich, ordner.id]);
     await db.query("UPDATE thema SET ordner_id = $2 WHERE id = $1", [themaId, ordner.id]);
     await db.query("INSERT INTO notiz (person_id, titel, ordner_id, geloescht_am) VALUES ($1, 'Im Papierkorb', $2, now())", [ich, ordner.id]);
-    const fremdesDokument = dokumentSchema.parse(await (await hochladen(u, andere.cookie, await themaAnlegen(u, andere.cookie), pdf)).json());
+    const fremdesDokument = dokumentSchema.parse(await (await hochladen(u, andere, await themaAnlegen(u, andere), pdf)).json());
     await ueberallEineZeile(ich);
     await ueberallEineZeile(fremd);
     await allesVerstellen(ich);
     await allesVerstellen(fremd);
-    await db.query("UPDATE person SET administrator = true, kostenlimit_dollar = 3 WHERE id = $1", [ich]);
+    await db.query("UPDATE person SET administrator = true WHERE id = $1", [ich]);
     const vorher = await zeilen(ich);
     expect(Object.keys(vorher).sort()).toEqual(["person", ...INHALTE, ...EINSTELLUNGEN, ...KONTO].sort());
     const fremdVorher = await zeilen(fremd);
     const personVorher = await personZeile(ich, [...SPALTEN_KONTO, ...SPALTEN_EINSTELLUNGEN]);
 
-    expect((await zuruecksetzen(cookie, { passwort, einstellungen })).status).toBe(204);
+    expect((await zuruecksetzen(cookie, { einstellungen })).status).toBe(204);
 
     const nachher = await zeilen(ich);
     expect(Object.keys(nachher).sort()).toEqual(["person", ...bleibt].sort());
-    // Die laufende Sitzung darf ihr Ablaufdatum verschieben, alles andere bleibt Zeile für Zeile.
-    for (const t of bleibt.filter((t) => t !== "sitzung")) expect(nachher[t], t).toEqual(vorher[t]);
+    for (const t of bleibt) expect(nachher[t], t).toEqual(vorher[t]);
     expect(await zeilen(fremd)).toEqual(fremdVorher);
 
     const konto = SPALTEN_KONTO.filter((s) => s !== "updated_at");
     expect(await personZeile(ich, konto)).toEqual(Object.fromEntries(konto.map((s) => [s, personVorher[s]])));
-    // Zurückgesetzt heisst: wie bei einem Konto nach dem ersten Login.
+    // Zurückgesetzt heisst: wie bei einem Konto nach dem ersten Start.
     expect(await personZeile(ich, SPALTEN_INHALTE)).toEqual(await personZeile(neu, SPALTEN_INHALTE));
     expect(await personZeile(ich, SPALTEN_EINSTELLUNGEN)).toEqual(
       einstellungen ? await personZeile(neu, SPALTEN_EINSTELLUNGEN) : Object.fromEntries(SPALTEN_EINSTELLUNGEN.map((s) => [s, personVorher[s]])),
@@ -225,16 +222,14 @@ describe.each([
     const antwort = await u.anfrage("/api/ich", { cookie });
     expect(antwort.status).toBe(200);
     expect(((await antwort.json()) as Ich).benutzername).toBe(namen.ich);
-    const login = await u.anfrage("/api/auth/sign-in/username", { body: { username: namen.ich, password: passwort } });
-    expect(login.status).toBe(200);
     // Danach geht Turned weiter wie mit einem neuen Konto.
     await themaAnlegen(u, cookie, "Neuer Anfang");
   });
 
   test("Freunde und eigene Challenges gehen, eine Blockade der anderen Person bleibt", async () => {
     const wer = [`ida${namen.neu}`, `freund${namen.neu}`, `sperrt${namen.neu}`, `gesperrt${namen.neu}`];
-    const { cookie, passwort } = await personMitPasswort(u, wer[0] ?? "");
-    for (const w of wer.slice(1)) await personMitPasswort(u, w);
+    const cookie = await personAnmelden(u, wer[0] ?? "");
+    for (const w of wer.slice(1)) await personAnmelden(u, w);
     const ids: string[] = [];
     for (const w of wer) ids.push(await personId(w));
     const [ich, freund, sperrt, gesperrt] = ids;
@@ -256,7 +251,7 @@ describe.each([
     const gemeinsam = await challenge([ich, freund]);
     const allein = await challenge([ich]);
 
-    expect((await zuruecksetzen(cookie, { passwort, einstellungen })).status).toBe(204);
+    expect((await zuruecksetzen(cookie, { einstellungen })).status).toBe(204);
 
     const { rows: rest } = await db.query<{ a: string; b: string; von: string | null }>(
       "SELECT person_id AS a, freund_id AS b, blockiert_von AS von FROM freundschaft WHERE person_id = ANY($1) ORDER BY angelegt_am",
@@ -273,19 +268,15 @@ describe.each([
   });
 });
 
-test("ohne Anmeldung, ohne richtiges Passwort und ohne Angabe zu den Einstellungen löscht die Anfrage nichts", async () => {
-  const { cookie, passwort } = await personMitPasswort(u, "kim");
+test("ohne Person und ohne Angabe zu den Einstellungen löscht die Anfrage nichts", async () => {
+  const cookie = await personAnmelden(u, "kim");
   await themaAnlegen(u, cookie, "Nephrologie");
   const kim = await personId("kim");
   const vorher = await zeilen(kim);
 
-  expect((await zuruecksetzen("", { passwort, einstellungen: true })).status).toBe(401);
+  expect((await zuruecksetzen("", { einstellungen: true })).status).toBe(401);
   expect((await zuruecksetzen(cookie)).status).toBe(400);
-  expect((await zuruecksetzen(cookie, { passwort })).status).toBe(400);
-  const falsch = await zuruecksetzen(cookie, { passwort: `${passwort}x`, einstellungen: true });
-
-  expect(falsch.status).toBe(403);
-  expect(await falsch.json()).toMatchObject({ code: "falsches_passwort" });
+  expect((await zuruecksetzen(cookie, {})).status).toBe(400);
   expect(await zeilen(kim)).toEqual(vorher);
 });
 
@@ -304,11 +295,11 @@ test("Zurücksetzen während eines Uploads wartet und löscht danach Dokument un
     }),
   });
   try {
-    const { cookie, passwort } = await personMitPasswort(v, "ida");
+    const cookie = await personAnmelden(v, "ida");
     const themaId = await themaAnlegen(v, cookie, "Pulmologie");
     dazwischen = async () => {
       dazwischen = () => Promise.resolve();
-      zuruecksetzen = v.anfrage("/api/konto/zuruecksetzen", { cookie, body: { passwort, einstellungen: false } });
+      zuruecksetzen = v.anfrage("/api/konto/zuruecksetzen", { cookie, body: { einstellungen: false } });
       await Promise.race([zuruecksetzen, new Promise((r) => setTimeout(r, 500))]);
     };
     const antwort = await hochladen(v, cookie, themaId, pdf);

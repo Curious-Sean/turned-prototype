@@ -29,7 +29,7 @@ afterEach(async () => {
 });
 
 async function personFuer(name: string): Promise<string> {
-  const { personId } = await kontoAnlegen(u.auth, { benutzername: name, startpasswort: "start-passwort-s" });
+  const { personId } = await kontoAnlegen(u.personen, name);
   return personId;
 }
 

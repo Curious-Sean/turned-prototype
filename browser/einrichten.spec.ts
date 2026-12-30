@@ -1,11 +1,10 @@
 import type { Page } from "@playwright/test";
-import { administratorMachen } from "../src/server/konto";
 import type { ClaudeCodeVorgang, Modellzugang } from "../src/shared/schemas";
 import { en } from "../src/shared/woerterbuch/en";
 import { de, expect, leisteOeffnen, test } from "./fixtures";
 
-// Ticket 610, entschieden am 28.12.2026 vom Gründer: Vor Film und Demo verbindet die Person Turny. Der Server der Tests hat
-// einen Schlüssel, darum nehmen die Tests ihn aus den Antworten heraus. Dass ein Konto mit Modell gleich mit der Begrüssung
+// Ticket 610, entschieden am 28.12.2026 vom Gründer: Vor Film und Demo verbindet die Person Turny. Hier hat die Person
+// noch keinen Zugang. Dass ein Konto mit Modell gleich mit der Begrüssung
 // beginnt, zeigen die Tests in begruessung.spec.ts. Kein Aufruf geht an einen Anbieter.
 
 /** Bilder von Ticket 618, sonst wie unten. */
@@ -13,7 +12,7 @@ const BILDER_618 = process.env.TURNED_BILDER_618;
 /** Bilder für den Nutzer, nur wenn `TURNED_BILDER_610` gesetzt ist, mit der Breite aus `TURNED_BREITE_610`. */
 const BILDER = process.env.TURNED_BILDER_610;
 const BREITE = Number(process.env.TURNED_BREITE_610 ?? "1280");
-test.use({ viewport: { width: BREITE, height: BREITE < 600 ? 844 : 800 }, hasTouch: true });
+test.use({ viewport: { width: BREITE, height: BREITE < 600 ? 844 : 800 }, hasTouch: true, verbunden: false });
 
 async function knipsen(page: Page, name: string) {
   if (BILDER) await page.screenshot({ path: `${BILDER}/${String(BREITE)}-${name}.png` });
@@ -21,8 +20,6 @@ async function knipsen(page: Page, name: string) {
 
 const schritt = (page: Page) => page.getByRole("dialog", { name: de["verbinden.titel"], exact: true });
 const begruessung = (page: Page) => page.getByRole("dialog", { name: de["begruessung.titel"], exact: true });
-/** Ticket 649: nur in der Desktop-App, nach dem Verbinden. */
-const rolle = (page: Page) => page.getByRole("dialog", { name: de["rolle.titel"], exact: true });
 
 /** Turned hat keinen eigenen Schlüssel. `aendern` stellt den Rest der Antwort. */
 async function ohneModell(page: Page, aendern: (z: Modellzugang) => Modellzugang = (z) => z) {
@@ -30,7 +27,7 @@ async function ohneModell(page: Page, aendern: (z: Modellzugang) => Modellzugang
     const antwort = await route.fetch();
     if (!antwort.ok()) return route.fulfill({ response: antwort });
     const z = (await antwort.json()) as Modellzugang;
-    return route.fulfill({ response: antwort, json: aendern({ ...z, standard: z.standard && { ...z.standard, schluessel: false } }) });
+    return route.fulfill({ response: antwort, json: aendern(z) });
   });
   await page.reload();
 }
@@ -39,7 +36,7 @@ test("mit API-Schlüssel: Ein abgelehnter zeigt den Grund, ein gültiger führt 
   await ohneModell(page);
   const dialog = schritt(page);
   await expect(dialog.getByRole("button", { name: "ChatGPT", exact: true })).toBeVisible();
-  await expect(dialog.getByRole("button", { name: "Claude", exact: true })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Claude", exact: true })).toBeVisible();
   await expect(begruessung(page)).toHaveCount(0);
   await knipsen(page, "1-wahl");
   await dialog.getByRole("button", { name: de["verbinden.schluessel"], exact: true }).click();
@@ -68,6 +65,8 @@ test("Später führt zum Film ohne Demo und zurück zum Verbinden, mit der Tasta
   await page.keyboard.press("Escape");
   await expect(schritt(page)).toBeVisible();
   await page.keyboard.press("Tab");
+  await expect(schritt(page).getByRole("button", { name: "Claude", exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(schritt(page).getByRole("button", { name: "ChatGPT", exact: true })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(schritt(page).getByRole("form", { name: "ChatGPT" })).toBeVisible();
@@ -87,8 +86,7 @@ test("Später führt zum Film ohne Demo und zurück zum Verbinden, mit der Tasta
   await expect(dialog).toBeVisible();
 });
 
-test("Claude: Der Administrator schaltet Claude Code ein und ist bei Film und Demo", async ({ auth, neuePerson: { benutzername, page } }) => {
-  await administratorMachen(auth, benutzername);
+test("Claude: Die Person schaltet Claude Code ein und ist bei Film und Demo", async ({ neuePerson: { page } }) => {
   await ohneModell(page);
   await schritt(page).getByRole("button", { name: "Claude", exact: true }).click();
   await knipsen(page, "4-claude");
@@ -128,11 +126,10 @@ async function desktopApp(page: Page) {
   return lage;
 }
 
-test("Desktop-App: Claude Code holen, anmelden und ohne weiteren Klick bei Film und Demo sein", async ({ auth, neuePerson: { benutzername, page } }) => {
+test("Desktop-App: Claude Code holen, anmelden und ohne weiteren Klick bei Film und Demo sein", async ({ neuePerson: { page } }) => {
   const bild = async (name: string) => {
     if (BILDER_618) await page.screenshot({ path: `${BILDER_618}/${String(BREITE)}-${name}.png` });
   };
-  await administratorMachen(auth, benutzername);
   const lage = await desktopApp(page);
   const dialog = schritt(page);
   await dialog.getByRole("button", { name: "Claude", exact: true }).click();
@@ -175,13 +172,11 @@ test("Desktop-App: Claude Code holen, anmelden und ohne weiteren Klick bei Film 
   await expect(imFenster).toHaveCount(0);
   await bild("9-fenster-offen");
   Object.assign(lage, { angemeldet: true, vorgang: { art: "ruht", ergebnis: "fertig" } });
-  await rolle(page).getByRole("button", { name: de["verbinden.weiter"], exact: true }).click();
   await expect(begruessung(page).getByRole("button", { name: de["begruessung.starten"] })).toBeVisible();
   expect(lage.anfragen).toEqual(["holen{}", "abbrechen{}", "holen{}", "holen{}", "fenster{}"]);
 });
 
-test("Desktop-App: zu alt, nicht angemeldet und bereit, je mit einem Knopf, der weiterführt", async ({ auth, neuePerson: { benutzername, page } }) => {
-  await administratorMachen(auth, benutzername);
+test("Desktop-App: zu alt, nicht angemeldet und bereit, je mit einem Knopf, der weiterführt", async ({ neuePerson: { page } }) => {
   const lage = await desktopApp(page);
   const dialog = schritt(page);
   await dialog.getByRole("button", { name: "Claude", exact: true }).click();
@@ -222,7 +217,6 @@ test("Desktop-App: zu alt, nicht angemeldet und bereit, je mit einem Knopf, der 
   lage.cli = "fehlt";
   await page.reload();
   await dialog.getByRole("button", { name: de["verbinden.spaeter"], exact: true }).click();
-  await rolle(page).getByRole("button", { name: de["verbinden.weiter"], exact: true }).click();
   await begruessung(page).getByRole("button", { name: de["begruessung.selbst"], exact: true }).click();
   const nav = await leisteOeffnen(page);
   await nav.getByRole("button", { name: de["einstellungen.titel"] }).click();
@@ -230,47 +224,6 @@ test("Desktop-App: zu alt, nicht angemeldet und bereit, je mit einem Knopf, der 
   await fenster.getByRole("navigation").getByRole("button", { name: de["einstellungen.bereich_schluessel"], exact: true }).click();
   await fenster.getByRole("button", { name: de["claudecode.holen"].replace("{mb}", "130"), exact: true }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${BILDER_618}/${String(BREITE)}-6-einstellungen.png` });
-});
-
-test("Desktop-App: Benutzer ist vorgewählt und blendet die Verwaltung aus, die Einstellungen holen sie zurück", async ({ auth, neuePerson: { benutzername, page } }) => {
-  await administratorMachen(auth, benutzername);
-  await desktopApp(page);
-  await schritt(page).getByRole("button", { name: de["verbinden.spaeter"], exact: true }).click();
-  const dialog = rolle(page);
-  await expect(dialog).toBeFocused();
-  await expect(dialog.getByRole("radio", { name: new RegExp(`^${de["rolle.benutzer"]}`) })).toBeChecked();
-  await expect(dialog.getByText(de["rolle.benutzer_hilfe"])).toBeVisible();
-  await expect(dialog.getByText(de["rolle.administrator_hilfe"])).toBeVisible();
-  await knipsen(page, "5-rolle");
-  await dialog.getByRole("button", { name: de["verbinden.weiter"], exact: true }).click();
-  await begruessung(page).getByRole("button", { name: de["begruessung.selbst"], exact: true }).click();
-  const verwaltung = page.getByRole("link", { name: de["modelle.link"] });
-  await expect(verwaltung).toHaveCount(0);
-  await page.reload();
-  await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
-  await expect(verwaltung).toHaveCount(0);
-  // Die Rolle bleibt, sonst ginge Claude Code nicht mehr (ADR 0012).
-  expect(((await (await page.request.get("/api/ich")).json()) as { administrator: boolean }).administrator).toBe(true);
-
-  const nav = await leisteOeffnen(page);
-  await nav.getByRole("button", { name: de["einstellungen.titel"] }).click();
-  const fenster = page.getByRole("dialog", { name: de["einstellungen.titel"] });
-  const schalter = fenster.getByRole("switch", { name: de["einstellungen.verwaltung"] });
-  await expect(schalter).not.toBeChecked();
-  await knipsen(page, "6-einstellung");
-  await schalter.click();
-  await fenster.getByRole("button", { name: de["einstellungen.schliessen"] }).click();
-  await expect(verwaltung).toBeVisible();
-});
-
-test("Desktop-App: Wer Administrator wählt, sieht die Verwaltung", async ({ auth, neuePerson: { benutzername, page } }) => {
-  await administratorMachen(auth, benutzername);
-  await desktopApp(page);
-  await schritt(page).getByRole("button", { name: de["verbinden.spaeter"], exact: true }).click();
-  await rolle(page).getByRole("radio", { name: new RegExp(`^${de["rolle.administrator"]}`) }).check();
-  await rolle(page).getByRole("button", { name: de["verbinden.weiter"], exact: true }).click();
-  await begruessung(page).getByRole("button", { name: de["begruessung.selbst"], exact: true }).click();
-  await expect(page.getByRole("link", { name: de["modelle.link"] })).toBeVisible();
 });
 
 test("ChatGPT: Nach einer Ablehnung steht der Grund da, nach der Anmeldung im Browser geht es von selbst weiter", async ({ neuePerson: { page } }) => {

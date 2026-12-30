@@ -4,7 +4,7 @@ import { alsPerson } from "../src/server/db/client";
 import { notiz as notizTabelle, person as personTabelle } from "../src/server/db/schema";
 import { fehlerSchema, notizBildSchema, notizKurzSchema, notizSchema } from "../src/shared/schemas";
 import { pixelZaehlen, pngLesen } from "./png";
-import { personAnmelden, umgebungErstellen, type Umgebung } from "./umgebung";
+import { idAus, personAnmelden, umgebungErstellen, type Umgebung } from "./umgebung";
 
 // Eigene Notizen (Ticket 96, GLOSSARY "Eigene Notiz"): Die Person legt sie an, schreibt Titel und Text, und findet sie
 // wieder. Gespeichert wird BlockNote-JSON, daneben derselbe Inhalt als Markdown für Suche und Turny.
@@ -75,9 +75,8 @@ describe("Eigene Notiz", () => {
     const speichern = (inhalt: unknown[]) => u.anfrage(`/api/notizen/${id}`, { cookie, methode: "PATCH", body: { inhalt } });
     // Die Spalte hat keinen Weg nach aussen, bis Suche und Turny sie lesen (Tickets 82, 103). Darum hier direkt gelesen,
     // als die Person selbst.
-    const sitzung = await u.auth.api.getSession({ headers: new Headers({ cookie }) });
     const markdown = async () => {
-      const [zeile] = await alsPerson(u.db, sitzung?.user.id ?? "", (tx) =>
+      const [zeile] = await alsPerson(u.db, idAus(cookie), (tx) =>
         tx.select({ markdown: notizTabelle.markdown }).from(notizTabelle).where(eq(notizTabelle.id, id)),
       );
       return zeile?.markdown;
@@ -155,8 +154,7 @@ describe("Unbenannte Notiz", () => {
   test("in englischer Sprache heisst die Notiz Untitled", async () => {
     const cookie = await personAnmelden(u, "zoe");
     // Die Sprache wählt die Person beim ersten Login, einen Weg zum Ändern gibt es noch nicht. Darum hier direkt.
-    const sitzung = await u.auth.api.getSession({ headers: new Headers({ cookie }) });
-    const personId = sitzung?.user.id ?? "";
+    const personId = idAus(cookie);
     await alsPerson(u.db, personId, (tx) => tx.update(personTabelle).set({ sprache: "en" }).where(eq(personTabelle.id, personId)));
 
     expect(await schliessen(cookie, await neu(cookie))).toBe("Untitled");

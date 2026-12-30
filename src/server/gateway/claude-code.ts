@@ -183,8 +183,16 @@ async function werkzeugServer(liste: Funktion[], token: string): Promise<{ serve
   return { server, url: `http://127.0.0.1:${String(adresse.port)}/` };
 }
 
-/** Die Optionen der CLI. `ordner` enthält Systemprompt und MCP-Angaben. `wenigDenken`: Ticket 602, aus dem Auftrag. */
-function argumente(modell: string, ordner: string, liste: Funktion[], wenigDenken: boolean): string[] {
+/** Die eingebauten Werkzeuge der CLI fürs Web. Nur die Suche nach externer Evidenz bekommt sie (Ticket 708, ADR 0017). */
+export const WEB_SUCHE = "WebSearch";
+const WEB_WERKZEUGE = [WEB_SUCHE, "WebFetch"];
+
+/**
+ * Die Optionen der CLI. `ordner` enthält Systemprompt und MCP-Angaben. `wenigDenken`: Ticket 602, aus dem Auftrag.
+ * `imWeb`: Der Auftrag sucht externe Evidenz.
+ */
+function argumente(modell: string, ordner: string, liste: Funktion[], wenigDenken: boolean, imWeb: boolean): string[] {
+  const erlaubt = [...liste.map((t) => VORSILBE + t.name), ...(imWeb ? WEB_WERKZEUGE : [])];
   return [
     "-p",
     ...["--input-format", "stream-json"],
@@ -192,15 +200,15 @@ function argumente(modell: string, ordner: string, liste: Funktion[], wenigDenke
     ...["--model", modell],
     ...["--effort", wenigDenken ? "low" : "medium"],
     ...["--system-prompt-file", path.join(ordner, "system.txt")],
-    // Keine eingebauten Werkzeuge: kein Zugriff auf Dateien, Kommandozeile oder Netz.
-    ...["--tools", ""],
+    // Keine eingebauten Werkzeuge, also kein Zugriff auf Dateien, Kommandozeile oder Netz. Mit `imWeb` nur die fürs Web.
+    ...["--tools", imWeb ? WEB_WERKZEUGE.join(",") : ""],
     ...["--strict-mcp-config", "--mcp-config", path.join(ordner, "mcp.json")],
     ...["--setting-sources", "user"],
     ...["--settings", JSON.stringify({ disableAllHooks: true, outputStyle: "default" })],
     "--disable-slash-commands",
     "--no-session-persistence",
     ...["--permission-mode", "default", "--permission-prompts", "none"],
-    ...(liste.length > 0 ? ["--allowedTools", liste.map((t) => VORSILBE + t.name).join(",")] : []),
+    ...(erlaubt.length > 0 ? ["--allowedTools", erlaubt.join(",")] : []),
   ];
 }
 
@@ -255,6 +263,18 @@ function grundAus(roh: string | undefined): (typeof GRUND)[keyof typeof GRUND] |
   return roh !== undefined && roh in GRUND ? GRUND[roh as keyof typeof GRUND] : "other";
 }
 
+/** Der Verbrauch zweier Nachrichten desselben Laufs. */
+function summe(a: CliVerbrauch, b: CliVerbrauch): CliVerbrauch {
+  const plus = (x: number | null | undefined, y: number | null | undefined) => (x == null && y == null ? undefined : (x ?? 0) + (y ?? 0));
+  return {
+    input_tokens: plus(a.input_tokens, b.input_tokens),
+    cache_read_input_tokens: plus(a.cache_read_input_tokens, b.cache_read_input_tokens),
+    cache_creation_input_tokens: plus(a.cache_creation_input_tokens, b.cache_creation_input_tokens),
+    output_tokens: plus(a.output_tokens, b.output_tokens),
+    output_tokens_details: { thinking_tokens: plus(a.output_tokens_details?.thinking_tokens, b.output_tokens_details?.thinking_tokens) },
+  };
+}
+
 /** Tokens, wie das AI SDK sie zählt: Die Eingabe enthält die gelesenen und geschriebenen Cache-Tokens. */
 function verbrauchAus(v: CliVerbrauch): Extract<Teil, { type: "finish" }>["usage"] {
   const zahl = (n: number | null | undefined) => n ?? undefined;
@@ -274,13 +294,19 @@ function verbrauchAus(v: CliVerbrauch): Extract<Teil, { type: "finish" }>["usage
 
 /**
  * Übersetzt die Zeilen der CLI in Teile für das AI SDK. `zeile` gibt `true` zurück, sobald die Nachricht des Modells
- * fertig ist oder ein Fehler feststeht; mehr braucht turned von diesem Lauf nicht.
+ * fertig ist oder ein Fehler feststeht; mehr braucht turned von diesem Lauf nicht. Ruft das Modell nur Werkzeuge fürs Web
+ * auf, führt die CLI sie aus und das Modell schreibt danach eine weitere Nachricht (Ticket 708). Der Leser liest dann
+ * weiter und zählt die Tokens aller Nachrichten zusammen.
  */
 export function leserErstellen(senden: (teil: Teil) => void): { zeile: (text: string) => boolean } {
   const bloecke = new Map<number, { art: "text" } | { art: "denken" } | { art: "werkzeug"; id: string; name: string; json: string }>();
   let verbrauch: CliVerbrauch = {};
+  let frueher: CliVerbrauch = {};
   let grund: string | undefined;
   let gezeigt = false;
+  /** Die Nachricht ruft Werkzeuge fürs Web auf und keines von turned. */
+  let nurWeb = false;
+  let eigenes = false;
 
   function ereignis(roh: unknown): boolean {
     const geprueft = ereignisSchema.safeParse(roh);
@@ -294,6 +320,8 @@ export function leserErstellen(senden: (teil: Teil) => void): { zeile: (text: st
           return true;
         }
         bloecke.clear();
+        nurWeb = false;
+        eigenes = false;
         verbrauch = e.message.usage ?? {};
         senden({ type: "response-metadata", id: e.message.id, modelId: e.message.model });
         return false;
@@ -330,7 +358,12 @@ export function leserErstellen(senden: (teil: Teil) => void): { zeile: (text: st
         else if (block?.art === "denken") senden({ type: "reasoning-end", id });
         else if (block?.art === "werkzeug") {
           gezeigt = true;
-          senden({ type: "tool-call", toolCallId: block.id, toolName: block.name, input: block.json === "" ? "{}" : block.json });
+          const imWeb = WEB_WERKZEUGE.includes(block.name);
+          eigenes ||= !imWeb;
+          nurWeb = !eigenes;
+          // Das Gateway zählt die Suchen. Ausgeführt hat sie die CLI.
+          if (imWeb && block.name !== WEB_SUCHE) return false;
+          senden({ type: "tool-call", toolCallId: block.id, toolName: block.name, input: block.json === "" ? "{}" : block.json, ...(imWeb ? { providerExecuted: true, dynamic: true } : {}) });
         }
         return false;
       }
@@ -339,6 +372,12 @@ export function leserErstellen(senden: (teil: Teil) => void): { zeile: (text: st
         verbrauch = { ...verbrauch, ...Object.fromEntries(Object.entries(e.usage ?? {}).filter(([, wert]) => wert !== null)) };
         return false;
       case "message_stop":
+        verbrauch = summe(frueher, verbrauch);
+        if (nurWeb) {
+          frueher = verbrauch;
+          gezeigt = false;
+          return false;
+        }
         senden({ type: "finish", finishReason: { unified: grundAus(grund), raw: grund }, usage: verbrauchAus(verbrauch) });
         return true;
     }
@@ -400,7 +439,7 @@ export function claudeCodeModell(programm: string, modell: string): LanguageMode
         const server = mcp ? { [MCP_NAME]: { type: "http", url: mcp.url, headers: { Authorization: `Bearer ${token}` } } } : {};
         await writeFile(path.join(ordner, "mcp.json"), JSON.stringify({ mcpServers: server }), nurFuerMich);
 
-        const prozess = spawn(programm, argumente(modell, ordner, liste, providerOptions?.["claude-code"]?.denktiefe === "niedrig"), {
+        const prozess = spawn(programm, argumente(modell, ordner, liste, providerOptions?.["claude-code"]?.denktiefe === "niedrig", providerOptions?.["claude-code"]?.imWeb === true), {
           cwd: arbeitsordner,
           stdio: "pipe",
           windowsHide: true,

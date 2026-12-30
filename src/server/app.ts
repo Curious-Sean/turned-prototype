@@ -4,12 +4,11 @@ import { fehlerRouten } from "./fehler";
 import { zwischenfrageRouten } from "./zwischenfrage";
 import { Hono } from "hono";
 import { defineMiddleware } from "hono/handler";
-import { and, asc, eq, isNull } from "drizzle-orm";
-import type { Auth } from "./auth";
+import { asc, eq, isNull } from "drizzle-orm";
+import type pg from "pg";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
-import { einwilligung, lernziel, person, thema, zugang } from "./db/schema";
-import { FormFehler, KeineBilder, type Gateway, type Wochenkosten } from "./gateway";
-import { BeispielseiteFehlt, beispieldokumenteLesen, bildkriteriumVorschlagen } from "./dokumente/bildkriterium";
+import { einwilligung, lernziel, person, thema } from "./db/schema";
+import type { Gateway, Wochenkosten } from "./gateway";
 import { planungRouten } from "./planung";
 import { termineRouten } from "./termine";
 import { kalenderExternRouten } from "./kalender-extern";
@@ -37,13 +36,8 @@ import { handyfotoRouten, handyfotosErstellen, handykanalRouten, type Handyfotos
 import { mitSicherheitskopf } from "./sicherheitskopf";
 import { themaAusZeile } from "./thema";
 import {
-  ersterLoginSchema,
-  kontoLoeschenSchema,
   turnedZuruecksetzenSchema,
   ichAendernSchema,
-  bildkriteriumAnfrageSchema,
-  type BildkriteriumVorschlag,
-  type Beispieldokument,
   uebersichtAusgeblendetLesen,
   themaAnlegenSchema,
   type Themenkarte,
@@ -63,21 +57,20 @@ import { offeneZustimmungen } from "../shared/zustimmungen";
 import { zustimmungenSpeichern } from "./einwilligung";
 import { idAusPfad, istFremdschluesselFehler, type Angemeldet, eingabeLesen, idPflicht } from "./http";
 import type { Ablage } from "./dokumente/ablage";
-import { kontenRouten } from "./konten";
 import { kontoLoeschen, turnedZuruecksetzen } from "./konto";
 import type { Betreiber, BetreiberAntwort } from "../shared/betreiber";
 import { exportRouten } from "./datenexport";
 import { linkRouten } from "./notiz-links";
 import { dokumentRouten } from "./dokumente/routen";
 import { probePdfRouten } from "./probe-pdfs";
+import { evidenzErstellen, evidenzRouten } from "./evidenz";
 import { webfundRouten } from "./webfunde";
+import { webAbrufen, type Webabruf } from "./webseite";
 import { karteikartenRouten } from "./karteikarten";
 import { leisteRouten } from "./leiste";
 import { lesezeichenRouten } from "./lesezeichen";
-import { gebremstAnmelden, loginbremseErstellen } from "./loginbremse";
 import { mitschreiberErstellen, mitschriftRouten } from "./mitschrift";
 import { lernzielRouten } from "./lernziele";
-import { modellFehler } from "./modellfehler";
 import { exaktVorschlagRouten } from "./exakt-vorschlag";
 import { lernzielplanRouten } from "./lernzielplan";
 import { pfadRouten } from "./pfad-von-hand";
@@ -88,19 +81,13 @@ import { abschlussRouten } from "./abschluss";
 import { schrittRouten, vorschreiberErstellen, type Vorschreiber } from "./schritt";
 import { sucheRouten } from "./suche";
 import { lernsucheRouten } from "./lernsuche";
-import type { Jev } from "./jev";
-import type { Kostenlimit } from "./gateway/kostenlimit";
 import type { Bedeutung } from "./bedeutung";
 import { entscheiderMitLehrmodell, type Entscheider } from "./entscheider";
 import type { FundstellenEntscheider } from "./quellenpruefung";
 import type { Warteschlange } from "./dokumente/warteschlange";
 import type { ClaudeCodeZugang } from "./claude-code-zugang";
-import { administratorRouten, istAdministrator } from "./administrator";
-import { diensteVonTurnedErstellen, type DiensteVonTurned } from "./dienste-von-turned";
-import type { EinbettenNachholen } from "./einbetten-nachholen";
 import { meldungenRouten } from "./meldungen";
 import { entwicklungMelden } from "./entwicklung-melden";
-import type { Modellwahl } from "./modellwahl";
 import type { EigenerSchluessel } from "./eigener-schluessel";
 import { chatgptRueckkehrRoute, modellzugangRouten } from "./modellzugang";
 import type { ChatGptZugang } from "./chatgpt-zugang";
@@ -108,22 +95,12 @@ import type { LokalerZugang } from "./lokaler-zugang";
 import { mikrofonRouten, umschreiberNachWahl } from "./mikrofon";
 import type { LokaleUmschrift } from "./umschrift-lokal";
 import { dienstschluesselRouten, type Dienstschluessel } from "./dienstschluessel";
-import { entscheidermodelleRouten } from "./entscheidermodelle";
 import { umschriftRouten } from "./umschrift";
 import { anweisungenRouten } from "./anweisungen-routen";
 import { vorlagenLesen, vorlagenRouten } from "./vorlagen";
+import { merkmalGilt } from "./zugang";
 import { websucheRouten, type WebsucheDienst } from "./websuche";
 import { deepgramErstellen, type Umschreiber } from "./deepgram";
-
-/** Einzige Wege von Better Auth, die der Browser erreicht. Alles andere, etwa Registrierung, gibt 404. */
-const ERLAUBTE_AUTH_WEGE = new Set([
-  "POST /api/auth/sign-in/username",
-  "POST /api/auth/sign-out",
-  "GET /api/auth/get-session",
-]);
-
-/** Was eine Person erreicht, solange ihr Startpasswort gilt. Abmelden läuft über Better Auth. */
-const WEGE_MIT_STARTPASSWORT = new Set(["GET /api/ich", "POST /api/erster-login"]);
 
 /** Offene Zustimmungen der Person, deren Zeilen `tx` sieht. */
 async function offeneLesen(tx: AppDb): Promise<LoginZustimmung[]> {
@@ -141,7 +118,6 @@ async function ichLesen(tx: AppDb, personId: string): Promise<Ich | null> {
   return {
     benutzername: p.username,
     sprache: p.sprache,
-    mussPasswortWechseln: p.mussPasswortWechseln,
     offeneZustimmungen: await offeneLesen(tx),
     hintergrund: p.hintergrund,
     ablenkungsHinweis: p.ablenkungsHinweis,
@@ -165,7 +141,6 @@ async function ichLesen(tx: AppDb, personId: string): Promise<Ich | null> {
     turnyEigenerText: p.turnyEigenerText,
     uebersichtAusgeblendet: uebersichtAusgeblendetLesen(p.uebersichtAusgeblendet),
     leitlinienWebsites: p.leitlinienWebsites,
-    bildkriterium: p.bildkriterium,
     mistralOcr: p.mistralOcr,
     tagEndetUm: p.tagEndetUm.slice(0, 5),
     zeitfaktor: p.zeitfaktor,
@@ -173,9 +148,8 @@ async function ichLesen(tx: AppDb, personId: string): Promise<Ich | null> {
     feiern: p.feiern,
     vorlagen: await vorlagenLesen(tx),
     begruessungGesehen: p.begruessungGesehen,
-    administrator: p.administrator,
-    verwaltungAnzeigen: p.verwaltungAnzeigen,
-    ...(p.mussPasswortWechseln && p.passwortZurueckgesetztAm ? { passwortZurueckgesetztAm: p.passwortZurueckgesetztAm.toISOString() } : {}),
+    kostenlimitDollar: p.kostenlimitDollar,
+    umzugHinweis: p.umzug === "hinweis",
   };
 }
 
@@ -208,29 +182,27 @@ export interface DokumentDienste {
  */
 export function appErstellen({
   db,
-  auth,
+  personen,
+  merkmal,
+  konto,
+  vertrauteUrspruenge,
   gateway,
   guenstig = gateway,
   dokumente,
   entscheider = entscheiderMitLehrmodell(gateway),
-  modellwahl,
   eigenerSchluessel,
   claudeCode,
   chatgpt,
   lokal,
   dienstschluessel,
-  diensteVonTurned,
-  umschreiber = deepgramErstellen({ schluessel: null }),
+  umschreiber = deepgramErstellen({ schluessel: () => Promise.resolve(null) }),
   lokaleUmschrift = null,
   websuche,
+  webabruf = webAbrufen,
   fundstellen = entscheiderMitLehrmodell(gateway),
   bedeutung = null,
-  einbettenNachholen = null,
-  jev = null,
-  kostenlimit = null,
   vorschreiber = vorschreiberErstellen({ db, gateway, entscheider, fundstellen, bedeutung }),
   handyweg = () => Promise.resolve({ adresse: null, ueberCloudflare: false }),
-  vertrauterVermittler,
   betreiber = null,
   zeitzone = "Europe/Zurich",
   wochenkosten,
@@ -240,32 +212,37 @@ export function appErstellen({
   anEntwicklung = entwicklungMelden,
 }: {
   db: Datenbank;
-  auth: Auth;
+  /** Verbindungen als turned_auth, nur zum Löschen der Person (konto.ts). */
+  personen: pg.Pool;
+  /** Ticket 696: Nur Anfragen mit diesem Merkmal bekommen eine Antwort, siehe zugang.ts. */
+  merkmal: string;
+  /** Ticket 696: die Person der Anfrage, im Server immer die aus `kontoOeffnen`. null: keine, dann 401. */
+  konto: (kopf: Headers) => Promise<string | null>;
+  /** Adressen, unter denen die Oberfläche läuft. Eine Anfrage von einer anderen Webseite weist der Server ab. */
+  vertrauteUrspruenge: string[];
   gateway: Gateway;
   guenstig?: Gateway;
   dokumente: DokumentDienste;
   /** Ordnet jede Eingabe im Gespräch einer Session ein. Ohne Angabe das Lehrmodell (Ticket 19). */
   entscheider?: Entscheider;
-  /** Die Wahl des Administrators (Ticket 50). Ohne sie gibt es die Seite "Modelle" nicht. */
-  modellwahl?: Modellwahl;
   /** Ticket 51: der eigene API-Schlüssel der Person. Ohne ihn gibt es /api/modellzugang nicht. */
   eigenerSchluessel?: EigenerSchluessel;
-  /** Ticket 466: Claude Code als Modellzugang für Administratoren. Ohne gibt es ihn nicht. */
+  /** Ticket 466: Claude Code als Modellzugang. Ohne gibt es ihn nicht. */
   claudeCode?: ClaudeCodeZugang;
   /** Ticket 584: "Sign in with ChatGPT" als Modellzugang. Ohne gibt es ihn nicht. */
   chatgpt?: ChatGptZugang;
   /** Ticket 634: ein Modellserver unter eigener Adresse. Ohne gibt es ihn nicht. */
   lokal?: LokalerZugang;
-  /** Tickets 202 und 203: die eigenen Schlüssel der Person für Jev und Deepgram. Ohne sie gibt es /api/dienstschluessel nicht. */
+  /** Tickets 202 und 203: die eigenen Schlüssel der Person für Deepgram, Tavily, Mistral OCR und Cohere. Ohne sie gibt es /api/dienstschluessel nicht. */
   dienstschluessel?: Dienstschluessel;
-  /** Ticket 261: die Schlüssel von turned für Cohere, Jev und Deepgram auf der Seite "Modelle". Ohne Angabe nur aus keiner Umgebung. */
-  diensteVonTurned?: DiensteVonTurned;
   /** Ticket 203: Umschrift des Mikrofons über Deepgram. Ohne Angabe meldet das Mikrofon "Kein Schlüssel eingerichtet". */
   umschreiber?: Umschreiber;
   /** Ticket 662: Umschrift mit einem Modell auf diesem Rechner. null: Turned läuft nicht lokal. */
   lokaleUmschrift?: LokaleUmschrift | null;
   /** Ticket 291: Websuche über einen eigenen Suchdienst. Ohne Angabe gibt es /api/websuche nicht. */
   websuche?: WebsucheDienst;
+  /** Ticket 708: ruft eine Seite aus dem Web ab. Tests setzen eine Attrappe ein. */
+  webabruf?: Webabruf;
   /**
    * Entscheidet bei unklarem Treffer der Quellenprüfung (Ticket 21). Ohne Angabe das Lehrmodell (Ticket 123). null: Dort
    * entscheidet die Regel des Codes, ohne Modell.
@@ -275,18 +252,10 @@ export function appErstellen({
   vorschreiber?: Vorschreiber | null;
   /** Embeddings und Reranker von Cohere für die Suche nach Bedeutung (Ticket 30). Ohne sucht die Suche nur nach Wortlaut. */
   bedeutung?: Bedeutung | null;
-  /** Ticket 279: Dokumente ohne Embeddings auf Zustimmung des Administrators an Cohere schicken. Ohne bietet die Seite nichts an. */
-  einbettenNachholen?: EinbettenNachholen | null;
-  /** Ticket 258: Jev für die Lernsuche der Übersicht. Ohne ihn ordnet die Stichwortsuche. */
-  jev?: Jev | null;
-  /** Ticket 258: Ist das Kostenlimit erreicht, fragt die Lernsuche Jev nicht. */
-  kostenlimit?: Kostenlimit | null;
   /** Ticket 508: die offenen QR-Codes, geteilt mit der App hinter dem Tunnel. */
   handyfotos?: Handyfotos;
   /** Ticket 505: wie das Handy den Server erreicht, für den QR-Code von "Foto vom Handy". */
   handyweg?: Handyweg;
-  /** Ticket 541: Name oder Adresse des Vermittlers, dessen `x-forwarded-for` die Login-Bremse glaubt. Ohne Angabe keinem. */
-  vertrauterVermittler?: string;
   /** Ticket 542: wer die Instanz betreibt, für das Impressum. */
   betreiber?: Betreiber | null;
   /** Ticket 38: Zeitzone der Tage im Profil, dieselbe wie die Woche des Kostenlimits (KOSTENLIMIT_ZEITZONE). */
@@ -302,51 +271,32 @@ export function appErstellen({
 }) {
   const app = new Hono();
   const tagesuhr = { zeitzone, jetzt };
-  const loginbremse = loginbremseErstellen(jetzt);
+  const urspruenge = new Set(vertrauteUrspruenge);
   app.use("*", mitSicherheitskopf);
   // Ticket 333: Jeder Fehler kommt in einer Form zur Oberfläche, mit Herkunft, Wortlaut und ID.
   app.use("/api/*", fehlerform);
   app.onError(unerwarteterFehler);
 
-  // Prüft die Sitzung. Ohne Anmeldung 401, sonst steht die Person in `c.var.personId`.
-  const angemeldet = defineMiddleware<Angemeldet>(async (c, next) => {
-    const sitzung = await auth.api.getSession({ headers: c.req.raw.headers });
-    // Ticket 540: Sperren löscht die Sitzungen. Eine, die im selben Moment entstand, gilt so auch nicht.
-    if (!sitzung || sitzung.user.gesperrt) return c.json<Fehler>({ code: "nicht_angemeldet" }, 401);
-    // Ticket 525: Mit dem Startpasswort geht nur der erste Login. Er verlangt ein eigenes Passwort und die Zustimmungen.
-    if (sitzung.user.mussPasswortWechseln !== false && !WEGE_MIT_STARTPASSWORT.has(`${c.req.method} ${c.req.path}`)) {
-      return c.json<Fehler>({ code: "startpasswort" }, 403);
-    }
-    c.set("personId", sitzung.user.id);
-    await next();
-  });
-
-  // Ticket 505: Fotos vom Handy, ohne Anmeldung. Der Weg steht vor der Prüfung der Herkunft: Er nutzt kein Cookie, eine
-  // fremde Seite kann also nichts im Namen der Person schicken. Es zählt nur das Token im Kopf der Anfrage.
+  // Ticket 505: Fotos vom Handy. Der Weg steht vor der Prüfung des Zugangs, denn das Handy ist nicht das Fenster der App. Es
+  // zählt nur das Token im Kopf der Anfrage.
   app.route("/", handyfotoRouten(handyfotos));
 
-  // Ticket 584: der Rücksprung von OpenAI, ohne Anmeldung. Er kommt auf 127.0.0.1 an, dort gilt das Cookie von localhost
-  // nicht. Es zählt nur der einmalige `state` in der Adresse.
+  // Ticket 584: der Rücksprung von OpenAI. Er kommt aus dem Browser der Person, also ohne Merkmal. Es zählt nur der
+  // einmalige `state` in der Adresse.
   if (chatgpt) app.route("/", chatgptRueckkehrRoute(chatgpt));
 
   app.use("/api/*", mitGroessengrenze);
 
-  // Schreibende Anfragen an die eigenen Wege nur von vertrauter Herkunft, wie Better Auth es für seine Wege prüft.
-  // Fehlt der Kopf Origin, gilt die Anfrage als fremd: Browser schicken ihn bei POST immer mit.
-  app.use("/api/*", async (c, next) => {
-    if (c.req.method === "GET" || c.req.method === "HEAD" || c.req.path.startsWith("/api/auth/")) return next();
+  // Ticket 696: Alle übrigen Wege unter /api gehören dem Fenster der App. Eine fremde Webseite verrät sich durch den Kopf
+  // Origin, ein anderes Programm durch das fehlende Merkmal. Browser schicken Origin bei jeder schreibenden Anfrage mit,
+  // darum gilt sie ohne ihn als fremd. Beim Lesen auf der eigenen Seite schicken sie keinen.
+  const nurDasFenster = defineMiddleware<Angemeldet>(async (c, next) => {
     const herkunft = c.req.header("origin");
-    const ctx = await auth.$context;
-    if (!herkunft || !ctx.isTrustedOrigin(herkunft)) return c.json<Fehler>({ code: "fremde_herkunft" }, 403);
-    return next();
-  });
-
-  // Die Seite "Modelle" nur für den Administrator (Ticket 50). Für ihn geht die Anfrage weiter zur gebauten Oberfläche,
-  // die src/server/index.ts nach diesen Wegen einhängt. Angemeldete Personen ohne die Rolle bekommen 403. Ohne Anmeldung
-  // geht die Anfrage ebenfalls weiter, wie auf jeder Seite: Die Oberfläche zeigt dann die Anmeldung.
-  app.get("/admin", async (c, next) => {
-    const sitzung = await auth.api.getSession({ headers: c.req.raw.headers });
-    if (sitzung && !(await istAdministrator(db, sitzung.user.id))) return c.text("403: nur für den Administrator", 403);
+    const liest = c.req.method === "GET" || c.req.method === "HEAD";
+    if (herkunft === undefined ? !liest : !urspruenge.has(herkunft)) return c.json<Fehler>({ code: "fremde_herkunft" }, 403);
+    const personId = merkmalGilt(merkmal, c.req.raw.headers) ? await konto(c.req.raw.headers) : null;
+    if (personId === null) return c.json<Fehler>({ code: "kein_zugang" }, 401);
+    c.set("personId", personId);
     await next();
   });
 
@@ -356,20 +306,7 @@ export function appErstellen({
     c.header("referrer-policy", "no-referrer");
   });
 
-  app.on(["GET", "POST"], "/api/auth/*", async (c) => {
-    if (!ERLAUBTE_AUTH_WEGE.has(`${c.req.method} ${c.req.path}`)) {
-      return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
-    }
-    if (c.req.path === "/api/auth/sign-in/username") return gebremstAnmelden(c, auth, loginbremse, vertrauterVermittler);
-    if (c.req.path === "/api/auth/sign-out") {
-      const sitzung = await auth.api.getSession({ headers: c.req.raw.headers });
-      if (sitzung) handyfotos.alleSchliessen(sitzung.user.id);
-    }
-    return auth.handler(c.req.raw);
-  });
-
-  // Alle Wege unter /api ausser /api/auth verlangen eine Anmeldung.
-  const geschuetzt = new Hono<Angemeldet>().use(angemeldet);
+  const geschuetzt = new Hono<Angemeldet>().use(nurDasFenster);
 
   // Ticket 650: Karten, Lernziele und Plan laufen weiter, wenn das Fenster zugeht. Vor den Routen, sonst greift es nicht.
   const lange = vorgaenge();
@@ -380,7 +317,7 @@ export function appErstellen({
 
   geschuetzt.get("/ich", async (c) => {
     const ich = await alsPerson(db, c.var.personId, (tx) => ichLesen(tx, c.var.personId));
-    if (!ich) return c.json<Fehler>({ code: "nicht_angemeldet" }, 401);
+    if (!ich) return c.json<Fehler>({ code: "kein_zugang" }, 401);
     return c.json<Ich>(ich);
   });
 
@@ -389,100 +326,45 @@ export function appErstellen({
     const { personId } = c.var;
     const eingabe = await eingabeLesen(c, ichAendernSchema);
     const ich = await alsPerson(db, personId, async (tx) => {
-      const { lernzeitziel, ...rest } = eingabe;
+      const { lernzeitziel, umzugHinweis, ...rest } = eingabe;
       await tx
         .update(person)
         .set({
           ...rest,
+          ...(umzugHinweis === false ? { umzug: null } : {}),
           ...(lernzeitziel ? { lernzeitzielArt: lernzeitziel.art, lernzeitzielMinuten: lernzeitziel.minuten } : {}),
           updatedAt: new Date(),
         })
         .where(eq(person.id, personId));
       return ichLesen(tx, personId);
     });
-    if (!ich) return c.json<Fehler>({ code: "nicht_angemeldet" }, 401);
+    if (!ich) return c.json<Fehler>({ code: "kein_zugang" }, 401);
     return c.json<Ich>(ich);
   });
 
-  // Ticket 345: die PDFs, aus denen die Person Beispielseiten für den Satz zu den Bildern wählt.
-  geschuetzt.get("/bildkriterium/dokumente", async (c) => c.json<Beispieldokument[]>(await beispieldokumenteLesen(db, c.var.personId)));
-
-  // Ticket 345: Vorschlag für den Satz zu den Bildern aus bis zu 3 Beispielseiten, vom günstigen Modell. Speichert nichts.
-  geschuetzt.post("/bildkriterium/vorschlag", async (c) => {
-    const eingabe = await eingabeLesen(c, bildkriteriumAnfrageSchema);
-    try {
-      const satz = await bildkriteriumVorschlagen({ db, ablage: dokumente.ablage, gateway: guenstig }, c.var.personId, eingabe.seiten);
-      return c.json<BildkriteriumVorschlag>({ satz });
-    } catch (fehler) {
-      if (fehler instanceof BeispielseiteFehlt) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
-      if (fehler instanceof KeineBilder) return c.json<Fehler>({ code: "modell_ohne_bilder" }, 422);
-      if (fehler instanceof FormFehler) console.warn("Vorschlag zu den Bildern ohne feste Form:", fehler.message);
-      const { code, status, grund } = modellFehler(fehler, "Kein Vorschlag zu den Bildern");
-      return c.json<Fehler>({ code, grund }, status);
-    }
-  });
-
-  // "Konto löschen" in den Einstellungen (Ticket 40), nur mit dem Passwort der Person (Ticket 165).
+  // "Alles löschen" in den Einstellungen (Ticket 40). Die Warnung mit Abbrechen zeigt die Oberfläche vorher.
   geschuetzt.delete("/konto", async (c) => {
-    const eingabe = await eingabeLesen(c, kontoLoeschenSchema);
-    const chatgptWiderrufen = await chatgpt?.widerrufVorbereiten(c.var.personId);
-    const ergebnis = await kontoLoeschen(auth, dokumente, c.var.personId, eingabe.passwort);
-    if (ergebnis === "falsches_passwort") return c.json<Fehler>({ code: ergebnis }, 403);
-    // Das Konto ist weg. Die Person wartet nicht darauf, dass OpenAI den Widerruf bestätigt.
-    void chatgptWiderrufen?.();
-    handyfotos.alleSchliessen(c.var.personId);
-    return c.body(null, 204);
-  });
-
-  // "Turned zurücksetzen" in den Einstellungen (Ticket 623), mit demselben Ablauf. Das Konto bleibt angemeldet.
-  geschuetzt.post("/konto/zuruecksetzen", async (c) => {
     const { personId } = c.var;
-    const eingabe = await eingabeLesen(c, turnedZuruecksetzenSchema);
-    const chatgptWiderrufen = eingabe.einstellungen ? await chatgpt?.widerrufVorbereiten(personId) : undefined;
-    const ergebnis = await turnedZuruecksetzen(auth, { ...dokumente, db }, personId, eingabe);
-    if (ergebnis === "falsches_passwort") return c.json<Fehler>({ code: ergebnis }, 403);
+    const chatgptWiderrufen = await chatgpt?.widerrufVorbereiten(personId);
+    await kontoLoeschen(personen, dokumente, personId);
+    // Die Person wartet nicht darauf, dass OpenAI den Widerruf bestätigt.
     void chatgptWiderrufen?.();
     handyfotos.alleSchliessen(personId);
     return c.body(null, 204);
   });
 
-  geschuetzt.post("/erster-login", async (c) => {
+  // "Turned zurücksetzen" in den Einstellungen (Ticket 623), mit demselben Ablauf.
+  geschuetzt.post("/konto/zuruecksetzen", async (c) => {
     const { personId } = c.var;
-    const { neuesPasswort, sprache } = await eingabeLesen(c, ersterLoginSchema);
-
-    const ctx = await auth.$context;
-
-    // Passwort, Zustimmungen und Abschluss in einer Transaktion, unter Row-Level Security.
-    // Scheitert ein Teil, bleibt das Startpasswort gültig und der erste Login offen.
-    const ergebnis = await alsPerson(db, personId, async (tx): Promise<"erledigt" | Fehler["code"]> => {
-      const p = await personSperren(tx, personId);
-      if (!p?.mussPasswortWechseln) return "bereits_erledigt";
-
-      // Das Startpasswort zählt nicht als eigenes. Den Hash liest nur Better Auth.
-      const bisher = await ctx.internalAdapter.findCredentialAccount(personId);
-      if (bisher?.password && (await ctx.password.verify({ hash: bisher.password, password: neuesPasswort }))) {
-        return "gleiches_passwort";
-      }
-      const geaendert = await tx
-        .update(zugang)
-        .set({ password: await ctx.password.hash(neuesPasswort), updatedAt: new Date() })
-        .where(and(eq(zugang.personId, personId), eq(zugang.providerId, "credential")))
-        .returning({ id: zugang.id });
-      if (geaendert.length !== 1) throw new Error("Erster Login: Zugang mit Passwort fehlt");
-
-      await zustimmungenSpeichern(tx, personId, await offeneLesen(tx), sprache);
-      await tx
-        .update(person)
-        .set({ mussPasswortWechseln: false, sprache, updatedAt: new Date() })
-        .where(eq(person.id, personId));
-      return "erledigt";
-    });
-    if (ergebnis === "bereits_erledigt") return c.json<Fehler>({ code: ergebnis }, 409);
-    if (ergebnis !== "erledigt") return c.json<Fehler>({ code: ergebnis }, 400);
+    const eingabe = await eingabeLesen(c, turnedZuruecksetzenSchema);
+    const chatgptWiderrufen = eingabe.einstellungen ? await chatgpt?.widerrufVorbereiten(personId) : undefined;
+    await turnedZuruecksetzen({ ...dokumente, db }, personId, eingabe);
+    void chatgptWiderrufen?.();
+    handyfotos.alleSchliessen(personId);
     return c.body(null, 204);
   });
 
-  // Neue Textfassung: Zustimmung nachholen. Das Passwort bleibt, dafür ist /api/erster-login da.
+  // Beim ersten Start und bei einer neuen Textfassung. Die Sprache, in der die Person zustimmt, gilt danach für Turned.
   geschuetzt.post("/zustimmungen", async (c) => {
     const { personId } = c.var;
     const { arten, sprache } = await eingabeLesen(c, zustimmungNachholenSchema);
@@ -493,6 +375,7 @@ export function appErstellen({
       if (offen.length === 0) return "bereits_erledigt";
       if (!offen.every((art) => arten.includes(art))) return "ungueltige_eingabe";
       await zustimmungenSpeichern(tx, personId, offen, sprache);
+      await tx.update(person).set({ sprache, updatedAt: new Date() }).where(eq(person.id, personId));
       return "erledigt";
     });
     if (ergebnis === "bereits_erledigt") return c.json<Fehler>({ code: ergebnis }, 409);
@@ -620,7 +503,7 @@ export function appErstellen({
   geschuetzt.route("/", todosRouten(db, tagesuhr, guenstig));
   geschuetzt.route("/", dokumentRouten({ db, ...dokumente }));
   geschuetzt.route("/", probePdfRouten({ db, ablage: dokumente.ablage, bedeutung }));
-  geschuetzt.route("/", webfundRouten({ db, ...dokumente }));
+  geschuetzt.route("/", webfundRouten({ db, ...dokumente, abrufen: webabruf }));
   geschuetzt.route("/", lernzielRouten({ db, gateway, guenstig, bedeutung }));
   geschuetzt.route("/", exaktVorschlagRouten({ db, guenstig }));
   geschuetzt.route("/", lernzielplanRouten(db));
@@ -660,30 +543,16 @@ export function appErstellen({
   geschuetzt.route("/", abschlussRouten({ db, gateway }));
   geschuetzt.route("/", umschriftRouten({ umschreiber: umschreiberNachWahl({ db, deepgram: umschreiber, gateway, lokal: lokaleUmschrift }) }));
   geschuetzt.route("/", mikrofonRouten({ db, gateway, lokal: lokaleUmschrift }));
-  if (websuche) geschuetzt.route("/", websucheRouten({ websuche, db }));
-  geschuetzt.route("/", sucheRouten(db, bedeutung));
-  geschuetzt.route("/", lernsucheRouten(db, jev, kostenlimit));
-  geschuetzt.route("/", zwischenfrageRouten({ db, vorschreiber }));
-  geschuetzt.route("/", meldungenRouten({ db, anEntwicklung }));
-  if (modellwahl) {
-    const ohneDienste: DiensteVonTurned = diensteVonTurned ?? diensteVonTurnedErstellen({ db, umgebung: {}, pruefen: () => Promise.reject(new Error("nicht eingerichtet")) });
-    const ohneNachholen: EinbettenNachholen = { stand: () => Promise.resolve({ offen: 0, laeuft: false, eingebettet: 0 }), starten: () => undefined };
-    geschuetzt.route("/", administratorRouten({ db, modellwahl, dienste: ohneDienste, einbetten: einbettenNachholen ?? ohneNachholen }));
-    // Nach `administratorRouten`: Deren Prüfung der Rolle gilt für alle Wege unter /admin.
-    geschuetzt.route(
-      "/",
-      kontenRouten({
-        auth,
-        abgemeldet: (personId) => { handyfotos.alleSchliessen(personId); },
-        // Sonst scheiterte Turny bei dieser Person, bis sie einen anderen Zugang wählt (ADR 0012).
-        rolleEntzogen: async (personId) => { await claudeCode?.loeschen(personId); },
-        jetzt,
-      }),
-    );
+  if (websuche) {
+    geschuetzt.route("/", websucheRouten({ websuche }));
+    geschuetzt.route("/", evidenzRouten({ evidenz: evidenzErstellen({ gateway, websuche, abrufen: webabruf }), db }));
   }
-  if (eigenerSchluessel) geschuetzt.route("/", modellzugangRouten(eigenerSchluessel, modellwahl, claudeCode, chatgpt, lokal));
+  geschuetzt.route("/", sucheRouten(db, bedeutung));
+  geschuetzt.route("/", lernsucheRouten(db, bedeutung));
+  geschuetzt.route("/", zwischenfrageRouten({ db, vorschreiber }));
+  geschuetzt.route("/", meldungenRouten({ anEntwicklung }));
+  if (eigenerSchluessel) geschuetzt.route("/", modellzugangRouten(eigenerSchluessel, claudeCode, chatgpt, lokal));
   if (dienstschluessel) geschuetzt.route("/", dienstschluesselRouten(dienstschluessel));
-  if (dienstschluessel) geschuetzt.route("/", entscheidermodelleRouten());
 
   app.route("/api", geschuetzt);
   return app;

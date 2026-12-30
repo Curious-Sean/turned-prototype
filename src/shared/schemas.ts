@@ -5,20 +5,10 @@ import { SCHALTPLAN_LAENGE_MAX, THEMA_FACHZEICHEN } from "./fachzeichen";
 
 // Ein Schema für alle: Browser und Server prüfen mit denselben Schemas, siehe 01-architektur.md.
 
-/** Benutzername: 3 bis 30 Zeichen, Kleinbuchstaben, Ziffern, Punkt und Unterstrich. Wie das Username-Plugin von Better Auth. */
-export const benutzernameSchema = z
-  .string()
-  .min(3)
-  .max(30)
-  .regex(/^[a-z0-9_.]+$/);
-
-/** Passwortlänge wie die Vorgaben von Better Auth: mindestens 8, höchstens 128 Zeichen. */
-export const passwortSchema = z.string().min(8).max(128);
-
 export const spracheSchema = z.enum(["de", "en"]);
 export type Sprache = z.infer<typeof spracheSchema>;
 
-/** Zustimmungen beim ersten Login. Ohne sie gibt es kein Konto, siehe 05-transparenz-datenschutz.md. */
+/** Zustimmungen beim ersten Start. Ohne sie öffnet Turned nicht, siehe 05-transparenz-datenschutz.md. */
 export const loginZustimmungSchema = z.enum(["nutzungsbedingungen", "datenschutz"]);
 export type LoginZustimmung = z.infer<typeof loginZustimmungSchema>;
 
@@ -94,9 +84,9 @@ export const vorlagenSchema = z.array(z.object({ id: z.string(), name: z.string(
 export type GespeicherteVorlage = z.infer<typeof vorlagenSchema>[number];
 
 export const ichSchema = z.object({
+  /** Aus der Zeit mit Login, seit Ticket 696 in neuen Konten leer. */
   benutzername: z.string(),
   sprache: spracheSchema,
-  mussPasswortWechseln: z.boolean(),
   offeneZustimmungen: z.array(loginZustimmungSchema),
   hintergrund: z.string(),
   /** Zeigt vor jeder Session den Ablenkungs-Hinweis (03-lernablauf.md, "Session starten"). */
@@ -139,9 +129,7 @@ export const ichSchema = z.object({
   /** Ticket 205: was der Person guttut und wie sie einen Lernerfolg feiert. */
   ressourcen: z.array(z.string()),
   feiern: z.array(z.string()),
-  /** Ticket 345: der Satz der Person, welche Bilder für sie Lerninhalt sind. Leer: kein Satz. */
-  bildkriterium: z.string(),
-  /** Ticket 562: "Mistral OCR verwenden". Aus: Das günstige Modell liest, was sonst an Mistral ginge. */
+  /** Ticket 693: "Mistral liest Bildseiten". Aus oder ohne eigenen Mistral-Schlüssel liest das günstige Modell. */
   mistralOcr: z.boolean(),
   /** Ticket 359: "Tag endet um" als hh:mm Ortszeit, Standard 00:00. Bis dahin gelten Tages-Todos. */
   tagEndetUm: z.string(),
@@ -149,43 +137,17 @@ export const ichSchema = z.object({
   zeitfaktor: z.number(),
   /** Ticket 484: eigene und geänderte Vorlagen der Übersicht. Ändern geht nur über /api/vorlagen. */
   vorlagen: vorlagenSchema,
-  /** Ticket 41: Turnys Begrüssung beim ersten Login ist gesehen oder geschlossen. */
+  /** Ticket 41: Turnys Begrüssung beim ersten Start ist gesehen oder geschlossen. */
   begruessungGesehen: z.boolean(),
-  /** Rolle Administrator, ADR 0007. Nur sie sieht die Seite "Modelle". */
-  administrator: z.boolean(),
-  /** Ticket 649: Ein Administrator sieht das Symbol "Verwaltung" nur, wenn er es nicht ausgeblendet hat. */
-  verwaltungAnzeigen: z.boolean(),
-  /** Ticket 540: Ein Administrator hat das Passwort zurückgesetzt. Steht da, bis die Person ein eigenes wählt. */
-  passwortZurueckgesetztAm: z.iso.datetime().optional(),
+  /** Ticket 696: das freiwillige Limit in Dollar pro Woche. null: kein Limit. */
+  kostenlimitDollar: z.number().nullable().default(null),
+  /** Ticket 696: einmal nach dem Update auf die App ohne Login, bis die Person den Hinweis schliesst. */
+  umzugHinweis: z.boolean().default(false),
+  /** Die Verwaltung gibt es seit Ticket 693 nicht mehr. Nur das Schaufenster setzt beide noch, der Server liefert sie nicht. */
+  administrator: z.boolean().optional(),
+  verwaltungAnzeigen: z.boolean().optional(),
 });
 export type Ich = z.infer<typeof ichSchema>;
-
-/** Ticket 540: ein Konto in der Verwaltung. Mehr sieht der Administrator nicht, auch keine letzte Anmeldung. */
-export const kontoSchema = z.object({
-  id: z.string(),
-  benutzername: z.string(),
-  administrator: z.boolean(),
-  gesperrt: z.boolean(),
-  /** Das Konto des Administrators, der die Liste öffnet. Er ändert es nicht hier. */
-  eigenes: z.boolean(),
-});
-export type Konto = z.infer<typeof kontoSchema>;
-export const kontenSchema = z.object({ konten: z.array(kontoSchema) });
-export type Konten = z.infer<typeof kontenSchema>;
-
-export const kontoAnlegenSchema = z.object({
-  benutzername: z.string().trim().toLowerCase().pipe(benutzernameSchema),
-  administrator: z.boolean(),
-});
-export type KontoAnlegen = z.input<typeof kontoAnlegenSchema>;
-
-/** Sperren oder entsperren, Rolle vergeben oder entziehen. Immer genau eines. */
-export const kontoAendernSchema = z.union([z.strictObject({ gesperrt: z.boolean() }), z.strictObject({ administrator: z.boolean() })]);
-export type KontoAendern = z.infer<typeof kontoAendernSchema>;
-
-/** Antwort nach dem Anlegen oder Zurücksetzen. Das Startpasswort gibt es nur hier, einmal. */
-export const startpasswortSchema = kontenSchema.extend({ benutzername: z.string(), startpasswort: z.string() });
-export type Startpasswort = z.infer<typeof startpasswortSchema>;
 
 /** Anfrage an PATCH /api/ich. Es ändert sich nur, was die Anfrage nennt. */
 /** Grenzen wie in den Einstellungen des Mockups: Pause 1 bis 60 Minuten, Countdown 10 bis 600 Sekunden. */
@@ -269,28 +231,6 @@ export type Lernzeitziel = z.infer<typeof lernzeitzielSchema>;
 export const zielWahlSchema = z.enum(["routine", "plan"]);
 export type ZielWahl = z.infer<typeof zielWahlSchema>;
 
-/** Ticket 345: Längengrenze für den Satz zu den Bildern. Ein Satz, kein Absatz. */
-export const BILDKRITERIUM_MAX = 300;
-
-/** Ticket 345: eine Beispielseite für den Vorschlag, mit der Seitenzahl wie im Original (Ticket 66). */
-export const beispielseiteSchema = z.object({ dokumentId: z.uuid(), seite: z.number().int().min(1) });
-export type Beispielseite = z.infer<typeof beispielseiteSchema>;
-
-/** Ticket 345: ein PDF der Person, aus dem sie Beispielseiten wählen kann. Seiten zählen ab `ersteSeite`. */
-export const beispieldokumentSchema = z.object({ id: z.uuid(), dateiname: z.string(), ersteSeite: z.number().int(), originalseiten: z.array(z.number().int()).nullish(), seitenzahl: z.number().int() });
-export type Beispieldokument = z.infer<typeof beispieldokumentSchema>;
-
-/** Ticket 345: höchstens so viele Beispielseiten, entschieden am 21.12.2026 vom Gründer (Ticket 259). */
-export const BEISPIELSEITEN_MAX = 3;
-
-/** Anfrage an POST /api/bildkriterium/vorschlag. */
-export const bildkriteriumAnfrageSchema = z.object({ seiten: z.array(beispielseiteSchema).min(1).max(BEISPIELSEITEN_MAX) });
-export type BildkriteriumAnfrage = z.infer<typeof bildkriteriumAnfrageSchema>;
-
-/** Antwort von POST /api/bildkriterium/vorschlag: der Satz, gespeichert ist er damit noch nicht. */
-export const bildkriteriumVorschlagSchema = z.object({ satz: z.string() });
-export type BildkriteriumVorschlag = z.infer<typeof bildkriteriumVorschlagSchema>;
-
 /** Ticket 305: höchstens so viele Websites für "Leitlinien & Behörden". */
 export const LEITLINIEN_WEBSITES_MAX = 20;
 /** Ticket 205: höchstens vier Einträge je Liste, entschieden am 16.12.2026 vom Gründer. */
@@ -328,6 +268,9 @@ const guttunEintraegeSchema = z
   .max(GUTTUN_MAX)
   .transform((liste) => [...new Set(liste)]);
 
+/** Ticket 696: obere Grenze des Wochenlimits in Dollar, nur gegen Tippfehler. */
+export const KOSTENLIMIT_MAX = 10_000;
+
 export const ichAendernSchema = z.object({
   ressourcen: guttunEintraegeSchema.optional(),
   feiern: guttunEintraegeSchema.optional(),
@@ -358,11 +301,13 @@ export const ichAendernSchema = z.object({
     .max(LEITLINIEN_WEBSITES_MAX)
     .transform((liste) => [...new Set(liste)])
     .optional(),
-  bildkriterium: z.string().trim().max(BILDKRITERIUM_MAX).optional(),
   mistralOcr: z.boolean().optional(),
   /** Ticket 41: nur auf gesehen, nicht zurück. */
   begruessungGesehen: z.literal(true).optional(),
-  verwaltungAnzeigen: z.boolean().optional(),
+  /** Ticket 696: null schaltet das Limit aus. */
+  kostenlimitDollar: z.number().positive().max(KOSTENLIMIT_MAX).nullable().optional(),
+  /** Ticket 696: nur auf gelesen, nicht zurück. */
+  umzugHinweis: z.literal(false).optional(),
   lernzeitziel: lernzeitzielSchema.optional(),
   /** Ticket 661 */
   zielWahl: zielWahlSchema.optional(),
@@ -378,27 +323,12 @@ export const ichAendernSchema = z.object({
 });
 export type IchAendern = z.infer<typeof ichAendernSchema>;
 
-/** Anfrage an DELETE /api/konto: das Passwort der Person, erneut eingegeben (Ticket 165). */
-export const kontoLoeschenSchema = z.object({ passwort: z.string().min(1).max(128) });
-export type KontoLoeschen = z.infer<typeof kontoLoeschenSchema>;
-
 /** Anfrage an POST /api/konto/zuruecksetzen (Ticket 623). `einstellungen`: Auch die Einstellungen gehen, nicht nur die Inhalte. */
-export const turnedZuruecksetzenSchema = kontoLoeschenSchema.extend({ einstellungen: z.boolean() });
+export const turnedZuruecksetzenSchema = z.object({ einstellungen: z.boolean() });
 export type TurnedZuruecksetzen = z.infer<typeof turnedZuruecksetzenSchema>;
 
-/** Anfrage an POST /api/erster-login. Beide Zustimmungen sind Pflicht. */
-export const ersterLoginSchema = z.object({
-  neuesPasswort: passwortSchema,
-  sprache: spracheSchema,
-  zustimmungen: z.object({
-    nutzungsbedingungen: z.literal(true),
-    datenschutz: z.literal(true),
-  }),
-});
-export type ErsterLogin = z.infer<typeof ersterLoginSchema>;
-
 /**
- * Anfrage an POST /api/zustimmungen: Zustimmung zu einer neuen Textfassung nachholen, ohne neues Passwort.
+ * Anfrage an POST /api/zustimmungen, beim ersten Start und bei einer neuen Textfassung.
  * `arten` muss jede offene Zustimmung enthalten.
  */
 export const zustimmungNachholenSchema = z.object({
@@ -430,14 +360,6 @@ export type Rolle = z.infer<typeof rolleSchema>;
  */
 export const bildartSchema = z.enum(["nichts_noetig", "beschreibung", "abschrift"]);
 export type Bildart = z.infer<typeof bildartSchema>;
-
-/**
- * Welchen Leser Jev für eine gemeldete Seite wählt (Ticket 343, 01-architektur.md, "Pipeline zum Einlesen").
- * `mistral`: Mistral OCR für Text, Tabellen und Diagramme mit Beschriftung. `bildmodell`: das günstige Modell.
- * `keines`: Die Seite geht an kein Modell.
- */
-export const leserSchema = z.enum(["mistral", "bildmodell", "keines"]);
-export type Leser = z.infer<typeof leserSchema>;
 
 /**
  * Zweck des Modellaufrufs: wofür ein Modellaufruf war. Spalte `zweck` in `tokenverbrauch`. Weitere Zwecke kommen mit
@@ -535,7 +457,7 @@ export type Modellquelle = Anbieter | "lokal";
 
 /**
  * Wer einen erfassten Aufruf beantwortet hat, Spalte `anbieter` in `tokenverbrauch`: die Anbieter des Gateways und
- * TypeSafe für Jev (Ticket 133), Cohere für Embeddings und Reranker (Ticket 158) und Deepgram für die Umschrift des
+ * TypeSafe für Jev (Ticket 133, bis Ticket 693), Cohere für Embeddings und Reranker (Ticket 158) und Deepgram für die Umschrift des
  * Mikrofons (Ticket 203), Tavily für die Websuche (Ticket 291), Mistral OCR zum Einlesen (Ticket 344). Keiner ist ein wählbarer Anbieter, darum nicht in `anbieterSchema`.
  */
 export const verbrauchAnbieterSchema = z.enum([...anbieterSchema.options, "typesafe", "cohere", "deepgram", "tavily", "mistral-ocr", "lokal"]);
@@ -645,8 +567,8 @@ export const turnyEreignisSchema = z.discriminatedUnion("art", [
    */
   z.object({ art: z.literal("turny_fragen"), weg: z.enum(["nebenfrage", "diagramm"]), text: z.string(), zeichnen: diagrammWahlSchema.optional() }),
   /**
-   * Ticket 303: Die Person bittet im Chat um eine Websuche. Turny sucht nicht selbst, die Oberfläche öffnet das Fenster
-   * "Externe Evidenz suchen" mit `text` unter "Was suchst du?".
+   * Ticket 303: Die Person bittet im Chat um eine Websuche. Turny sucht nicht selbst, die Oberfläche öffnet den
+   * Reiter "Aus dem Web" mit `text` im Feld.
    */
   z.object({ art: z.literal("websuche"), text: z.string() }),
   /** Die Eingabe ist ein Wunsch zum Plan. Turny ändert ihn ohne Rückfrage, beides steht als Block im Verlauf (Ticket 554). */
@@ -1210,7 +1132,7 @@ export const dokumentSchema = z.object({
   originalseiten: z.array(z.number().int()).nullish(),
   woerter: z.number().int().nonnegative().nullable(),
   status: einlesestatusSchema,
-  /** Ticket 303: die Adresse eines Funds aus "Externe Evidenz suchen". Fehlt oder null bei hochgeladenen Dokumenten. */
+  /** Ticket 303: die Adresse eines Funds aus dem Web. Fehlt oder null bei hochgeladenen Dokumenten. */
   webadresse: z.string().nullable().optional(),
 });
 export type Dokument = z.infer<typeof dokumentSchema>;
@@ -1318,6 +1240,8 @@ export const lernzielVorschlagSchema = z.object({
   erkennbarAn: z.string(),
   fundstelle: z.string().nullable(),
   dokument: z.number().int().nonnegative().optional(),
+  /** Ticket 705: das Dokument, aus dem das Lernziel stammt, auch wenn es das einzige ist. Fehlt ohne erkennbares Dokument. */
+  dokumentId: z.uuid().optional(),
   grundlagen: z.array(z.number().int().nonnegative()),
   /** Ticket 298: der Name der Lernzielgruppe, die Turny vorschlägt. */
   gruppe: z.string().optional(),
@@ -1331,7 +1255,11 @@ export const lernzielVorschlagListeSchema = z.array(lernzielVorschlagSchema);
  * Anfrage an POST /api/themen/:id/lernziele/vorschlag. Ticket 561: `entwuerfe` sind die Wortlaute, die im Dialog "Neues
  * Thema" schon stehen und noch nicht gespeichert sind. Turny schlägt sie nicht noch einmal vor.
  */
-export const vorschlagImThemaSchema = z.object({ entwuerfe: z.array(z.string().trim().max(300)).max(200).default([]) });
+export const vorschlagImThemaSchema = z.object({
+  entwuerfe: z.array(z.string().trim().max(300)).max(200).default([]),
+  /** Ticket 704: nur aus diesen Dokumenten des Themas. Ohne Angabe aus allen. */
+  dokumentIds: z.array(z.uuid()).min(1).max(1000).optional(),
+});
 export type VorschlagImThema = z.input<typeof vorschlagImThemaSchema>;
 
 /** Ticket 294: Anfrage an POST /api/lernziele/vorschlag, das Material und der Schwerpunkt einer neuen Session ohne Thema. */
@@ -1384,6 +1312,9 @@ export const lernzielSchema = z.object({
   /** Ticket 85: Turny stellt zu diesem Lernziel eine Aufgabe in Etappen. Standard nein. */
   aufgabe: z.boolean(),
   grundlagen: z.array(z.uuid()),
+  /** Ticket 705: das Dokument, aus dem Turny das Lernziel vorschlug, und die Stelle darin, etwa "S. 3". */
+  dokumentId: z.uuid().optional(),
+  fundstelle: z.string().optional(),
 });
 export type Lernziel = z.infer<typeof lernzielSchema>;
 
@@ -1409,6 +1340,9 @@ const neueLernzieleSchema = z
       /** Ticket 326: Priorität und Aufgabe, in "Neue Session" ohne Thema schon vor dem Start gesetzt. Fehlen sie, gilt der Standard der Tabelle. */
       prioritaet: prioritaetSchema.optional(),
       aufgabe: z.boolean().optional(),
+      /** Ticket 705: Dokument und Stelle aus Turnys Vorschlag. Gehört das Dokument nicht dazu, lässt der Server beides weg. */
+      dokumentId: z.uuid().optional(),
+      fundstelle: z.string().trim().max(100).optional(),
     }),
   )
   .max(LERNZIELE_MAX)
@@ -1805,15 +1739,15 @@ export type Pruefergebnis = z.infer<typeof pruefergebnisSchema>;
 export const urteilSchema = z.enum(["vorhanden", "fehlt", "falsch"]);
 export type Urteil = z.infer<typeof urteilSchema>;
 
-/** Wer über einen Bewertungspunkt urteilte (Ticket 91): Jev über der Schwelle, sonst das Lehrmodell. */
+/** Wer über einen Bewertungspunkt urteilte (Ticket 91): das Lehrmodell, bis Ticket 693 auch Jev. */
 export const urteilsquelleSchema = z.enum(["jev", "lehrmodell"]);
 export type Urteilsquelle = z.infer<typeof urteilsquelleSchema>;
 
 /**
- * Wer über "Lösung verraten" an einer Antwort von Turny in der Schleife urteilte (Ticket 109): Jev über der Schwelle,
- * sonst der Code mit "nicht verraten", auch bei Ausfall von Jev.
+ * Wer über "Lösung verraten" an einer Antwort von Turny in der Schleife urteilte (Ticket 109): das
+ * Lehrmodell (Ticket 692), bei alten Zeilen auch Jev oder der Code mit "nicht verraten".
  */
-export const verratsquelleSchema = z.enum(["jev", "code"]);
+export const verratsquelleSchema = z.enum(["jev", "code", "lehrmodell"]);
 export type Verratsquelle = z.infer<typeof verratsquelleSchema>;
 
 /** Ergebnis eines Versuchs aus den Urteilen pro Punkt, siehe 03-lernablauf.md, "Bewertung". */
@@ -1975,7 +1909,7 @@ export const belegDokumentSchema = z.object({
   id: z.uuid(),
   dateiname: z.string(),
   art: dokumentartSchema,
-  /** Ticket 303: die Adresse eines Funds aus "Externe Evidenz suchen", sonst fehlt sie oder ist leer. */
+  /** Ticket 303: die Adresse eines Funds aus dem Web, sonst fehlt sie oder ist leer. */
   webadresse: z.string().nullable().optional(),
 });
 export type BelegDokument = z.infer<typeof belegDokumentSchema>;
@@ -2433,10 +2367,10 @@ export const lerntrefferSchema = z.object({
 export type Lerntreffer = z.infer<typeof lerntrefferSchema>;
 
 /**
- * Antwort von GET /api/lernsuche: höchstens fünf Treffer, der passendste zuerst. `geordnetVon` "stichwort": Jev fiel aus
- * oder das Kostenlimit ist erreicht, die Reihenfolge stammt von der Stichwortsuche.
+ * Antwort von GET /api/lernsuche: höchstens fünf Treffer, der passendste zuerst. `nurBedeutung`: Kein
+ * Treffer enthält das Stichwort, dann empfiehlt die Liste keinen (Ticket 712).
  */
-export const lernsucheSchema = z.object({ geordnetVon: z.enum(["jev", "stichwort"]), treffer: z.array(lerntrefferSchema).max(5) });
+export const lernsucheSchema = z.object({ treffer: z.array(lerntrefferSchema).max(5), nurBedeutung: z.literal(true).optional() });
 export type Lernsuche = z.infer<typeof lernsucheSchema>;
 
 /**
@@ -2673,14 +2607,16 @@ export const profilSchema = z.object({
   nachholen: z.boolean(),
   /**
    * Verbrauch wie im Mockup unter "Konto": Kosten dieses Monats in Dollar und Energie als grobe Schätzung ohne Quelle
-   * (06-offene-punkte.md). Dazu das Kostenlimit dieser Woche und was davon bleibt (04-oberflaeche.md, "Profil").
+   * (06-offene-punkte.md). Dazu die Kosten dieser Woche und was vom Wochenlimit bleibt (04-oberflaeche.md, "Profil").
    */
   verbrauch: z.object({
     /** null: Im Monat lief ein Aufruf mit eigenem Schlüssel an ein Modell ohne Preis im Katalog (Ticket 51). */
     dollarMonat: z.number().min(0).nullable(),
     kwhMonat: z.number().min(0),
-    limitWoche: z.number().min(0),
-    restWoche: z.number().min(0),
+    /** Ticket 696: Kosten dieser Woche, und das Limit und sein Rest, wenn die Person eines gesetzt hat. */
+    dollarWoche: z.number().min(0).default(0),
+    limitWoche: z.number().min(0).nullable(),
+    restWoche: z.number().min(0).nullable(),
     /** Ende der laufenden Woche, Montag 00:00 in der Zeitzone des Servers, als ISO-Zeitpunkt (Ticket 319). */
     bisWoche: z.iso.datetime({ offset: true }),
   }),
@@ -2702,8 +2638,9 @@ export type Profil = z.infer<typeof profilSchema>;
  * `suche_bedeutung` war bis Ticket 124 der Reiter "Bedeutung" der Suchleiste im Viewer; seine Klicks bleiben in
  * attrappe_klick stehen.
  * `externe_evidenz` ist der Knopf "Externe Evidenz suchen" am Widerspruch im Material, bis Stufe 2 (Ticket 22).
+ * Ticket 698: Die übrigen stehen für das Lernen mit anderen, das mit nur einem Konto nicht geht (ADR 0016).
  */
-export const attrappeSchema = z.enum(["externe_evidenz", "woche_schenken"]);
+export const attrappeSchema = z.enum(["externe_evidenz", "woche_schenken", "freunde", "challenge", "e_learning_link", "e_learning_teilen"]);
 export type Attrappe = z.infer<typeof attrappeSchema>;
 
 /**
@@ -2761,10 +2698,9 @@ export type Schaltplan = z.infer<typeof schaltplanSchema>;
 /** Fehlerantwort des Webservers. Der Browser übersetzt `code` mit dem Wörterbuch. */
 export const fehlerSchema = z.object({
   code: z.enum([
-    "nicht_angemeldet",
-    "startpasswort",
+    // Ticket 696: Die Anfrage kommt nicht aus dem Fenster der App.
+    "kein_zugang",
     "ungueltige_eingabe",
-    "gleiches_passwort",
     "falsches_passwort",
     "bereits_erledigt",
     "nicht_gefunden",
@@ -2787,13 +2723,7 @@ export const fehlerSchema = z.object({
     "turny_fehler",
     "versuch_offen",
     "keine_offene_frage",
-    "kein_administrator",
     "entwicklung_nicht_erreicht",
-    // Ticket 540: Konten in der Verwaltung.
-    "konto_gesperrt",
-    "eigenes_konto",
-    "benutzername_vergeben",
-    "ungueltige_wahl",
     "schluessel_abgelehnt",
     "mitschrift_geaendert",
     "mitschrift_gesperrt",
@@ -2827,100 +2757,18 @@ export const fehlerSchema = z.object({
     // Ticket 505: Der QR-Code nimmt keine weiteren Fotos vom Handy.
     "zu_viele_fotos",
     "anfrage_zu_gross",
-    "zu_viele_versuche",
     // Ticket 508: Der Tunnel für das Handy läuft nicht oder ist noch nicht verbunden.
     "tunnel_nicht_bereit",
+    "tunnel_verbindet",
     /** Ticket 333: ein Fehler, den keine Route abfängt. */
     "unerwartet",
   ]),
-  /** Warum der Server ablehnt, für Meldungen ohne Eintrag im Wörterbuch. Heute bei `ungueltige_wahl`, `schluessel_abgelehnt` und `umschrift_fehler`. */
+  /** Warum der Server ablehnt, für Meldungen ohne Eintrag im Wörterbuch. Heute bei `schluessel_abgelehnt` und `umschrift_fehler`. */
   meldung: z.string().optional(),
   /** Ticket 333: Herkunft, Wortlaut und ID. Die Mitte von `appErstellen` ergänzt ihn bei jeder Fehlerantwort. */
   grund: fehlergrundSchema.optional(),
 });
 export type Fehler = z.infer<typeof fehlerSchema>;
-
-/** Ein Modell in der Wahl des Administrators (ADR 0007, Ticket 50). */
-export const modellWahlSchema = z.object({ anbieter: z.string().min(1), modell: z.string().min(1) });
-export type ModellWahl = z.infer<typeof modellWahlSchema>;
-
-/** Anfrage an PUT /api/admin/modelle: das gute und das günstige Modell für den Modus "Modell von turned". */
-export const modelleSpeichernSchema = z.object({ gut: modellWahlSchema, guenstig: modellWahlSchema });
-export type ModelleSpeichern = z.infer<typeof modelleSpeichernSchema>;
-
-/** Die Modelle eines Anbieters in einer Auswahlliste, mit Preis in Dollar pro Million Tokens. */
-const modellEintragSchema = z.object({ id: z.string(), name: z.string(), eingabe: z.number(), ausgabe: z.number(), bilder: z.boolean() });
-const anbieterAuswahlSchema = z.object({
-  anbieter: anbieterSchema,
-  modelle: z.array(modellEintragSchema),
-});
-
-/** Antwort von GET und PUT /api/admin/modelle: die geltende Wahl und je Modellart die Auswahl. */
-/**
- * Der Schlüssel eines Anbieters auf der Seite "Modelle" (Ticket 70). Die Seite bekommt nie den ganzen Schlüssel, nur
- * `endung`, die letzten vier Zeichen, und die nur bei Schlüsseln ab 12 Zeichen, sonst leer.
- * `gilt`: welcher Schlüssel für Aufrufe gilt. Der aus der Umgebung oder `.env` geht dem gespeicherten vor.
- * `gespeichert.lesbar`: false, wenn BETTER_AUTH_SECRET nicht mehr das von damals ist. Dann gilt er nicht.
- */
-export const anbieterschluesselSchema = z.object({
-  anbieter: anbieterSchema,
-  gilt: z.enum(["umgebung", "gespeichert"]).nullable(),
-  umgebung: z.object({ endung: z.string() }).nullable(),
-  gespeichert: z.object({ endung: z.string(), lesbar: z.boolean() }).nullable(),
-});
-export type Anbieterschluessel = z.infer<typeof anbieterschluesselSchema>;
-
-/**
- * Ticket 261: Dienste neben den Sprachmodellen, deren Schlüssel von turned der Administrator auf der Seite "Modelle"
- * einträgt. Cohere für die Suche nach Bedeutung, Jev von TypeSafe als Entscheider, Deepgram für das Mikrofon, Tavily für
- * die Websuche (Ticket 291).
- */
-export const dienstVonTurnedSchema = z.enum(["cohere", "typesafe", "deepgram", "tavily"]);
-export type DienstVonTurned = z.infer<typeof dienstVonTurnedSchema>;
-
-/** Stand eines Dienstes auf der Seite "Modelle", aufgebaut wie `anbieterschluesselSchema`. */
-export const dienststandSchema = z.object({
-  dienst: dienstVonTurnedSchema,
-  gilt: z.enum(["umgebung", "gespeichert"]).nullable(),
-  umgebung: z.object({ endung: z.string() }).nullable(),
-  gespeichert: z.object({ endung: z.string(), lesbar: z.boolean() }).nullable(),
-});
-export type Dienststand = z.infer<typeof dienststandSchema>;
-
-/** Anfrage an PUT /api/admin/schluessel/:anbieter und PUT /api/admin/dienste/:dienst. */
-export const schluesselSpeichernSchema = z.object({ schluessel: z.string().trim().min(1).max(1000) });
-export type SchluesselSpeichern = z.infer<typeof schluesselSpeichernSchema>;
-
-/**
- * Ticket 279: `offen` zählt die Dokumente ohne Embeddings, 0 ohne geltenden Cohere-Schlüssel. `eingebettet` zählt die
- * im laufenden oder letzten Nachholen eingebetteten.
- */
-export const einbettestandSchema = z.object({ offen: z.number().int(), laeuft: z.boolean(), eingebettet: z.number().int() });
-export type Einbettestand = z.infer<typeof einbettestandSchema>;
-
-export const modellseiteSchema = z.object({
-  wahl: modelleSpeichernSchema,
-  auswahl: z.object({ gut: z.array(anbieterAuswahlSchema), guenstig: z.array(anbieterAuswahlSchema) }),
-  /**
-   * Ticket 288: je Anbieter die Modelle, die als gutes und als günstiges Modell taugen, in der Reihenfolge von
-   * `anbieterSchema`. Auch Anbieter ohne Schlüssel stehen hier: Die Seite zeigt ihre Modelle, wählbar sind nur die aus `auswahl`.
-   */
-  modelle: z.array(z.object({ anbieter: anbieterSchema, gut: z.array(modellEintragSchema), guenstig: z.array(modellEintragSchema) })),
-  /** Ticket 70: je Anbieter ein Eintrag, in der Reihenfolge von `anbieterSchema`. */
-  schluessel: z.array(anbieterschluesselSchema),
-  /** Ticket 261: je Dienst ein Eintrag, in der Reihenfolge von `dienstVonTurnedSchema`. */
-  dienste: z.array(dienststandSchema),
-  /** Ticket 279: Dokumente ohne Embeddings, die der Administrator an Cohere schicken lassen kann. */
-  einbetten: einbettestandSchema,
-  /**
-   * Ticket 158: Modelle ausserhalb der Wahl, deren Preis als Konstante im Code steht, weil models.dev keinen nennt.
-   * `eingabe` in Dollar pro Million Eingabe-Tokens.
-   */
-  festpreise: z.array(
-    z.object({ aufgabe: z.enum(["embeddings", "reranker"]), anbieter: verbrauchAnbieterSchema, modell: z.string(), eingabe: z.number() }),
-  ),
-});
-export type Modellseite = z.infer<typeof modellseiteSchema>;
 
 /**
  * Ticket 72: Wo das Feedback-Fenster geöffnet wurde. `turny`: Fähnchen an einer Nachricht von Turny. `feedback`: Eintrag
@@ -2944,87 +2792,6 @@ export const meldekategorieSchema = z.enum([
 export type Meldekategorie = z.infer<typeof meldekategorieSchema>;
 
 /**
- * Der Kontext einer Meldung, als Kopie gespeichert. Welche Felder es gibt, hängt vom Ort ab: Turny-Nachricht und "Lösung
- * scheint falsch" mit Wortlaut, Art des Schritts, Modell und Fassung des Prompts, Feedback mit Ansicht, Fehlermeldung mit
- * Fehlertext, Fehlercode, Ansicht und Modell.
- */
-export const meldekontextSchema = z.object({
-  wortlaut: z.string().optional(),
-  schrittArt: z.string().optional(),
-  modell: z.string().optional(),
-  promptFassung: z.string().optional(),
-  ansicht: z.string().optional(),
-  fehlertext: z.string().optional(),
-  fehlercode: z.string().optional(),
-  // Ticket 316, entschieden am 21.12.2026 vom Gründer: mehr Kontext pro Ort.
-  /** Turny-Nachricht: Turnys Nachricht davor und die Antwort der Person davor. */
-  vorherTurny: z.string().optional(),
-  vorherPerson: z.string().optional(),
-  /** Turny-Nachricht: die Lernziele des Schritts, je Zeile "L2 Wortlaut". */
-  lernziel: z.string().optional(),
-  /** Turny-Nachricht und "Lösung scheint falsch": zitierte Belege, je Zeile "Dokument, S. 4". */
-  belege: z.string().optional(),
-  /** "Lösung scheint falsch": Antwort, Sicherheit und Ergebnis. Die Punkte mit Urteil stehen in `wortlaut`. */
-  antwort: z.string().optional(),
-  sicherheit: z.string().optional(),
-  ergebnis: z.string().optional(),
-  /** Feedback: das offene Thema oder die offene Session. */
-  thema: z.string().optional(),
-  session: z.string().optional(),
-  /** Fehlermeldung: Uhrzeit, letzte Aktion, Fassung der App, Browser und Fensterbreite. */
-  zeit: z.string().optional(),
-  letzteAktion: z.string().optional(),
-  appFassung: z.string().optional(),
-  browser: z.string().optional(),
-  fensterbreite: z.string().optional(),
-  /** Ticket 333: Fehlermeldung: Herkunft und Wortlaut der Ursache und die ID im Protokoll des Servers. */
-  fehlerherkunft: z.string().optional(),
-  fehlerwortlaut: z.string().optional(),
-  fehlerId: z.string().optional(),
-  /** Ticket 357, entschieden am 22.12.2026 vom Gründer: an allen Orten, aus dem Browser gelesen, ohne Gerätemodell. */
-  betriebssystem: z.string().optional(),
-  geraet: z.string().optional(),
-});
-export type Meldekontext = z.infer<typeof meldekontextSchema>;
-/** Die Felder des Kontexts in der Reihenfolge der Anzeige, auf der Administrator-Seite und in "Ansehen, was mitgeht". */
-export const MELDEKONTEXT_FELDER = ["wortlaut", "vorherTurny", "vorherPerson", "lernziel", "belege", "antwort", "sicherheit", "ergebnis", "schrittArt", "modell", "promptFassung", "thema", "session", "ansicht", "fehlertext", "fehlercode", "fehlerherkunft", "fehlerwortlaut", "fehlerId", "zeit", "letzteAktion", "appFassung", "browser", "fensterbreite", "betriebssystem", "geraet"] as const satisfies (keyof Meldekontext)[];
-
-/**
- * Anfrage an POST /api/meldungen. Den Wortlaut einer Nachricht oder eines Versuchs kopiert der Server selbst über
- * `nachrichtId` oder `versuchId`. Beide speichert er nicht. Ohne `kontextMitschicken` liest er nichts davon.
- */
-export const meldungEingabeSchema = z.object({
-  ort: meldeortSchema,
-  kategorien: z.array(meldekategorieSchema).max(10),
-  freitext: z.string().max(5000).default(""),
-  kontextMitschicken: z.boolean(),
-  nachrichtId: z.uuid().optional(),
-  versuchId: z.uuid().optional(),
-  ansicht: z.string().max(100).optional(),
-  fehlertext: z.string().max(1000).optional(),
-  fehlercode: z.string().max(100).optional(),
-  /** Ticket 316: Feedback in einem Thema oder einer Session. Der Server liest den Namen selbst und speichert die ID nicht. */
-  themaId: z.uuid().optional(),
-  sessionId: z.uuid().optional(),
-  /** Ticket 316: nur bei einer Fehlermeldung, von der Oberfläche erhoben. */
-  zeit: z.string().max(40).optional(),
-  letzteAktion: z.string().max(300).optional(),
-  appFassung: z.string().max(40).optional(),
-  browser: z.string().max(300).optional(),
-  fensterbreite: z.string().max(20).optional(),
-  /** Ticket 333: nur bei einer Fehlermeldung, aus dem Grund des Fehlers. */
-  fehlerherkunft: z.string().max(100).optional(),
-  fehlerwortlaut: z.string().max(2000).optional(),
-  fehlerId: z.string().max(40).optional(),
-  /** Ticket 357: an allen Orten, von der Oberfläche erhoben. Geräteart als Wort: Handy, Tablet oder Computer. */
-  betriebssystem: z.string().max(40).optional(),
-  geraet: z.string().max(40).optional(),
-  /** Ticket 357: nur bei einer Fehlermeldung, Anbieter und Modell der gescheiterten Anfrage aus dem Grund des Fehlers. */
-  modell: z.string().max(200).optional(),
-});
-export type MeldungEingabe = z.input<typeof meldungEingabeSchema>;
-
-/**
  * Ticket 663: eine Meldung an die Entwicklung von Turned, genau der Text, den die Person vor dem Senden sah. Fassung und
  * Fehlercode stehen dazu im Betreff der E-Mail.
  */
@@ -3034,28 +2801,6 @@ export const meldungEntwicklungSchema = z.object({
   code: z.string().max(100),
 });
 export type MeldungEntwicklung = z.infer<typeof meldungEntwicklungSchema>;
-
-/** Eine Meldung auf der Administrator-Seite. `tag` als JJJJ-MM-TT. `kontext` null: Das Häkchen war aus. */
-export const meldungSchema = z.object({
-  id: z.uuid(),
-  ort: meldeortSchema,
-  kategorien: z.array(meldekategorieSchema),
-  freitext: z.string(),
-  kontext: meldekontextSchema.nullable(),
-  haekchenFassung: z.string(),
-  tag: z.string(),
-  /** Ticket 357: die angehängte Datei, ohne Namen. null: keine. Die Bytes liefert GET /api/admin/meldungen/:id/anhang. */
-  anhang: z.object({ art: z.string(), groesse: z.number().int() }).nullable(),
-});
-export type Meldung = z.infer<typeof meldungSchema>;
-export const meldungenSchema = z.array(meldungSchema);
-
-/** Ticket 316: Antwort von POST /api/meldungen/vorschau, der Kontext, der mitginge. null: Der Bezug fehlt. */
-export const meldungVorschauSchema = z.object({ kontext: meldekontextSchema.nullable() });
-export type MeldungVorschau = z.infer<typeof meldungVorschauSchema>;
-/** Ticket 316: Antwort von GET /api/meldungen/leser, die Benutzernamen aller Administratoren. */
-export const meldungLeserSchema = z.object({ administratoren: z.array(z.string()) });
-export type MeldungLeser = z.infer<typeof meldungLeserSchema>;
 
 /** Wie Turny die Person erreicht (ADR 0007, 0012 und 0014, Tickets 51, 466, 584 und 634). Spalte `modus` in `tokenverbrauch`. */
 export const modusSchema = z.enum(["turned", "eigenerSchluessel", "claudeCode", "chatgpt", "lokal"]);
@@ -3200,16 +2945,6 @@ export type LokalSpeichern = z.infer<typeof lokalSpeichernSchema>;
 export const lokalSchema = z.object({ nutzbar: z.boolean(), ergebnisse: z.array(chatgptErgebnisSchema) });
 export type Lokal = z.infer<typeof lokalSchema>;
 
-/** Ticket 332: ein Modell aus der Wahl der Verwaltung. Der Anbieter ist frei, eine gespeicherte Wahl kann einen alten nennen. */
-const standardModellSchema = z.object({
-  anbieter: z.string(),
-  modell: z.string(),
-  name: z.string(),
-  eingabe: z.number().nullable(),
-  ausgabe: z.number().nullable(),
-});
-export type StandardModell = z.infer<typeof standardModellSchema>;
-
 /** Die Modelle eines Anbieters für den eigenen Schlüssel. Ohne Preis im Katalog sind `eingabe` und `ausgabe` leer. */
 const eigeneAuswahlSchema = z.object({
   anbieter: anbieterSchema,
@@ -3224,19 +2959,7 @@ export const modellzugangSchema = z.object({
   verfuegbar: z.boolean(),
   stand: modellzugangStandSchema,
   auswahl: z.object({ gut: z.array(eigeneAuswahlSchema), guenstig: z.array(eigeneAuswahlSchema) }),
-  /**
-   * Ticket 332: die Wahl der Verwaltung, für die Person der Standard. `name` und Preis aus dem Katalog, ohne Eintrag dort
-   * die Kennung und kein Preis. `schluessel`: ob turned für den Anbieter des starken Modells einen Schlüssel hat. null:
-   * Der Server kennt keine Wahl der Verwaltung.
-   */
-  standard: z
-    .object({
-      gut: standardModellSchema,
-      guenstig: standardModellSchema,
-      schluessel: z.boolean(),
-    })
-    .nullable(),
-  /** Ticket 466: die CLI, für alle ohne die Rolle Administrator null. Dann bieten die Einstellungen Claude Code nicht an. */
+  /** Ticket 466: die CLI. null: wie bei `chatgpt`. */
   claudeCode: claudeCodeCliSchema.nullable(),
   /** Ticket 584: ChatGPT als Modellzugang. null: Turned läuft nicht lokal, dann bieten die Einstellungen ihn nicht an. */
   chatgpt: chatgptSchema.nullable(),
@@ -3258,17 +2981,17 @@ export const modellzugangSpeichernSchema = z.object({
 export type ModellzugangSpeichern = z.infer<typeof modellzugangSpeichernSchema>;
 
 /**
- * Dienste, für die eine Person neben den Sprachmodellen einen eigenen Schlüssel speichern kann: Jev von TypeSafe
- * (Ticket 202), Deepgram für die Umschrift des Mikrofons (Ticket 203), Tavily für die Websuche (Ticket 291), Mistral OCR
+ * Dienste, für die eine Person neben den Sprachmodellen einen eigenen Schlüssel speichern kann:
+ * Deepgram für die Umschrift des Mikrofons (Ticket 203), Tavily für die Websuche (Ticket 291), Mistral OCR
  * zum Einlesen (Ticket 344) und Cohere für die Suche im Material (Ticket 332). Der Wert gleicht `anbieter` in
  * `tokenverbrauch`, ausser bei Mistral ("mistral-ocr").
  */
-export const dienstSchema = z.enum(["typesafe", "deepgram", "tavily", "mistral", "cohere"]);
+export const dienstSchema = z.enum(["deepgram", "tavily", "mistral", "cohere"]);
 export type Dienst = z.infer<typeof dienstSchema>;
 
 /**
  * Ticket 291: die Suchdienste für die Websuche, in der Reihenfolge, in der der Server sie nimmt. Der erste mit Schlüssel
- * sucht. Ein weiterer Dienst kommt hier, in `dienstSchema`, `dienstVonTurnedSchema` und `verbrauchAnbieterSchema` dazu.
+ * sucht. Ein weiterer Dienst kommt hier, in `dienstSchema` und `verbrauchAnbieterSchema` dazu.
  */
 export const suchdienstSchema = z.enum(["tavily"]);
 export type Suchdienst = z.infer<typeof suchdienstSchema>;
@@ -3278,32 +3001,15 @@ export const webquelleSchema = z.object({ titel: z.string(), url: z.url(), auszu
 export type Webquelle = z.infer<typeof webquelleSchema>;
 
 /**
- * Ticket 303: die Quellenarten unter "Welche Quellen?" im Fenster "Externe Evidenz suchen", wie im Mockup. Der Server
+ * Ticket 303: die Quellenarten im Reiter "Aus dem Web", wie im Mockup. Der Server
  * schränkt die Suche bei Arten mit eigener Website auf diese ein, die übrigen ergänzen den Suchtext, siehe websuche.ts.
  */
 export const quellenartSchema = z.enum(["leitlinien", "peer_review", "fachbuecher", "google_scholar", "pubmed", "cochrane", "statista"]);
 export type Quellenart = z.infer<typeof quellenartSchema>;
 
 /**
- * Anfrage an POST /api/websuche (Tickets 291 und 303): was die Person unter "Was suchst du?" schreibt, die gewählten
- * Quellenarten und "Andere Datenbank". Der Server lässt daraus einen Suchtext aus Fachbegriffen schreiben, nur der geht an
- * den Suchdienst.
- */
-export const websucheAnfrageSchema = z.object({
-  frage: z.string().trim().min(1).max(2000),
-  quellen: z.array(quellenartSchema).max(quellenartSchema.options.length).default([]),
-  andere: z.string().trim().max(200).default(""),
-  sessionId: z.uuid().optional(),
-});
-export type WebsucheAnfrage = z.input<typeof websucheAnfrageSchema>;
-
-/** Antwort von POST /api/websuche: welcher Dienst mit welchem Suchtext suchte, und die Quellen, die beste zuerst. */
-export const websucheSchema = z.object({ dienst: suchdienstSchema, anfrage: z.string(), quellen: z.array(webquelleSchema) });
-export type Websuche = z.infer<typeof websucheSchema>;
-
-/**
  * Anfrage an POST /api/websuche/vorschlag (Ticket 303): die Stellen eines Widerspruchs im Material und Turnys Vorschlag.
- * Daraus schreibt das günstige Modell die Frage für "Was suchst du?" und wählt Quellenarten vor.
+ * Daraus schreibt das günstige Modell die Frage für das Feld der Suche und wählt Quellenarten vor.
  */
 export const websucheVorschlagAnfrageSchema = z.object({
   stellen: z.array(z.string().trim().min(1).max(2000)).min(1).max(4),
@@ -3312,37 +3018,80 @@ export const websucheVorschlagAnfrageSchema = z.object({
 });
 export type WebsucheVorschlagAnfrage = z.input<typeof websucheVorschlagAnfrageSchema>;
 
-/** Antwort von POST /api/websuche/vorschlag: Frage für "Was suchst du?" und vorgewählte Quellenarten. */
+/** Antwort von POST /api/websuche/vorschlag: Frage für das Feld der Suche und vorgewählte Quellenarten. */
 export const websucheVorschlagSchema = z.object({ frage: z.string(), quellen: z.array(quellenartSchema) });
 export type WebsucheVorschlag = z.infer<typeof websucheVorschlagSchema>;
 
+/** Längster Auszug einer Quelle. */
+export const AUSZUG_HOECHSTENS = 2000;
+
+/** Antwort von GET /api/evidenz (Ticket 708): worüber Turny im Web sucht. null: Kein Zugang kann suchen, die Funktion bleibt unsichtbar (ADR 0017). */
+export const evidenzStandSchema = z.object({ weg: z.enum(["tavily", "claudeCode", "chatgpt"]).nullable() });
+export type EvidenzStand = z.infer<typeof evidenzStandSchema>;
+
 /**
- * Body von POST /api/sessions/:id/webfunde (Ticket 303): ein Fund aus "Gefunden im Netz", den die Person mit "Als Quelle
- * hinzufügen" übernimmt. `anfrage` und `dienst`: womit gesucht wurde, sie stehen im Dokument.
+ * Anfrage an POST /api/evidenz/suche (Ticket 708): Thema, Frage oder Website der Person im Wortlaut, dazu die gewählten
+ * Quellenarten und "Andere Datenbank". Die Suche läuft weiter, wenn das Fenster zugeht: Stand und Abbruch über
+ * GET und DELETE /api/vorgaenge?weg=/evidenz/suche.
  */
-export const webfundSchema = webquelleSchema.extend({
-  titel: z.string().trim().min(1).max(300),
-  auszug: z.string().max(2000),
-  anfrage: z.string().max(300),
-  dienst: suchdienstSchema,
+export const evidenzAnfrageSchema = z.object({
+  auftrag: z.string().trim().min(1).max(2000),
+  quellen: z.array(quellenartSchema).max(quellenartSchema.options.length).default([]),
+  andere: z.string().trim().max(200).default(""),
+  sessionId: z.uuid().optional(),
 });
-export type Webfund = z.infer<typeof webfundSchema>;
+export type EvidenzAnfrage = z.input<typeof evidenzAnfrageSchema>;
+
+/** "ganz": Der ganze Text der Seite ist frei zugänglich. "auszug": Marke "nur Auszug". */
+export const umfangSchema = z.enum(["ganz", "auszug"]);
+export type Umfang = z.infer<typeof umfangSchema>;
+
+/** Eine gefundene Quelle. `art` in Worten, etwa "Leitlinie". `seiten` nur bei einem PDF. */
+export const evidenzQuelleSchema = webquelleSchema.extend({
+  art: z.string(),
+  jahr: z.number().int().nullable(),
+  umfang: umfangSchema,
+  seiten: z.number().int().nullable(),
+});
+export type EvidenzQuelle = z.infer<typeof evidenzQuelleSchema>;
+
+/** Ein Recherchebericht in Markdown, je Aussage mit der Adresse der Quelle. */
+export const rechercheberichtSchema = z.object({ titel: z.string().trim().min(1).max(300), text: z.string().trim().min(1).max(100_000) });
+export type Recherchebericht = z.infer<typeof rechercheberichtSchema>;
+
+/** Antwort von POST /api/evidenz/suche. `bericht` null: Der Auftrag verlangte keinen Text. Nichts davon ist schon gespeichert. */
+export const evidenzSchema = z.object({ quellen: z.array(evidenzQuelleSchema), bericht: rechercheberichtSchema.nullable() });
+export type Evidenz = z.infer<typeof evidenzSchema>;
+
+/**
+ * Body von POST /api/evidenz/dokumente: eine Quelle oder der Bericht aus der Suche und wohin damit. Ein Fund für eine
+ * Session gehört ihrem Thema, ohne Thema der Session selbst.
+ */
+export const evidenzHinzufuegenSchema = z.object({
+  ziel: z.discriminatedUnion("art", [
+    z.object({ art: z.literal("thema"), themaId: z.uuid() }),
+    z.object({ art: z.literal("session"), sessionId: z.uuid() }),
+    z.object({ art: z.literal("nichtZugeordnet") }),
+  ]),
+  fund: z.discriminatedUnion("art", [
+    z.object({ art: z.literal("quelle"), titel: z.string().trim().min(1).max(300), url: z.url({ protocol: /^https?$/ }), auszug: z.string().max(AUSZUG_HOECHSTENS) }),
+    rechercheberichtSchema.extend({ art: z.literal("bericht") }),
+  ]),
+});
+export type EvidenzHinzufuegen = z.input<typeof evidenzHinzufuegenSchema>;
+
+/** Antwort von POST /api/evidenz/dokumente. Das Einlesen läuft wie nach dem Hochladen. */
+export const evidenzDokumentSchema = z.object({ dokumentId: z.uuid(), umfang: umfangSchema });
+export type EvidenzDokument = z.infer<typeof evidenzDokumentSchema>;
 
 /**
  * Antwort von GET /api/dienstschluessel und von PUT und DELETE /api/dienstschluessel/<dienst> (Tickets 202 und 203). Pro
  * Dienst die letzten vier Zeichen des gespeicherten Schlüssels oder null ohne Schlüssel. `endung` ist leer, wenn der
  * Server den Schlüssel nicht entschlüsseln kann. `verfuegbar` pro Dienst, falsch: Auf dem Server fehlt
- * SCHLUESSEL_GEHEIMNIS, bei Jev auch der Jev-Schlüssel von turned (Umgebung oder Seite "Modelle", Ticket 261).
+ * SCHLUESSEL_GEHEIMNIS.
  */
 export const dienstschluesselSchema = z.object({
-  verfuegbar: z.object({ typesafe: z.boolean(), deepgram: z.boolean(), tavily: z.boolean(), mistral: z.boolean(), cohere: z.boolean() }),
-  /**
-   * Ticket 284: pro Dienst, ob turned einen Schlüssel hat, die Vorgabe des Administrators. Nur Ja oder Nein, nie der
-   * Schlüssel oder seine Endung. Ohne eigenen Schlüssel der Person gilt die Vorgabe.
-   */
-  vorgabe: z.object({ typesafe: z.boolean(), deepgram: z.boolean(), tavily: z.boolean(), mistral: z.boolean(), cohere: z.boolean() }),
-  /** Ticket 683: `modell` ist ein Entscheidungsmodell bei OpenRouter, dann gehört der Schlüssel dorthin. null: Jev bei TypeSafe. */
-  typesafe: z.object({ endung: z.string(), modell: z.string().nullable() }).nullable(),
+  verfuegbar: z.object({ deepgram: z.boolean(), tavily: z.boolean(), mistral: z.boolean(), cohere: z.boolean() }),
   deepgram: z.object({ endung: z.string() }).nullable(),
   tavily: z.object({ endung: z.string() }).nullable(),
   mistral: z.object({ endung: z.string() }).nullable(),
@@ -3350,21 +3099,9 @@ export const dienstschluesselSchema = z.object({
 });
 export type DienstschluesselStand = z.infer<typeof dienstschluesselSchema>;
 
-/**
- * Anfrage an PUT /api/dienstschluessel/<dienst>. `modell` nur beim Entscheider (Ticket 683): ein Entscheidungsmodell bei
- * OpenRouter. Mit `modell` darf `schluessel` fehlen, wenn schon einer von OpenRouter gespeichert ist, dann wechselt nur das Modell.
- */
-export const dienstschluesselSpeichernSchema = z
-  .object({ schluessel: z.string().trim().min(1).max(1000).optional(), modell: z.string().trim().min(1).max(200).nullable().default(null) })
-  .refine((e) => e.schluessel !== undefined || e.modell !== null, { error: "Ohne Modell braucht es einen Schlüssel" });
+/** Anfrage an PUT /api/dienstschluessel/<dienst>. */
+export const dienstschluesselSpeichernSchema = z.object({ schluessel: z.string().trim().min(1).max(1000) });
 export type DienstschluesselSpeichern = z.input<typeof dienstschluesselSpeichernSchema>;
-
-/** Ein Entscheidungsmodell bei OpenRouter (Ticket 683). `eingabeDollar`: Preis pro Million Tokens Eingabe. `bilder`: Es liest Bilder. */
-export const entscheidermodellSchema = z.object({ id: z.string(), name: z.string(), eingabeDollar: z.number(), gratis: z.boolean(), bilder: z.boolean() });
-export type Entscheidermodell = z.infer<typeof entscheidermodellSchema>;
-/** Antwort von GET /api/entscheidermodelle, Gratismodelle zuerst. */
-export const entscheidermodelleSchema = z.object({ modelle: z.array(entscheidermodellSchema) });
-export type Entscheidermodelle = z.infer<typeof entscheidermodelleSchema>;
 
 /**
  * Ein Block von BlockNote, so wie der Editor ihn speichert (Ticket 96). Der Server prüft nur die Form, nicht die
@@ -4428,6 +4165,7 @@ export type ThemaAusELearning = z.infer<typeof themaAusELearningSchema>;
  * `schluessel` stehen im QR-Code, das Handy verschlüsselt mit dem Schlüssel jedes Foto (Ticket 508).
  * `adresse`: unter der das Handy den Server erreicht. null: nicht eingestellt.
  */
+export const HANDYFOTOS_JE_CODE = 50;
 export const handykanalSchema = z.object({ id: z.uuid(), token: z.string(), schluessel: z.string(), adresse: z.url().nullable(), ueberCloudflare: z.boolean() });
 export type Handykanal = z.infer<typeof handykanalSchema>;
 

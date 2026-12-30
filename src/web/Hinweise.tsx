@@ -5,6 +5,7 @@ import { Icon } from "./Icon";
 import { useT } from "./sprache";
 import { escapeAnmelden } from "./escape";
 import { demoLaeuft, UEBERSICHT } from "./Demo";
+import { SCHAUFENSTER } from "./fassung";
 
 /**
  * Ticket 315, entschieden vom Gründer am 21.12.2026, ersetzt die Tour aus Ticket 226: Hinweise statt Tour. Jeder Hinweis
@@ -73,7 +74,7 @@ const KASTEN = "main:not(.themenseite) .startkasten";
 /** Ticket 647: der Weg in eine Session, auf der Übersicht wie auf der Themenseite. */
 const IN_SESSION = [".startkasten .start-haupt", ".startkasten .start-neue-session", ".startkasten .rund", PLUS];
 
-export const HINWEISE: Hinweis[] = [
+const ALLE: Hinweis[] = [
   {
     id: "thema",
     ablauf: "pruefung",
@@ -98,6 +99,8 @@ export const HINWEISE: Hinweis[] = [
   { id: "lernsuche", ablauf: "unterwegs", ziel: [SUCHE_UEBERSICHT], uebersicht: true, wenn: leerImFokus(SUCHE_UEBERSICHT), leise: true },
   { id: "suche", ablauf: "nachschlagen", ziel: [SUCHE_LEISTE], weg: [MENUE], wenn: leerImFokus(SUCHE_LEISTE), leise: true },
 ];
+/** Ticket 698: Teilen geht in der App nicht, darum wirbt sie nicht dafür. Das Schaufenster zählt seine Hinweise wie bisher. */
+export const HINWEISE = ALLE.filter((h) => SCHAUFENSTER || h.id !== "elearning");
 
 const GESEHEN = "turned-hinweise";
 const AUS = "turned-hinweise-aus";

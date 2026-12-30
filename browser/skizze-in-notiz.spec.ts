@@ -215,9 +215,10 @@ test("mit dunklem Betriebssystem bleibt die Schrift dunkel, beim Zeichnen ist de
 
   await page.reload();
   await page.getByRole("button", { name: de["gemeinsam.oeffnen"] }).click();
-  const ziel = page.getByRole("spinbutton", { name: de["challenge.ziel"] });
-  await ziel.fill("500");
-  if (process.env.TURNED_BILDER_652) await page.screenshot({ path: `${process.env.TURNED_BILDER_652}/challenge.png` });
+  await page.getByRole("button", { name: de["e_learning.erstellen"] }).click();
+  const ziel = page.getByRole("textbox", { name: de["e_learning.feld_titel"] });
+  await ziel.fill("Herz");
+  if (process.env.TURNED_BILDER_652) await page.screenshot({ path: `${process.env.TURNED_BILDER_652}/e-learning.png` });
   // Schwarz ist die Schriftfarbe des Browsers für helle Felder ohne eigene Angabe.
   for (const f of [ordnerFarbe, filterFarbe, await ziel.evaluate(farbe)]) expect(["rgb(0, 0, 0)", "rgb(31, 29, 24)"]).toContain(f);
   expect(zeiger).toContain("url(");

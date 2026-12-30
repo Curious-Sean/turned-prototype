@@ -5,13 +5,10 @@ import { devOrt, meintDevDatenbank, type DevOrt } from "./dev-datenbank";
 
 /**
  * Diese Tabellen bleiben. Jede andere gilt als Testdaten, auch eine künftige. `tokenverbrauch` bleibt, weil das Geld
- * ausgegeben ist: Ohne ihn zählte das Kostenlimit der Woche wieder ab null.
+ * ausgegeben ist: Ohne ihn zählte das Wochenlimit wieder ab null.
  */
 const BLEIBT = [
   "person",
-  "sitzung",
-  "zugang",
-  "verifikation",
   "einwilligung",
   "eigener_schluessel",
   "chatgpt_zugang",
@@ -48,7 +45,7 @@ export async function testdaten(
       "SELECT tablename AS name FROM pg_tables WHERE schemaname = 'public' AND tablename <> ALL($1) ORDER BY tablename",
       [BLEIBT],
     );
-    // Eine umbenannte Tabelle stünde sonst nicht mehr unter Schutz und würde geleert, etwa die Passwörter in `zugang`.
+    // Eine umbenannte Tabelle stünde sonst nicht mehr unter Schutz und würde geleert, etwa die Schlüssel in `eigener_schluessel`.
     const da = await db.query<{ name: string }>(
       "SELECT tablename AS name FROM pg_tables WHERE schemaname = 'public' AND tablename = ANY($1)",
       [BLEIBT],

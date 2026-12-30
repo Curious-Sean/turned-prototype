@@ -31,7 +31,7 @@ const zaehler = (page: Page) => page.getByRole("navigation", { name: de["kopf.me
 test("der Zähler im Fuss der Seitenleiste nennt die restlichen Hinweise, in der Einzahl „Noch 1 Hinweis“", async ({ person: { page } }) => {
   await zaehlerEin(page, ["thema", "lernziele", "plan", "session", "antwort", ...NEU_564]);
   await leisteOeffnen(page);
-  await expect(zaehler(page)).toContainText("Noch 8 Hinweise");
+  await expect(zaehler(page)).toContainText("Noch 7 Hinweise");
   const fuss = page.locator(".leiste-fuss");
   const [z, e] = [await zaehler(page).boundingBox(), await fuss.getByRole("button", { name: de["einstellungen.titel"] }).boundingBox()];
   expect(z?.y ?? 0).toBeLessThan(e?.y ?? 0);
@@ -41,7 +41,7 @@ const karte = (page: Page, id: string) => page.getByRole("dialog", { name: de[`h
 
 test("ein Klick führt durch die restlichen Hinweise: die Stelle umrandet, sonst der Weg dorthin mit dem Ort, der Zähler sinkt", async ({ person: { page } }) => {
   await zaehlerEin(page, ["thema", "lernziele", "plan", "session", "antwort", ...NEU_564]);
-  await (await leisteOeffnen(page)).locator(".hinweis-zaehler").getByRole("button", { name: "Noch 8 Hinweise" }).click();
+  await (await leisteOeffnen(page)).locator(".hinweis-zaehler").getByRole("button", { name: "Noch 7 Hinweise" }).click();
   await expect(page.getByRole("navigation", { name: de["kopf.menue"] })).toBeHidden();
 
   // Belege gibt es nur in einer Session: Umrandet ist der Weg dorthin, die Karte sagt, wo (Ticket 647).
@@ -53,18 +53,14 @@ test("ein Klick führt durch die restlichen Hinweise: die Stelle umrandet, sonst
   await expect(page.locator(".hinweis-karte")).toHaveCount(0);
 
   // Gezeigt heisst gesehen.
-  await (await leisteOeffnen(page)).locator(".hinweis-zaehler").getByRole("button", { name: "Noch 6 Hinweise" }).click();
+  await (await leisteOeffnen(page)).locator(".hinweis-zaehler").getByRole("button", { name: "Noch 5 Hinweise" }).click();
   for (const id of ["wiederholen", "gross", "filter", "termin", "ordner"]) {
     await expect(karte(page, id)).toContainText(de[`hinweis.${id}.wo` as keyof typeof de]);
     await expect(page.locator(".tour-ring"), id).toBeVisible();
-    await karte(page, id).getByRole("button", { name: de["hinweis.weiter"] }).click();
+    if (id !== "ordner") await karte(page, id).getByRole("button", { name: de["hinweis.weiter"] }).click();
   }
-  // "Gemeinsam lernen" steht auf der Übersicht: umrandet, als letzter ohne "Weiter".
-  await expect(karte(page, "elearning")).toBeVisible();
-  await expect(karte(page, "elearning")).not.toContainText(de["hinweis.elearning.wo"]);
-  await expect(karte(page, "elearning").getByRole("button", { name: de["hinweis.weiter"] })).toHaveCount(0);
-  const [ring, ort] = [await page.locator(".tour-ring").boundingBox(), await page.getByRole("button", { name: de["gemeinsam.oeffnen"] }).boundingBox()];
-  expect(Math.abs((ring?.x ?? 0) + 4 - (ort?.x ?? 99))).toBeLessThan(2);
+  // Der letzte ohne "Weiter".
+  await expect(karte(page, "ordner").getByRole("button", { name: de["hinweis.weiter"] })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(page.locator(".hinweis-karte")).toHaveCount(0);
 
@@ -85,7 +81,7 @@ test("auf der Themenseite umrandet der Durchgang jeden Hinweis, „Termin“ auc
   await expect(page.locator(".termine")).toContainText("Prüfung");
   await (await leisteOeffnen(page)).locator(".hinweis-zaehler").getByRole("button").first().click();
   const ohne: string[] = [];
-  for (let n = 0; n < 16; n += 1) {
+  for (let n = 0; n < 15; n += 1) {
     const k = page.locator(".hinweis-karte");
     const name = (await k.getAttribute("aria-label")) ?? "";
     await page.waitForTimeout(400);
@@ -98,7 +94,7 @@ test("auf der Themenseite umrandet der Durchgang jeden Hinweis, „Termin“ auc
       const [ring, plus] = [await page.locator(".tour-ring").boundingBox(), await page.locator(".termine .kasten-plus").boundingBox()];
       expect(Math.abs((ring?.y ?? 0) + 4 - (plus?.y ?? 99))).toBeLessThan(2);
     }
-    if (n < 15) await k.getByRole("button", { name: de["hinweis.weiter"] }).click();
+    if (n < 14) await k.getByRole("button", { name: de["hinweis.weiter"] }).click();
   }
   expect(ohne).toEqual([]);
   await expect(page.locator("main:not(.themenseite) .startkasten")).toBeVisible();
@@ -115,7 +111,7 @@ async function hilfeHinweise(page: Page) {
 }
 
 test("das Kreuz blendet den Zähler aus, die Hilfe wieder ein, „Alle Hinweise wieder zeigen“ bringt ihn nach dem letzten zurück", async ({ person: { page } }) => {
-  await zaehlerEin(page, ["thema", "lernziele", "plan", "session", "antwort", "beleg", "abschliessen", "wiederholen", "gross", "filter", "termin", "ordner", ...NEU_564]);
+  await zaehlerEin(page, ["thema", "lernziele", "plan", "session", "antwort", "beleg", "abschliessen", "wiederholen", "gross", "filter", "termin", ...NEU_564]);
   await leisteOeffnen(page);
   await expect(zaehler(page)).toContainText("Noch 1 Hinweis");
   await zaehler(page).getByRole("button", { name: de["hinweis.zaehler_ausblenden"] }).click();
@@ -132,7 +128,7 @@ test("das Kreuz blendet den Zähler aus, die Hilfe wieder ein, „Alle Hinweise 
 
   // Der letzte Hinweis im Durchgang, dann ist der Zähler weg.
   await zaehler(page).getByRole("button", { name: "Noch 1 Hinweis" }).click();
-  await karte(page, "elearning").getByRole("button", { name: de["hinweis.schliessen"] }).click();
+  await karte(page, "ordner").getByRole("button", { name: de["hinweis.schliessen"] }).click();
   await leisteOeffnen(page);
   await expect(zaehler(page)).toHaveCount(0);
   await leisteSchliessen(page);

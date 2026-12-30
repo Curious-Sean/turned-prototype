@@ -15,7 +15,7 @@ import { verzeichnisAlsText } from "./materialtext";
 import { modellFehler } from "./modellfehler";
 import { lageLesen, personLesen, rahmenZumThema } from "./themenlage";
 import { materialWerkzeuge } from "./material-werkzeuge";
-import { waehlbareDokumente } from "./dokumente/besitz";
+import { herkunftPruefen, waehlbareDokumente } from "./dokumente/besitz";
 import { type Angemeldet, eingabeLesen, idPflicht } from "./http";
 import { loeschenAntwort, mitPapierkorb } from "./papierkorb";
 import { schritteNachHaken } from "./kann-ich";
@@ -191,8 +191,9 @@ function nurGelesene(vorschlaege: Vorschlag[], gelesen: Map<string, Set<number>>
       return Array.from({ length: Math.max(1, bis - von + 1) }, (_, i) => von + i);
     });
     if (seiten.every((nr) => imDokument.has(nr))) return v;
-    const { wortlaut, denkstufe, erkennbarAn, grundlagen } = v;
-    return { wortlaut, denkstufe, erkennbarAn, fundstelle: null, grundlagen };
+    const { wortlaut, denkstufe, erkennbarAn, grundlagen, gruppe, dokument: stelle, dokumentId } = v;
+    // Bei mehreren Dokumenten ist mit der Seite auch das Dokument unbelegt.
+    return { wortlaut, denkstufe, erkennbarAn, fundstelle: null, ...(stelle === undefined && dokumentId ? { dokumentId } : {}), grundlagen, ...(gruppe ? { gruppe } : {}) };
   });
 }
 
@@ -224,10 +225,16 @@ function ohneVorhandene<V extends { wortlaut: string; grundlagen: number[] }>(vo
 /** Ein Vorschlag mit dem Kürzel, das Turny vor die Fundstelle schrieb, null ohne Kürzel. */
 type Vorschlag = LernzielVorschlag & { kurz: string | null };
 
+function ohneGruppe(v: LernzielVorschlag): LernzielVorschlag {
+  const kopie = { ...v };
+  delete kopie.gruppe;
+  return kopie;
+}
+
 /** Der Vorschlag, wie ihn die API zurückgibt: ohne Kürzel. */
 function ohneKurz(v: Vorschlag): LernzielVorschlag {
-  const { wortlaut, denkstufe, erkennbarAn, fundstelle, dokument, grundlagen } = v;
-  return { wortlaut, denkstufe, erkennbarAn, fundstelle, ...(dokument === undefined ? {} : { dokument }), grundlagen };
+  const { wortlaut, denkstufe, erkennbarAn, fundstelle, dokument, dokumentId, grundlagen, gruppe } = v;
+  return { wortlaut, denkstufe, erkennbarAn, fundstelle, ...(dokument === undefined ? {} : { dokument }), ...(dokumentId ? { dokumentId } : {}), grundlagen, ...(gruppe ? { gruppe } : {}) };
 }
 
 /**
@@ -241,12 +248,14 @@ function alsVorschlaege(antwort: z.infer<typeof vorschlagAntwortSchema>, materia
     const treffer = /^(D\d+)\s+(.+)$/i.exec(l.fundstelle);
     const kurz = treffer?.[1]?.toUpperCase() ?? null;
     const dokument = kurz === null ? -1 : Number(kurz.slice(1)) - 1;
+    const dokumentId = material[material.length === 1 ? 0 : dokument]?.id;
     return {
       wortlaut: l.wortlaut,
       denkstufe: l.denkstufe,
       erkennbarAn: l.erkennbarAn,
       fundstelle: l.fundstelle === "" ? null : (treffer?.[2] ?? l.fundstelle),
       ...(material.length > 1 && dokument >= 0 && dokument < material.length ? { dokument } : {}),
+      ...(dokumentId ? { dokumentId } : {}),
       grundlagen: [...new Set(l.grundlagen.map((nr) => nr - 1))].filter((g) => g >= 0 && g < stelle).sort((a, b) => a - b),
       ...(l.gruppe === undefined ? {} : { gruppe: l.gruppe }),
       kurz,
@@ -277,6 +286,7 @@ export async function lernzieleLesen(tx: AppDb, besitzer: Besitzer): Promise<Ler
     ausKontextEntfernt: z.ausKontextEntfernt,
     aufgabe: z.aufgabe,
     grundlagen: [...(grundlagen.get(z.id) ?? [])].sort((a, b) => (nrVon.get(a) ?? 0) - (nrVon.get(b) ?? 0)),
+    ...(z.dokumentId === null ? {} : { dokumentId: z.dokumentId, ...(z.fundstelle === null ? {} : { fundstelle: z.fundstelle }) }),
   }));
 }
 
@@ -320,6 +330,7 @@ export async function lernzieleAnlegen(
   // Ticket 304: auch Nummern von Lernzielen im Papierkorb sind belegt, sonst scheiterte ihr Wiederherstellen.
   const [hoechste] = await mitPapierkorb(tx, () => tx.select({ nr: max(lernziel.nr) }).from(lernziel).where(eq(lernziel.themaId, themaId)));
   const erste = (hoechste?.nr ?? 0) + 1;
+  const herkunft = await herkunftPruefen(tx, themaId, neu);
   const angelegt = await tx
     .insert(lernziel)
     .values(
@@ -332,6 +343,7 @@ export async function lernzieleAnlegen(
         erkennbarAn: l.erkennbarAn,
         ...(l.prioritaet ? { prioritaet: l.prioritaet } : {}),
         ...(l.aufgabe === undefined ? {} : { aufgabe: l.aufgabe }),
+        ...herkunft[stelle],
       })),
     )
     .returning({ id: lernziel.id, nr: lernziel.nr });
@@ -398,9 +410,11 @@ export function lernzielRouten({
   routen.post("/themen/:id/lernziele/vorschlag", async (c) => {
     const { personId } = c.var;
     const themaId = idPflicht(c);
-    const { entwuerfe } = await eingabeLesen(c, vorschlagImThemaSchema);
+    const { entwuerfe, dokumentIds } = await eingabeLesen(c, vorschlagImThemaSchema);
     const gelesenes = await alsPerson(db, personId, async (tx) => {
-      const l = await lageLesen(tx, personId, themaId);
+      const nur = dokumentIds && [...new Set(dokumentIds)];
+      if (nur && (await waehlbareDokumente(tx, themaId, nur)).length !== nur.length) return null;
+      const l = await lageLesen(tx, personId, themaId, nur);
       if (!l) return null;
       const ziele = await tx
         .select({ wortlaut: lernziel.wortlaut })
@@ -410,12 +424,14 @@ export function lernzielRouten({
       const { plan } = await themenplanLesen(tx, themaId);
       // Ticket 493: Hat das Thema nur Probe-PDFs und noch keine Lernziele, liegen sie fertig bei. "Weitere Lernziele
       // vorschlagen" bleibt bei Turny.
-      const mitgeliefert = ziele.length === 0 ? await probeLernziele(await auszuegeIm(tx, themaId), l.sprache) : null;
+      const mitgeliefert = ziele.length === 0 ? await probeLernziele(await auszuegeIm(tx, themaId, nur), l.sprache) : null;
       return { lage: l, vorhanden: [...ziele.map((z) => z.wortlaut), ...entwuerfe], gruppen: plan.gruppen.map((g) => g.name), mitgeliefert };
     });
     if (!gelesenes) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
     const { lage, vorhanden, gruppen, mitgeliefert } = gelesenes;
     if (mitgeliefert) return c.json<LernzielVorschlag[]>(ohneVorhandene(mitgeliefert, entwuerfe));
+    // Ohne lesbaren Text schlüge Turny sonst aus Name, Zweck und Rahmen vor, als käme es aus den gewählten Dokumenten.
+    if (dokumentIds && !lage.liestEin && lage.material.length === 0) return c.json<Fehler>({ code: "datei_unlesbar" }, 409);
     const rahmen = rahmenZumThema(lage.sprache, lage.hintergrundPerson, lage.art, lage.thema);
     const e = await vorschlagen(personId, { rahmen, anweisungen: lage.anweisungen, ohneThema: false, material: lage.material, liestEin: lage.liestEin }, vorhanden, gruppen, c.var.abbruch);
     if (!e.ok) return c.json<Fehler>(e.fehler, e.status);
@@ -441,16 +457,16 @@ export function lernzielRouten({
       ].join("\n");
       const material = ids.length === 0 ? { material: [], liestEin: false } : await materialLesen(tx, inArray(dokument.id, ids));
       // Ticket 681: Nur Probe-PDFs ohne Schwerpunkt, dann liegen die Lernziele fertig bei wie in einem Thema.
-      const auszuege = await tx.select({ probeAuszug: dokument.probeAuszug }).from(dokument).where(inArray(dokument.id, ids)).orderBy(asc(dokument.hochgeladenAm), asc(dokument.id));
+      const auszuege = await tx.select({ id: dokument.id, probeAuszug: dokument.probeAuszug }).from(dokument).where(inArray(dokument.id, ids)).orderBy(asc(dokument.hochgeladenAm), asc(dokument.id));
       const mitgeliefert = eingabe.schwerpunkt === "" ? await probeLernziele(auszuege, p.sprache) : null;
       return { rahmen, anweisungen: p.anweisungen, ohneThema: true, ...material, mitgeliefert };
     });
     if (!vorlage) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
     // Eine Session ohne Thema hat keine Lernzielgruppen.
-    if (vorlage.mitgeliefert) return c.json<LernzielVorschlag[]>(vorlage.mitgeliefert.map((v) => ohneKurz({ ...v, kurz: null })));
+    if (vorlage.mitgeliefert) return c.json<LernzielVorschlag[]>(vorlage.mitgeliefert.map(ohneGruppe));
     const e = await vorschlagen(personId, vorlage, [], [], c.var.abbruch);
     if (!e.ok) return c.json<Fehler>(e.fehler, e.status);
-    return c.json<LernzielVorschlag[]>(e.vorschlaege);
+    return c.json<LernzielVorschlag[]>(e.vorschlaege.map(ohneGruppe));
   });
 
   routen.get("/themen/:id/lernziele", async (c) => {

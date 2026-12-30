@@ -60,9 +60,9 @@ export interface Bewertungspunkt {
   aussage: string | null;
   /** Bei Urteil falsch: Turnys Vermutung, woher der Fehler kommt. */
   ursache: string | null;
-  /** Wer das Urteil fällte, Jev oder das Lehrmodell (Ticket 91). Leer ohne Urteil. */
+  /** Wer das Urteil fällte: das Lehrmodell, bis Ticket 693 auch Jev. Leer ohne Urteil. */
   urteilVon: Urteilsquelle | null;
-  /** Bei einem Urteil von Jev die Wahrscheinlichkeit seiner Wahl. */
+  /** Nur bei einem früheren Urteil von Jev die Wahrscheinlichkeit seiner Wahl. */
   urteilWahrscheinlichkeit: number | null;
   /** Das Konzept des Punkts. */
   konzeptId: string | null;
@@ -532,21 +532,14 @@ export async function bewertungFesthalten(
   tx: AppDb,
   v: { id: string; lernzielId: string | null; kette: string; sicherheit: Sicherheit | null },
   b: Bewertung,
-  /** Jevs Urteil über den Fortschritt dieser Schleifenantwort (Ticket 20). null: Der Code leitet ihn aus den Punkten ab. */
-  fortschritt: boolean | null = null,
   /** Ticket 121: ob die Antwort ein eigener Versuch war. null: unbekannt, sie gilt als Versuch. */
   eigenerVersuch: boolean | null = null,
 ): Promise<NachBewertung> {
-  if (fortschritt !== null || eigenerVersuch !== null) {
-    await tx
-      .update(versuch)
-      .set({ ...(fortschritt === null ? {} : { fortschritt }), ...(eigenerVersuch === null ? {} : { eigenerVersuch }) })
-      .where(eq(versuch.id, v.id));
-  }
+  if (eigenerVersuch !== null) await tx.update(versuch).set({ eigenerVersuch }).where(eq(versuch.id, v.id));
   for (const p of b.punkte) {
     await tx
       .update(bewertungspunkt)
-      .set({ urteil: p.urteil, aussage: p.aussage, ursache: p.ursache, urteilVon: p.von, urteilWahrscheinlichkeit: p.wahrscheinlichkeit })
+      .set({ urteil: p.urteil, aussage: p.aussage, ursache: p.ursache, urteilVon: "lehrmodell" })
       .where(and(eq(bewertungspunkt.versuchId, v.id), eq(bewertungspunkt.nr, p.nr)));
   }
   const kette = await ketteLesen(tx, v.kette);

@@ -1,12 +1,9 @@
 import { dateiseite, originalseite, type Seitenlage } from "../../shared/seitenbereich";
-import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { alsPerson, type Datenbank } from "../db/client";
-import { bildbeschreibung, leserwahl, person } from "../db/schema";
+import { bildbeschreibung } from "../db/schema";
 import { FormFehler, KeineBilder, KeinSchluessel, KostenlimitErreicht, type Auftrag, type Gateway } from "../gateway";
-import type { Kostenlimit } from "../gateway/kostenlimit";
-import type { Jev, Wahlfrage } from "../jev";
-import { bildartSchema, type Bildart, type Leser } from "../../shared/schemas";
+import { bildartSchema, type Bildart } from "../../shared/schemas";
 import { seitenAlsBilder, type EingeleseneSeite } from "./material";
 import type { MistralLeser } from "./mistral-ocr";
 
@@ -37,82 +34,6 @@ Jede Zahl steht mit ihrer Einheit bei der Massnahme oder Schwelle, zu der sie ge
 Fertig bist du, wenn jedes lesbare Element des Bildes vorkommt. Halte dich an das, was sichtbar ist: Deuten, erklären, bewerten und ergänzen wird das Lehrmodell.
 
 Antworte mit JSON: {"art": "<Art>", "text": "<Beschreibung oder Abschrift>"}. Bei "nichts_noetig" ist "text" leer.`;
-
-/**
- * Ticket 343: Die Frage an Jev, welcher Leser eine gemeldete Seite liest. Anweisung und Beschreibung von "keines" aus
- * dem Probelauf in Ticket 259 (264 Seiten), an dem der Gründer die Schwelle 0.95 festlegte. "mistral" vereint die
- * Optionen "dokumentleser", "raster" und "struktur" der Probeläufe, weil Docling erst in Stufe 2 kommt.
- */
-export const LESERFRAGE: Wahlfrage = {
-  anweisung: "Welches Werkzeug braucht `bild` zusätzlich zum gesetzten Text?",
-  optionen: {
-    keines: "Die Seite besteht aus gesetztem Text, dazu höchstens Logo, Banner oder Farbflächen.",
-    mistral:
-      "Der übrige Inhalt ist vor allem Text: Tabelle, Text in einem Screenshot, Algorithmus oder Flussdiagramm mit Wörtern, Schema mit vielen Beschriftungen, Formular, gescannte oder handgeschriebene Seite.",
-    bildmodell:
-      "Der übrige Inhalt ist vor allem bildlich: Foto, Histologie, Röntgenbild, anatomische Zeichnung, Kurve, Abbildung mit wenigen Beschriftungen.",
-  },
-};
-
-/**
- * Ticket 345: die Frage an Jev mit dem Satz der Person, welche Bilder für sie Lerninhalt sind. Der Satz hängt nur an der
- * Beschreibung von "bildmodell", im Wortlaut des Probelaufs "eigene Kriterien" in Ticket 259: Dort wirkte er nur an
- * dieser Stelle, in der Anweisung kaum. Ohne Satz die Frage unverändert.
- */
-export function leserfrageMit(bildkriterium: string): Wahlfrage {
-  const satz = bildkriterium.trim();
-  if (satz === "") return LESERFRAGE;
-  return {
-    ...LESERFRAGE,
-    optionen: { ...LESERFRAGE.optionen, bildmodell: `${LESERFRAGE.optionen.bildmodell} Dazu nach Regel der Person: ${satz}` },
-  };
-}
-
-/** "keines" gilt erst ab dieser Wahrscheinlichkeit, entschieden am 21.12.2026 vom Gründer (Ticket 259). */
-export const SCHWELLE_KEIN_LESER = 0.95;
-
-/**
- * Der Leser aus Jevs Wahrscheinlichkeiten: "keines" ab `SCHWELLE_KEIN_LESER`, sonst der wahrscheinlichere von
- * "mistral" und "bildmodell", bei Gleichstand "bildmodell".
- */
-function leserAus(w: Record<string, number>): Leser {
-  if ((w.keines ?? 0) >= SCHWELLE_KEIN_LESER) return "keines";
-  return (w.mistral ?? 0) > (w.bildmodell ?? 0) ? "mistral" : "bildmodell";
-}
-
-/** Der Teil von Jev, den die Wahl des Lesers braucht. */
-export interface Leserwahl {
-  jev: Jev;
-  /** Ticket 344: liest die Seiten mit Wahl "mistral". Ohne Angabe liest sie das günstige Modell. */
-  mistral?: MistralLeser | null;
-  kostenlimit: Kostenlimit | null;
-  jetzt?: () => Date;
-}
-
-/**
- * Lässt Jev den Leser einer gemeldeten Seite aus ihrem Bild wählen. Ohne Jev, bei erreichtem Kostenlimit (nur über den
- * Schlüssel von turned) oder bei einem Ausfall gilt "bildmodell" ohne Wahrscheinlichkeiten. Wirft nie.
- */
-async function leserWaehlen(
-  wahl: Leserwahl | null,
-  personId: string,
-  png: Uint8Array,
-  frage: Wahlfrage,
-): Promise<{ leser: Leser; wahrscheinlichkeiten: Record<string, number> | null }> {
-  const ohne = { leser: "bildmodell" as const, wahrscheinlichkeiten: null };
-  if (wahl === null) return ohne;
-  const { jev, kostenlimit, jetzt = () => new Date() } = wahl;
-  try {
-    const eigener = await jev.eigener(personId);
-    if (!eigener && !(await jev.eingerichtet())) return ohne;
-    if (!eigener && kostenlimit && (await kostenlimit.pruefen(personId, jetzt())).erreicht) return ohne;
-    const { wahrscheinlichkeiten } = await jev.bildWaehlen(png, frage, { personId, sessionId: null });
-    return { leser: leserAus(wahrscheinlichkeiten), wahrscheinlichkeiten };
-  } catch (fehler) {
-    console.warn(`Jev fiel bei der Wahl des Lesers aus, es gilt bildmodell: ${fehler instanceof Error ? fehler.message : String(fehler)}`);
-    return ohne;
-  }
-}
 
 /** Die Antwort in fester Form. Beschreibung und Abschrift brauchen Text. */
 const antwortSchema = z
@@ -145,7 +66,7 @@ export interface Beschreibauftrag {
   dokumentId: string;
   /** Die PDF-Datei. */
   daten: Uint8Array;
-  /** Alle eingelesenen Seiten. Jev und das Modell sehen nur die gemeldeten (`meldegruende`, Ticket 342). */
+  /** Alle eingelesenen Seiten. Das Modell sieht nur die gemeldeten (`meldegruende`, Ticket 342). */
   seiten: EingeleseneSeite[];
   /**
    * Welche Seiten des Originals die Datei enthält (Tickets 66 und 629). `seiten` zählen wie das Original, die Datei ab 1.
@@ -155,97 +76,58 @@ export interface Beschreibauftrag {
 }
 
 /**
- * Lässt für jede gemeldete Seite zuerst Jev den Leser wählen und speichert die Wahl (Ticket 343). Seiten mit "keines"
- * gehen an kein Modell. Seiten mit "mistral" liest Mistral OCR in einem Aufruf für das ganze Dokument (Ticket 344), ihr
- * Markdown mit den Annotationen der Bilder steht als Abschrift. Ohne Mistral-Schlüssel, bei erreichtem Kostenlimit, bei
- * einem Ausfall von Mistral oder für eine Seite, zu der Mistral keinen Text liefert, liest das günstige Modell.
- * Das günstige Modell liest jede seiner Seiten einmal und speichert pro Seite die Art seiner Antwort,
- * bei Beschreibung und Abschrift mit Text. Antwortet es zweimal ohne feste Form, beschreibt es die Seite frei nach
+ * Liest jede gemeldete Seite mit dem günstigen Modell, dem Bildmodell der Person, und speichert die Art seiner Antwort, bei
+ * Beschreibung und Abschrift mit Text. Antwortet es zweimal ohne feste Form, beschreibt es die Seite frei nach
  * `REGELN_BILDBESCHREIBUNG`, gespeichert als Beschreibung. Jeder Aufruf geht über das Gateway und zählt dort in
- * `tokenverbrauch` mit Zweck "bildbeschreibung". Scheitert eine Seite, bleibt sie ohne Zeile, die übrigen laufen
- * weiter. Ist das Kostenlimit der Person erreicht, ist kein Schlüssel eingerichtet oder liest das Modell keine Bilder (Ticket 264), hört sie auf. Wirft nie: Der Seitentext ist schon gespeichert und
- * bleibt nutzbar.
+ * `tokenverbrauch` mit Zweck "bildbeschreibung".
+ * Ticket 693: Hat die Person "Mistral liest Bildseiten" eingeschaltet, liest zuerst Mistral alle diese Seiten in einem
+ * Aufruf, ihr Markdown mit den Annotationen der Bilder steht als Abschrift. Fällt Mistral aus oder liefert zu einer Seite
+ * keinen Text, liest sie das günstige Modell.
+ * Scheitert eine Seite, bleibt sie ohne Zeile, die übrigen laufen weiter. Ist das Kostenlimit der Person erreicht, ist kein
+ * Schlüssel eingerichtet oder liest das Modell keine Bilder (Ticket 264), hört sie auf. Wirft nie: Der Seitentext ist schon
+ * gespeichert und bleibt nutzbar.
  */
 export async function bilderBeschreiben(
-  { db, gateway, leser = null }: { db: Datenbank; gateway: Gateway; leser?: Leserwahl | null },
+  { db, gateway, mistral = null }: { db: Datenbank; gateway: Gateway; mistral?: MistralLeser | null },
   { personId, dokumentId, daten, seiten, lage = { ersteSeite: 1 } }: Beschreibauftrag,
 ): Promise<void> {
   /** Die Seite der Datei zu einer Seite im Original. `seiten` hat eine Zeile je Seite der Datei. */
   const inDateiZu = (nr: number) => dateiseite({ ...lage, seitenzahl: seiten.length }, nr) ?? 0;
   const markiert = new Map(seiten.filter((s) => s.meldegruende.length > 0).map((s) => [s.nr, s]));
   if (markiert.size === 0) return;
-  const frage = leser === null ? LESERFRAGE : leserfrageMit(await bildkriteriumLesen(db, personId));
-  const mistral = leser?.mistral ?? null;
-  /** Seiten mit Wahl "mistral", mit ihrem Bild für den Fall, dass doch das günstige Modell liest. */
-  const fuerMistral: { nr: number; png: Uint8Array }[] = [];
-  /** Liest eine Seite mit dem günstigen Modell. Falsch: Der Worker hört auf. */
-  const guenstigLesen = async (nr: number, png: Uint8Array): Promise<boolean> => {
-    try {
-      const gelesen = await bildseiteLesen(gateway, personId, markiert.get(nr)?.text ?? "", png);
-      if (gelesen !== null) {
-        await alsPerson(db, personId, (tx) => tx.insert(bildbeschreibung).values({ personId, dokumentId, nr, ...gelesen }));
-      }
-    } catch (fehler) {
-      if (fehler instanceof KostenlimitErreicht || fehler instanceof KeinSchluessel || fehler instanceof KeineBilder) {
-        console.error(`Bildbeschreibung für Dokument ${dokumentId} abgebrochen:`, fehler.message);
-        return false;
-      }
-      console.error(`Bildbeschreibung für Seite ${String(nr)} von Dokument ${dokumentId} gescheitert:`, fehler);
-    }
-    return true;
-  };
-  try {
-    for await (const { nr: inDatei, png } of seitenAlsBilder(daten, [...markiert.keys()].map(inDateiZu))) {
-      const nr = originalseite(lage, inDatei);
-      try {
-        const gewaehlt = await leserWaehlen(leser, personId, png, frage);
-        await alsPerson(db, personId, (tx) => tx.insert(leserwahl).values({ personId, dokumentId, nr, ...gewaehlt }));
-        if (gewaehlt.leser === "keines") continue;
-        if (gewaehlt.leser === "mistral" && mistral !== null) {
-          fuerMistral.push({ nr, png });
-          continue;
-        }
-      } catch (fehler) {
-        console.error(`Leserwahl für Seite ${String(nr)} von Dokument ${dokumentId} gescheitert:`, fehler);
-        continue;
-      }
-      if (!(await guenstigLesen(nr, png))) return;
-    }
-  } catch (fehler) {
-    console.error(`Seiten von Dokument ${dokumentId} nicht gerendert:`, fehler);
-  }
-  if (mistral === null || fuerMistral.length === 0) return;
+  const speichern = (nr: number, gelesen: { art: Bildart; text: string | null }) =>
+    alsPerson(db, personId, (tx) => tx.insert(bildbeschreibung).values({ personId, dokumentId, nr, ...gelesen }));
 
-  let gelesen: Map<number, string> | null = null;
+  const offen = new Set(markiert.keys());
   try {
-    gelesen = await mistral.lesen(personId, daten, fuerMistral.map(({ nr }) => inDateiZu(nr)));
+    const vonMistral = await mistral?.lesen(personId, daten, [...offen].map(inDateiZu));
+    for (const nr of [...offen]) {
+      const text = vonMistral?.get(inDateiZu(nr));
+      if (text === undefined) continue;
+      await speichern(nr, { art: "abschrift", text });
+      offen.delete(nr);
+    }
   } catch (fehler) {
     console.error(`Mistral für Dokument ${dokumentId} gescheitert, es liest das günstige Modell:`, fehler instanceof Error ? fehler.message : fehler);
   }
-  for (const { nr, png } of fuerMistral) {
-    const text = gelesen?.get(inDateiZu(nr));
-    if (text === undefined) {
-      if (!(await guenstigLesen(nr, png))) return;
-      continue;
-    }
-    try {
-      await alsPerson(db, personId, (tx) => tx.insert(bildbeschreibung).values({ personId, dokumentId, nr, art: "abschrift", text }));
-    } catch (fehler) {
-      console.error(`Abschrift von Mistral für Seite ${String(nr)} von Dokument ${dokumentId} nicht gespeichert:`, fehler);
-    }
-  }
-}
+  if (offen.size === 0) return;
 
-/** Der Satz der Person zu ihren Bildern (Ticket 345), leer, wenn sie keinen hat oder das Lesen scheitert. Wirft nie. */
-async function bildkriteriumLesen(db: Datenbank, personId: string): Promise<string> {
   try {
-    const [p] = await alsPerson(db, personId, (tx) =>
-      tx.select({ bildkriterium: person.bildkriterium }).from(person).where(eq(person.id, personId)),
-    );
-    return p?.bildkriterium ?? "";
+    for await (const { nr: inDatei, png } of seitenAlsBilder(daten, [...offen].map(inDateiZu))) {
+      const nr = originalseite(lage, inDatei);
+      try {
+        const gelesen = await bildseiteLesen(gateway, personId, markiert.get(nr)?.text ?? "", png);
+        if (gelesen !== null) await speichern(nr, gelesen);
+      } catch (fehler) {
+        if (fehler instanceof KostenlimitErreicht || fehler instanceof KeinSchluessel || fehler instanceof KeineBilder) {
+          console.error(`Bildbeschreibung für Dokument ${dokumentId} abgebrochen:`, fehler.message);
+          return;
+        }
+        console.error(`Bildbeschreibung für Seite ${String(nr)} von Dokument ${dokumentId} gescheitert:`, fehler);
+      }
+    }
   } catch (fehler) {
-    console.warn(`Satz zu den Bildern nicht gelesen, Jev fragt ohne: ${fehler instanceof Error ? fehler.message : String(fehler)}`);
-    return "";
+    console.error(`Seiten von Dokument ${dokumentId} nicht gerendert:`, fehler);
   }
 }
 

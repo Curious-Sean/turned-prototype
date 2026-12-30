@@ -19,7 +19,7 @@ beforeEach(async () => {
   ablage = ablageImOrdner(ordner);
   db = new pg.Client({ connectionString: url });
   await db.connect();
-  await db.query("INSERT INTO person (id, username, name, email) VALUES ('p1', 'lena', 'lena', 'lena@example.invalid')");
+  await db.query("INSERT INTO person (id, username) VALUES ('p1', 'lena')");
   await db.query("INSERT INTO thema (person_id, name, zweck) VALUES ('p1', 'HNO', 'beides')");
   await db.query("INSERT INTO tokenverbrauch (person_id, anbieter, modell, zweck, kosten_dollar) VALUES ('p1', 'openrouter', 'm', 'plan', 0.1)");
   await ablage.speichern("p1", datei, new Uint8Array([1]));

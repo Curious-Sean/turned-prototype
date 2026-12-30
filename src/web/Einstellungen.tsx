@@ -1,10 +1,8 @@
-import { alleOriginalseiten } from "../shared/seitenbereich";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   COUNTDOWN_SEKUNDEN_MAX,
   COUNTDOWN_SEKUNDEN_MIN,
-  BEISPIELSEITEN_MAX,
-  BILDKRITERIUM_MAX,
+  KOSTENLIMIT_MAX,
   LEITLINIEN_WEBSITES_MAX,
   POMODORO_PAUSE_MAX,
   POMODORO_PAUSE_MIN,
@@ -18,8 +16,6 @@ import {
   ZWISCHENFRAGE_SEKUNDEN_MAX,
   ZWISCHENFRAGE_SEKUNDEN_MIN,
   websiteNormalisieren,
-  type Beispieldokument,
-  type Beispielseite,
   type Ich,
   type DienstschluesselStand,
   type Modellzugang,
@@ -28,10 +24,10 @@ import {
 } from "../shared/schemas";
 import { UHRZEIT, type Erinnerung, type ErinnerungZugang } from "../shared/erinnerung";
 import type { Schluessel } from "../shared/woerterbuch";
-import { beispieldokumenteLaden, bildkriteriumVorschlagen, blockierteLaden, DATEN_EXPORT, dienstschluesselLaden, einstellungenAendern, entblocken, kontoLoeschen, modellzugangLaden, turnedZuruecksetzen, type Ergebnis } from "./api";
+import { blockierteLaden, DATEN_EXPORT, dienstschluesselLaden, einstellungenAendern, entblocken, kontoLoeschen, modellzugangLaden, turnedZuruecksetzen, type Ergebnis } from "./api";
 import { browserZuruecksetzen } from "./zuruecksetzen";
 import { Anweisungen } from "./Anweisungen";
-import { SCHAUFENSTER } from "./Einrichten";
+import { SCHAUFENSTER } from "./fassung";
 import { Dienstschluesselbereich, Modellbereich, turnyVerbunden } from "./Modellzugang";
 import { Hilfebereich } from "./Hilfe";
 import { useEscape } from "./escape";
@@ -66,7 +62,6 @@ export type Einstellungen = Pick<
   | "zahlenImZusammenhang"
   | "xpAnzeigen"
   | "streakAnzeigen"
-  | "verwaltungAnzeigen"
   | "kontextGetrennt"
   | "stricken"
   | "nachfrageBeiStille"
@@ -75,7 +70,6 @@ export type Einstellungen = Pick<
   | "turnyEigenerText"
   | "uebersichtAusgeblendet"
   | "leitlinienWebsites"
-  | "bildkriterium"
   | "mistralOcr"
   | "tagEndetUm"
   | "zeitfaktor"
@@ -98,7 +92,6 @@ const STANDARD: Einstellungen = {
   zahlenImZusammenhang: true,
   xpAnzeigen: true,
   streakAnzeigen: true,
-  verwaltungAnzeigen: true,
   kontextGetrennt: false,
   stricken: true,
   nachfrageBeiStille: true,
@@ -107,8 +100,7 @@ const STANDARD: Einstellungen = {
   turnyEigenerText: "",
   uebersichtAusgeblendet: [],
   leitlinienWebsites: [],
-  bildkriterium: "",
-  mistralOcr: true,
+  mistralOcr: false,
   tagEndetUm: "00:00",
   zeitfaktor: 1,
   ressourcen: [],
@@ -157,27 +149,20 @@ const BEREICHSNAME: Record<Bereich, Schluessel> = {
 /**
  * Die Einstellungen im Vollbild (Ticket 283, entschieden am 20.12.2026 vom Gründer, ersetzt das schmale Fenster des
  * Mockups aus Ticket 40): links das Menü der Bereiche, rechts der gewählte Bereich. Jede Änderung gilt sofort und wird
- * gespeichert. Im Konto stehen Benutzername, Hintergrund, Blockierte, Kosten und Energie dieses Monats mit dem Rest des
- * Kostenlimits dieser Woche (Ticket 38) und "Abmelden" (Ticket 248); die Energie ist eine Schätzung ohne Quelle,
- * siehe `KWH_PRO_MILLION_TOKENS` in src/server/profil.ts. Der Benutzername ist nur zu sehen, ihn vergibt der Gründer.
- * "Konto löschen" im Bereich "Daten" fragt einmal nach, weist dabei auf "Meine Daten herunterladen" hin und verlangt
- * das Passwort (Ticket 165); erst dann löscht der Server alles sofort und endgültig. "Turned zurücksetzen" darüber fragt
- * ebenso (Ticket 623).
+ * gespeichert. Unter "Über dich" stehen Hintergrund, Blockierte und die Kosten dieser Woche mit dem freiwilligen
+ * Wochenlimit (Ticket 696). "Alles löschen" im Bereich "Daten" fragt einmal nach und weist auf "Meine Daten herunterladen"
+ * hin; erst dann löscht der Server alles sofort und endgültig. "Turned zurücksetzen" darüber fragt ebenso (Ticket 623).
  */
 export function Einstellungsfenster(props: {
   /** Ticket 38: Verbrauch für die Kacheln im Konto, `null` solange er lädt. */
   profil: Profil | null;
-  benutzername: string;
-  /** Ticket 649: Nur Administratoren sehen den Schalter für das Symbol "Verwaltung". */
-  administrator: boolean;
+  profilNeuLaden: () => Promise<void>;
   hintergrund: string;
   hintergrundSpeichern: (neu: string) => Promise<boolean>;
   einstellungen: Einstellungen;
   aendern: (neu: Partial<Einstellungen>) => void;
-  /** Ticket 248: Abmelden steht hier im Konto, nicht mehr im Kopf. */
-  abmelden: () => void;
-  /** Das Konto ist gelöscht, die Person damit abgemeldet. */
-  kontoGeloescht: () => void;
+  /** Alles ist gelöscht, Turned beginnt mit dem ersten Start. */
+  kontoGeloescht: () => void | Promise<void>;
   /** Ticket 41: öffnet die Seite "Transparenz und Datenschutz" und schliesst das Fenster. */
   datenschutzOeffnen: () => void;
   /** Ticket 41: öffnet das Impressum und schliesst das Fenster. */
@@ -205,14 +190,14 @@ export function Einstellungsfenster(props: {
   const [gescheitert, setGescheitert] = useState(false);
   const e = props.einstellungen;
   const v = props.profil?.verbrauch;
-  // Ticket 51: Modellzugang der Person. Mit eigenem Schlüssel gilt kein Kostenlimit.
+  // Ticket 51: Modellzugang der Person.
   const [zugang, setZugang] = useState<Modellzugang | null>(null);
   useEffect(() => {
     void modellzugangLaden().then((ergebnis) => {
       if (ergebnis.ok) setZugang(ergebnis.wert);
     });
   }, []);
-  // Ticket 202: eigener Schlüssel für Jev, unabhängig vom Modus.
+  // Tickets 202 und 203: eigene Schlüssel für die Dienste, unabhängig vom Modus.
   const [dienste, setDienste] = useState<DienstschluesselStand | null>(null);
   useEffect(() => {
     void dienstschluesselLaden().then((ergebnis) => {
@@ -220,6 +205,12 @@ export function Einstellungsfenster(props: {
     });
   }, []);
   const modus = zugang?.stand.modus ?? "turned";
+
+  async function limitSichern(neu: number | null) {
+    const ergebnis = await einstellungenAendern({ kostenlimitDollar: neu });
+    if (ergebnis.ok) await props.profilNeuLaden();
+    else props.melden(t("fehler.allgemein"), true);
+  }
 
   async function hintergrundSichern() {
     const neu = hintergrund.trim();
@@ -257,10 +248,6 @@ export function Einstellungsfenster(props: {
           {bereich === "konto" && (
             <div className="einstellungen-konto-inhalt">
               <label>
-                {t("einstellungen.benutzername")}
-                <input value={props.benutzername} readOnly />
-              </label>
-              <label>
                 {t("einstellungen.hintergrund")}
                 <textarea
                   value={hintergrund}
@@ -274,20 +261,7 @@ export function Einstellungsfenster(props: {
               </label>
               {gescheitert && <span className="klein fehler">{t("einstellungen.ungespeichert")}</span>}
               <Blockierte melden={props.melden} />
-              {v && <Wochenverbrauch verbrauch={v} modus={modus} />}
-              {props.administrator && (
-                <Schalterzeile
-                  name="einstellungen.verwaltung"
-                  hilfe="einstellungen.verwaltung_hilfe"
-                  an={e.verwaltungAnzeigen}
-                  umschalten={(an) => {
-                    props.aendern({ verwaltungAnzeigen: an });
-                  }}
-                />
-              )}
-              <button type="button" className="einstellungen-abmelden" onClick={props.abmelden}>
-                {t("start.abmelden")}
-              </button>
+              {v && <Wochenverbrauch verbrauch={v} modus={modus} limitAendern={(neu) => void limitSichern(neu)} />}
             </div>
           )}
           {bereich === "lernen" && (
@@ -452,13 +426,6 @@ export function Einstellungsfenster(props: {
                   props.aendern({ leitlinienWebsites: neu });
                 }}
               />
-
-              <Bildkriterium
-                satz={e.bildkriterium}
-                aendern={(neu) => {
-                  props.aendern({ bildkriterium: neu });
-                }}
-              />
             </>
           )}
           {bereich === "anweisungen" && (
@@ -468,7 +435,7 @@ export function Einstellungsfenster(props: {
           )}
           {bereich === "schluessel" && (
             <>
-              {/* Ticket 332: dieselbe Übersicht wie in der Verwaltung, Mistral OCR steht nicht im Weg. */}
+              {/* Ticket 332: Mistral OCR steht nicht im Weg einer Eingabe. */}
               {zugang && dienste && <Modellbereich zugang={zugang} geaendert={setZugang} dienste={dienste} diensteGeaendert={setDienste} />}
               <Zahlzeile
                 name="einstellungen.zusammenfassen_ab"
@@ -487,10 +454,17 @@ export function Einstellungsfenster(props: {
                   dienst="mistral"
                   stand={dienste}
                   geaendert={setDienste}
-                  schalter={{
-                    an: e.mistralOcr,
-                    zeile: <Schalterzeile name="mistralschluessel.verwenden" an={e.mistralOcr} umschalten={(an) => { props.aendern({ mistralOcr: an }); }} />,
-                  }}
+                  schalter={
+                    <Schalterzeile
+                      name="mistralschluessel.verwenden"
+                      hilfe="mistralschluessel.verwenden_hilfe"
+                      an={e.mistralOcr && dienste.mistral !== null}
+                      gesperrt={dienste.mistral === null}
+                      umschalten={(an) => {
+                        props.aendern({ mistralOcr: an });
+                      }}
+                    />
+                  }
                 />
               )}
             </>
@@ -557,10 +531,8 @@ export function Einstellungsfenster(props: {
               <Loeschfrage
                 name="einstellungen.zuruecksetzen"
                 frage="einstellungen.zuruecksetzen_frage"
-                passwortName="einstellungen.zuruecksetzen_passwort"
-                falsch="einstellungen.zuruecksetzen_falsch"
                 ja="einstellungen.zuruecksetzen_ja"
-                loeschen={(passwort) => turnedZuruecksetzen({ passwort, einstellungen: auchEinstellungen })}
+                loeschen={() => turnedZuruecksetzen({ einstellungen: auchEinstellungen })}
                 geloescht={async () => {
                   await browserZuruecksetzen(auchEinstellungen);
                   // Neu laden statt den Zustand leeren: Keine Ansicht darf noch Gelöschtes halten.
@@ -588,8 +560,6 @@ export function Einstellungsfenster(props: {
               <Loeschfrage
                 name="einstellungen.loeschen"
                 frage="einstellungen.loeschen_frage"
-                passwortName="einstellungen.loeschen_passwort"
-                falsch="einstellungen.falsches_passwort"
                 ja="einstellungen.loeschen_bestaetigen"
                 loeschen={kontoLoeschen}
                 geloescht={props.kontoGeloescht}
@@ -605,16 +575,14 @@ export function Einstellungsfenster(props: {
 }
 
 /**
- * Ein Knopf, der erst nach einer Rückfrage löscht: Warnung, Hinweis auf "Meine Daten herunterladen" und Passwort. Für
- * "Konto löschen" (Ticket 165) und "Turned zurücksetzen" (Ticket 623), das unter der Warnung noch ein Häkchen hat.
+ * Ein Knopf, der erst nach einer Rückfrage löscht: Warnung, Hinweis auf "Meine Daten herunterladen". Für
+ * "Alles löschen" (Ticket 165) und "Turned zurücksetzen" (Ticket 623), das unter der Warnung noch ein Häkchen hat.
  */
 function Loeschfrage(props: {
   name: Schluessel;
   frage: Schluessel;
-  passwortName: Schluessel;
-  falsch: Schluessel;
   ja: Schluessel;
-  loeschen: (passwort: string) => Promise<Ergebnis<null>>;
+  loeschen: () => Promise<Ergebnis<null>>;
   geloescht: () => void | Promise<void>;
   abgebrochen?: () => void;
   melden: (text: string, stoerung?: boolean) => void;
@@ -623,15 +591,11 @@ function Loeschfrage(props: {
   const t = useT();
   const [offen, setOffen] = useState(false);
   const [loescht, setLoescht] = useState(false);
-  const [passwort, setPasswort] = useState("");
-  const [passwortFalsch, setPasswortFalsch] = useState(false);
 
   async function loeschen() {
     setLoescht(true);
-    setPasswortFalsch(false);
-    const ergebnis = await props.loeschen(passwort);
+    const ergebnis = await props.loeschen();
     if (ergebnis.ok) await props.geloescht();
-    else if (ergebnis.code === "falsches_passwort") setPasswortFalsch(true);
     else props.melden(t("fehler.allgemein"), true);
     setLoescht(false);
   }
@@ -667,33 +631,18 @@ function Loeschfrage(props: {
           {t("einstellungen.herunterladen")}
         </a>
       </span>
-      <label>
-        {t(props.passwortName)}
-        <input
-          type="password"
-          autoComplete="current-password"
-          value={passwort}
-          onChange={(ereignis) => {
-            setPasswort(ereignis.target.value);
-            setPasswortFalsch(false);
-          }}
-        />
-      </label>
-      {passwortFalsch && <span className="klein fehler">{t(props.falsch)}</span>}
       <div className="einstellungen-loeschen-knoepfe">
         <button
           type="button"
           className="einstellungen-abbrechen"
           onClick={() => {
             setOffen(false);
-            setPasswort("");
-            setPasswortFalsch(false);
             props.abgebrochen?.();
           }}
         >
           {t("einstellungen.abbrechen")}
         </button>
-        <button type="submit" className="einstellungen-loeschen-ja" disabled={loescht || passwort === ""}>
+        <button type="submit" className="einstellungen-loeschen-ja" disabled={loescht}>
           {t(props.ja)}
         </button>
       </div>
@@ -801,185 +750,6 @@ function Turnysart(props: { einstellungen: Einstellungen; aendern: (neu: Partial
 }
 
 /**
- * Ticket 345: der Satz, welche Bilder für die Person Lerninhalt sind (01-architektur.md, "Pipeline zum Einlesen", Punkt
- * 4). Sie schreibt ihn selbst oder wählt bis zu 3 Beispielseiten aus ihren PDFs, und das günstige Modell schlägt ihn vor.
- * Den Vorschlag übernimmt sie mit einem Klick und kann ihn danach ändern. Gespeichert wird erst beim Verlassen des Felds
- * oder beim Übernehmen. Die Beispielseiten bleiben nicht gespeichert, sie sind nur Eingabe für den Vorschlag.
- */
-function Bildkriterium(props: { satz: string; aendern: (neu: string) => void }) {
-  const t = useT();
-  const [text, setText] = useState(props.satz);
-  const [dokumente, setDokumente] = useState<Beispieldokument[] | null>(null);
-  const [seiten, setSeiten] = useState<Beispielseite[]>([]);
-  const [vorschlag, setVorschlag] = useState<string | null>(null);
-  const [laeuft, setLaeuft] = useState(false);
-  const [fehler, setFehler] = useState<string | null>(null);
-  useEffect(() => {
-    setText(props.satz);
-  }, [props.satz]);
-  useEffect(() => {
-    void beispieldokumenteLaden().then((ergebnis) => {
-      setDokumente(ergebnis.ok ? ergebnis.wert : []);
-    });
-  }, []);
-
-  function setzen(stelle: number, neu: Partial<Beispielseite>) {
-    setSeiten((alt) => alt.map((s, i) => (i === stelle ? { ...s, ...neu } : s)));
-  }
-
-  async function vorschlagen() {
-    setLaeuft(true);
-    setFehler(null);
-    setVorschlag(null);
-    const ergebnis = await bildkriteriumVorschlagen(seiten);
-    setLaeuft(false);
-    if (ergebnis.ok) setVorschlag(ergebnis.wert.satz);
-    else
-      setFehler(
-        t(
-          ergebnis.code === "kostenlimit_erreicht"
-            ? "einstellungen.bilder_kostenlimit"
-            : ergebnis.code === "modell_ohne_bilder"
-              ? "einstellungen.bilder_ohne_bilder"
-              : "einstellungen.bilder_fehler",
-        ),
-      );
-  }
-
-  const erstes = dokumente?.[0];
-  return (
-    <>
-      <span className="einstellungen-bereich" id="einstellungen-bilder">
-        {t("einstellungen.bereich_bilder")}
-      </span>
-      <div className="einstellungen-karte einstellungen-bildkriterium">
-        <span className="klein leise">{t("einstellungen.bilder_hilfe")}</span>
-        <label className="einstellungen-art-text">
-          {t("einstellungen.bilder_satz")}
-          <textarea
-            value={text}
-            maxLength={BILDKRITERIUM_MAX}
-            placeholder={t("einstellungen.bilder_platzhalter")}
-            onChange={(ereignis) => {
-              setText(ereignis.target.value);
-            }}
-            onBlur={() => {
-              const neu = text.trim();
-              if (neu !== props.satz) props.aendern(neu);
-            }}
-          />
-        </label>
-
-        <span>{t("einstellungen.bilder_beispiele")}</span>
-        <span className="klein leise">{t("einstellungen.bilder_beispiele_hilfe")}</span>
-        {dokumente !== null && dokumente.length === 0 && <span className="klein leise">{t("einstellungen.bilder_keine_pdfs")}</span>}
-        <ul aria-label={t("einstellungen.bilder_beispiele")}>
-          {seiten.map((s, i) => {
-            const d = dokumente?.find((x) => x.id === s.dokumentId);
-            return (
-              <li key={i} className="einstellungen-zeile">
-                <select
-                  className="wachsen"
-                  aria-label={t("einstellungen.bilder_dokument")}
-                  value={s.dokumentId}
-                  onChange={(ereignis) => {
-                    const neu = dokumente?.find((x) => x.id === ereignis.target.value);
-                    if (neu) setzen(i, { dokumentId: neu.id, seite: neu.ersteSeite });
-                  }}
-                >
-                  {dokumente?.map((x) => (
-                    <option key={x.id} value={x.id}>
-                      {x.dateiname}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  aria-label={t("einstellungen.bilder_seite")}
-                  value={s.seite}
-                  onChange={(ereignis) => {
-                    setzen(i, { seite: Number(ereignis.target.value) });
-                  }}
-                >
-                  {d && alleOriginalseiten(d).map((n) => <option key={n}>{n}</option>)}
-                </select>
-                <button
-                  type="button"
-                  className="symbol"
-                  title={t("einstellungen.bilder_seite_entfernen")}
-                  aria-label={t("einstellungen.bilder_seite_entfernen")}
-                  onClick={() => {
-                    setSeiten((alt) => alt.filter((_, j) => j !== i));
-                  }}
-                >
-                  <Icon name="close" groesse={16} />
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-        <div className="einstellungen-zeile">
-          {erstes && seiten.length < BEISPIELSEITEN_MAX && (
-            <button
-              type="button"
-              className="neben"
-              onClick={() => {
-                setSeiten((alt) => [...alt, { dokumentId: erstes.id, seite: erstes.ersteSeite }]);
-              }}
-            >
-              <Icon name="add" groesse={16} /> {t("einstellungen.bilder_seite_hinzufuegen")}
-            </button>
-          )}
-          <button
-            type="button"
-            className="haupt"
-            disabled={seiten.length === 0 || laeuft}
-            onClick={() => {
-              void vorschlagen();
-            }}
-          >
-            {laeuft ? t("einstellungen.bilder_schlaegt_vor") : t("einstellungen.bilder_vorschlagen")}
-          </button>
-        </div>
-        {vorschlag !== null && (
-          <div className="einstellungen-vorschlag" role="status">
-            <span className="klein leise">{t("einstellungen.bilder_vorschlag")}</span>
-            <span>{vorschlag}</span>
-            <div className="einstellungen-zeile">
-              <button
-                type="button"
-                className="haupt"
-                onClick={() => {
-                  setText(vorschlag);
-                  props.aendern(vorschlag);
-                  setVorschlag(null);
-                }}
-              >
-                {t("einstellungen.bilder_uebernehmen")}
-              </button>
-              <button
-                type="button"
-                className="neben"
-                onClick={() => {
-                  setVorschlag(null);
-                }}
-              >
-                {t("einstellungen.bilder_verwerfen")}
-              </button>
-            </div>
-          </div>
-        )}
-        {fehler !== null && (
-          <span className="klein fehler" role="alert">
-            {fehler}
-          </span>
-        )}
-      </div>
-    </>
-  );
-}
-
-/** Eine Zeile mit Umschalter wie im Mockup. `hilfe` erscheint wie dort beim Zeigen auf das ⓘ. */
-/**
  * Ticket 305: die Websites für die Quellenart "Leitlinien & Behörden" der externen Evidenz (entschieden am 21.12.2026 vom
  * Gründer). turned gibt keine vor. Jede Zeile lässt sich ändern und mit dem Kreuz entfernen, das leere Feld darunter
  * nimmt eine neue auf. Eine Adresse wird zum Hostnamen, wie der Server sie speichert.
@@ -1073,7 +843,8 @@ function LeitlinienWebsites(props: { websites: string[]; aendern: (neu: string[]
   );
 }
 
-function Schalterzeile(props: { name: Schluessel; hilfe?: Schluessel; an: boolean; umschalten: (an: boolean) => void }) {
+/** Eine Zeile mit Umschalter wie im Mockup. `hilfe` erscheint wie dort beim Zeigen auf das ⓘ. */
+function Schalterzeile(props: { name: Schluessel; hilfe?: Schluessel; an: boolean; gesperrt?: boolean; umschalten: (an: boolean) => void }) {
   const t = useT();
   return (
     <div className="einstellungen-zeile">
@@ -1092,6 +863,7 @@ function Schalterzeile(props: { name: Schluessel; hilfe?: Schluessel; an: boolea
         className={props.an ? "schalter an" : "schalter"}
         aria-checked={props.an}
         aria-label={t(props.name)}
+        disabled={props.gesperrt}
         onClick={() => {
           props.umschalten(!props.an);
         }}
@@ -1283,7 +1055,6 @@ export function einstellungenAus(ich: Ich): Einstellungen {
     zahlenImZusammenhang: ich.zahlenImZusammenhang,
     xpAnzeigen: ich.xpAnzeigen,
     streakAnzeigen: ich.streakAnzeigen,
-    verwaltungAnzeigen: ich.verwaltungAnzeigen,
     kontextGetrennt: ich.kontextGetrennt,
     stricken: ich.stricken,
     nachfrageBeiStille: ich.nachfrageBeiStille,
@@ -1292,7 +1063,6 @@ export function einstellungenAus(ich: Ich): Einstellungen {
     turnyEigenerText: ich.turnyEigenerText,
     uebersichtAusgeblendet: ich.uebersichtAusgeblendet,
     leitlinienWebsites: ich.leitlinienWebsites,
-    bildkriterium: ich.bildkriterium,
     mistralOcr: ich.mistralOcr,
     tagEndetUm: ich.tagEndetUm,
     zeitfaktor: ich.zeitfaktor,
@@ -1303,57 +1073,71 @@ export function einstellungenAus(ich: Ich): Einstellungen {
 
 const WOCHE_MS = 7 * 24 * 60 * 60 * 1000;
 
-/** Wo die Person ihren Verbrauch sieht, wenn das Kostenlimit nicht gilt. */
+/** Was für den Verbrauch von Turny gilt, wenn Turny nicht über einen API-Schlüssel läuft. */
 const VERBRAUCHSTEXT = {
-  eigenerSchluessel: "einstellungen.verbrauch_beim_anbieter",
   claudeCode: "einstellungen.verbrauch_im_abo",
   chatgpt: "einstellungen.verbrauch_im_chatgpt",
   lokal: "einstellungen.verbrauch_lokal",
 } as const;
 
+/** Womit das Wochenlimit beginnt, wenn die Person es einschaltet. */
+const WOCHENLIMIT_START = 5;
+
 /**
- * Ticket 319: Verbrauch der Woche als Balken wie auf der Nutzungsseite von Claude, nach der Vorlage
- * `work/prototyp-verbrauch-suche-nebenfenster.html`. Der Strich zeigt, wie viel der Woche vergangen ist. Mit eigenem
- * Schlüssel und über Claude Code (Ticket 466) oder ChatGPT (Ticket 584) gilt kein Kostenlimit: Die Zeile ist ausgegraut, ohne Prozent und Strich.
+ * Tickets 319 und 696: die Kosten dieser Woche über die Schlüssel der Person und ihr freiwilliges Wochenlimit. Nur mit
+ * Limit zeigt ein Balken, wie viel davon verbraucht ist, der Strich, wie viel der Woche vergangen ist.
  */
-function Wochenverbrauch({ verbrauch, modus }: { verbrauch: Profil["verbrauch"]; modus: Modus }) {
-  const ohneLimit = modus !== "turned";
+function Wochenverbrauch(props: { verbrauch: Profil["verbrauch"]; modus: Modus; limitAendern: (neu: number | null) => void }) {
+  const { verbrauch, modus } = props;
   const t = useT();
   const { sprache } = useSprache();
   const bis = new Date(verbrauch.bisWoche);
   const vergangen = Math.min(1, Math.max(0, 1 - (bis.getTime() - Date.now()) / WOCHE_MS));
   const tag = Math.min(7, Math.floor(vergangen * 7) + 1);
-  const genutzt = verbrauch.limitWoche > 0 ? Math.min(1, Math.max(0, 1 - verbrauch.restWoche / verbrauch.limitWoche)) : 1;
-  const prozent = Math.round(genutzt * 100);
+  const limit = verbrauch.limitWoche;
+  const prozent = limit === null || verbrauch.restWoche === null ? 0 : limit > 0 ? Math.round(Math.min(1, Math.max(0, 1 - verbrauch.restWoche / limit)) * 100) : 100;
   const zuruecksetzung = `${new Intl.DateTimeFormat(sprache, { weekday: "short" }).format(bis)}, ${new Intl.DateTimeFormat(sprache, { hour: "2-digit", minute: "2-digit" }).format(bis)}`;
+  const kosten = new Intl.NumberFormat(sprache, { style: "currency", currency: "USD" }).format(verbrauch.dollarWoche);
   return (
-    <div className={ohneLimit ? "wochenverbrauch aus" : "wochenverbrauch"} data-testid="wochenverbrauch">
+    <div className="wochenverbrauch" data-testid="wochenverbrauch">
       <div className="wochenverbrauch-zeile">
         <div>
           <div className="wochenverbrauch-titel">{t("einstellungen.diese_woche")}</div>
           <div className="wochenverbrauch-zeit">{t("einstellungen.zuruecksetzung", { zeit: zuruecksetzung })}</div>
         </div>
-        <div className="wochenverbrauch-spur">
-          <div
-            className="wochenverbrauch-balken"
-            role="progressbar"
-            aria-label={t("einstellungen.diese_woche")}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={ohneLimit ? undefined : prozent}
-          >
-            <i style={{ width: `${prozent}%` }} />
-          </div>
-          {!ohneLimit && (
-            <>
+        {limit !== null && (
+          <>
+            <div className="wochenverbrauch-spur">
+              <div className="wochenverbrauch-balken" role="progressbar" aria-label={t("einstellungen.diese_woche")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={prozent}>
+                <i style={{ width: `${prozent}%` }} />
+              </div>
               <b className="wochenverbrauch-jetzt" style={{ left: `${vergangen * 100}%` }} />
               <div className="wochenverbrauch-zeit">{t("einstellungen.jetzt_tag", { tag: String(tag) })}</div>
-            </>
-          )}
-        </div>
-        <span className="wochenverbrauch-prozent">{ohneLimit ? "" : `${prozent} %`}</span>
+            </div>
+            <span className="wochenverbrauch-prozent">{`${prozent} %`}</span>
+          </>
+        )}
       </div>
-      {modus !== "turned" && <div className="wochenverbrauch-zeit">{t(VERBRAUCHSTEXT[modus])}</div>}
+      <div className="einstellungen-zeile">
+        <span className="wachsen">
+          {t("einstellungen.kosten")}
+          <span className="einstellungen-info" title={t("einstellungen.kosten_hilfe")} aria-label={t("einstellungen.kosten_hilfe")}>
+            {" "}
+            <Icon name="info" groesse={15} />
+          </span>
+        </span>
+        <span data-testid="kosten-woche">{kosten}</span>
+      </div>
+      {modus in VERBRAUCHSTEXT && <div className="wochenverbrauch-zeit">{t(VERBRAUCHSTEXT[modus as keyof typeof VERBRAUCHSTEXT])}</div>}
+      <Schalterzeile
+        name="einstellungen.wochenlimit"
+        hilfe="einstellungen.wochenlimit_hilfe"
+        an={limit !== null}
+        umschalten={(an) => {
+          props.limitAendern(an ? WOCHENLIMIT_START : null);
+        }}
+      />
+      {limit !== null && <Zahlzeile name="einstellungen.wochenlimit_betrag" einheit="einstellungen.dollar" wert={limit} min={1} max={KOSTENLIMIT_MAX} unter aendern={props.limitAendern} />}
     </div>
   );
 }

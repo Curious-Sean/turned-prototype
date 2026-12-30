@@ -26,6 +26,7 @@ Var ordnerFeld
 Var zielFeld
 Var symbolFeld
 Var oeffnenFeld
+Var aktualisieren ; 1: Turned aktualisiert sich selbst, sonst installiert die Person
 
 !macro customInit
   StrCpy $hasPerMachineInstallation "0"
@@ -55,6 +56,13 @@ Var oeffnenFeld
       Quit
     ${endIf}
     StrCpy $INSTDIR $ziel
+    ; Ticket 701: Turned ruft den Helfer seit 0.5.0 mit /S auf. Er zeigt trotzdem sein Fenster: Die Person sieht den
+    ; Fortschritt, und die Vorlage fragt bei einem Hindernis nach, statt still aufzuhören.
+    ${if} ${isUpdated}
+    ${andIf} ${isForceRun}
+      StrCpy $aktualisieren 1
+      SetSilent normal
+    ${endIf}
   ${endIf}
 !macroend
 
@@ -63,6 +71,13 @@ Var oeffnenFeld
   ; Gilt für die Seite danach, das Installieren.
   !define MUI_PAGE_HEADER_TEXT "$(turnedLaeuftTitel)"
   !define MUI_PAGE_HEADER_SUBTEXT "$(turnedLaeuftText)"
+  !define MUI_PAGE_CUSTOMFUNCTION_SHOW laeuftSeite
+
+  Function laeuftSeite
+    ${if} $aktualisieren = 1
+      !insertmacro MUI_HEADER_TEXT "$(turnedAktualisierenTitel)" "$(turnedAktualisierenText)"
+    ${endIf}
+  FunctionEnd
 
   ; $0: Pfad. $1 danach 1, wenn dieser Ordner Turned gehört. Turned.exe allein genügt nicht: Neben einer kopierten Datei
   ; könnten eigene Ordner namens "resources" oder "locales" liegen, die das Deinstallieren dann löschte.
@@ -241,6 +256,9 @@ Var oeffnenFeld
   FunctionEnd
 
   Function ortSeite
+    ${if} $aktualisieren = 1
+      Abort
+    ${endIf}
     ${if} $bisher == ""
       !insertmacro MUI_HEADER_TEXT "$(turnedOrtTitel)" "$(turnedOrtNeu)"
     ${else}
@@ -313,6 +331,9 @@ Var oeffnenFeld
 
 ; Läuft, nachdem die Dateien liegen. Das Symbol auf dem Desktop legt Turned selbst an (`createDesktopShortcut: false`).
 !macro customInstall
+  ${if} $aktualisieren = 1
+    SetAutoClose true
+  ${endIf}
   ${if} $symbol = 1
     ${ifNot} ${FileExists} "$newDesktopLink"
     ${orIf} $bisher != $INSTDIR
@@ -334,9 +355,21 @@ Var oeffnenFeld
 !macroend
 
 !macro customFinishPage
+  ; Ticket 701: Beim Aktualisieren öffnet sich Turned auf jedem Weg wieder, nach einem Abbruch die alte Version.
+  Function .onGUIEnd
+    ${if} $aktualisieren = 1
+    ${andIf} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+      SetOutPath $INSTDIR
+      Exec '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" --updated'
+    ${endIf}
+  FunctionEnd
+
   Page custom fertigSeite fertigVerlassen
 
   Function fertigSeite
+    ${if} $aktualisieren = 1
+      Abort
+    ${endIf}
     !insertmacro MUI_HEADER_TEXT "$(turnedFertigTitel)" "$(turnedFertigText)"
     nsDialogs::Create 1018
     Pop $0

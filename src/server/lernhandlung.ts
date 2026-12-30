@@ -33,7 +33,7 @@ export function wegDerEingabe(
     case "visualisierung":
       return e.diagrammArt === null ? "auswahl" : "visualisierung";
     case "websuche":
-      // Ticket 303: Turny sucht nie selbst, die Oberfläche öffnet das Fenster "Externe Evidenz suchen".
+      // Ticket 303: Turny sucht nie selbst, die Oberfläche öffnet den Reiter "Aus dem Web".
       return "websuche_fenster";
     case "plan":
       return "planwunsch";

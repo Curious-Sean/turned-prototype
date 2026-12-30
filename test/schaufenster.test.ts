@@ -16,7 +16,7 @@ const AUFNAHMEN = { de: aufnahmeDe, en: aufnahmeEn };
 const ANTWORTEN = { de: antwortenDe, en: antwortenEn };
 
 /** Aufgenommen, aber von der Oberfläche nicht mehr gelesen. */
-const UNGELESEN = new Set(["/api/probe-pdfs"]);
+const UNGELESEN = new Set(["/api/probe-pdfs", "/api/bildkriterium/dokumente"]);
 
 interface Ids {
   themaId: string;
@@ -54,7 +54,6 @@ const ALLGEMEIN = [
   api.kartenthemenLaden,
   api.listenkartenLaden,
   api.wiederholSessionsLaden,
-  api.beispieldokumenteLaden,
   () => api.dokumenteLaden(null),
   // Ticket 650: Die Fenster zum Erzeugen fragen beim Öffnen nach einem laufenden Vorgang.
   async () => ({ ok: (await api.vorgangsstandLesen("/api/sessions/x/plan", sessionSchema)) === "keiner" }),
@@ -147,4 +146,52 @@ test.each(
   expect(maengel).toEqual([]);
   expect(abgelehnt).toEqual([]);
   expect(Object.keys(inhalt).filter((pfad) => !gelesen.has(pfad) && !UNGELESEN.has(pfad))).toEqual([]);
+});
+
+test("Ticket 688: Ordner, Themen, Termine und Sessions lassen sich selbst anlegen, ändern und löschen", async () => {
+  const aufnahme = auspacken(aufnahmeDe as unknown as GepackteAufnahme);
+  const abgelehnt: string[] = [];
+  const nachbau = new Nachbau({
+    sprache: "de",
+    aufnahme,
+    antworten: antwortenDe,
+    lage: LAGE_AM_ANFANG(Date.now()),
+    merken: () => undefined,
+    hinweis: (was) => abgelehnt.push(was),
+    spracheWechseln: () => undefined,
+    pdf: () => new Uint8Array(),
+    takt: 0,
+  });
+  vi.stubGlobal("fetch", (adresse: string, optionen?: RequestInit) =>
+    nachbau.beantworten(optionen?.method ?? "GET", adresse, typeof optionen?.body === "string" ? JSON.parse(optionen.body) : null),
+  );
+  const gelungen = <T,>(e: api.Ergebnis<T>): T => {
+    if (!e.ok) throw new Error("abgelehnt");
+    return e.wert;
+  };
+
+  const uni = gelungen(await api.ordnerAnlegen("Uni"));
+  const unter = gelungen(await api.ordnerAnlegen("Semester 1", uni.id));
+  const biologie = gelungen(await api.themaAnlegen({ name: "Biologie", ordnerId: uni.id }));
+  gelungen(await api.lernzieleSpeichern(biologie.id, { lernziele: [{ wortlaut: "Zelle erklären", denkstufe: "understand", erkennbarAn: "" }] }));
+  for (const lesen of IM_THEMA) expect((await lesen(biologie.id)).ok).toBe(true);
+  gelungen(await api.terminAnlegen({ themaId: biologie.id, name: "Prüfung", art: "pruefung", datum: "2027-03-01" }));
+  expect(gelungen(await api.termineLaden())).toMatchObject([{ datum: "2027-03-01", themaName: "Biologie" }]);
+
+  // Mit den Beispiel-PDFs übernimmt die Aufnahme, Name und Ordner der Person bleiben.
+  gelungen(await api.probePdfsHinzufuegen(biologie.id));
+  gelungen(await api.themaAendern(biologie.id, { name: "Backen", ordnerId: unter.id }));
+  expect(gelungen(await api.themaLaden(biologie.id))).toMatchObject({ name: "Backen", ordnerId: unter.id });
+  const zweites = gelungen(await api.themaAnlegen({ name: "Chemie" }));
+  expect(gelungen(await api.themenLaden()).themen.map((t) => t.name)).toEqual(["Backen", "Chemie"]);
+  expect((await api.ordnerAendern(uni.id, { oberordnerId: unter.id })).ok).toBe(false);
+  expect(abgelehnt).toEqual([]);
+
+  // Eine zweite Session beginnt die aufgenommene von vorne.
+  for (const themaId of [biologie.id, zweites.id]) {
+    expect((await nachbau.beantworten("POST", "/api/sessions", { themaId, dokumentIds: [] })).ok).toBe(true);
+    expect(nachbau.weg).toBe("");
+  }
+  gelungen(await api.ordnerLoeschen(uni.id));
+  expect(gelungen(await api.themenLaden())).toMatchObject({ ordner: [], themen: [{ ordnerId: null }, { name: "Chemie" }] });
 });

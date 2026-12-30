@@ -11,13 +11,12 @@ import {
 } from "../shared/schemas";
 import { alsPerson, type Datenbank } from "./db/client";
 import { eigenerSchluessel as tabelle } from "./db/schema";
-import { sprachmodell, type ModellZugang } from "./gateway/anbieter";
+import { KeinSchluessel, sprachmodell, type ModellZugang } from "./gateway/anbieter";
 import { entschluesseln as entschluesselnMit, schluesselAbleiten, Unlesbar, verschluesseln } from "./verschluesselung";
 import type { Modellart, Modellkatalog } from "./gateway/katalog";
 
-// Eigener API-Schlüssel pro Person, ADR 0007, Ticket 51. Solange eine Person einen Schlüssel gespeichert hat, gilt für sie
-// der Modus "Eigener Schlüssel": Turny läuft über ihren Schlüssel und die Modelle, die sie gewählt hat, ohne Kostenlimit.
-// Löscht sie ihn, gilt wieder "Modell von turned". Ein ungenutzter Schlüssel bleibt so nie gespeichert.
+// Eigener API-Schlüssel pro Person, ADR 0007, Ticket 51. Turny läuft über den Schlüssel und die Modelle, die die
+// Person gewählt hat. Löscht sie ihn und verbindet nichts anderes, antwortet Turny nicht (Ticket 696).
 
 /** Die Wahl lässt sich nicht speichern. `message` sagt der Person, warum. Der alte Zustand bleibt. */
 export class SchluesselAbgelehnt extends Error {}
@@ -34,25 +33,24 @@ export type EigenerZugang = Omit<ModellZugang, "fetch">;
  */
 export type Pruefaufruf = (zugang: EigenerZugang) => Promise<void>;
 
-/** Der Modellzugang ohne die Wahl der Verwaltung, die ergänzt `modellzugangRouten` (Ticket 332). */
-export type ZugangOhneStandard = Omit<Modellzugang, "standard" | "claudeCode" | "chatgpt" | "lokal">;
+/** Der Modellzugang ohne die übrigen Verbindungen, die ergänzt `modellzugangRouten`. */
+export type NurSchluessel = Omit<Modellzugang, "claudeCode" | "chatgpt" | "lokal">;
 
 export interface EigenerSchluessel {
   /** Ob SCHLUESSEL_GEHEIMNIS gesetzt ist. Sonst bietet die Oberfläche den eigenen Schlüssel nicht an. */
   verfuegbar: boolean;
   /** Stand und Auswahllisten für die Einstellungen der Person. */
-  lesen: (personId: string) => Promise<ZugangOhneStandard>;
+  lesen: (personId: string) => Promise<NurSchluessel>;
   /**
    * Prüft die Wahl, ruft den Anbieter einmal kurz mit Schlüssel und Modell auf und speichert erst dann, verschlüsselt.
    * Wirft `SchluesselAbgelehnt`, ohne etwas zu ändern.
    */
-  speichern: (personId: string, wahl: ModellzugangSpeichern) => Promise<ZugangOhneStandard>;
-  /** Löscht den Schlüssel. Danach gilt "Modell von turned". Geht auch ohne Geheimnis. */
-  loeschen: (personId: string) => Promise<ZugangOhneStandard>;
+  speichern: (personId: string, wahl: ModellzugangSpeichern) => Promise<NurSchluessel>;
+  /** Löscht den Schlüssel. Geht auch ohne Geheimnis. */
+  loeschen: (personId: string) => Promise<NurSchluessel>;
   /**
-   * Der Zugang der Person für `art`, oder `null` im Modus "Modell von turned". Ohne günstiges Modell gilt das gute.
-   * Wirft `OhneGeheimnis`, wenn ein Schlüssel gespeichert ist, aber das Geheimnis fehlt oder nicht passt: Turny wechselt
-   * dann nicht still auf den Schlüssel von turned, denn Inhalte gingen sonst an einen anderen Anbieter.
+   * Der Zugang der Person für `art`, oder `null` ohne Schlüssel. Ohne günstiges Modell gilt das gute.
+   * Wirft `OhneGeheimnis`, wenn ein Schlüssel gespeichert ist, aber das Geheimnis fehlt oder nicht passt.
    */
   zugang: (personId: string, art: Modellart) => Promise<EigenerZugang | null>;
 }
@@ -82,7 +80,7 @@ export function pruefaufrufUeberApi(fetch?: ModellZugang["fetch"]): Pruefaufruf 
 }
 
 /** Zweck der Schlüsselableitung aus SCHLUESSEL_GEHEIMNIS. Ändern macht gespeicherte Schlüssel unlesbar. */
-const ZWECK = "turned eigener schluessel v1";
+export const EIGENER_ZWECK = "turned eigener schluessel v1";
 
 /** Entschlüsselt den Schlüssel der Person. Passt das Geheimnis nicht, wirft es `OhneGeheimnis`. */
 function entschluesseln(schluessel: Buffer, personId: string, gespeichert: string): string {
@@ -102,13 +100,13 @@ export function eigenerSchluesselErstellen({
   katalog,
   pruefaufruf = pruefaufrufUeberApi(),
 }: EigenerSchluesselEinstellungen): EigenerSchluessel {
-  const schluessel = geheimnis ? schluesselAbleiten(geheimnis, ZWECK) : null;
+  const schluessel = geheimnis ? schluesselAbleiten(geheimnis, EIGENER_ZWECK) : null;
 
-  /** Alle fünf Anbieter, auch ohne Schlüssel von turned, und auch Modelle ohne Preis (Ticket 51). */
+  /** Alle fünf Anbieter, auch Modelle ohne Preis (Ticket 51). */
   const auswahl = (art: Modellart) =>
     anbieterSchema.options.map((anbieter: Anbieter) => ({
       anbieter,
-      modelle: katalog.waehlbar(anbieter, art, "eigenerSchluessel").map((m) => ({
+      modelle: katalog.waehlbar(anbieter, art).map((m) => ({
         id: m.id,
         name: m.name,
         eingabe: m.preis?.eingabe ?? null,
@@ -127,7 +125,7 @@ export function eigenerSchluesselErstellen({
     return entschluesseln(schluessel, personId, gespeichert);
   }
 
-  async function lesen(personId: string): Promise<ZugangOhneStandard> {
+  async function lesen(personId: string): Promise<NurSchluessel> {
     const z = await zeile(personId);
     let stand: ModellzugangStand = { modus: "turned" };
     if (z) {
@@ -144,7 +142,7 @@ export function eigenerSchluesselErstellen({
   }
 
   function modellPruefen(art: Modellart, anbieter: Anbieter, modell: string): void {
-    if (!katalog.waehlbar(anbieter, art, "eigenerSchluessel").some((m) => m.id === modell)) {
+    if (!katalog.waehlbar(anbieter, art).some((m) => m.id === modell)) {
       throw new SchluesselAbgelehnt(`${NAME[art]}: ${modell} von ${anbieter} steht nicht in der Auswahl.`);
     }
   }
@@ -199,13 +197,11 @@ export function eigenerSchluesselErstellen({
 }
 
 /**
- * Der Zugang für das Gateway: Claude Code, wenn die Person es eingeschaltet hat (Ticket 466), ChatGPT, solange sie dort angemeldet ist (Ticket 584), ihre eigene Adresse (Ticket 634), mit eigenem Schlüssel der der Person, sonst `turned`, die Wahl des Administrators
- * (ADR 0007). Das Gateway fragt vor jedem Aufruf.
+ * Der Zugang für das Gateway: Claude Code, wenn die Person es eingeschaltet hat (Ticket 466), ChatGPT, solange sie dort angemeldet ist (Ticket 584), ihre eigene Adresse (Ticket 634), sonst ihr eigener Schlüssel. Ist nichts verbunden, wirft es `KeinSchluessel`. Das Gateway fragt vor jedem Aufruf.
  */
 export function zugangNachModus(
   eigener: Pick<EigenerSchluessel, "zugang">,
   art: Modellart,
-  turned: () => Promise<EigenerZugang>,
   claudeCode?: { zugang: (personId: string, art: Modellart) => Promise<EigenerZugang | null> },
   chatgpt?: { zugang: (personId: string, art: Modellart) => Promise<EigenerZugang | null> },
   lokal?: { zugang: (personId: string, art: Modellart) => Promise<EigenerZugang | null> },
@@ -218,7 +214,8 @@ export function zugangNachModus(
     const server = await lokal?.zugang(personId, art);
     if (server) return { ...server, modus: "lokal" };
     const eigen = await eigener.zugang(personId, art);
-    return eigen ? { ...eigen, modus: "eigenerSchluessel" } : { ...(await turned()), modus: "turned" };
+    if (!eigen) throw new KeinSchluessel();
+    return { ...eigen, modus: "eigenerSchluessel" };
   };
 }
 

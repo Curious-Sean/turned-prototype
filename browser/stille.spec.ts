@@ -37,17 +37,50 @@ test("nach 4 Minuten Stille fragt Turny nach, 4 Minuten nach der dritten Nachfra
   await sessionMitAntwort(page, "ACE-Hemmer senken die Nachlast.", OFFEN);
   await expect(page.getByText("ACE-Hemmer senken die Nachlast.")).toBeVisible();
 
-  await page.clock.fastForward("03:50");
+  await page.clock.runFor("03:50");
   expect(nachfragen.anzahl).toBe(0);
   for (const n of [1, 2, 3]) {
-    await page.clock.fastForward(n === 1 ? "00:10" : "04:00");
+    await page.clock.runFor(n === 1 ? "00:10" : "04:00");
     await expect(page.getByText(`Bist du noch da? (${String(n)})`)).toBeVisible();
   }
   await expect(pausiert(page)).toBeHidden();
 
-  await page.clock.fastForward("04:00");
+  await page.clock.runFor("04:00");
   await expect(pausiert(page)).toBeVisible();
   expect(nachfragen.anzahl).toBe(3);
+});
+
+test("\"Ja, ich bin noch dran\" beginnt die Zählung der Nachfragen neu und verschwindet (Ticket 710)", async ({ person: { page } }) => {
+  await page.clock.install();
+  await page.reload();
+  const nachfragen = await nachfragenAbfangen(page);
+  await sessionMitAntwort(page, "ACE-Hemmer senken die Nachlast.", OFFEN);
+  await expect(page.getByText("ACE-Hemmer senken die Nachlast.")).toBeVisible();
+  const knopf = page.getByRole("button", { name: de["schritt.noch_dran"] });
+  await expect(knopf).toHaveCount(0);
+
+  for (const n of [1, 2, 3, 4]) {
+    await page.clock.runFor("04:00");
+    await expect(page.getByText(`Bist du noch da? (${String(n)})`)).toBeVisible();
+    if (process.env.TURNED_BILDER && n === 1) await page.screenshot({ path: `${process.env.TURNED_BILDER}/710-noch-dran.png` });
+    await knopf.click();
+    await expect(knopf).toHaveCount(0);
+  }
+  await expect(pausiert(page)).toBeHidden();
+  expect(nachfragen.anzahl).toBe(4);
+});
+
+test("Schläft der Computer, ist die Session nach dem Aufwachen pausiert, ohne Nachfrage (Ticket 703)", async ({ person: { page } }) => {
+  await page.clock.install();
+  await page.reload();
+  const nachfragen = await nachfragenAbfangen(page);
+  await sessionMitAntwort(page, "ACE-Hemmer senken die Nachlast.", OFFEN);
+  await expect(page.getByText("ACE-Hemmer senken die Nachlast.")).toBeVisible();
+
+  // `fastForward` springt wie das Aufklappen eines Laptops, `runFor` lässt jeden Takt laufen.
+  await page.clock.fastForward("01:00:00");
+  await expect(pausiert(page)).toBeVisible();
+  expect(nachfragen.anzahl).toBe(0);
 });
 
 test("Tippen im Antwortfeld setzt die Uhr der Stille zurück", async ({ person: { page } }) => {
@@ -57,11 +90,11 @@ test("Tippen im Antwortfeld setzt die Uhr der Stille zurück", async ({ person: 
   await sessionMitAntwort(page, "ACE-Hemmer senken die Nachlast.", OFFEN);
   await expect(page.getByText("ACE-Hemmer senken die Nachlast.")).toBeVisible();
 
-  await page.clock.fastForward("03:00");
+  await page.clock.runFor("03:00");
   await page.getByRole("textbox", { name: de["schritt.eingabe"] }).pressSequentially("Die Nach");
-  await page.clock.fastForward("03:00");
+  await page.clock.runFor("03:00");
   expect(nachfragen.anzahl).toBe(0);
-  await page.clock.fastForward("01:00");
+  await page.clock.runFor("01:00");
   await expect(page.getByText("Bist du noch da? (1)")).toBeVisible();
 });
 
@@ -79,9 +112,9 @@ test("Tippen in der Nebenfrage zählt nicht als Stille, und der Text bleibt beim
   const feld = page.getByRole("textbox", { name: de["nebenfrage.eingabe"] });
 
   await oeffnen();
-  await page.clock.fastForward("03:00");
+  await page.clock.runFor("03:00");
   await feld.pressSequentially("Was ist die Nach");
-  await page.clock.fastForward("03:00");
+  await page.clock.runFor("03:00");
   expect(nachfragen.anzahl).toBe(0);
 
   await karte.getByRole("button", { name: de["karte.schliessen"] }).click();
@@ -101,10 +134,10 @@ test("ist die Nachfrage aus, pausiert die Session ohne Nachfrage nach 12 Minuten
   await sessionMitAntwort(page, "ACE-Hemmer senken die Nachlast.", OFFEN);
   await expect(page.getByText("ACE-Hemmer senken die Nachlast.")).toBeVisible();
 
-  await page.clock.fastForward("11:50");
+  await page.clock.runFor("11:50");
   expect(nachfragen.anzahl).toBe(0);
   await expect(pausiert(page)).toBeHidden();
-  await page.clock.fastForward("00:10");
+  await page.clock.runFor("00:10");
   await expect(pausiert(page)).toBeVisible();
   expect(nachfragen.anzahl).toBe(0);
 });

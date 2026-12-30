@@ -38,7 +38,7 @@ function kompaktierbar(zuletztGemeldet: number | null = null): Kompaktierbar & {
 }
 
 async function auftragFuer(name: string, teile: Partial<Auftrag>): Promise<Auftrag> {
-  const { personId } = await kontoAnlegen(u.auth, { benutzername: name, startpasswort: "start-passwort-k" });
+  const { personId } = await kontoAnlegen(u.personen, name);
   return { personId, zweck: "gespraech", regeln: "Regeln für alle", rahmen: "Rahmen der Person", verlauf: [], ...teile };
 }
 

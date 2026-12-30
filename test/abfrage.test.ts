@@ -14,7 +14,7 @@ import {
   type AbfrageAbstand,
   type SchrittEingabe,
 } from "../src/shared/schemas";
-import { alleEreignisse, hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
+import { idAus, alleEreignisse, hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
 
 // Abfrage nach dem Abfrage-Abstand, Ticket 86. Siehe 03-lernablauf.md, Tabelle "Abfrage-Abstand", "Ablauf einer
 // Session" Punkt 4 und "Zwischenfrage". Die Messages-API ist durch Aufnahmen ersetzt.
@@ -268,10 +268,8 @@ function sitzungVon(umgebung: Umgebung, nr: number): string {
   return /<sitzung>([^]*)<\/sitzung>/.exec(zuletzt)?.[1] ?? "";
 }
 
-async function personVon(umgebung: Umgebung, cookie: string): Promise<string> {
-  const sitzung = await umgebung.auth.api.getSession({ headers: new Headers({ cookie }) });
-  if (!sitzung) throw new Error("Keine Sitzung");
-  return sitzung.user.id;
+function personVon(umgebung: Umgebung, cookie: string): string {
+  return idAus(cookie);
 }
 
 async function gespraech(umgebung: Umgebung, cookie: string, id: string) {
@@ -302,7 +300,7 @@ describe("Abfrage im Gespräch", () => {
     expect(sitzungVon(u, 11)).toContain("Vorgabe: Lernzielgruppe 1 ist erledigt.");
     expect(await planStatus(u, cookie, id)).toEqual(["erledigt", "laeuft"]);
     expect((await gespraech(u, cookie, id)).offen?.art).toBe("einschaetzung");
-    const versuche = await versucheLesen(u.db, await personVon(u, cookie), id);
+    const versuche = await versucheLesen(u.db, personVon(u, cookie), id);
     // Die Abfrage zählt für den Stand wie jede bewertete Antwort: richtig ohne Hilfe ist "ohne Hilfe später" (Ticket 84).
     expect(versuche.filter((v) => v.art === "abfrage")).toMatchObject([{ lernziel: "L1", stand: "unaided", abgeschlossen: true }]);
   });
@@ -316,7 +314,7 @@ describe("Abfrage im Gespräch", () => {
     await antworten(u, cookie, id, { text: "Das Herz pumpt stärker.", sicherheit: 90 });
 
     expect(sitzungVon(u, 11)).toContain("Vorgabe: Lernzielgruppe 1 ist erledigt.");
-    const versuche = await versucheLesen(u.db, await personVon(u, cookie), id);
+    const versuche = await versucheLesen(u.db, personVon(u, cookie), id);
     expect(versuche.filter((v) => v.art === "abfrage")).toMatchObject([{ lernziel: "L1", abgeschlossen: true }]);
     expect(versuche.filter((v) => v.art === "schleife")).toHaveLength(0);
   });
@@ -393,7 +391,7 @@ describe("Abfrage als Zwischenfrage", () => {
     await antworten(u, cookie, id, { text: RICHTIG, sicherheit: 90 });
 
     expect(sitzungVon(u, 13)).toContain("Vorgabe: Lernzielgruppe 1 ist erledigt.");
-    const versuche = await versucheLesen(u.db, await personVon(u, cookie), id);
+    const versuche = await versucheLesen(u.db, personVon(u, cookie), id);
     expect(versuche.filter((v) => v.lernziel === "L1" && v.art === "abfrage")).toMatchObject([
       { art: "abfrage", frage: VORAUS, stand: "unaided" },
     ]);
@@ -408,7 +406,7 @@ describe("Abfrage als Zwischenfrage", () => {
     await antworten(u, cookie, id, { text: "Das Herz pumpt gegen weniger Druck.", sicherheit: 70 });
     await antworten(u, cookie, id, { text: RICHTIG, sicherheit: 90 });
     await u.vorschreiber?.fertig(id);
-    const personId = await personVon(u, cookie);
+    const personId = personVon(u, cookie);
     const [voraus] = await alsPerson(u.db, personId, (tx) =>
       tx.select({ id: versuch.id, lernzielId: versuch.lernzielId }).from(versuch).where(and(eq(versuch.sessionId, id), eq(versuch.art, "zwischenfrage"))),
     );

@@ -2,7 +2,7 @@ import pg from "pg";
 import { afterEach, describe, expect, test } from "vitest";
 import { einladungSchema, papierkorbEintragSchema, planungSchema, terminErledigtSchema, terminSchema } from "../src/shared/schemas";
 import { cohereAttrappe } from "./cohere-attrappe";
-import { personAnmelden, personMitPasswort, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
+import { personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
 import { zipLesen } from "./zip";
 
 // Ticket 583, Planung (04-oberflaeche.md, "Planung"; 05-transparenz-datenschutz.md).
@@ -253,9 +253,9 @@ test("Lerntermine in gesperrter Zeit nimmt der Server nicht an, ein neuer Vorsch
   ]);
 });
 
-test("der Datenexport enthält die Planung, auch die im Papierkorb, und Konto löschen löscht sie", async () => {
+test('der Datenexport enthält die Planung, auch die im Papierkorb, und "Alles löschen" löscht sie', async () => {
   await starten();
-  const { cookie, passwort } = await personMitPasswort(u, "kim");
+  const cookie = await personAnmelden(u, "kim");
   await planen(cookie, "Kardiologie", 6);
   const { id } = await planen(cookie, "Brotbacken", 4);
   await u.anfrage("/api/planung/zeit", { cookie, methode: "PATCH", body: { maxStunden: 3.5 } });
@@ -271,7 +271,7 @@ test("der Datenexport enthält die Planung, auch die im Papierkorb, und Konto l�
   expect(lesen("Tabellen/planung_thema.json")).toContain("Ziel Kardiologie");
   expect(lesen("Papierkorb/Tabellen/planung_thema.json")).toContain("Ziel Brotbacken");
 
-  expect((await u.anfrage("/api/konto", { cookie, methode: "DELETE", body: { passwort } })).status).toBeLessThan(300);
+  expect((await u.anfrage("/api/konto", { cookie, methode: "DELETE" })).status).toBeLessThan(300);
   // Scheitert, falls noch eine Zeile da ist: 1 / 0.
   await u.alsVerwaltung("SELECT 1 / (CASE WHEN (SELECT count(*) FROM planung) + (SELECT count(*) FROM planung_thema) = 0 THEN 1 ELSE 0 END)");
 });

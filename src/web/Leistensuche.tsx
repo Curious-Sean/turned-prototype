@@ -15,7 +15,7 @@ export const SUCHE_WARTET_MS = 250;
 export interface ZurSession {
   sessionId: string;
   geaendert: (k: Kontext) => void;
-  /** Ticket 303: Mit Vorgabe geht "Externe Evidenz suchen" aufgeklappt und ausgefüllt auf. */
+  /** Ticket 709: Mit Vorgabe geht "Dokument hinzufügen" gleich im Reiter "Aus dem Web" auf, ausgefüllt. */
   evidenz?: EvidenzVorgabe;
 }
 

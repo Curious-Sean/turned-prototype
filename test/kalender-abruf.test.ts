@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { adresseOeffentlich, kalenderAbrufen, KalenderAbrufFehler, type AbrufOptionen } from "../src/server/kalender-abruf";
+import { webAbrufen } from "../src/server/webseite";
 
 // Ticket 393: Der Server ruft den iCal-Link der Person ab. Er darf dabei nur öffentliche Adressen erreichen, nie das
 // interne Netz (Schutz vor SSRF, Server-Side Request Forgery).
@@ -158,6 +159,8 @@ describe("Abruf eines iCal-Links", () => {
     });
 
     expect(await grundVon(kalenderAbrufen(link("/weiter-intern"), optionen()))).toBe("intern");
+    // Ticket 708: Seiten aus dem Web gehen durch denselben Abruf.
+    expect(await grundVon(webAbrufen(link("/weiter-intern"), optionen()))).toBe("intern");
     expect(aufrufe.filter((a) => a.startsWith("intern.test"))).toEqual([]);
   });
 

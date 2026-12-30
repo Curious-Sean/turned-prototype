@@ -8,7 +8,6 @@ import { claudeCodeDesktopErstellen, type ClaudeCodeDesktop } from "../src/serve
 import { desktopApp } from "../src/server/desktop";
 import { weitereOrte } from "../src/server/gateway/claude-code-cli";
 import { ANTHROPIC_SCHLUESSEL, plattform, unterschriftGilt } from "../src/server/gateway/claude-code-holen";
-import { administratorMachen } from "../src/server/konto";
 import { modellzugangSchema } from "../src/shared/schemas";
 import { testordnerAnlegen } from "../scripts/testablage";
 import { personAnmelden, umgebungErstellen } from "./umgebung";
@@ -286,10 +285,7 @@ describe("Schnittstelle", () => {
       for (const [u, name] of [[mit, "a"], [ohne, "b"]] as const) {
         const cookie = await personAnmelden(u, `person${name}`);
         const status = async () => Promise.all(WEGE.map(async ([w, methode]) => (await u.anfrage(`/api/modellzugang/claude-code/${w}`, { cookie, methode, ...(methode === "POST" ? { body: { konsole: false } } : {}) })).status));
-        if (u === ohne) {
-          await administratorMachen(u.auth, `person${name}`);
-          expect(await status()).toEqual([404, 404, 404, 404, 404]);
-        }
+        if (u === ohne) expect(await status()).toEqual([404, 404, 404, 404, 404]);
         const { claudeCode } = modellzugangSchema.parse(await (await u.anfrage("/api/modellzugang", { cookie })).json());
         expect(claudeCode).toMatchObject({ stand: "fehlt", desktop: u === mit ? { angemeldet: false, vorgang: { art: "ruht" } } : null });
         if (u === mit) {

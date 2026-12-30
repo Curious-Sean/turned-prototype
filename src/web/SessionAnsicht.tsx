@@ -42,6 +42,7 @@ import { Fehlermeldung } from "./Meldefenster";
 import { Icon } from "./Icon";
 import { SESSION_SYMBOL } from "./inhalt-symbole";
 import { abruffrageText } from "../shared/abruf";
+import { FotoVomHandy, type Handyfotoablage } from "./FotoVomHandy";
 import { Planabruf, type Abrufantwort } from "./Planabruf";
 import { Randgriff } from "./Uebersichtsgriffe";
 
@@ -106,6 +107,8 @@ export function SessionAnsicht(props: {
   nachrichtId?: string;
   /** Ticket 152: Der Reiter "Mitschrift" steht offen, etwa nach "Öffnen" unter Inhalte, Mitschriften. */
   mitschriftZeigen?: boolean;
+  /** Ticket 709: siehe Schrittgespraech. */
+  evidenzNr?: number;
   /** Ticket 198: Die Person hat die Session gelöscht, `name` ist ihr Name. */
   geloescht?: (name: string) => void;
   /** Ticket 172: Der Pomodoro steht in der Pause. Dann fragt Turny bei Stille nicht nach, und nichts pausiert. */
@@ -118,6 +121,20 @@ export function SessionAnsicht(props: {
   const t = useT();
   const [zustand, setZustand] = useState<Zustand>({ art: "laedt" });
   const [anpassen, setAnpassen] = useState(false);
+  /** Ticket 702: der QR-Code für Fotos vom Handy. "zu": Er gilt weiter, nur das Fenster ist geschlossen. */
+  const [handycode, setHandycode] = useState<"keiner" | "offen" | "zu">("keiner");
+  const [handyfotos, setHandyfotos] = useState<Blob[]>([]);
+  const handyfotosUebernommen = useCallback(() => {
+    setHandyfotos([]);
+  }, []);
+  const handyfoto: Handyfotoablage = {
+    offen: handycode === "offen",
+    oeffnen: () => {
+      setHandycode("offen");
+    },
+    fotos: handyfotos,
+    uebernommen: handyfotosUebernommen,
+  };
   /** Ticket 407: der Name im Feld, solange die Person ihn ändert, sonst null. */
   const [neuerName, setNeuerName] = useState<string | null>(null);
   const [abschliessen, setAbschliessen] = useState(0);
@@ -470,6 +487,7 @@ export function SessionAnsicht(props: {
               });
           }}
           beschaeftigt={beschaeftigt}
+          handyfoto={handyfoto}
         />
       )}
       {zustand.art === "fehler" && (
@@ -494,6 +512,7 @@ export function SessionAnsicht(props: {
       {zustand.art === "da" && !abrufZeigen && (
         <ZuordnenKontext value={zustand.session.themaId === null ? zuordnenOeffnen : null}>
         <Schrittgespraech
+          handyfoto={handyfoto}
           sessionId={zustand.session.id}
           {...(abruf?.antwort ? { vorgemerkt: abruf.antwort } : {})}
           vorgemerktGesendet={() => {
@@ -551,11 +570,24 @@ export function SessionAnsicht(props: {
           {...(props.einstellungenOeffnen ? { einstellungenOeffnen: props.einstellungenOeffnen } : {})}
           {...(props.nachrichtId ? { nachrichtId: props.nachrichtId } : {})}
           {...(props.mitschriftZeigen ? { mitschriftZeigen: true } : {})}
+          {...(props.evidenzNr === undefined ? {} : { evidenzNr: props.evidenzNr })}
           {...(props.zurUebersicht
             ? { zurUebersicht: props.zurUebersicht }
             : {})}
         />
         </ZuordnenKontext>
+      )}
+      {handycode !== "keiner" && status !== "unterbrochen" && status !== "abgeschlossen" && (
+        <FotoVomHandy
+          sessionId={props.id}
+          offen={handycode === "offen"}
+          angekommen={(neue) => {
+            setHandyfotos((alt) => [...alt, ...neue]);
+          }}
+          schliessen={() => {
+            setHandycode("zu");
+          }}
+        />
       )}
       {zustand.art === "da" && zuordnenOffen && (
         <SessionZuordnen

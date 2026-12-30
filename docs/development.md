@@ -11,19 +11,13 @@ npm ci
 npm run dev
 ```
 
-`npm run dev` starts the database, server and interface and keeps running. The interface is at `http://localhost:5173`. Create the first account in a second terminal in the same folder:
+`npm run dev` starts the database, server and interface and keeps running. The interface is at `http://localhost:5173`. There is no login. The server only answers requests that carry a secret, which `npm run dev` creates at each start and passes on to the interface.
 
-```
-npm run konto:anlegen -- <username> --administrator
-```
-
-The command shows the start password ("Startpasswort") once.
-
-Then [connect a language model](language-model.md). Create further accounts in the app, see [Managing accounts](administration.md#managing-accounts).
+Then [connect a language model](language-model.md).
 
 Ctrl+C stops everything. If Windows reports that running scripts is disabled, type `npm.cmd` instead of `npm`.
 
-Accounts, documents and learning progress are in the subfolders `.db` and `daten`, the settings in `.env`. Back up all three before you update.
+Documents and learning progress are in the subfolders `.db` and `daten`, the settings in `.env`. Back up all three before you update.
 
 To update, run `git pull`, then `npm ci`. If you downloaded a ZIP instead, unpack the new one, move `.env`, `.db` and `daten` into the new folder and run `npm ci` there.
 
@@ -46,7 +40,7 @@ Code comments, commands and terminal messages are in German.
 | `src/schaufenster` | Demo without a server, see [docs/schaufenster.md](schaufenster.md) (in German) |
 | `drizzle` | Database migrations |
 | `test`, `browser` | Tests |
-| `eval` | Sample cases that `npm run eval:entscheider` uses to measure Jev |
+| `eval` | Sample cases that `npm run eval:entscheider` uses to measure the language model |
 | `scripts` | Tools for development and operation |
 | `desktop` | Packaging as a Windows and Mac app with Electron, see [docs/windows.md](windows.md) and [docs/mac.md](mac.md) |
 

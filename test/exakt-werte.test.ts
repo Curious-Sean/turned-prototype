@@ -3,7 +3,7 @@ import { exaktWerteFuerPruefung, exaktWerteFuerTurny, vorschlaegeAnnehmen } from
 import { verbrauchLesen } from "../src/server/gateway";
 import { fragePruefen } from "../src/server/fragepruefung";
 import { themaSchema } from "../src/shared/schemas";
-import { hochladen, personAnmelden, umgebungErstellen, type Umgebung } from "./umgebung";
+import { idAus, hochladen, personAnmelden, umgebungErstellen, type Umgebung } from "./umgebung";
 
 // Ticket 420: Die Person umschreibt ihre Exakt-Werte, Turny schlägt die Zahlen aus dem Material vor.
 
@@ -121,8 +121,7 @@ describe("Turny schlägt zur Umschreibung die Zahlen aus dem Material vor", () =
     const anfrage = JSON.stringify(u.api.anfragen[0]);
     expect(anfrage).toContain("<umschreibung>\\nalle Normwerte der Elektrolyte\\n</umschreibung>");
     expect(anfrage).toContain("Kalium 3,5–5,0 mmol/l");
-    const sitzung = await u.auth.api.getSession({ headers: new Headers({ cookie }) });
-    const verbrauch = await verbrauchLesen(u.db, sitzung?.user.id ?? "");
+    const verbrauch = await verbrauchLesen(u.db, idAus(cookie));
     expect(verbrauch.map((v) => v.zweck)).toEqual(["exakt_werte"]);
   });
 

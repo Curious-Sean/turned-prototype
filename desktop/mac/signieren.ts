@@ -58,6 +58,12 @@ function verzeichnisPruefen(inhalt: string, hauptprogramm: string, fehler: strin
 }
 
 /**
+ * Ticket 694: Cloudflare baut `cloudflared` seit 2025 mit der Angabe macOS 15. Sie hält ein eigenständiges Programm nicht
+ * auf. Alles, was die Fassung 2026.12.2 aus macOS lädt, gibt es schon in 13, auf einem echten Mac mit 13 ist das ungeprüft.
+ */
+const CLOUDFLARED = join("Contents", "Resources", "turned", "cloudflared", "cloudflared");
+
+/**
  * Prüft ohne Werkzeuge von Apple: Jedes Programm hat die richtige Architektur, eine stimmende Signatur ohne "Hardened
  * Runtime" und findet seine Bibliotheken im Paket oder in macOS. Nichts darin gehört zu Windows oder Linux, und jede Datei
  * steht mit ihrer Prüfsumme in einer Signatur. Wirft mit allen Funden. Gibt die Zahl der Programme zurück.
@@ -74,7 +80,7 @@ export function paketPruefen(app: string, architektur: Architektur, kleinstesMac
     programme.set(pfad, programm);
     const { signatur } = programm;
     if (programm.architektur !== architektur) fehler.push(`${pfad}: Architektur ${programm.architektur}`);
-    if (!programm.macos || zahl(programm.macos) > zahl(kleinstesMacos)) fehler.push(`${pfad}: verlangt macOS ${programm.macos ?? "?"}`);
+    if (!programm.macos || (zahl(programm.macos) > zahl(kleinstesMacos) && relative(app, pfad) !== CLOUDFLARED)) fehler.push(`${pfad}: verlangt macOS ${programm.macos ?? "?"}`);
     if (!signatur?.stimmt) fehler.push(`${pfad}: Signatur fehlt oder stimmt nicht`);
     else if (!signatur.adhoc || signatur.gehaertet || signatur.vomLinker) fehler.push(`${pfad}: Signatur hat falsche Merkmale`);
   }

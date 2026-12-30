@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import { AUSZUEGE, auszugDateiname } from "../shared/probe-pdfs";
 import {
   denkstufeSchema,
@@ -57,11 +57,11 @@ const probeLernzieleSchema = z.object({ de: z.array(probeZielSchema), en: z.arra
 let probeZiele: Promise<z.infer<typeof probeLernzieleSchema>> | null = null;
 
 /** Die Dokumente eines Themas mit ihrem Auszug, in der Reihenfolge des Materials (`materialLesen`). */
-export function auszuegeIm(tx: AppDb, themaId: string): Promise<{ probeAuszug: string | null }[]> {
+export function auszuegeIm(tx: AppDb, themaId: string, nur?: string[]): Promise<{ id: string; probeAuszug: string | null }[]> {
   return tx
-    .select({ probeAuszug: dokument.probeAuszug })
+    .select({ id: dokument.id, probeAuszug: dokument.probeAuszug })
     .from(dokument)
-    .where(vonBesitzer({ art: "thema", themaId }))
+    .where(and(vonBesitzer({ art: "thema", themaId }), nur && inArray(dokument.id, nur)))
     .orderBy(asc(dokument.hochgeladenAm), asc(dokument.id));
 }
 
@@ -76,7 +76,7 @@ export async function nurProbePdfs(tx: AppDb, themaId: string): Promise<boolean>
  * Materials, daraus zählt `dokument` im Vorschlag. Fehlt ein Auszug, etwa weil die Person ihn gelöscht hat, fehlen seine
  * Lernziele. Grundlagen zählen danach unter den übrigen.
  */
-export async function probeLernziele(dokumente: { probeAuszug: string | null }[], sprache: Sprache): Promise<LernzielVorschlag[] | null> {
+export async function probeLernziele(dokumente: { id: string; probeAuszug: string | null }[], sprache: Sprache): Promise<LernzielVorschlag[] | null> {
   if (dokumente.length === 0 || dokumente.some((d) => d.probeAuszug === null)) return null;
   probeZiele ??= datei("lernziele.json").then((roh) => probeLernzieleSchema.parse(JSON.parse(roh.toString("utf8"))));
   const alle = (await probeZiele)[sprache];
@@ -88,6 +88,7 @@ export async function probeLernziele(dokumente: { probeAuszug: string | null }[]
   return alle.flatMap((z, i) => {
     if (!neueStelle.has(i)) return [];
     const { wortlaut, denkstufe, erkennbarAn, fundstelle, gruppe } = z;
+    const dokumentId = dokumente[stelleIm(z)]?.id;
     return [
       {
         wortlaut,
@@ -96,6 +97,7 @@ export async function probeLernziele(dokumente: { probeAuszug: string | null }[]
         fundstelle,
         // Wie beim Vorschlag von Turny: Die Stelle des Dokuments zählt erst ab zwei Dokumenten.
         ...(dokumente.length > 1 ? { dokument: stelleIm(z) } : {}),
+        ...(dokumentId ? { dokumentId } : {}),
         grundlagen: z.grundlagen.flatMap((g) => neueStelle.get(g) ?? []),
         gruppe,
       },

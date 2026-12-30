@@ -1,112 +1,168 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { and, eq, isNull } from "drizzle-orm";
-import { alsPerson, type Datenbank } from "./db/client";
+import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import { dokument, session } from "./db/schema";
-import { type Angemeldet, eingabeLesen, idPflicht } from "./http";
-import { besitzerSpalten, type Besitzer } from "./dokumente/besitz";
+import { type Angemeldet, eingabeLesen } from "./http";
+import { besitzerSpalten, besitzerVorhanden, type Besitzer } from "./dokumente/besitz";
 import type { Ablage } from "./dokumente/ablage";
 import { dateienSchreiben } from "./dokumente/dateisperre";
-import { vorpruefen } from "./dokumente/material";
+import { vorpruefen, type Vorpruefung } from "./dokumente/material";
 import type { Warteschlange } from "./dokumente/warteschlange";
-import { webfundSchema, type Fehler, type Webfund } from "../shared/schemas";
+import { dokumentPasst } from "../shared/seitengrenze";
+import { evidenzHinzufuegenSchema, type EvidenzDokument, type EvidenzHinzufuegen, type Fehler, type Recherchebericht, type Umfang } from "../shared/schemas";
+import { seiteLesen, type Webabruf } from "./webseite";
 
-// Ticket 303, entschieden am 21.12.2026 vom Gründer: Ein Fund aus "Externe Evidenz suchen", den die Person mit "Als
-// Quelle hinzufügen" übernimmt, wird Material der Session mit Fundstelle (03-lernablauf.md, "Materialtreue"). Der Server
+// Ticket 303, entschieden am 21.12.2026 vom Gründer: Ein Fund aus dem Web, den die Person hinzufügt,
+// wird Material der Session mit Fundstelle (03-lernablauf.md, "Materialtreue"). Der Server
 // legt dafür ein Text-Dokument an, das durch den gewohnten Einleser läuft. So gelten Belege, Viewer, Schalter und
-// Papierkorb ohne eigenen Weg. Die Spalte `webadresse` unterscheidet es von einer hochgeladenen Datei.
+// Papierkorb ohne eigenen Weg. Ticket 708, ADR 0017: Ist die Seite frei zugänglich, wird ihr ganzer Text zum Dokument, ein
+// PDF bleibt ein PDF. Auch ein Bericht, den Turny geschrieben hat, wird ein Text-Dokument. Die Spalte `webadresse` unterscheidet es von einer hochgeladenen Datei.
 
 /** Vermerk in `nicht_vertraulich_fassung`: Die Person hat nichts bestätigt, der Text stammt von einer öffentlichen Seite. */
 const WEBFUND_FASSUNG = "webfund: öffentliche Seite aus der Websuche, keine Bestätigung der Person";
+const BERICHT_FASSUNG = "recherchebericht: von Turny aus öffentlichen Seiten geschrieben, keine Bestätigung der Person";
 
-/**
- * Der Text des Dokuments: Titel, Adresse, Datum und der Auszug des Suchdienstes. Der Auszug ist nicht die ganze Seite,
- * das sagt der Text, damit Turny daraus keine Aussage über die ganze Quelle macht.
- */
-export function webfundText(f: Webfund, abgerufen: Date): string {
-  const datum = abgerufen.toISOString().slice(0, 10);
+/** Der Text einer Quelle aus der Suche nach externer Evidenz. `ganz`: der Text der Seite, null heisst nur Auszug. */
+function quelleText(q: { titel: string; url: string; auszug: string }, ganz: string | null, abgerufen: Date): string {
   return [
-    f.titel,
+    q.titel,
     "",
-    `Quelle aus dem Web: ${f.url}`,
-    `Abgerufen am ${datum} über die Websuche (${f.dienst}), Suchtext: ${f.anfrage}`,
-    "Auszug des Suchdienstes, nicht die ganze Seite. Turned hat die Quelle nicht geprüft.",
+    `Quelle aus dem Web: ${q.url}`,
+    `Abgerufen am ${abgerufen.toISOString().slice(0, 10)}. Turned hat die Quelle nicht geprüft.`,
+    ...(ganz === null ? ["Nur Auszug aus der Suche, nicht die ganze Seite."] : []),
     "",
-    f.auszug.trim() === "" ? "(Kein Auszug)" : f.auszug.trim(),
+    ganz ?? (q.auszug.trim() || "(Kein Auszug)"),
     "",
   ].join("\n");
 }
 
-/** POST /api/sessions/:id/webfunde: legt den Fund als Dokument an und reiht das Einlesen ein. */
-export function webfundRouten({ db, ablage, warteschlange }: { db: Datenbank; ablage: Ablage; warteschlange: Warteschlange }) {
-  const routen = new Hono<Angemeldet>();
+function berichtText({ titel, text }: Recherchebericht, geschrieben: Date): string {
+  return [`# ${titel}`, "", `Von Turny geschrieben am ${geschrieben.toISOString().slice(0, 10)}, aus Quellen im Web. Prüf die Aussagen an den genannten Quellen.`, "", text, ""].join("\n");
+}
 
-  routen.post("/sessions/:id/webfunde", async (c) => {
-    const { personId } = c.var;
-    const sessionId = idPflicht(c);
-    const eingabe = await eingabeLesen(c, webfundSchema);
-    const fund = eingabe;
-    const url = new URL(fund.url);
-    if (url.protocol !== "https:" && url.protocol !== "http:") return c.json<Fehler>({ code: "ungueltige_eingabe" }, 400);
+/** Was als Dokument entsteht. `pruefname` trägt die Endung, nach der vorpruefen das Format bestimmt. */
+interface Neu {
+  pruefname: string;
+  dateiname: string;
+  daten: Uint8Array;
+  webadresse: string | null;
+  fassung: string;
+}
 
-    const jetzt = new Date();
-    const daten = new TextEncoder().encode(webfundText(fund, jetzt));
-    const geprueft = await vorpruefen("webfund.txt", daten);
-    if (!geprueft.ok) return c.json<Fehler>({ code: geprueft.code }, 400);
+type Angelegt = { dokumentId: string; neu: boolean } | { fehler: Extract<Vorpruefung, { ok: false }>["code"] | "zu_viele_seiten" | "nicht_gefunden" };
 
-    // Zeile und Datei unter der Sperre der Person, wie beim Upload (Ticket 636, dokumente/dateisperre.ts).
-    const ergebnis = await dateienSchreiben(personId, async () => {
-      const zeile = await alsPerson(db, personId, async (tx) => {
-        const [s] = await tx.select({ themaId: session.themaId }).from(session).where(eq(session.id, sessionId));
-        if (!s) return null;
-        // Ein Fund gehört dem Thema der Session wie ein Upload, ohne Thema der Session selbst.
-        const besitzer: Besitzer = s.themaId === null ? { art: "session", sessionId } : { art: "thema", themaId: s.themaId };
-        const spalten = besitzerSpalten(besitzer);
-        // Dieselbe Adresse beim selben Besitzer gibt es nur einmal, auch nach zweimal "Als Quelle hinzufügen".
+/** Wem ein Fund für eine Session gehört: ihrem Thema wie ein Upload, ohne Thema der Session selbst. */
+async function besitzerDerSession(tx: AppDb, sessionId: string): Promise<Besitzer | null> {
+  const [s] = await tx.select({ themaId: session.themaId }).from(session).where(eq(session.id, sessionId));
+  if (!s) return null;
+  return s.themaId === null ? { art: "session", sessionId } : { art: "thema", themaId: s.themaId };
+}
+
+async function besitzerAus(tx: AppDb, ziel: EvidenzHinzufuegen["ziel"]): Promise<Besitzer | null> {
+  if (ziel.art === "session") return besitzerDerSession(tx, ziel.sessionId);
+  return (await besitzerVorhanden(tx, ziel)) ? ziel : null;
+}
+
+interface Teile {
+  db: Datenbank;
+  ablage: Ablage;
+  warteschlange: Warteschlange;
+}
+
+/** Legt das Dokument an und reiht das Einlesen ein. Dieselbe Adresse beim selben Besitzer gibt es nur einmal. */
+async function anlegen({ db, ablage, warteschlange }: Teile, personId: string, neu: Neu, besitzerLesen: (tx: AppDb) => Promise<Besitzer | null>): Promise<Angelegt> {
+  const geprueft = await vorpruefen(neu.pruefname, neu.daten);
+  if (!geprueft.ok) return { fehler: geprueft.code };
+  if (!dokumentPasst(geprueft.seitenzahl)) return { fehler: "zu_viele_seiten" };
+
+  // Zeile und Datei unter der Sperre der Person, wie beim Upload (Ticket 636, dokumente/dateisperre.ts).
+  return dateienSchreiben(personId, async (): Promise<Angelegt> => {
+    const zeile = await alsPerson(db, personId, async (tx) => {
+      const besitzer = await besitzerLesen(tx);
+      if (!besitzer) return null;
+      const spalten = besitzerSpalten(besitzer);
+      if (neu.webadresse !== null) {
         const [da] = await tx
           .select({ id: dokument.id })
           .from(dokument)
           .where(
             and(
-              eq(dokument.webadresse, url.toString()),
+              eq(dokument.webadresse, neu.webadresse),
               spalten.themaId === null ? isNull(dokument.themaId) : eq(dokument.themaId, spalten.themaId),
               spalten.sessionId === null ? isNull(dokument.sessionId) : eq(dokument.sessionId, spalten.sessionId),
               isNull(dokument.geloeschtAm),
             ),
           );
         if (da) return { id: da.id, neu: false };
-        const [neu] = await tx
-          .insert(dokument)
-          .values({
-            personId,
-            ...spalten,
-            art: "text",
-            dateiname: fund.titel,
-            webadresse: url.toString(),
-            seitenzahl: geprueft.seitenzahl,
-            woerter: geprueft.woerter,
-            nichtVertraulichAm: jetzt,
-            nichtVertraulichFassung: WEBFUND_FASSUNG,
-          })
-          .returning({ id: dokument.id });
-        if (!neu) throw new Error("Webfund nicht gespeichert");
-        return { id: neu.id, neu: true };
-      });
-      if (!zeile) return null;
-      if (zeile.neu) {
-        try {
-          await ablage.speichern(personId, zeile.id, daten);
-          await warteschlange.einreihen({ dokumentId: zeile.id, personId });
-        } catch (fehler) {
-          console.error("Einlesen des Webfunds nicht gestartet:", fehler);
-          await alsPerson(db, personId, (tx) => tx.update(dokument).set({ status: "fehlgeschlagen" }).where(eq(dokument.id, zeile.id)));
-          throw fehler;
-        }
       }
-      return zeile;
+      const [zeileNeu] = await tx
+        .insert(dokument)
+        .values({
+          personId,
+          ...spalten,
+          ...geprueft.lesart,
+          dateiname: neu.dateiname,
+          webadresse: neu.webadresse,
+          seitenzahl: geprueft.seitenzahl,
+          woerter: geprueft.woerter,
+          nichtVertraulichAm: new Date(),
+          nichtVertraulichFassung: neu.fassung,
+        })
+        .returning({ id: dokument.id });
+      if (!zeileNeu) throw new Error("Webfund nicht gespeichert");
+      return { id: zeileNeu.id, neu: true };
     });
-    if (!ergebnis) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    if (!zeile) return { fehler: "nicht_gefunden" };
+    if (zeile.neu) {
+      try {
+        await ablage.speichern(personId, zeile.id, neu.daten);
+        await warteschlange.einreihen({ dokumentId: zeile.id, personId });
+      } catch (fehler) {
+        console.error("Einlesen des Webfunds nicht gestartet:", fehler);
+        await alsPerson(db, personId, (tx) => tx.update(dokument).set({ status: "fehlgeschlagen" }).where(eq(dokument.id, zeile.id)));
+        throw fehler;
+      }
+    }
+    return { dokumentId: zeile.id, neu: zeile.neu };
+  });
+}
 
-    return c.json({ dokumentId: ergebnis.id }, ergebnis.neu ? 201 : 200);
+function ablehnen(c: Context, code: Extract<Angelegt, { fehler: unknown }>["fehler"]) {
+  return c.json<Fehler>({ code }, code === "nicht_gefunden" ? 404 : code === "zu_viele_seiten" ? 422 : 400);
+}
+
+const kodieren = (text: string) => new TextEncoder().encode(text);
+
+/**
+ * POST /api/sessions/:id/webfunde: ein Treffer aus dem Fenster in der Session, als Auszug.
+ * POST /api/evidenz/dokumente: eine Quelle mit ganzem Text, wo er frei zugänglich ist, oder ein Bericht (Ticket 708).
+ */
+export function webfundRouten({ abrufen, ...teile }: Teile & { abrufen: Webabruf }) {
+  const routen = new Hono<Angemeldet>();
+
+  routen.post("/evidenz/dokumente", async (c) => {
+    const { ziel, fund } = await eingabeLesen(c, evidenzHinzufuegenSchema);
+    let neu: Neu;
+    let umfang: Umfang = "ganz";
+    if (fund.art === "bericht") {
+      // Mit der Endung liest der Einleser die Überschriften des Berichts als Inhaltsverzeichnis.
+      const name = `${fund.titel}.md`;
+      neu = { pruefname: name, dateiname: name, daten: kodieren(berichtText(fund, new Date())), webadresse: null, fassung: BERICHT_FASSUNG };
+    } else {
+      const url = new URL(fund.url).toString();
+      const inhalt = await seiteLesen(url, abrufen);
+      const gemeinsam = { dateiname: fund.titel, webadresse: url, fassung: WEBFUND_FASSUNG };
+      if (typeof inhalt === "object" && inhalt.art === "pdf") {
+        neu = { ...gemeinsam, pruefname: "webfund.pdf", daten: inhalt.daten };
+      } else {
+        const ganz = typeof inhalt === "object" ? inhalt.text : null;
+        if (ganz === null) umfang = "auszug";
+        neu = { ...gemeinsam, pruefname: "webfund.txt", daten: kodieren(quelleText(fund, ganz, new Date())) };
+      }
+    }
+    const ergebnis = await anlegen(teile, c.var.personId, neu, (tx) => besitzerAus(tx, ziel));
+    if ("fehler" in ergebnis) return ablehnen(c, ergebnis.fehler);
+    return c.json<EvidenzDokument>({ dokumentId: ergebnis.dokumentId, umfang }, ergebnis.neu ? 201 : 200);
   });
 
   return routen;

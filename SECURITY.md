@@ -10,9 +10,7 @@ Turned is a prototype maintained by one person. There is no guaranteed response 
 
 ## What Turned is built for
 
-Turned is meant to run on your own computer. By default it only accepts connections from that computer.
-
-An institution can run it on a server for its people, see [docs/server.md](docs/server.md). There Turned is only reachable through a reverse proxy with HTTPS. Whoever runs the server can technically access all data. Do not put Turned on the internet in any other way without HTTPS.
+Turned is meant to run on your own computer. By default it only accepts connections from that computer. There is one exception: when you use "Photo from phone", a small upload page is reachable through Cloudflare until you quit Turned. It does not give access to your learning data, and the phone encrypts each photo before sending it. Do not put Turned itself on the internet.
 
 ## Updates of the desktop app
 

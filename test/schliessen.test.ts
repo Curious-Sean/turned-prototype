@@ -1,7 +1,6 @@
-import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { authErstellen } from "../src/server/auth";
+import { poolOeffnen } from "../src/server/db/pool";
 import { datenbankVerbinden } from "../src/server/db/client";
 import { kontoAnlegen } from "../src/server/konto";
 import type { Verbindungen } from "../src/server/db/rollen";
@@ -61,21 +60,17 @@ describe("schliessen", () => {
     expect(offenNachSchliessen).toEqual(Array<number>(RUNDEN).fill(0));
   });
 
-  test("die Verbindungen von Better Auth sind zu, sobald schliessen fertig ist", async () => {
+  test("die Verbindungen für die Konten sind zu, sobald schliessen fertig ist", async () => {
     const offenNachSchliessen: number[] = [];
     for (let runde = 0; runde < RUNDEN; runde++) {
-      const anmeldung = authErstellen(verbindungen.auth, {
-        secret: "test-geheimnis-mindestens-32-zeichen-lang",
-        baseURL: "http://localhost:3000",
-        vertrauteUrspruenge: [],
-      });
+      const personen = poolOeffnen(verbindungen.auth);
       await Promise.all(
         [1, 2, 3].map((nummer) =>
-          kontoAnlegen(anmeldung.auth, { benutzername: `p${String(runde)}n${String(nummer)}`, startpasswort: `start-${randomUUID()}` }),
+          kontoAnlegen(personen.pool, `p${String(runde)}n${String(nummer)}`),
         ),
       );
 
-      await anmeldung.schliessen();
+      await personen.schliessen();
 
       offenNachSchliessen.push(await offeneVerbindungen());
     }

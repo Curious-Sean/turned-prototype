@@ -11,8 +11,7 @@ You need Windows 10 or 11 on a 64-bit computer with an Intel or AMD processor an
 3. **Choose the folder.** The suggested folder is fine for almost everyone. If you choose another one, Turned creates its own folder `Turned` in it. Your documents and learning progress do not go there, see [Your data](#your-data). You can also untick the desktop icon. "Cancel" closes the window and changes nothing. Turned installs for your Windows account only and never asks for administrator rights.
 4. **Click "Install" and wait.** You cannot cancel from here on. At the end, click "Finish". Turned opens if you leave the tick.
 5. **If a message about "Visual C++ Redistributable" appears:** This is a component from Microsoft that Turned's database needs. Many computers already have it. Click "Download from Microsoft", install the file and start Turned again. This installation asks for administrator rights.
-6. **Create your account.** Type a username. Turned shows a starter password once. Copy it, click "Continue to sign-in", sign in with it and choose your own password.
-7. **Connect a language model.** Turny needs one to answer. See [Connecting a language model](language-model.md). The sign-in at OpenAI opens in your normal browser. Return to Turned afterwards. For a Claude subscription, see [Claude Code](#claude-code).
+6. **Connect a language model.** Turny needs one to answer. See [Connecting a language model](language-model.md). The sign-in at OpenAI opens in your normal browser. Return to Turned afterwards. For a Claude subscription, see [Claude Code](#claude-code).
 
 The first start takes longer because Turned sets up its database. If Windows asks whether Turned may use the network, you can decline: Turned only accepts connections from this computer.
 
@@ -50,7 +49,7 @@ Everything is in one folder: `%LOCALAPPDATA%\Turned`. In Turned, open it with "F
 
 | Name | Content |
 |---|---|
-| `datenbank` | Accounts, topics, learning progress |
+| `datenbank` | Topics, learning progress, settings |
 | `ablage` | Uploaded documents |
 | `turned.env` | Secrets. Without this file, neither the database nor stored API keys can be opened. |
 | `sicherungen` | Copies of the database that Turned makes before an update changes it. It keeps the last three. |
@@ -66,8 +65,6 @@ The folder is not encrypted. Anyone who can use your Windows account can read it
 
 ### Backing up
 
-Only an administrator of this Turned can back up, because a backup contains all accounts.
-
 1. Open "Settings", "Data", "Backup of all of Turned".
 2. Click "Choose folder", for example on a USB stick.
 3. Click "Back up now" and type a password twice, at least 12 characters. **Without this password the backup is useless.** Turned does not store it, and nobody can reset it.
@@ -82,11 +79,10 @@ The backup is one encrypted file, `Turned-Sicherung-<date>-<time>.turned-sicheru
 ### Restoring
 
 1. Install Turned on the new computer, in the same version as the backup or a newer one.
-2. In the window for the first account, click "Restore from backup". If you already have an account, use "Help", "Restore from backup …".
+2. Open Turned. In the menu bar, choose "Help", "Restore from backup …".
 3. Choose the file and type its password. Turned first checks the whole file. If something is wrong, nothing changes.
-4. Sign in with an account from the backup.
 
-The backup replaces all accounts and data. What was there before moves to a folder `vor-wiederherstellung-<date>-<time>` in the data folder.
+The backup replaces all data. What was there before moves to a folder `vor-wiederherstellung-<date>-<time>` in the data folder.
 
 A backup cannot move from Windows to a Mac. Turned says so before it changes anything.
 
@@ -96,7 +92,7 @@ Close Turned. Rename `datenbank` to `datenbank-alt`. Move the newest folder from
 
 ## New version
 
-Turned checks for a new version at startup and once a day, and downloads it. Then it asks "Update to version …?". Click "Update": Turned closes, installs the new version without further questions and opens again. If you click the question away, nothing happens, and Turned asks again the next time you start it. This works from version 0.5.0 on.
+Turned checks for a new version at startup and once a day, and downloads it. Then it asks "Update to version …?". Click "Update": Turned closes, a window shows the progress, and Turned opens again by itself. If you click the question away, nothing happens, and Turned asks again the next time you start it. This works from version 0.5.0 on.
 
 Open "Settings", "Help" to check yourself or to turn the automatic check off. Turned asks GitHub, which sees your IP address. Turned only accepts a version that the maintainer signed with a secret key. The key is not on GitHub, so someone who takes over the project's GitHub account cannot publish an update that Turned installs. Turned checks the signature first and then compares the checksum of the file. If the signature is missing or wrong, Turned downloads nothing and offers nothing. A check by hand then tells you so.
 
@@ -106,19 +102,15 @@ This protection has limits. Version 0.5.0 does not check signatures yet, so it s
 
 You see your version under "Settings", "Help".
 
-## Forgotten password
-
-Open "Help" in the menu bar of the window, then "Forgotten password". Enter your username, and Turned shows a new starter password. Your documents and learning progress stay.
-
 ## Uninstalling
 
-Use "Apps" in the Windows settings. Turned asks whether to delete your study data as well. "No" is selected: your data stays in `%LOCALAPPDATA%\Turned`, and you continue there if you install Turned again. "Yes" deletes this folder with all accounts, documents, learning progress and backups, and Claude Code if Turned downloaded it. You cannot undo this.
+Use "Apps" in the Windows settings. Turned asks whether to delete your study data as well. "No" is selected: your data stays in `%LOCALAPPDATA%\Turned`, and you continue there if you install Turned again. "Yes" deletes this folder with all documents, learning progress and backups, and Claude Code if Turned downloaded it. You cannot undo this.
 
 Uninstalling also removes the study reminder from Task Scheduler. In the program folder it deletes only what Turned put there. A copy of the installation file stays in `%LOCALAPPDATA%\turned-updater`. You can delete that folder.
 
 ## Limits
 
-- "Photo from phone" does not work, because the phone cannot reach this computer.
+- "Photo from phone" uses a small program by Cloudflare that comes with Turned. The connection starts with the first QR code and stays open until you quit Turned. The first QR code can take a few minutes to appear. It does not work if a network blocks the outgoing port 7844. Cloudflare gives no guarantee for such connections.
 - Other people cannot use this installation from their computers.
 - Do not run Turned twice with the same data folder, for example from two computers through a synchronised folder.
 

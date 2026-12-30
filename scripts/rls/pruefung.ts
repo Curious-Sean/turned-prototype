@@ -3,7 +3,6 @@ import { rmSync } from "node:fs";
 import pg from "pg";
 import { z } from "zod";
 import { appErstellen } from "../../src/server/app";
-import { authErstellen } from "../../src/server/auth";
 import { entscheiderFest } from "../../src/server/entscheider";
 import { alsPerson, datenbankVerbinden } from "../../src/server/db/client";
 import { attrappeKlick, mitschrift, mitschriftBlock, nachricht, planaenderung, planErledigt, planungThema } from "../../src/server/db/schema";
@@ -17,11 +16,12 @@ import { warteschlangeSofort } from "../../src/server/dokumente/warteschlange";
 import { gatewayErstellen, kostenlimitAusDatenbank, verbrauchInDatenbank } from "../../src/server/gateway";
 import { katalogAus, kopieLesen } from "../../src/server/gateway/katalog";
 import { ROLLE, type Verbindungen } from "../../src/server/db/rollen";
+import { poolOeffnen } from "../../src/server/db/pool";
 import { kontoAnlegen } from "../../src/server/konto";
+import { MERKMAL_KOPF } from "../../src/server/zugang";
 import { eigenerSchluesselErstellen } from "../../src/server/eigener-schluessel";
 import { dienstschluesselErstellen } from "../../src/server/dienstschluessel";
 import { wiedergabe } from "../aufnahme";
-import { cookieAus } from "../http";
 import { testordnerAnlegen } from "../testablage";
 
 /**
@@ -37,14 +37,14 @@ import { testordnerAnlegen } from "../testablage";
  *    ein Thema mit einem Termin, ein Ordner, "Dein Hintergrund", ein hochgeladenes, eingelesenes PDF
  *    mit einer Markierung, ein Dokument einer Session ohne Thema, eines unter "Nicht zugeordnet", eine eigene Notiz, ein Todo,
  *    ein Bild darin, die Abschnitte mit Embeddings aus einer Attrappe von Cohere, ein Klick auf eine Attrappe, eine aktive Minute, ein Vorbild, eine Einladung für
- *    einen Freund, eine Challenge, ein eigener API-Schlüssel, ein eigener Jev-Schlüssel, ein bearbeiteter Plan der Lernziele und die Lernhandlung jeder Eingabe im Schritt.
+ *    einen Freund, eine Challenge, ein eigener API-Schlüssel, ein eigener Schlüssel für einen Dienst, ein bearbeiteter Plan der Lernziele und die Lernhandlung jeder Eingabe im Schritt.
  *    Als turned_app sieht, ändert und schreibt Person A keine Zeile von Person B, und ohne Person sieht sie nichts.
  * 2b. Funktionen mit SECURITY DEFINER (Ticket 39) gehen an der Row-Level Security vorbei. Jede hat einen festen search_path,
  *    und PUBLIC darf sie nicht ausführen, nur Rollen mit ausdrücklichem Recht.
- * 4. Administrator: `modellwahl` hat RLS an und erzwungen. Als turned_app schreibt und ändert dort nur eine Person mit
- *    der Rolle Administrator, ohne Person niemand. turned_app kann `person.administrator` weder setzen noch ändern.
+ * 4. Verwaltung (Ticket 696): turned_app hat kein Recht auf `modellwahl` und `anbieterschluessel` und kann
+ *    `person.administrator` weder setzen noch ändern.
  * 5. Meldungen (Ticket 72): `meldung` hat RLS an und erzwungen. Als turned_app schreibt jede Person eine Meldung, ohne
- *    Person niemand. Lesen darf nur der Administrator, ändern und löschen niemand.
+ *    Person niemand. Lesen, ändern und löschen kann niemand.
  *
  * Die Prüfung schreibt Testdaten in die Datenbank. Nur gegen eine Test-Datenbank laufen lassen.
  */
@@ -55,12 +55,12 @@ export async function rlsPruefen(adminUrl: string, verbindungen: Verbindungen): 
   try {
     await rollenPruefen(admin, probleme);
     await loginBenutzerPruefen(verbindungen.app, "App", probleme);
-    await loginBenutzerPruefen(verbindungen.auth, "Better Auth", probleme);
+    await loginBenutzerPruefen(verbindungen.auth, "das Konto", probleme);
     const tabellen = await personTabellen(admin);
     await aufbauPruefen(admin, tabellen, probleme);
     await definerPruefen(admin, probleme);
     const [a, b] = await testdatenAnlegen(verbindungen);
-    // Ticket 466: Schreiben darf hier nur ein Administrator, die zwei Personen sind keine. Darum legt der Verwalter die Zeilen an.
+    // Ticket 466: Die Zeile entsteht sonst nur, wenn Turned auf dem eigenen Computer läuft.
     await admin.query("INSERT INTO claude_code_zugang (person_id, modell_gut, modell_guenstig) VALUES ($1, 'opus', 'haiku'), ($2, 'opus', 'haiku')", [a, b]);
     // Ticket 584: Die Zeile entsteht sonst nur nach einer Anmeldung bei OpenAI.
     await admin.query(
@@ -72,7 +72,7 @@ export async function rlsPruefen(adminUrl: string, verbindungen: Verbindungen): 
       [a, b],
     );
     await verhaltenPruefen(admin, verbindungen.app, tabellen, a, b, probleme);
-    await administratorPruefen(admin, verbindungen.app, a, probleme);
+    await verwaltungPruefen(admin, probleme);
     await meldungPruefen(admin, verbindungen.app, a, probleme);
   } finally {
     await admin.end();
@@ -189,12 +189,10 @@ async function personTabellen(admin: pg.Client): Promise<PersonTabelle[]> {
 /**
  * Tabellen, die turned_app ohne `person_id` lesen und schreiben darf, weil sie keine Daten über Personen enthalten.
  * Jeder Eintrag braucht einen Grund. `modellkatalog`: Preise und Fähigkeiten der Modelle von models.dev (Ticket 56).
- * `modellwahl`: die Wahl des Administrators (Ticket 50). `anbieterschluessel`: die Schlüssel von turned, verschlüsselt
- * (Ticket 70). Wer dort schreibt, prüft `administratorPruefen`.
- * `meldung`: Meldungen aus dem Feedback-Fenster, mit Absicht ohne Bezug zur Person (Ticket 72). Wer sie liest, prüft
+ * `meldung`: Meldungen aus dem Feedback-Fenster, mit Absicht ohne Bezug zur Person (Ticket 72). Die Rechte prüft
  * `meldungPruefen`. `meldung_anhang`: die Datei zu einer Meldung (Ticket 357), ebenso ohne Bezug zur Person.
  */
-const OHNE_PERSONENBEZUG = ["modellkatalog", "modellwahl", "anbieterschluessel", "meldung", "meldung_anhang"];
+const OHNE_PERSONENBEZUG = ["modellkatalog", "meldung", "meldung_anhang"];
 
 async function aufbauPruefen(admin: pg.Client, tabellen: PersonTabelle[], probleme: string[]): Promise<void> {
   for (const t of tabellen) {
@@ -247,12 +245,8 @@ async function definerPruefen(admin: pg.Client, probleme: string[]): Promise<voi
 async function testdatenAnlegen(verbindungen: Verbindungen): Promise<[string, string]> {
   const db = datenbankVerbinden(verbindungen.app);
   const ursprung = "http://localhost:3000";
-  const anmeldung = authErstellen(verbindungen.auth, {
-    secret: randomUUID() + randomUUID(),
-    baseURL: ursprung,
-    vertrauteUrspruenge: [],
-  });
-  const auth = anmeldung.auth;
+  const merkmal = randomUUID();
+  const personen = poolOeffnen(verbindungen.auth);
   // Turny und das günstige Modell antworten aus Aufnahmen, nicht über die echte API. Pro Person erst die
   // Beschreibung der Seite mit eigenem Bild beim Upload, dann der Plan der Session, zuletzt drei Turns im ersten Schritt bis
   // zur Lernzielfrage. Sie fällt hier zweimal durch die Prüfung, weil ihre Fundstellen nicht zum Material passen. Danach
@@ -276,7 +270,7 @@ async function testdatenAnlegen(verbindungen: Verbindungen): Promise<[string, st
     "mitschrift-erklaerung.sse",
   ];
   const api = wiedergabe([...proPerson, ...proPerson]);
-  const kostenlimit = kostenlimitAusDatenbank(db, { startwert: 1000, zeitzone: "Europe/Zurich" });
+  const kostenlimit = kostenlimitAusDatenbank(db, { zeitzone: "Europe/Zurich" });
   const gateway = gatewayErstellen({
     anbieter: "anthropic",
     modell: "claude-opus-5-5",
@@ -290,7 +284,7 @@ async function testdatenAnlegen(verbindungen: Verbindungen): Promise<[string, st
   const ablageOrdner = testordnerAnlegen("turned-rls-ablage-");
   const ablage = ablageImOrdner(ablageOrdner);
   // Embeddings von der Attrappe statt von Cohere (Ticket 30). Sie füllen abschnitt.
-  const bedeutung = cohereErstellen({ schluessel: "nur-fuer-pruefung", fetch: cohereAttrappe().fetch });
+  const bedeutung = cohereErstellen({ schluessel: () => Promise.resolve("nur-fuer-pruefung"), fetch: cohereAttrappe().fetch });
   const warteschlange = warteschlangeSofort(einleserErstellen({ db, ablage, guenstig: gateway, bedeutung }));
   // Der Entscheider ruft kein Modell. Er ordnet jede Eingabe als Antwort ein, so füllen die Turns auch lernhandlung.
   const entscheider = entscheiderFest({
@@ -304,7 +298,11 @@ async function testdatenAnlegen(verbindungen: Verbindungen): Promise<[string, st
   // Bei unklarem Treffer der Quellenprüfung entscheidet die Regel des Codes, auch sie ohne Modell (Ticket 123).
   const app = appErstellen({
     db,
-    auth,
+    personen: personen.pool,
+    merkmal,
+    // Der Cookie wählt die Person: Im Server gibt es nur eine, die Prüfung der Trennung braucht zwei.
+    konto: (kopf) => Promise.resolve(kopf.get("cookie")),
+    vertrauteUrspruenge: [ursprung],
     gateway,
     dokumente: { ablage, warteschlange },
     entscheider,
@@ -324,12 +322,10 @@ async function testdatenAnlegen(verbindungen: Verbindungen): Promise<[string, st
       katalog: katalogAus(kopieLesen()),
       pruefaufruf: () => Promise.resolve(),
     }),
-    // Tickets 202 und 203: ebenso für die Schlüssel für Jev und Deepgram.
+    // Tickets 202 und 203: ebenso für die Schlüssel für die Dienste.
     dienstschluessel: dienstschluesselErstellen({
       db,
       geheimnis: randomBytes(32).toString("hex"),
-      angeboten: { typesafe: true, deepgram: true, tavily: true, mistral: true, cohere: true },
-      vorgabe: () => Promise.resolve(true),
       pruefaufruf: () => Promise.resolve(),
     }),
   });
@@ -337,25 +333,16 @@ async function testdatenAnlegen(verbindungen: Verbindungen): Promise<[string, st
   try {
     for (let i = 0; i < 2; i++) {
       const benutzername = `rls_${randomUUID().slice(0, 8)}`;
-      const passwort = randomUUID();
-      const { personId } = await kontoAnlegen(auth, { benutzername, startpasswort: passwort });
-      const kopf = { origin: ursprung, "content-type": "application/json" };
-      const login = await app.request(`${ursprung}/api/auth/sign-in/username`, {
-        method: "POST",
-        headers: kopf,
-        body: JSON.stringify({ username: benutzername, password: passwort }),
-      });
-      const cookie = cookieAus(login);
-      const erster = await app.request(`${ursprung}/api/erster-login`, {
+      const { personId } = await kontoAnlegen(personen.pool, benutzername);
+      const cookie = personId;
+      const kopf = { origin: ursprung, "content-type": "application/json", [MERKMAL_KOPF]: merkmal };
+      const zustimmung = await app.request(`${ursprung}/api/zustimmungen`, {
         method: "POST",
         headers: { ...kopf, cookie },
-        body: JSON.stringify({
-          neuesPasswort: randomUUID(),
-          sprache: "de",
-          zustimmungen: { nutzungsbedingungen: true, datenschutz: true },
-        }),
+        body: JSON.stringify({ sprache: "de", arten: ["nutzungsbedingungen", "datenschutz"] }),
       });
-      if (erster.status !== 204) throw new Error(`Testdaten: erster Login gab ${String(erster.status)}`);
+      // 409 heisst: Person B sieht wegen einer defekten Regel die Zustimmungen von A. Das meldet verhaltenPruefen.
+      if (!zustimmung.ok && zustimmung.status !== 409) throw new Error(`Testdaten: Zustimmung gab ${String(zustimmung.status)}`);
       const neuesThema = await app.request(`${ursprung}/api/themen`, {
         method: "POST",
         headers: { ...kopf, cookie },
@@ -376,7 +363,7 @@ async function testdatenAnlegen(verbindungen: Verbindungen): Promise<[string, st
       formular.set("nichtVertraulich", "true");
       const upload = await app.request(`${ursprung}/api/themen/${themaId}/dokumente`, {
         method: "POST",
-        headers: { origin: ursprung, cookie },
+        headers: { origin: ursprung, cookie, [MERKMAL_KOPF]: merkmal },
         body: formular,
       });
       if (upload.status !== 201) throw new Error(`Testdaten: Upload gab ${String(upload.status)}`);
@@ -498,7 +485,7 @@ async function testdatenAnlegen(verbindungen: Verbindungen): Promise<[string, st
       // samt Updates, und mitschrift_automatisch an person.
       const gespraech = z
         .object({ nachrichten: z.array(z.object({ id: z.uuid(), rolle: z.string(), text: z.string() })) })
-        .parse(await (await app.request(`${ursprung}/api/sessions/${sessionId}/gespraech`, { headers: { cookie } })).json());
+        .parse(await (await app.request(`${ursprung}/api/sessions/${sessionId}/gespraech`, { headers: { cookie, [MERKMAL_KOPF]: merkmal } })).json());
       const erklaerung = gespraech.nachrichten.find((n) => n.rolle === "turny" && n.text.includes("Nachlast"));
       const eintragen = async () => {
         const eintrag = await app.request(`${ursprung}/api/sessions/${sessionId}/mitschrift/eintraege`, {
@@ -530,7 +517,7 @@ async function testdatenAnlegen(verbindungen: Verbindungen): Promise<[string, st
       ohneThema.set("nichtVertraulich", "true");
       const uploadOhneThema = await app.request(`${ursprung}/api/dokumente`, {
         method: "POST",
-        headers: { origin: ursprung, cookie },
+        headers: { origin: ursprung, cookie, [MERKMAL_KOPF]: merkmal },
         body: ohneThema,
       });
       if (uploadOhneThema.status !== 201) throw new Error(`Testdaten: Upload ohne Thema gab ${String(uploadOhneThema.status)}`);
@@ -581,7 +568,7 @@ async function testdatenAnlegen(verbindungen: Verbindungen): Promise<[string, st
       liegtNichtZugeordnet.set("nichtVertraulich", "true");
       const uploadLiegt = await app.request(`${ursprung}/api/dokumente`, {
         method: "POST",
-        headers: { origin: ursprung, cookie },
+        headers: { origin: ursprung, cookie, [MERKMAL_KOPF]: merkmal },
         body: liegtNichtZugeordnet,
       });
       if (uploadLiegt.status !== 201) throw new Error(`Testdaten: Upload unter Nicht zugeordnet gab ${String(uploadLiegt.status)}`);
@@ -621,7 +608,7 @@ async function testdatenAnlegen(verbindungen: Verbindungen): Promise<[string, st
       bildFormular.set("datei", new File([Buffer.from(png, "base64")], "bild.png", { type: "image/png" }));
       const bild = await app.request(`${ursprung}/api/notizen/${notizId}/bilder`, {
         method: "POST",
-        headers: { origin: ursprung, cookie },
+        headers: { origin: ursprung, cookie, [MERKMAL_KOPF]: merkmal },
         body: bildFormular,
       });
       if (bild.status !== 201) throw new Error(`Testdaten: Bild hochladen gab ${String(bild.status)}`);
@@ -631,7 +618,7 @@ async function testdatenAnlegen(verbindungen: Verbindungen): Promise<[string, st
       skizzeFormular.set("bild", new File([Buffer.from(png, "base64")], "skizze.png", { type: "image/png" }));
       const skizze = await app.request(`${ursprung}/api/skizzen`, {
         method: "POST",
-        headers: { origin: ursprung, cookie },
+        headers: { origin: ursprung, cookie, [MERKMAL_KOPF]: merkmal },
         body: skizzeFormular,
       });
       if (skizze.status !== 201) throw new Error(`Testdaten: Skizze anlegen gab ${String(skizze.status)}`);
@@ -673,7 +660,7 @@ async function testdatenAnlegen(verbindungen: Verbindungen): Promise<[string, st
       });
       const platz = await app.request(`${ursprung}/api/leiste/reihenfolge`, {
         method: "PUT",
-        headers: { cookie, origin: ursprung, "content-type": "application/json" },
+        headers: { ...kopf, cookie },
         body: JSON.stringify({ ids: [randomUUID()] }),
       });
       if (platz.status !== 204) throw new Error(`Testdaten: Reihenfolge setzen gab ${String(platz.status)}`);
@@ -686,10 +673,10 @@ async function testdatenAnlegen(verbindungen: Verbindungen): Promise<[string, st
       // Zurzeit gibt es keine Attrappe (Ticket 124). Der Klick auf die frühere Attrappe "Bedeutung" steht wie ein
       // bestehender Eintrag direkt in der Tabelle.
       await alsPerson(db, personId, (tx) => tx.insert(attrappeKlick).values({ personId, attrappe: "suche_bedeutung" }));
-      const aktiv = await app.request(`${ursprung}/api/aktivitaet`, { method: "POST", headers: { origin: ursprung, cookie } });
+      const aktiv = await app.request(`${ursprung}/api/aktivitaet`, { method: "POST", headers: { origin: ursprung, cookie, [MERKMAL_KOPF]: merkmal } });
       if (aktiv.status !== 204) throw new Error(`Testdaten: aktive Minute gab ${String(aktiv.status)}`);
       // Ticket 307: eine fertige Socke.
-      const socke = await app.request(`${ursprung}/api/strickstueck`, { method: "POST", headers: { origin: ursprung, cookie } });
+      const socke = await app.request(`${ursprung}/api/strickstueck`, { method: "POST", headers: { origin: ursprung, cookie, [MERKMAL_KOPF]: merkmal } });
       if (socke.status !== 204) throw new Error(`Testdaten: Socke gab ${String(socke.status)}`);
       // Ticket 385: ein Dreh am Glücksrad, er gibt die Socke aus.
       const dreh = await app.request(`${ursprung}/api/gluecksrad`, {
@@ -764,13 +751,13 @@ async function testdatenAnlegen(verbindungen: Verbindungen): Promise<[string, st
         body: JSON.stringify({ anbieter: "anthropic", gut: "claude-opus-5-5", guenstig: null, schluessel: `sk-${benutzername}` }),
       });
       if (schluessel.status !== 200) throw new Error(`Testdaten: Eigener Schlüssel gab ${String(schluessel.status)}`);
-      // Ticket 202: ein eigener Jev-Schlüssel.
-      const jev = await app.request(`${ursprung}/api/dienstschluessel/typesafe`, {
+      // Ticket 202: ein eigener Schlüssel für einen Dienst.
+      const tavily = await app.request(`${ursprung}/api/dienstschluessel/tavily`, {
         method: "PUT",
         headers: { ...kopf, cookie },
-        body: JSON.stringify({ schluessel: `ts-${benutzername}` }),
+        body: JSON.stringify({ schluessel: `tv-${benutzername}` }),
       });
-      if (jev.status !== 200) throw new Error(`Testdaten: Jev-Schlüssel gab ${String(jev.status)}`);
+      if (tavily.status !== 200) throw new Error(`Testdaten: Tavily-Schlüssel gab ${String(tavily.status)}`);
       // Ticket 203: ein eigener Deepgram-Schlüssel, eine zweite Zeile derselben Person in dienstschluessel.
       const deepgram = await app.request(`${ursprung}/api/dienstschluessel/deepgram`, {
         method: "PUT",
@@ -788,7 +775,7 @@ async function testdatenAnlegen(verbindungen: Verbindungen): Promise<[string, st
       ids.push(personId);
     }
   } finally {
-    await Promise.all([db.schliessen(), anmeldung.schliessen()]);
+    await Promise.all([db.schliessen(), personen.schliessen()]);
     rmSync(ablageOrdner, { recursive: true, force: true });
   }
   const [a, b] = ids;
@@ -910,106 +897,24 @@ async function ersteAenderbareSpalte(admin: pg.Client, tabelle: string): Promise
   return r?.spalte ?? null;
 }
 
-/**
- * Nur der Administrator schreibt in `modellwahl` (Ticket 50, Migration 0038), auch wenn der Webserver einen Fehler hat.
- * Person A hat keine Rolle. Die Prüfung gibt ihr die Rolle kurz als Superuser und nimmt sie danach wieder.
- */
-async function administratorPruefen(admin: pg.Client, appUrl: string, a: string, probleme: string[]): Promise<void> {
+/** Ticket 696: Die Tabellen der früheren Verwaltung liest nur noch der Umzug (umzug.ts), die Rolle Administrator vergibt niemand. */
+async function verwaltungPruefen(admin: pg.Client, probleme: string[]): Promise<void> {
   const [t] = await zeilen(
     admin,
-    z.object({ rlsan: z.boolean(), rlserzwungen: z.boolean(), spalte_aenderbar: z.boolean(), spalte_setzbar: z.boolean() }),
-    `SELECT c.relrowsecurity AS rlsan, c.relforcerowsecurity AS rlserzwungen,
-            has_column_privilege($1, 'person', 'administrator', 'UPDATE') AS spalte_aenderbar,
-            has_column_privilege($1, 'person', 'administrator', 'INSERT') AS spalte_setzbar
-     FROM pg_class c WHERE c.oid = 'modellwahl'::regclass`,
+    z.object({ wahl: z.boolean(), schluessel: z.boolean(), rolle: z.boolean() }),
+    `SELECT has_table_privilege($1, 'modellwahl', 'SELECT,INSERT,UPDATE,DELETE') AS wahl,
+            has_table_privilege($1, 'anbieterschluessel', 'SELECT,INSERT,UPDATE,DELETE') AS schluessel,
+            has_column_privilege($1, 'person', 'administrator', 'INSERT,UPDATE') AS rolle`,
     [ROLLE.app],
   );
-  if (!t?.rlsan) probleme.push("modellwahl: Row-Level Security ist nicht eingeschaltet");
-  if (!t?.rlserzwungen) probleme.push("modellwahl: Row-Level Security ist nicht erzwungen (FORCE fehlt)");
-  if (t?.spalte_aenderbar) probleme.push(`person.administrator: ${ROLLE.app} darf die Spalte ändern`);
-  if (t?.spalte_setzbar) probleme.push(`person.administrator: ${ROLLE.app} darf die Spalte beim Anlegen setzen`);
-
-  // Ticket 540: Sperre und Zeitpunkt des Zurücksetzens schreibt nur die Verwaltung über Better Auth.
-  const konto = await zeilen(
-    admin,
-    z.object({ spalte: z.string(), aenderbar: z.boolean() }),
-    `SELECT s AS spalte, has_column_privilege($1, 'person', s, 'UPDATE') OR has_column_privilege($1, 'person', s, 'INSERT') AS aenderbar
-     FROM unnest(ARRAY['gesperrt', 'passwort_zurueckgesetzt_am']) AS s`,
-    [ROLLE.app],
-  );
-  for (const { spalte, aenderbar } of konto) if (aenderbar) probleme.push(`person.${spalte}: ${ROLLE.app} darf die Spalte schreiben`);
-
-  const einfuegen = `INSERT INTO modellwahl (art, anbieter, modell) VALUES ('gut', 'anthropic', 'rls-pruefung')
-                     ON CONFLICT (art) DO UPDATE SET modell = excluded.modell`;
-  const app = new pg.Client({ connectionString: appUrl });
-  await app.connect();
-  // Eine gespeicherte Wahl, die Person A ändern wollen könnte.
-  await admin.query("INSERT INTO modellwahl (art, anbieter, modell) VALUES ('guenstig', 'anthropic', 'vorher') ON CONFLICT DO NOTHING");
-  try {
-    /** Führt `sql` als turned_app aus, mit `person` oder ohne Person, und verwirft alles danach. */
-    async function alsApp(person: string | null, sql: string): Promise<{ zeilen: number } | { fehler: unknown }> {
-      await app.query("BEGIN");
-      try {
-        if (person) await app.query("SELECT set_config('turned.person_id', $1, true)", [person]);
-        const res = await app.query(sql);
-        return { zeilen: res.rowCount ?? 0 };
-      } catch (fehler) {
-        return { fehler };
-      } finally {
-        await app.query("ROLLBACK");
-      }
-    }
-    function abgewiesen(r: { zeilen: number } | { fehler: unknown }, was: string, tabelle = "modellwahl"): void {
-      if (!("fehler" in r)) probleme.push(`${tabelle}: ${was}`);
-      else if (!istRechtefehler(r.fehler)) probleme.push(`${tabelle}: ${was} scheiterte nicht an der Row-Level Security (${String(r.fehler)})`);
-    }
-
-    abgewiesen(await alsApp(a, einfuegen), "Person ohne Rolle Administrator schreibt eine Wahl");
-    abgewiesen(await alsApp(null, einfuegen), "ohne Person schreibt turned_app eine Wahl");
-    const aendern = await alsApp(a, "UPDATE modellwahl SET modell = 'rls-pruefung'");
-    if ("fehler" in aendern) probleme.push(`modellwahl: Ändern scheiterte unerwartet (${String(aendern.fehler)})`);
-    else if (aendern.zeilen > 0) probleme.push("modellwahl: Person ohne Rolle Administrator ändert eine gespeicherte Wahl");
-    const lesen = await alsApp(null, "SELECT 1 FROM modellwahl");
-    if (!("zeilen" in lesen) || lesen.zeilen === 0) probleme.push("modellwahl: ohne Person liest turned_app die Wahl nicht");
-
-    // Ticket 70: dieselbe Regel für die Schlüssel von turned, dazu löschen.
-    await admin.query("INSERT INTO anbieterschluessel (anbieter, schluessel) VALUES ('mistral', 'rls-pruefung') ON CONFLICT DO NOTHING");
-    const schluesselEinfuegen = "INSERT INTO anbieterschluessel (anbieter, schluessel) VALUES ('google', 'rls-pruefung')";
-    abgewiesen(await alsApp(a, schluesselEinfuegen), "Person ohne Rolle Administrator schreibt einen Schlüssel", "anbieterschluessel");
-    abgewiesen(await alsApp(null, schluesselEinfuegen), "ohne Person schreibt turned_app einen Schlüssel", "anbieterschluessel");
-    for (const [was, sql] of [
-      ["ändert", "UPDATE anbieterschluessel SET schluessel = 'x'"],
-      ["löscht", "DELETE FROM anbieterschluessel"],
-    ] as const) {
-      const r = await alsApp(a, sql);
-      if ("fehler" in r) probleme.push(`anbieterschluessel: ${was} scheiterte unerwartet (${String(r.fehler)})`);
-      else if (r.zeilen > 0) probleme.push(`anbieterschluessel: Person ohne Rolle Administrator ${was} einen Schlüssel`);
-    }
-
-    const claudeCode = await alsApp(a, "INSERT INTO claude_code_zugang (person_id, modell_gut, modell_guenstig) VALUES (aktuelle_person(), 'opus', 'haiku')");
-    if (!("fehler" in claudeCode) || !istRechtefehler(claudeCode.fehler)) {
-      probleme.push("claude_code_zugang: Person ohne Rolle Administrator schaltet Claude Code ein");
-    }
-
-    await admin.query("UPDATE person SET administrator = true WHERE id = $1", [a]);
-    try {
-      const alsAdministrator = await alsApp(a, einfuegen);
-      if ("fehler" in alsAdministrator) {
-        probleme.push(`modellwahl: Der Administrator kann keine Wahl speichern (${String(alsAdministrator.fehler)})`);
-      }
-    } finally {
-      await admin.query("UPDATE person SET administrator = false WHERE id = $1", [a]);
-    }
-  } finally {
-    await admin.query("DELETE FROM modellwahl WHERE modell = 'vorher'");
-    await admin.query("DELETE FROM anbieterschluessel WHERE schluessel = 'rls-pruefung'");
-    await app.end();
-  }
+  if (t?.wahl !== false) probleme.push(`modellwahl: ${ROLLE.app} hat Rechte`);
+  if (t?.schluessel !== false) probleme.push(`anbieterschluessel: ${ROLLE.app} hat Rechte`);
+  if (t?.rolle !== false) probleme.push(`person.administrator: ${ROLLE.app} darf die Spalte schreiben`);
 }
 
 /**
- * Ticket 72: Jede Person schreibt eine Meldung, nur der Administrator liest sie, niemand ändert sie, löschen darf nur der Administrator (Ticket 367), auch
- * wenn der Webserver einen Fehler hat. Person A hat keine Rolle. Die Prüfung gibt ihr die Rolle kurz als Superuser.
+ * Ticket 72: Jede Person schreibt eine Meldung. Lesen, ändern und löschen kann sie niemand, auch wenn der Webserver einen
+ * Fehler hat (Ticket 696).
  */
 async function meldungPruefen(admin: pg.Client, appUrl: string, a: string, probleme: string[]): Promise<void> {
   // Ticket 357: Für den Anhang einer Meldung gilt dasselbe.
@@ -1025,7 +930,7 @@ async function meldungPruefen(admin: pg.Client, appUrl: string, a: string, probl
     if (!t?.rlsan) probleme.push(`${tabelle}: Row-Level Security ist nicht eingeschaltet`);
     if (!t?.rlserzwungen) probleme.push(`${tabelle}: Row-Level Security ist nicht erzwungen (FORCE fehlt)`);
     if (t?.aendern) probleme.push(`${tabelle}: ${ROLLE.app} darf Meldungen ändern`);
-    // Ticket 367: Nur `meldung` hat DELETE, und nur der Administrator löscht über die Policy. Anhänge gehen per Fremdschlüssel mit.
+    // `meldung` hat DELETE noch als Recht, aber keine Regel dafür. Anhänge gehen per Fremdschlüssel mit.
     if (t?.loeschen && tabelle === "meldung_anhang") probleme.push(`${tabelle}: ${ROLLE.app} darf Anhänge löschen`);
   }
 
@@ -1055,22 +960,12 @@ async function meldungPruefen(admin: pg.Client, appUrl: string, a: string, probl
     if (!("fehler" in ohne)) probleme.push("meldung: ohne Person schreibt turned_app eine Meldung");
     else if (!istRechtefehler(ohne.fehler)) probleme.push(`meldung: Schreiben ohne Person scheiterte nicht an der Row-Level Security (${String(ohne.fehler)})`);
     const liest = await alsApp(a, lesen);
-    if (!("zeilen" in liest) || liest.zeilen > 0) probleme.push("meldung: Person ohne Rolle Administrator liest Meldungen");
+    if (!("zeilen" in liest) || liest.zeilen > 0) probleme.push("meldung: Eine Person liest Meldungen");
     const anhangLiest = await alsApp(a, "SELECT 1 FROM meldung_anhang");
-    if (!("zeilen" in anhangLiest) || anhangLiest.zeilen > 0) probleme.push("meldung_anhang: Person ohne Rolle Administrator liest Anhänge");
+    if (!("zeilen" in anhangLiest) || anhangLiest.zeilen > 0) probleme.push("meldung_anhang: Eine Person liest Anhänge");
 
     const loeschtPerson = await alsApp(a, "DELETE FROM meldung");
-    if (!("zeilen" in loeschtPerson) || loeschtPerson.zeilen > 0) probleme.push("meldung: Person ohne Rolle Administrator löscht Meldungen");
-
-    await admin.query("UPDATE person SET administrator = true WHERE id = $1", [a]);
-    try {
-      const loeschtAdministrator = await alsApp(a, "DELETE FROM meldung");
-      if (!("zeilen" in loeschtAdministrator) || loeschtAdministrator.zeilen === 0) probleme.push("meldung: Der Administrator löscht keine Meldung");
-      const alsAdministrator = await alsApp(a, lesen);
-      if (!("zeilen" in alsAdministrator) || alsAdministrator.zeilen === 0) probleme.push("meldung: Der Administrator liest keine Meldung");
-    } finally {
-      await admin.query("UPDATE person SET administrator = false WHERE id = $1", [a]);
-    }
+    if (!("zeilen" in loeschtPerson) || loeschtPerson.zeilen > 0) probleme.push("meldung: Eine Person löscht Meldungen");
   } finally {
     await admin.query("DELETE FROM meldung WHERE haekchen_fassung = 'rls'");
     await app.end();

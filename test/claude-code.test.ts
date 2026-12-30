@@ -3,11 +3,9 @@ import path from "node:path";
 import pg from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { z } from "zod";
-import { gatewayErstellen, verbrauchLesen, type Auftrag, type Verbrauch } from "../src/server/gateway";
-import { claudeCodeDesktopErstellen } from "../src/server/claude-code-desktop";
+import { gatewayErstellen, verbrauchLesen, ZuVieleSuchen, type Auftrag, type Verbrauch } from "../src/server/gateway";
 import { cliSuchen, MINDESTVERSION, neuGenug, orte, versionLesen } from "../src/server/gateway/claude-code-cli";
-import { administratorMachen } from "../src/server/konto";
-import { fehlerSchema, modellzugangSchema } from "../src/shared/schemas";
+import { modellzugangSchema } from "../src/shared/schemas";
 import { testordnerAnlegen } from "../scripts/testablage";
 import { personAnmelden, umgebungErstellen, type Umgebung } from "./umgebung";
 
@@ -125,6 +123,25 @@ describe("Gateway über Claude Code", () => {
     await vi.waitFor(() => { expect(existsSync(aufruf?.ordner ?? "")).toBe(false); });
   });
 
+  // Ticket 708, ADR 0017: Der Test darüber hält fest, dass jeder andere Aufruf ohne eingebaute Werkzeuge läuft.
+  test("nur ein Auftrag mit Websuche bekommt Websuche und Seitenabruf, sonst kein eingebautes Werkzeug", async () => {
+    verbrauch.length = 0;
+
+    const antwort = await gateway.geformt(auftrag("SUCHE 8x Digoxin", { websuche: { hoechstens: 8 } }), z.object({ zahl: z.number() }));
+
+    expect(antwort).toEqual({ zahl: 42 });
+    const [aufruf] = aufrufe();
+    expect(aufruf?.argv[aufruf.argv.indexOf("--tools") + 1]).toBe("WebSearch,WebFetch");
+    expect(aufruf?.argv[aufruf.argv.indexOf("--allowedTools") + 1]).toBe("mcp__turned__antwort_abgeben,WebSearch,WebFetch");
+    // Alle zehn Nachrichten des Laufs zählen in einem Aufruf.
+    expect(verbrauch).toMatchObject([{ eingabeTokens: 1420, ausgabeTokens: 70, kostenDollar: null }]);
+  });
+
+  test("nach der letzten erlaubten Suche endet der Aufruf", async () => {
+    await expect(gateway.geformt(auftrag("SUCHE 9x Digoxin", { websuche: { hoechstens: 8 } }), z.object({ zahl: z.number() }))).rejects.toThrow(ZuVieleSuchen);
+    expect(aufrufe()).toHaveLength(1);
+  });
+
   test("führt die Suche in turned aus und gibt das Ergebnis im Protokoll zurück", async () => {
     const gesucht: string[] = [];
 
@@ -199,18 +216,20 @@ describe("Einstellungen", () => {
   const lesen = async (antwort: Response) => modellzugangSchema.parse(await antwort.json());
   const wahl = { gut: "opus", guenstig: "haiku" };
 
-  test("ohne die Rolle Administrator gibt es Claude Code nicht", async () => {
-    const cookie = await personAnmelden(u, "ohne");
-
-    expect((await lesen(await u.anfrage("/api/modellzugang", { cookie }))).claudeCode).toBeNull();
-    const antwort = await u.anfrage("/api/modellzugang/claude-code", { cookie, methode: "PUT", body: wahl });
-    expect(antwort.status).toBe(403);
-    expect(fehlerSchema.parse(await antwort.json()).code).toBe("kein_administrator");
+  test("läuft Turned nicht lokal, gibt es Claude Code nicht: Sonst liefe es über das Abo dessen, der den Server betreibt (Ticket 693)", async () => {
+    const fern = await umgebungErstellen([], undefined, { claudeCode: () => cliSuchen([programm]), claudeCodeNutzbar: false });
+    try {
+      const cookie = await personAnmelden(fern, "ohne");
+      expect((await lesen(await fern.anfrage("/api/modellzugang", { cookie }))).claudeCode).toBeNull();
+      expect((await fern.anfrage("/api/modellzugang/claude-code", { cookie, methode: "PUT", body: wahl })).ok).toBe(false);
+      expect((await lesen(await fern.anfrage("/api/modellzugang", { cookie }))).stand).toEqual({ modus: "turned" });
+    } finally {
+      await fern.schliessen();
+    }
   });
 
   test("beim Start aus, nach dem Einschalten läuft Turny darüber, nach dem Ausschalten nicht mehr", async () => {
     const cookie = await personAnmelden(u, "ada");
-    await administratorMachen(u.auth, "ada");
     const vorher = await lesen(await u.anfrage("/api/modellzugang", { cookie }));
     expect(vorher).toMatchObject({ stand: { modus: "turned" }, claudeCode: { stand: "bereit", version: "2.1.352" } });
 
@@ -224,23 +243,5 @@ describe("Einstellungen", () => {
 
     const aus = await lesen(await u.anfrage("/api/modellzugang/claude-code", { cookie, methode: "DELETE" }));
     expect(aus.stand).toEqual({ modus: "turned" });
-  });
-
-  // Ticket 684: In der Desktop-App betreibt und nutzt dieselbe Person Turned, dort darf jedes Konto.
-  test("in der Desktop-App schaltet auch ein Konto ohne die Rolle Administrator Claude Code ein", async () => {
-    const desktop = claudeCodeDesktopErstellen({ ordner: path.join(ordner, "desktop"), kandidaten: () => [] });
-    if (!desktop) throw new Error("Für dieses System gibt es keine Desktop-App");
-    const app = await umgebungErstellen([], undefined, { claudeCode: () => cliSuchen([programm]), claudeCodeDesktop: desktop });
-    try {
-      const cookie = await personAnmelden(app, "bea");
-      const an = await lesen(await app.anfrage("/api/modellzugang/claude-code", { cookie, methode: "PUT", body: wahl }));
-      expect(an.stand).toEqual({ modus: "claudeCode", ...wahl });
-
-      const personId = await personIdVon(app, "bea");
-      const text = await app.gateway.antworten({ personId, zweck: "gespraech", regeln: "R", rahmen: "", verlauf: [{ rolle: "person", text: "Hallo" }] }, () => Promise.resolve());
-      expect(text).toBe("Hallo zusammen");
-    } finally {
-      await app.schliessen();
-    }
   });
 });

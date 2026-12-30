@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "vitest";
 import type { Einordnung } from "../src/server/entscheider";
 import { versucheLesen } from "../src/server/versuch";
 import { gespraechSchema, ichSchema, lernzielListeSchema, sessionSchema, type Gespraech, type SchrittEingabe } from "../src/shared/schemas";
-import { ANTWORT_MIT_BEGRUENDUNG, alleEreignisse, hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung, ueberspringenLesen } from "./umgebung";
+import { idAus, ANTWORT_MIT_BEGRUENDUNG, alleEreignisse, hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung, ueberspringenLesen } from "./umgebung";
 
 // Feinfrage und Reaktion nach der Grobfrage, Ticket 110. Siehe 03-lernablauf.md, "Abweichung". Die Messages-API ist
 // durch Aufnahmen ersetzt, der Entscheider durch eine feste Einordnung.
@@ -184,8 +184,7 @@ test("eine leichtere Frage ersetzt die offene Lernzielfrage und wird bewertet, d
 
   // Die Antwort gilt der leichteren Frage und wird an ihren Bewertungspunkten bewertet.
   await eingeben(u, cookie, id, { text: "Die Nachlast, das Herz pumpt gegen weniger Druck.", sicherheit: 70 });
-  const sitzung = await u.auth.api.getSession({ headers: new Headers({ cookie }) });
-  const personId = sitzung?.user.id ?? "";
+  const personId = idAus(cookie);
   const versuche = await versucheLesen(u.db, personId, id);
   expect(versuche.map((v) => [v.art, v.frage, v.beantwortet])).toEqual([
     ["vermutung", expect.any(String), true],
@@ -221,8 +220,7 @@ test("Ticket 612: Müde stellt Turny ohne Grobfrage eine leichtere Frage, die Ei
   expect(ersetzt.grobfragen).toEqual([]);
 
   await eingeben(u, cookie, id, { text: "Die Nachlast, das Herz pumpt gegen weniger Druck.", sicherheit: 70 });
-  const sitzung = await u.auth.api.getSession({ headers: new Headers({ cookie }) });
-  const versuche = await versucheLesen(u.db, sitzung?.user.id ?? "", id);
+  const versuche = await versucheLesen(u.db, idAus(cookie), id);
   expect(versuche.map((v) => [v.art, v.frage, v.ergebnis])).toEqual([
     ["vermutung", expect.any(String), null],
     ["lernzielfrage", "Was senken ACE-Hemmer?", "richtig"],
@@ -253,8 +251,7 @@ test("das Kreuz an der Grobfrage verwirft sie, und die auslösende Eingabe wird 
   expect(nachher.grobfragen).toEqual([]);
   expect(nachher.nachrichten.filter((n) => n.text === antwort)).toHaveLength(1);
   expect(nachher.bewertungen).toHaveLength(1);
-  const sitzung = await u.auth.api.getSession({ headers: new Headers({ cookie }) });
-  const versuche = await versucheLesen(u.db, sitzung?.user.id ?? "", id);
+  const versuche = await versucheLesen(u.db, idAus(cookie), id);
   expect(versuche.at(-1)).toMatchObject({ art: "lernzielfrage", antwort, beantwortet: true, ergebnis: "richtig" });
 
   // Ein zweites Kreuz findet keine wartende Grobfrage mehr.

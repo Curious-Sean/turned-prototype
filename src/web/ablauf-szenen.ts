@@ -55,8 +55,9 @@ const OBEN_LINKS: Rechteck = [0, 0, 480, 230];
 
 const SZENEN: Record<AblaufId, (f: Werkzeug) => void> = {
   pruefung(f) {
-    const { stelle, w } = f;
+    const { stelle, anteil, w } = f;
     const { wunsch, szene } = regie(f);
+    const hochladen = anteil(stelle("nt-material", "dialog"), 0, 0.4, 1, 1);
     wunsch("Ich habe ein Skript und in drei Wochen eine Prüfung.", "I have lecture notes and an exam in three weeks.");
     szene("Klick auf das Plus und dann auf „Neues Thema“. Ein Thema ist dein ganzes Fach oder Kapitel.", "Click the plus, then “New topic”. A topic is your whole subject or chapter.", "neu", [{ ort: OBEN_LINKS, klick: stelle("neu", "thema") }], { ganz: true });
     szene("Gib dem Thema einen Namen und trag den Tag der Prüfung ein.", "Give the topic a name and enter the day of the exam.", "nt-thema", [
@@ -68,8 +69,8 @@ const SZENEN: Record<AblaufId, (f: Werkzeug) => void> = {
       { ort: stelle("nt-rahmen", "dialog"), klick: stelle("nt-rahmen", "weiter") },
     ]);
     szene("Dann lädst du dein Skript hoch und bestätigst, dass es nicht vertraulich ist.", "Then you upload your notes and confirm that they are not confidential.", "nt-material", [
-      { ort: stelle("nt-material", "dialog"), rahmen: stelle("nt-material", "haken"), eng: [325, 320, 400, 230] },
-      { ort: stelle("nt-material", "dialog"), klick: stelle("nt-material", "weiter") },
+      { ort: hochladen, rahmen: stelle("nt-material", "haken"), eng: [325, 490, 400, 230] },
+      { ort: hochladen, klick: stelle("nt-material", "weiter") },
     ]);
     szene("Drück auf „Turny schlägt Lernziele vor“. Turny liest das Skript und nennt, was du am Ende können sollst.", "Press “Turny suggests goals”. Turny reads the notes and lists what you should be able to do in the end.", "nt-lernziele", [{ ort: stelle("nt-lernziele", "dialog"), rahmen: stelle("nt-lernziele", "ziele") }]);
     szene("Wähl ab, was nicht passt, oder schreib eigene dazu. Dann legst du das Thema an.", "Untick what does not fit, or add your own. Then you create the topic.", "nt-lernziele", [
@@ -153,9 +154,9 @@ const SZENEN: Record<AblaufId, (f: Werkzeug) => void> = {
     const obere: Rechteck = [treffer[0], 0, treffer[2], treffer[1] + treffer[3]];
     wunsch("Ich habe zehn Minuten im Zug.", "I have ten minutes on the train.");
     szene("Klick auf der Übersicht, deiner Startseite, ins Suchfeld.", "On the overview, your home page, click the search field.", "uebersicht", [{ ort: [0, 48, 900, 260], klick: stelle("uebersicht", "suchfeld") }], { ganz: true });
-    szene("Schreib in eigenen Worten, worauf du Lust hast: „etwas Kurzes zum Dampf im Ofen“.", "Write in your own words what you feel like: “something short about steam in the oven”.", "suche-uebersicht", [{ ort: obere, rahmen: stelle("suche-uebersicht", "feld") }]);
-    szene("Turned schlägt vor, was dazu passt und was du noch üben solltest.", "Turned suggests what fits and what you should still practise.", "suche-uebersicht", [{ ort: obere, rahmen: treffer }]);
-    szene("Ein Kartendeck passt in zehn Minuten. Es enthält die Fragen einer Lernrunde. Klick darauf.", "A card deck fits into ten minutes. It holds the questions from one round of studying. Click it.", "suche-uebersicht", [{ ort: obere, klick: stelle("suche-uebersicht", "erster") }]);
+    szene("Schreib ein Stichwort zu dem, was du lernen willst: „Dampf im Ofen“.", "Type a keyword for what you want to study: “steam in the oven”.", "suche-uebersicht", [{ ort: obere, rahmen: stelle("suche-uebersicht", "feld") }]);
+    szene("Turned zeigt die Sessions und Kartendecks, die dazu passen.", "Turned shows the sessions and card decks that match.", "suche-uebersicht", [{ ort: obere, rahmen: treffer }]);
+    szene("Ein Kartendeck passt in zehn Minuten. Es enthält die Fragen einer Lernrunde. Klick darauf.", "A card deck fits into ten minutes. It holds the questions from one round of studying. Click it.", "suche-uebersicht", [{ ort: obere, klick: stelle("suche-uebersicht", "deck") }]);
     szene("Die erste Karte steht da. Antworte kurz und aus dem Gedächtnis.", "The first card is there. Answer briefly and from memory.", "karte-frage", [{ ort: stelle("karte-frage", "karte"), eng: linkerTeil(stelle("karte-frage", "karte")) }, { ort: stelle("karte-frage", "karte"), klick: stelle("karte-frage", "senden") }], { ganz: true });
     szene("Vergleich mit der Antwort und bewerte dich selbst.", "Compare with the answer and rate yourself.", "karte-antwort", [{ ort: stelle("karte-antwort", "karte"), eng: linkerTeil(stelle("karte-antwort", "karte")) }, { ort: stelle("karte-antwort", "karte"), klick: stelle("karte-antwort", "gut") }]);
     szene("Fertig. Steigst du früher aus, bleibt der Rest für später.", "Done. If you get off earlier, the rest stays for later.", "wieder-fertig", [{ ort: stelle("wieder-fertig", "karte"), rahmen: stelle("wieder-fertig", "karte") }], { ganz: true });
@@ -186,7 +187,7 @@ const SZENEN: Record<AblaufId, (f: Werkzeug) => void> = {
     szene("Klick auf den Ausschnitt. Die Seite öffnet sich rechts.", "Click the excerpt. The page opens on the right.", "bewertung-beleg", [{ ort: stelle("bewertung-beleg", "karte"), klick: stelle("bewertung-beleg", "wortlaut") }]);
     szene("Dort steht: Bräunen beginnt bei 105 °C. Bei 170 °C karamellisiert der Zucker. Du hattest recht.", "It says: Browning starts at 105 °C. At 170 °C the sugar caramelises. You were right.", "bewertung-pdf", [{ ort: anteil(stelle("bewertung-pdf", "viewer"), 0, 0.5, 1, 1) }], { ganz: true });
     szene("Klick auf „Lösung scheint falsch“.", "Click “Solution seems wrong”.", "bewertung", [{ ort: karte, klick: stelle("bewertung", "melden") }]);
-    szene("Wähl, was nicht stimmt, und sende es ab. Der Administrator liest es ohne deinen Namen.", "Choose what is wrong and send it. The administrator reads it without your name.", "melden", [
+    szene("Wähl, was nicht stimmt, und sende es ab. Es geht ohne deinen Namen an die Entwicklung von Turned.", "Choose what is wrong and send it. It goes to the developer of Turned without your name.", "melden", [
       { ort: stelle("melden", "dialog"), rahmen: stelle("melden", "grund") },
       { ort: stelle("melden", "dialog"), klick: stelle("melden", "absenden") },
     ]);

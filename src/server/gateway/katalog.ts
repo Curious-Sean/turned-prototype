@@ -137,9 +137,9 @@ export interface Modellkatalog {
    * Modelle des Anbieters mit den Fähigkeiten, die turned für `art` braucht. Das gute Modell braucht Werkzeugaufrufe
    * für "Suche" und "Seiten lesen", das günstige Bilder für die Bildbeschreibung. Gute Modelle ohne Bilder stehen
    * hinter denen mit Bildern, damit die erste Wahl der Liste Bilder liest (Ticket 264).
-   * Im Modus "turned" nur Modelle mit Preis, weil das Kostenlimit den Preis braucht.
+   * Modelle ohne Preis sind dabei (Ticket 51).
    */
-  waehlbar: (anbieter: Anbieter, art: Modellart, modus: Modus) => WaehlbaresModell[];
+  waehlbar: (anbieter: Anbieter, art: Modellart) => WaehlbaresModell[];
   /** Ob das Modell JSON nach einem Schema ausgeben kann. Ohne Angabe im Katalog und für unbekannte Modelle `false`. */
   strukturiert: (anbieter: Anbieter, modell: string) => boolean;
   /** Ob das Modell Werkzeuge aufrufen kann. Für unbekannte Modelle `false`. */
@@ -188,11 +188,10 @@ export function katalogAus(daten: Katalogdaten): Modellkatalog {
       const m = modell(anbieter, id);
       return m ? preisAus(m) : undefined;
     },
-    waehlbar: (anbieter, art, modus) =>
+    waehlbar: (anbieter, art) =>
       Object.values(daten[anbieter].models)
         .filter((m) => (art === "gut" ? m.tool_call : m.modalities.input.includes("image")))
         .map((m) => ({ id: m.id, name: m.name, preis: preisAus(m), bilder: m.modalities.input.includes("image") }))
-        .filter((m) => modus === "eigenerSchluessel" || m.preis !== undefined)
         .sort((a, b) => Number(b.bilder) - Number(a.bilder)),
     strukturiert: (anbieter, id) => modell(anbieter, id)?.structured_output === true,
     werkzeuge: (anbieter, id) => modell(anbieter, id)?.tool_call === true,
@@ -319,7 +318,7 @@ export async function katalogStarten({
   wiederholen(aktualisieren, EIN_TAG);
   return {
     preis: (anbieter, modell) => aktuell.preis(anbieter, modell),
-    waehlbar: (anbieter, art, modus) => aktuell.waehlbar(anbieter, art, modus),
+    waehlbar: (anbieter, art) => aktuell.waehlbar(anbieter, art),
     strukturiert: (anbieter, modell) => aktuell.strukturiert(anbieter, modell),
     werkzeuge: (anbieter, modell) => aktuell.werkzeuge(anbieter, modell),
     grenzen: (anbieter, modell) => aktuell.grenzen(anbieter, modell),

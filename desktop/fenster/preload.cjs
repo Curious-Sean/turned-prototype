@@ -3,10 +3,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("turned", {
   beiStand: (tun) => ipcRenderer.on("stand", (_e, stand) => tun(stand)),
-  beiFormular: (tun) => ipcRenderer.on("formular", (_e, formular) => tun(formular)),
-  absenden: (benutzername) => ipcRenderer.invoke("absenden", String(benutzername)),
-  kopieren: (text) => ipcRenderer.invoke("kopieren", String(text)),
-  weiter: () => ipcRenderer.invoke("weiter"),
+  beiWiederherstellung: (tun) => ipcRenderer.on("wiederherstellung", (_e, texte) => tun(texte)),
   beiVorgang: (tun) => ipcRenderer.on("vorgang", (_e, vorgang) => tun(vorgang)),
   abbrechen: () => ipcRenderer.invoke("vorgang-abbrechen"),
   sicherungWaehlen: () => ipcRenderer.invoke("wiederherstellung-waehlen"),

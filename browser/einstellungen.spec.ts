@@ -1,7 +1,6 @@
-import { administratorMachen } from "../src/server/konto";
 import type { Locator, Page } from "@playwright/test";
 import { ichSchema } from "../src/shared/schemas";
-import { de, expect, leisteOeffnen, test } from "./fixtures";
+import { de, expect, herunterladen, leisteOeffnen, personOeffnen, test } from "./fixtures";
 
 // Ticket 40: "Einstellungen" aus dem Fuss der Seitenleiste. Ticket 283: im Vollbild, links das Menü der Bereiche,
 // rechts der gewählte Bereich (04-oberflaeche.md, "Einstellungen").
@@ -55,14 +54,14 @@ test("jeder Bereich im Menü links hat ein eigenes Icon, die Namen stehen bündi
 test("das Menü links zeigt sieben Bereiche, rechts steht immer genau der gewählte (Ticket 283)", async ({ person: { page } }) => {
   const fenster = await oeffnen(page);
   const menue = fenster.getByRole("navigation").getByRole("button");
-  await expect(menue).toHaveText(["Konto", "Lernen", "Turnys Anweisungen", "Modelle und Schlüssel", "Darstellung und Sprache", "Daten", "Hilfe"]);
+  await expect(menue).toHaveText(["Über dich", "Lernen", "Turnys Anweisungen", "Modelle und Schlüssel", "Darstellung und Sprache", "Daten", "Hilfe"]);
   // Vollbild: Das Fenster füllt die ganze Ansicht.
   const viewport = page.viewportSize();
   expect(await fenster.boundingBox()).toEqual({ x: 0, y: 0, width: viewport?.width, height: viewport?.height });
 
   // Je Bereich eine Einstellung, die nur dort steht.
   const nur: [Bereich, Locator, string][] = [
-    ["einstellungen.konto", fenster.getByRole("button", { name: de["start.abmelden"], exact: true }), "konto"],
+    ["einstellungen.konto", fenster.getByRole("switch", { name: de["einstellungen.wochenlimit"] }), "konto"],
     ["einstellungen.bereich_lernen", fenster.getByRole("switch", { name: de["einstellungen.countdown"] }), "lernen"],
     ["anweisungen.titel", fenster.getByRole("textbox", { name: de["anweisungen.eigene"] }), "anweisungen"],
     ["einstellungen.bereich_schluessel", fenster.getByRole("group", { name: de["modelle.weg.titel"] }), "schluessel"],
@@ -198,12 +197,11 @@ test("Websites für Leitlinien & Behörden: eintragen, ändern, entfernen (Ticke
 
 test("Daten herunterladen liefert das ZIP", async ({ person: { page } }) => {
   const fenster = await oeffnen(page, "einstellungen.bereich_daten");
-  const download = page.waitForEvent("download");
-  await fenster.getByRole("link", { name: de["einstellungen.herunterladen"] }).click();
-  expect((await download).suggestedFilename()).toMatch(/^turned-daten-\d{4}-\d{2}-\d{2}\.zip$/);
+  const datei = await herunterladen(page, fenster.getByRole("link", { name: de["einstellungen.herunterladen"] }));
+  expect(datei.name).toMatch(/^turned-daten-\d{4}-\d{2}-\d{2}\.zip$/);
 });
 
-// Ticket 165: Die Rückfrage weist auf den Export hin und verlangt das Passwort (04-oberflaeche.md, "Einstellungen").
+// Ticket 165: Die Rückfrage weist auf den Export hin (04-oberflaeche.md, "Einstellungen").
 async function loeschenFragen(page: Page) {
   const fenster = await oeffnen(page, "einstellungen.bereich_daten");
   await fenster.getByRole("button", { name: de["einstellungen.loeschen"] }).click();
@@ -214,33 +212,31 @@ async function loeschenFragen(page: Page) {
 
 test("Die Rückfrage zum Löschen lädt die Daten mit einem Klick herunter", async ({ person: { page } }) => {
   const { rueckfrage } = await loeschenFragen(page);
-  const download = page.waitForEvent("download");
-  await rueckfrage.getByRole("link", { name: de["einstellungen.herunterladen"] }).click();
-  expect((await download).suggestedFilename()).toMatch(/^turned-daten-\d{4}-\d{2}-\d{2}\.zip$/);
+  const datei = await herunterladen(page, rueckfrage.getByRole("link", { name: de["einstellungen.herunterladen"] }));
+  expect(datei.name).toMatch(/^turned-daten-\d{4}-\d{2}-\d{2}\.zip$/);
   expect((await page.request.get("/api/ich")).status()).toBe(200);
 });
 
-test("Konto löschen fragt nach, löscht erst mit dem richtigen Passwort und zeigt die Anmeldung", async ({ person: { page, passwort } }) => {
+// Ticket 696: Nach dem Löschen beginnt Turned von vorn. In der App legt der Server dafür ein neues Konto an, hier der Test.
+test("Alles löschen fragt nach, löscht die Person und beginnt beim ersten Start", async ({ person: { page }, personen }) => {
   const { fenster, rueckfrage } = await loeschenFragen(page);
   await rueckfrage.getByRole("button", { name: de["einstellungen.abbrechen"] }).click();
   await expect(rueckfrage).toBeHidden();
-
-  await fenster.getByRole("button", { name: de["einstellungen.loeschen"] }).click();
-  const feld = rueckfrage.getByLabel(de["einstellungen.loeschen_passwort"]);
-  await feld.fill(`${passwort}x`);
-  await rueckfrage.getByRole("button", { name: de["einstellungen.loeschen_bestaetigen"] }).click();
-  await expect(rueckfrage.getByText(de["einstellungen.falsches_passwort"])).toBeVisible();
   expect((await page.request.get("/api/ich")).status()).toBe(200);
 
-  await feld.fill(passwort);
+  await page.route("**/api/konto", async (route) => {
+    const antwort = await route.fetch();
+    await personOeffnen(personen, page.context(), { zustimmen: false });
+    await route.fulfill({ response: antwort });
+  });
+  await fenster.getByRole("button", { name: de["einstellungen.loeschen"] }).click();
   await rueckfrage.getByRole("button", { name: de["einstellungen.loeschen_bestaetigen"] }).click();
-  await expect(page.getByRole("heading", { name: de["login.titel"] })).toBeVisible();
-  expect((await page.request.get("/api/ich")).status()).toBe(401);
+  await expect(page.getByRole("heading", { name: de["erster_start.titel"] })).toBeVisible();
 });
 
 // Ticket 623: Das Häkchen "Auch Einstellungen zurücksetzen" ist vorgewählt. TURNED_BILDER_623 legt Bilder dorthin.
 for (const auch of [true, false]) {
-  test(`Turned zurücksetzen löscht die Inhalte, die Person bleibt angemeldet, Einstellungen auch: ${String(auch)}`, async ({ person: { page, passwort, benutzername } }) => {
+  test(`Turned zurücksetzen löscht die Inhalte, Einstellungen auch: ${String(auch)}`, async ({ person: { page, benutzername } }) => {
     const headers = { origin: new URL(page.url()).origin };
     expect((await page.request.post("/api/themen", { headers, data: { name: "Kardiologie" } })).ok()).toBe(true);
     expect((await page.request.patch("/api/ich", { headers, data: { streakAnzeigen: false } })).ok()).toBe(true);
@@ -256,12 +252,7 @@ for (const auch of [true, false]) {
     const haken = rueckfrage.getByRole("checkbox");
     await expect(haken).toBeChecked();
     if (!auch) await haken.uncheck();
-    const feld = rueckfrage.getByLabel(de["einstellungen.zuruecksetzen_passwort"]);
     const knopf = rueckfrage.getByRole("button", { name: de["einstellungen.zuruecksetzen_ja"] });
-    await expect(knopf).toBeDisabled();
-    await feld.fill(`${passwort}x`);
-    await knopf.click();
-    await expect(rueckfrage.getByText(de["einstellungen.zuruecksetzen_falsch"])).toBeVisible();
     if (process.env.TURNED_BILDER_623 && auch) {
       for (const breite of [1280, 390]) {
         await page.setViewportSize({ width: breite, height: 844 });
@@ -270,7 +261,6 @@ for (const auch of [true, false]) {
       await page.setViewportSize({ width: 1280, height: 844 });
     }
 
-    await feld.fill(passwort);
     const geladen = page.waitForEvent("load");
     await knopf.click();
     await geladen;
@@ -284,28 +274,38 @@ for (const auch of [true, false]) {
     ]);
     // Der erste Start (Verbinden, Film) kommt nur mit den Einstellungen wieder.
     await expect(page.getByRole("dialog", { name: de["einstellungen.titel"] })).toHaveCount(0);
-    await expect(page.getByRole("heading", { name: `Hallo ${benutzername}` })).toBeVisible();
-    await expect(page.getByRole("dialog", { name: de["begruessung.titel"] })).toHaveCount(auch ? 1 : 0);
+    await expect(page.getByRole("heading", { name: de["start.hallo"], exact: true })).toBeVisible();
+    await expect(page.getByRole("dialog", { name: de["verbinden.titel"], exact: true })).toHaveCount(auch ? 1 : 0);
     if (process.env.TURNED_BILDER_623) await page.screenshot({ path: `${process.env.TURNED_BILDER_623}/danach-${auch ? "mit" : "ohne"}-einstellungen.png` });
   });
 }
 
-test("Abmelden steht im Konto und führt zum Login, auch nach dem Neuladen (Ticket 248)", async ({ person: { page, benutzername } }) => {
-  await expect(page.getByRole("banner")).not.toContainText(benutzername);
-  const fenster = await oeffnen(page);
-  await fenster.getByRole("button", { name: de["einstellungen.konto"], exact: true }).click();
-  await fenster.getByRole("button", { name: de["start.abmelden"], exact: true }).click();
+// Ticket 696: Die Kosten sind immer sichtbar, das Wochenlimit ist freiwillig und zu Beginn aus.
+test("Das Wochenlimit ist zu Beginn aus und lässt sich ein- und ausschalten", async ({ person: { page } }) => {
+  const fenster = await oeffnen(page, "einstellungen.konto");
+  await expect(fenster.getByTestId("kosten-woche")).toBeVisible();
+  const schalter = fenster.getByRole("switch", { name: de["einstellungen.wochenlimit"] });
+  await expect(schalter).not.toBeChecked();
+  const limit = async () => ichSchema.parse(await (await page.request.get("/api/ich")).json()).kostenlimitDollar;
+  expect(await limit()).toBeNull();
 
-  await expect(page.getByLabel(de["login.passwort"])).toBeVisible();
-  await page.reload();
-  await expect(page.getByLabel(de["login.passwort"])).toBeVisible();
-  expect((await page.request.get("/api/ich")).status()).toBe(401);
+  await schalter.click();
+  await expect.poll(limit).toBe(5);
+  await expect(schalter).toBeChecked();
+  const betrag = fenster.getByRole("spinbutton", { name: de["einstellungen.wochenlimit_betrag"] });
+  await betrag.fill("12");
+  await betrag.press("Tab");
+  await expect.poll(limit).toBe(12);
+  await expect(fenster.getByTestId("wochenverbrauch").getByRole("progressbar")).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("wochenlimit.png") });
+
+  await schalter.click();
+  await expect.poll(limit).toBeNull();
+  await expect(betrag).toHaveCount(0);
 });
 
 // Ticket 466: Claude Code als Modellzugang, mit der nachgestellten CLI aus browser/umgebung.ts.
-test("der Administrator schaltet Claude Code ein und wieder aus (Ticket 466)", async ({ auth, person: { benutzername, page } }) => {
-  await administratorMachen(auth, benutzername);
-  await page.reload();
+test("die Person schaltet Claude Code ein und wieder aus (Ticket 466)", async ({ person: { page } }) => {
   const fenster = await oeffnen(page, "einstellungen.bereich_schluessel");
   const bereich = fenster.getByRole("form", { name: de["claudecode.titel"] });
   await expect(bereich.getByRole("status")).toHaveText(de["claudecode.stand.bereit"].replace("{version}", "2.1.352"));
@@ -317,6 +317,27 @@ test("der Administrator schaltet Claude Code ein und wieder aus (Ticket 466)", a
   if (process.env.TURNED_BILD_466) await page.screenshot({ path: `${process.env.TURNED_BILD_466}-an.png` });
   await bereich.getByRole("button", { name: de["claudecode.ausschalten"] }).click();
   await expect(bereich.getByRole("button", { name: de["claudecode.einschalten"] })).toBeVisible();
+});
+
+// Ticket 693: Den Prüfaufruf an Mistral stellt der Test nach, kein Aufruf geht dorthin.
+test("Mistral liest Bildseiten: aus und gesperrt ohne eigenen Schlüssel, danach einschaltbar (Ticket 693)", async ({ person: { page } }) => {
+  await page.route("**/api/dienstschluessel/mistral", async (route) => {
+    const echt = (await (await page.request.get("/api/dienstschluessel")).json()) as object;
+    await route.fulfill({ json: { ...echt, mistral: { endung: "1234" } } });
+  });
+  const fenster = await oeffnen(page, "einstellungen.bereich_schluessel");
+  const schalter = fenster.getByRole("switch", { name: de["mistralschluessel.verwenden"] });
+  await expect(schalter).toBeDisabled();
+  await expect(schalter).not.toBeChecked();
+
+  const tafel = fenster.getByRole("form", { name: de["mistralschluessel.bereich"] });
+  await tafel.getByLabel(de["mistralschluessel.schluessel"]).fill("mistral-eigen-1234");
+  await tafel.getByRole("button", { name: de["modellzugang.speichern"] }).click();
+  await expect(schalter).toBeEnabled();
+  await expect(schalter).not.toBeChecked();
+  await schalter.click();
+  await expect(schalter).toBeChecked();
+  expect(((await (await page.request.get("/api/ich")).json()) as { mistralOcr: boolean }).mistralOcr).toBe(true);
 });
 
 // Ticket 584: Die Seite von OpenAI stellt der Test nach, kein Aufruf geht dorthin.

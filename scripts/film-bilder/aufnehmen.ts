@@ -11,6 +11,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { chromium, type Browser, type Page } from "@playwright/test";
+import { MERKMAL_KOPF } from "../../src/server/zugang";
 import type { BrowserUmgebung } from "../../browser/umgebung";
 import { spracheSchema, type Sprache } from "../../src/shared/schemas";
 import { beispielAnlegen } from "./beispiel";
@@ -72,6 +73,7 @@ async function sprachlauf(b: Browser, umgebung: BrowserUmgebung, sprache: Sprach
       locale: sprache === "de" ? "de-CH" : "en-GB",
       timezoneId: "Europe/Zurich",
       reducedMotion: "reduce",
+      extraHTTPHeaders: { [MERKMAL_KOPF]: umgebung.merkmal },
     });
     await kontext.addCookies(beispiel.cookies);
     await kontext.addInitScript(() => {

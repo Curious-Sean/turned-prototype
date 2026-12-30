@@ -5,7 +5,7 @@ import { ABGELAUFEN, lokalerRuecksprung } from "../src/server/chatgpt-zugang";
 import type { Auftrag } from "../src/server/gateway";
 import { chatgptAdresseSchema, modellzugangSchema, type ChatGpt } from "../src/shared/schemas";
 import { ablehnung, kannAlles, OpenAiAttrappe, textAntwort, VOLL, werkzeugAntwort } from "./openai-attrappe";
-import { personAnmelden, personMitPasswort, umgebungErstellen, type Umgebung } from "./umgebung";
+import { personAnmelden, umgebungErstellen, type Umgebung } from "./umgebung";
 import { zipLesen } from "./zip";
 
 // Ticket 584, ADR 0014: "Sign in with ChatGPT" gegen nachgestellte Server von OpenAI.
@@ -353,25 +353,23 @@ test("ohne lokale Adresse fehlt der Zugang, auch wenn eine Anfrage localhost beh
   expect((await u.anfrage("/api/modellzugang/chatgpt/anmelden", { cookie, body: { neu: false } })).status).toBe(404);
 });
 
-test("der Export enthält keine Token, Konto löschen widerruft bei OpenAI", async () => {
-  const person = await personMitPasswort(u, "berta");
-  cookie = person.cookie;
+test("der Export enthält keine Token, Alles löschen widerruft bei OpenAI", async () => {
+  cookie = await personAnmelden(u, "berta");
   await anmelden();
   const dateien = zipLesen(new Uint8Array(await (await u.anfrage("/api/export", { cookie })).arrayBuffer()));
   const text = new TextDecoder().decode([...dateien].find(([n]) => n.endsWith("chatgpt_zugang.json"))?.[1]);
   expect(text).toContain("gpt-stark");
   expect(text).not.toContain("geheimnis");
 
-  expect((await u.anfrage("/api/konto", { cookie, methode: "DELETE", body: { passwort: person.passwort } })).status).toBe(204);
+  expect((await u.anfrage("/api/konto", { cookie, methode: "DELETE" })).status).toBe(204);
   await vi.waitFor(() => { expect(openai.widerrufen).toHaveLength(1); });
 });
 
 test("Turned zurücksetzen widerruft bei OpenAI nur mit den Einstellungen, danach geht eine neue Anmeldung", async () => {
-  const person = await personMitPasswort(u, "carla");
-  cookie = person.cookie;
+  cookie = await personAnmelden(u, "carla");
   await anmelden();
   const zuruecksetzen = async (einstellungen: boolean) =>
-    (await u.anfrage("/api/konto/zuruecksetzen", { cookie, body: { passwort: person.passwort, einstellungen } })).status;
+    (await u.anfrage("/api/konto/zuruecksetzen", { cookie, body: { einstellungen } })).status;
 
   expect(await zuruecksetzen(false)).toBe(204);
   expect((await chatgpt()).stand).toBe("angemeldet");

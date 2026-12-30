@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { kontoAnlegen } from "../src/server/konto";
-import { cookieAus, umgebungErstellen, type Umgebung } from "./umgebung";
+import { personAnmelden, umgebungErstellen, type Umgebung } from "./umgebung";
 
 let u: Umgebung;
 beforeAll(async () => {
@@ -10,19 +9,6 @@ afterAll(async () => {
   await u.schliessen();
 });
 
-/** Legt ein Konto an, meldet es an und schliesst den ersten Login ab. Gibt das Sitzungs-Cookie zurück. */
-async function fertigesKonto(benutzername: string): Promise<string> {
-  await kontoAnlegen(u.auth, { benutzername, startpasswort: "start-passwort-20" });
-  const login = await u.anfrage("/api/auth/sign-in/username", { body: { username: benutzername, password: "start-passwort-20" } });
-  const cookie = cookieAus(login);
-  const erster = await u.anfrage("/api/erster-login", {
-    cookie,
-    body: { neuesPasswort: `${benutzername}-eigenes-passwort`, sprache: "de", zustimmungen: { nutzungsbedingungen: true, datenschutz: true } },
-  });
-  expect(erster.status).toBe(204);
-  return cookie;
-}
-
 /** Tut so, als hätte sich der Datenschutztext geändert: Die gespeicherte Zustimmung trägt ein älteres Datum. */
 async function datenschutzVeraltet(benutzername: string): Promise<void> {
   await u.alsVerwaltung(`
@@ -31,30 +17,30 @@ async function datenschutzVeraltet(benutzername: string): Promise<void> {
 }
 
 describe("Zustimmung zu einer neuen Textfassung", () => {
-  test("nach einer neuen Fassung fehlt nur diese Zustimmung, ein neues Passwort verlangt turned nicht", async () => {
-    const cookie = await fertigesKonto("lena");
+  test("nach einer neuen Fassung fehlt nur diese Zustimmung", async () => {
+    const cookie = await personAnmelden(u, "lena");
     await datenschutzVeraltet("lena");
 
     const ich: unknown = await (await u.anfrage("/api/ich", { cookie })).json();
 
-    expect(ich).toMatchObject({ mussPasswortWechseln: false, offeneZustimmungen: ["datenschutz"] });
+    expect(ich).toMatchObject({ offeneZustimmungen: ["datenschutz"] });
   });
 
   test("die Person stimmt der neuen Fassung zu und kann weiter", async () => {
-    const cookie = await fertigesKonto("mara");
+    const cookie = await personAnmelden(u, "mara");
     await datenschutzVeraltet("mara");
 
     const antwort = await u.anfrage("/api/zustimmungen", { cookie, body: { sprache: "en", arten: ["datenschutz"] } });
 
     expect(antwort.status).toBe(204);
     const ich: unknown = await (await u.anfrage("/api/ich", { cookie })).json();
-    expect(ich).toMatchObject({ mussPasswortWechseln: false, offeneZustimmungen: [] });
+    expect(ich).toMatchObject({ offeneZustimmungen: [] });
     const liste: unknown = await (await u.anfrage("/api/zustimmungen", { cookie })).json();
     expect(liste).toHaveLength(3);
   });
 
   test("ohne Zustimmung zu jeder offenen Fassung geht es nicht weiter", async () => {
-    const cookie = await fertigesKonto("nils");
+    const cookie = await personAnmelden(u, "nils");
     await datenschutzVeraltet("nils");
 
     const antwort = await u.anfrage("/api/zustimmungen", { cookie, body: { sprache: "de", arten: ["nutzungsbedingungen"] } });
@@ -65,7 +51,7 @@ describe("Zustimmung zu einer neuen Textfassung", () => {
   });
 
   test("ist nichts offen, gibt es nichts nachzuholen", async () => {
-    const cookie = await fertigesKonto("olga");
+    const cookie = await personAnmelden(u, "olga");
 
     const antwort = await u.anfrage("/api/zustimmungen", { cookie, body: { sprache: "de", arten: ["datenschutz"] } });
 

@@ -102,7 +102,8 @@ async function mitSicherheitSenden(page: Page) {
 /** Zieht in der offenen Zeichenfläche ein Rechteck auf. */
 async function rechteckZeichnen(page: Page, dialog: string = de["skizze.titel"]) {
   const editor = page.getByRole("dialog", { name: dialog, exact: true });
-  // Das Werkzeug ist ein verdecktes Optionsfeld unter seinem Symbol.
+  // Ticket 710: Beim Öffnen ist der Stift gewählt. Das Werkzeug ist ein verdecktes Optionsfeld unter seinem Symbol.
+  await expect(editor.getByTestId("toolbar-freedraw")).toBeChecked();
   await editor.getByTestId("toolbar-rectangle").click({ force: true });
   const flaeche = await editor.locator("canvas.interactive").boundingBox();
   if (!flaeche) throw new Error("Zeichenfläche fehlt");

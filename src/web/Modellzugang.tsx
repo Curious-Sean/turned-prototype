@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
-import { anbieterSchema, claudeCodeModellSchema, type Anbieter, type ClaudeCodeCli, type ClaudeCodeModell, type ClaudeCodeVorgang, type Dienst, type DienstschluesselStand, type Entscheidermodell, type MikrofonStand, type Modellzugang, type StandardModell } from "../shared/schemas";
-import { claudeCodeAbbrechen, claudeCodeAnmelden, claudeCodeAusschalten, claudeCodeHolen, claudeCodeImFenster, claudeCodeSpeichern, claudeCodeVorgangLaden, dienstschluesselLoeschen, dienstschluesselSpeichern, entscheidermodelleLaden, mikrofonLaden, modellzugangLaden, modellzugangLoeschen, modellzugangSpeichern } from "./api";
+import { claudeCodeModellSchema, type Anbieter, type ClaudeCodeCli, type ClaudeCodeModell, type ClaudeCodeVorgang, type Dienst, type DienstschluesselStand, type MikrofonStand, type Modellzugang } from "../shared/schemas";
+import { claudeCodeAbbrechen, claudeCodeAnmelden, claudeCodeAusschalten, claudeCodeHolen, claudeCodeImFenster, claudeCodeSpeichern, claudeCodeVorgangLaden, dienstschluesselLoeschen, dienstschluesselSpeichern, mikrofonLaden, modellzugangLaden, modellzugangLoeschen, modellzugangSpeichern } from "./api";
 import { ChatGpt } from "./ChatGpt";
 import { Icon } from "./Icon";
 import { LokaleKi } from "./LokaleKi";
 import { Mikrofonweg } from "./Mikrofonweg";
-import { ANBIETERNAME, anbietername, Modellwahl } from "./Modellwahl";
+import { ANBIETERNAME, Modellwahl } from "./Modellwahl";
 import { useT } from "./sprache";
 import { STATION_ICON, Weg, type Station } from "./Weg";
 
@@ -15,7 +15,7 @@ export const MODELL_GEWECHSELT = "turned:modell-gewechselt";
 /** Die Wege, auf denen eine Person Turny selbst verbindet (Ticket 610). */
 export type Verbindungsweg = Exclude<Modellzugang["stand"]["modus"], "turned">;
 
-/** Ticket 610: die Wege, die für diese Person gehen. Claude Code in der Desktop-App für jedes Konto, sonst nur für Administratoren (Ticket 684), ChatGPT und eine eigene Adresse nur lokal (ADR 0012, ADR 0014, Ticket 634). */
+/** Ticket 610: die Wege, die für diese Person gehen. Claude Code, ChatGPT und eine eigene Adresse nur lokal (ADR 0012, ADR 0014, Ticket 634). */
 export function verbindungswege(zugang: Modellzugang): Verbindungsweg[] {
   return [
     ...(zugang.claudeCode ? (["claudeCode"] as const) : []),
@@ -34,7 +34,7 @@ export function turnyVerbunden(zugang: Modellzugang): boolean {
   const { stand, chatgpt } = zugang;
   switch (stand.modus) {
     case "turned":
-      return zugang.standard?.schluessel === true;
+      return false;
     case "eigenerSchluessel":
       return zugang.verfuegbar;
     case "lokal":
@@ -90,10 +90,9 @@ export function Zugangsbereich(props: { weg: Verbindungsweg; zugang: Modellzugan
 }
 
 /**
- * Ticket 332, entschieden am 21.12.2026 vom Gründer: Bereich "Modelle und Schlüssel" der Einstellungen mit derselben
- * Übersicht wie die Verwaltung (Ticket 318), ohne Monitoring. Ein Klick auf eine Station zeigt darunter ihre Tafel. Jede
- * Station zeigt die Wahl der Verwaltung als Standard, bis die Person einen eigenen Schlüssel speichert. "Zurück zum
- * Standard" löscht ihn nach einer Rückfrage.
+ * Ticket 332, entschieden am 21.12.2026 vom Gründer: Bereich "Modelle und Schlüssel" der Einstellungen mit dem
+ * Weg einer Eingabe (Ticket 318). Ein Klick auf eine Station zeigt darunter ihre Tafel.
+ * "Schlüssel löschen" fragt vorher nach.
  */
 export function Modellbereich(props: {
   zugang: Modellzugang;
@@ -112,9 +111,9 @@ export function Modellbereich(props: {
     return () => { da = false; };
   }, [zugang]);
   const ueberDeepgram = mikrofon === null || mikrofon.weg === "deepgram";
-  /** Eine Station ist an, wenn ein Schlüssel gilt: der eigene oder der von turned. Die Spracherkennung auch ohne Deepgram. */
+  /** Eine Station ist an, wenn ein eigener Schlüssel gilt. Die Spracherkennung auch ohne Deepgram. */
   const an = (s: Station) =>
-    s === "deepgram" && !ueberDeepgram ? (mikrofon.weg === "modell" ? mikrofon.modell !== null : mikrofon.rechner?.modelle.some((m) => m.id === mikrofon.rechner?.modell && m.geladen) === true) : s === "sprach" ? zugang.stand.modus !== "turned" || zugang.standard?.schluessel === true : dienste[s] !== null || dienste.vorgabe[s];
+    s === "deepgram" && !ueberDeepgram ? (mikrofon.weg === "modell" ? mikrofon.modell !== null : mikrofon.rechner?.modelle.some((m) => m.id === mikrofon.rechner?.modell && m.geladen) === true) : s === "sprach" ? zugang.stand.modus !== "turned" : dienste[s] !== null;
   const zweck = station === "sprach" ? t("modellzugang.einleitung") : station === "deepgram" && !ueberDeepgram ? t("mikrofonweg.einleitung") : t(`${TEXTE[station]}.einleitung`);
   return (
     <>
@@ -155,7 +154,7 @@ export function Modellbereich(props: {
 const CLAUDE_MODELL: Record<ClaudeCodeModell, string> = { opus: "Claude Opus", sonnet: "Claude Sonnet", haiku: "Claude Haiku", fable: "Claude Fable" };
 
 /**
- * Ticket 466, ADR 0012: Turny über die Claude Code CLI, wie bei LearnHarness. Auf einem Server nur für Administratoren, in der Desktop-App für jedes Konto (Ticket 684). Der Bereich sagt, ob
+ * Ticket 466, ADR 0012: Turny über die Claude Code CLI, wie bei LearnHarness. Der Bereich sagt, ob
  * turned die CLI gefunden hat, und schaltet sie ein und aus. Angemeldet wird ausserhalb von turned, in Claude Code selbst.
  * Ticket 618: Die Desktop-App holt Claude Code auf Klick und startet dessen Anmeldung. Danach schaltet sie es von selbst ein,
  * der Hinweis dazu steht schon über dem ersten Knopf.
@@ -370,7 +369,7 @@ function VorgangAnzeige(props: { vorgang: ClaudeCodeVorgang; abbrechen: () => vo
   );
 }
 
-/** Die Überschrift über dem Schlüssel einer Tafel, wie in der Verwaltung. */
+/** Die Überschrift über dem Schlüssel einer Tafel. */
 function SchluesselTitel() {
   const t = useT();
   return (
@@ -381,23 +380,16 @@ function SchluesselTitel() {
   );
 }
 
-/** Anbieter und Modelle, mit denen das Formular beginnt: die gespeicherten, sonst die der Verwaltung, soweit wählbar. */
+/** Anbieter und Modelle, mit denen das Formular beginnt: die gespeicherten, sonst Anthropic mit seinem ersten Modell. */
 function startwahl(zugang: Modellzugang): { anbieter: Anbieter; gut: string; guenstig: string | null } {
-  const { stand, auswahl, standard } = zugang;
+  const { stand, auswahl } = zugang;
   if (stand.modus === "eigenerSchluessel") return { anbieter: stand.anbieter, gut: stand.gut, guenstig: stand.guenstig };
-  const bekannt = anbieterSchema.safeParse(standard?.gut.anbieter);
-  const anbieter = bekannt.success ? bekannt.data : "anthropic";
-  const modelle = (art: "gut" | "guenstig") => auswahl[art].find((a) => a.anbieter === anbieter)?.modelle ?? [];
-  const gut = modelle("gut").some((m) => m.id === standard?.gut.modell) ? (standard?.gut.modell ?? "") : (modelle("gut")[0]?.id ?? "");
-  const guenstig =
-    standard?.guenstig.anbieter === anbieter && modelle("guenstig").some((m) => m.id === standard.guenstig.modell) ? standard.guenstig.modell : null;
-  return { anbieter, gut, guenstig };
+  return { anbieter: "anthropic", gut: auswahl.gut.find((a) => a.anbieter === "anthropic")?.modelle[0]?.id ?? "", guenstig: null };
 }
 
 /**
- * Tafel "Sprachmodell" (ADR 0007, Tickets 51 und 332). Ohne eigenen Schlüssel zeigt sie das starke und das günstigere
- * Modell der Verwaltung, gesperrt, und ein Satz sagt, dass ein eigener Schlüssel die Wahl freigibt. Sobald die Person
- * einen Schlüssel eingibt, wählt sie Anbieter und Modelle im Suchfenster aus Ticket 331. Vor dem Speichern sagt ein
+ * Tafel "Sprachmodell" (ADR 0007, Tickets 51 und 332). Die Person wählt Anbieter und
+ * Modelle im Suchfenster aus Ticket 331. Vor dem Speichern sagt ein
  * Hinweis, wohin die Inhalte gehen. Ein gespeicherter Schlüssel erscheint nur mit den letzten vier Zeichen.
  */
 function Sprachmodelle(props: { zugang: Modellzugang; geaendert: (neu: Modellzugang) => void }) {
@@ -406,7 +398,7 @@ function Sprachmodelle(props: { zugang: Modellzugang; geaendert: (neu: Modellzug
     window.dispatchEvent(new Event(MODELL_GEWECHSELT));
   };
   const t = useT();
-  const { stand, auswahl, verfuegbar, standard } = props.zugang;
+  const { stand, auswahl, verfuegbar } = props.zugang;
   const gespeichert = stand.modus === "eigenerSchluessel" ? stand : null;
   const [start] = useState(() => startwahl(props.zugang));
   const [anbieter, setAnbieter] = useState<Anbieter>(start.anbieter);
@@ -420,27 +412,13 @@ function Sprachmodelle(props: { zugang: Modellzugang; geaendert: (neu: Modellzug
   /** Ticket 287: Ein neuer Schlüssel ersetzt den gespeicherten erst nach einer Rückfrage. */
   const [ersetzenFragen, setErsetzenFragen] = useState(false);
 
-  /** Ticket 332: Abweichen nur mit eigenem Schlüssel, gespeichert oder gerade eingegeben. */
-  const frei = gespeichert !== null || schluessel.trim() !== "" || standard === null;
   // Ticket 264: Ein Modell ohne Bilder ist wählbar, der Hinweis sagt, was dann fehlt.
-  const gutesOhneBilder = frei && modelle("gut").some((m) => m.id === gut && !m.bilder);
+  const gutesOhneBilder = modelle("gut").some((m) => m.id === gut && !m.bilder);
   const neuerAnbieter = gespeichert === null || gespeichert.anbieter !== anbieter;
   /** Ticket 331: Der Preis steht nur da, wenn er bekannt ist. */
   const preis = (m: { eingabe: number | null; ausgabe: number | null }) =>
     m.eingabe === null || m.ausgabe === null ? null : t("modellzugang.preis", { eingabe: String(m.eingabe), ausgabe: String(m.ausgabe) });
   const eintrag = (m: { id: string; name: string; eingabe: number | null; ausgabe: number | null }) => ({ wert: m.id, name: m.name, preis: preis(m) });
-  /** Ticket 332: die Wahl der Verwaltung, gesperrt. */
-  const vorgabe = (art: "gut" | "guenstig", m: StandardModell) => (
-    <Modellwahl
-      key={art}
-      bezeichnung={t(art === "gut" ? "modelle.sprach.gut" : "modelle.sprach.guenstig")}
-      gruppen={[{ name: anbietername(m.anbieter), eintraege: [{ wert: m.modell, name: m.name, preis: preis(m) }] }]}
-      wert={m.modell}
-      waehlen={() => undefined}
-      gesperrt
-    />
-  );
-
   async function speichern(e: SyntheticEvent) {
     e.preventDefault();
     if (gespeichert && schluessel.trim() !== "" && !ersetzenFragen) {
@@ -472,7 +450,6 @@ function Sprachmodelle(props: { zugang: Modellzugang; geaendert: (neu: Modellzug
     setLaeuft(false);
     setLoeschenFragen(false);
     if (ergebnis.ok) {
-      // Zurück zum Standard: Das Formular beginnt wieder bei der Wahl der Verwaltung.
       const neu = startwahl(ergebnis.wert);
       setAnbieter(neu.anbieter);
       setGut(neu.gut);
@@ -487,37 +464,27 @@ function Sprachmodelle(props: { zugang: Modellzugang; geaendert: (neu: Modellzug
 
   return (
     <form className="modellzugang-form" aria-label={t("modelle.station.sprach.name")} onSubmit={(e) => void speichern(e)}>
-      {/* Ticket 284: welcher Schlüssel gilt, die Vorgabe der Verwaltung oder der eigene. */}
+      {/* Ticket 284: ob ein Schlüssel gilt. */}
       <span className="klein schluessel-gilt" role="status">
-        {t(gespeichert ? "schluessel.gilt_eigener" : standard?.schluessel === false ? "schluessel.gilt_keiner" : "schluessel.gilt_vorgabe")}
+        {t(gespeichert ? "schluessel.gilt_eigener" : "schluessel.gilt_keiner")}
       </span>
       <div className="admin-zwei">
-        {frei ? (
-          <>
-            <Modellwahl
-              bezeichnung={t("modelle.sprach.gut")}
-              gruppen={[{ name: ANBIETERNAME[anbieter], eintraege: modelle("gut").map(eintrag) }]}
-              wert={gut}
-              waehlen={setGut}
-            />
-            <Modellwahl
-              bezeichnung={t("modelle.sprach.guenstig")}
-              gruppen={[
-                { eintraege: [{ wert: "", name: t("modellzugang.wie_gut"), preis: null }] },
-                { name: ANBIETERNAME[anbieter], eintraege: modelle("guenstig").map(eintrag) },
-              ]}
-              wert={guenstig ?? ""}
-              waehlen={(wert) => { setGuenstig(wert === "" ? null : wert); }}
-            />
-          </>
-        ) : (
-          <>
-            {vorgabe("gut", standard.gut)}
-            {vorgabe("guenstig", standard.guenstig)}
-          </>
-        )}
+        <Modellwahl
+          bezeichnung={t("modelle.sprach.gut")}
+          gruppen={[{ name: ANBIETERNAME[anbieter], eintraege: modelle("gut").map(eintrag) }]}
+          wert={gut}
+          waehlen={setGut}
+        />
+        <Modellwahl
+          bezeichnung={t("modelle.sprach.guenstig")}
+          gruppen={[
+            { eintraege: [{ wert: "", name: t("modellzugang.wie_gut"), preis: null }] },
+            { name: ANBIETERNAME[anbieter], eintraege: modelle("guenstig").map(eintrag) },
+          ]}
+          wert={guenstig ?? ""}
+          waehlen={(wert) => { setGuenstig(wert === "" ? null : wert); }}
+        />
       </div>
-      {!frei && verfuegbar && <span className="klein leise">{t("modellzugang.freigeben")}</span>}
       {gutesOhneBilder && (
         <span className="klein" role="status">
           {t("modellzugang.ohne_bilder")}
@@ -543,7 +510,7 @@ function Sprachmodelle(props: { zugang: Modellzugang; geaendert: (neu: Modellzug
         <div className="einstellungen-zeile">
           <span className="wachsen">{t("modellzugang.gespeichert_endung", { endung: gespeichert.endung || "????" })}</span>
           <button type="button" className="einstellungen-loeschen" onClick={() => { setLoeschenFragen(true); }}>
-            {t("modellzugang.standard")}
+            {t("modellzugang.loeschen")}
           </button>
         </div>
       )}
@@ -612,9 +579,8 @@ function ErsetzenFrage(props: { abbrechen: () => void }) {
   );
 }
 
-/** Textschlüssel im Wörterbuch pro Dienst: Jev, Deepgram, Tavily (Websuche), Mistral OCR (Ticket 344) und Cohere (Ticket 332). */
+/** Textschlüssel im Wörterbuch pro Dienst: Deepgram, Tavily (Websuche), Mistral OCR (Ticket 344) und Cohere (Ticket 332). */
 const TEXTE = {
-  typesafe: "jevschluessel",
   deepgram: "deepgramschluessel",
   tavily: "websucheschluessel",
   mistral: "mistralschluessel",
@@ -622,95 +588,43 @@ const TEXTE = {
 } as const;
 
 /**
- * Ticket 683: Modell für den Entscheider bei OpenRouter, Gratismodelle zuoberst. Die Liste lädt erst, wenn die Person
- * OpenRouter wählt.
- */
-function Entscheidermodellwahl(props: { wert: string; waehlen: (modell: string) => void }) {
-  const t = useT();
-  const [modelle, setModelle] = useState<Entscheidermodell[] | "fehler" | null>(null);
-  useEffect(() => {
-    let da = true;
-    void entscheidermodelleLaden().then((ergebnis) => { if (da) setModelle(ergebnis.ok ? ergebnis.wert.modelle : "fehler"); });
-    return () => { da = false; };
-  }, []);
-  if (modelle === "fehler") return <span className="klein fehler" role="status">{t("openrouterentscheider.liste_fehlt")}</span>;
-  const liste = modelle ?? [];
-  const eintrag = (m: Entscheidermodell) => ({
-    wert: m.id,
-    name: m.name,
-    preis: m.gratis ? null : t("openrouterentscheider.preis", { eingabe: String(Number(m.eingabeDollar.toPrecision(3))) }),
-  });
-  const gewaehlt = liste.find((m) => m.id === props.wert);
-  return (
-    <>
-      <Modellwahl
-        bezeichnung={t("openrouterentscheider.modell")}
-        gruppen={[
-          { name: t("openrouterentscheider.gruppe_gratis"), eintraege: liste.filter((m) => m.gratis).map(eintrag) },
-          { name: t("openrouterentscheider.gruppe_bezahlt"), eintraege: liste.filter((m) => !m.gratis).map(eintrag) },
-        ]}
-        wert={props.wert}
-        waehlen={props.waehlen}
-        fremd={{ wert: props.wert, name: props.wert === "" ? t(modelle === null ? "openrouterentscheider.laedt" : "openrouterentscheider.waehlen") : props.wert, preis: null }}
-        gesperrt={modelle === null}
-      />
-      {gewaehlt?.gratis && <span className="klein leise">{t("openrouterentscheider.gratis_grenze")}</span>}
-      {gewaehlt && !gewaehlt.bilder && <span className="klein leise">{t("openrouterentscheider.ohne_bilder")}</span>}
-    </>
-  );
-}
-
-/**
  * Eigener Schlüssel für einen Dienst (Tickets 202 und 203). Die Person kann ihn speichern, ersetzen und löschen,
- * unabhängig vom Sprachmodell. Vor dem Speichern sagt ein Hinweis, dass die Aufrufe dann unter ihrem Vertrag mit dem
- * Anbieter laufen und nicht zum Kostenlimit zählen. Ein gespeicherter Schlüssel erscheint nur mit den letzten vier Zeichen.
- * `inTafel` (Ticket 332): in der Tafel einer Station, ohne eigene Überschrift und Einleitung, Löschen heisst "Zurück zum
- * Standard". Ohne Schlüssel sagt die Tafel dann trotzdem, was gilt. Mistral OCR steht nicht im Weg und bleibt ein Bereich.
- * `schalter` (Ticket 562): Zeile zuoberst im Bereich, mit der die Person den Dienst ausschaltet. Aus blendet alles aus bis
- * auf einen Satz und den gespeicherten Schlüssel, er lässt sich dann weiter löschen.
- * Ticket 683: Beim Entscheider wählt die Person zuerst, ob sie Jev bei TypeSafe oder ein Modell bei OpenRouter nimmt.
+ * unabhängig vom Sprachmodell. Vor dem Speichern sagt ein Hinweis, dass die Aufrufe unter ihrem Vertrag mit dem
+ * Anbieter laufen. Ein gespeicherter Schlüssel erscheint nur mit den letzten vier Zeichen.
+ * `inTafel` (Ticket 332): in der Tafel einer Station, ohne eigene Überschrift und Einleitung. Ohne Schlüssel sagt die Tafel dann trotzdem, was gilt. Mistral OCR steht nicht im Weg und bleibt ein Bereich.
+ * `schalter` (Tickets 562 und 693): Zeile zuoberst im Bereich, mit der die Person den Dienst einschaltet.
  */
 export function Dienstschluesselbereich(props: {
   dienst: Dienst;
   stand: DienstschluesselStand;
   geaendert: (neu: DienstschluesselStand) => void;
   inTafel?: boolean;
-  schalter?: { an: boolean; zeile: ReactNode };
+  schalter?: ReactNode;
 }) {
   const t = useT();
   const gespeichert = props.stand[props.dienst];
-  const gespeichertesModell = props.dienst === "typesafe" ? (props.stand.typesafe?.modell ?? null) : null;
-  const [ueberOpenRouter, setUeberOpenRouter] = useState(gespeichertesModell !== null);
-  const [modell, setModell] = useState(gespeichertesModell ?? "");
-  const text = (k: string) => t(`${ueberOpenRouter ? "openrouterentscheider" : TEXTE[props.dienst]}.${k}` as Parameters<typeof t>[0]);
+  const text = (k: string) => t(`${TEXTE[props.dienst]}.${k}` as Parameters<typeof t>[0]);
   const verfuegbar = props.stand.verfuegbar[props.dienst];
   const [schluessel, setSchluessel] = useState("");
   const [meldung, setMeldung] = useState<string | null>(null);
   const [laeuft, setLaeuft] = useState(false);
   const [loeschenFragen, setLoeschenFragen] = useState(false);
   const [ersetzenFragen, setErsetzenFragen] = useState(false);
-  const aus = props.schalter?.an === false;
   const neuerSchluessel = schluessel.trim();
-  // Bei OpenRouter lässt sich das Modell wechseln, ohne den Schlüssel nochmals einzugeben.
-  const vollstaendig = ueberOpenRouter ? modell !== "" && (neuerSchluessel !== "" || gespeichertesModell !== null) : neuerSchluessel !== "";
 
-  // Ohne Geheimnis, bei Jev auch ohne Jev auf dem Server, bietet turned den Schlüssel nicht an. Ein gespeicherter lässt sich
-  // löschen, und was über den Schlüssel von turned läuft, lässt sich mit `schalter` ausschalten.
-  if (!verfuegbar && !gespeichert && !props.inTafel && !(props.schalter && props.stand.vorgabe[props.dienst])) return null;
+  // Ohne Geheimnis bietet turned den Schlüssel nicht an. Ein gespeicherter lässt sich löschen.
+  if (!verfuegbar && !gespeichert && !props.inTafel) return null;
 
   async function speichern(e: SyntheticEvent) {
     e.preventDefault();
-    if (gespeichert && neuerSchluessel !== "" && !ersetzenFragen) {
+    if (gespeichert && !ersetzenFragen) {
       setErsetzenFragen(true);
       return;
     }
     setErsetzenFragen(false);
     setLaeuft(true);
     setMeldung(null);
-    const ergebnis = await dienstschluesselSpeichern(props.dienst, {
-      ...(neuerSchluessel === "" ? {} : { schluessel: neuerSchluessel }),
-      modell: ueberOpenRouter ? modell : null,
-    });
+    const ergebnis = await dienstschluesselSpeichern(props.dienst, { schluessel: neuerSchluessel });
     setLaeuft(false);
     if (ergebnis.ok) {
       setSchluessel("");
@@ -736,15 +650,13 @@ export function Dienstschluesselbereich(props: {
 
   const inhalt = (
     <>
-        {/* Ticket 284: welcher Schlüssel gilt. Von der Vorgabe erfährt die Person nur, ob es sie gibt. */}
-        {!aus && (
-          <span className="klein schluessel-gilt" role="status">
-            {t(gespeichert ? "schluessel.gilt_eigener" : props.stand.vorgabe[props.dienst] ? "schluessel.gilt_vorgabe" : "schluessel.gilt_keiner")}
-          </span>
-        )}
+        {/* Ticket 284: ob ein Schlüssel gilt. */}
+        <span className="klein schluessel-gilt" role="status">
+          {t(gespeichert ? "schluessel.gilt_eigener" : "schluessel.gilt_keiner")}
+        </span>
         {loeschenFragen && (
           <div className="einstellungen-loeschen-frage" role="group" aria-label={text("loeschen")}>
-            <span>{text(aus ? "loeschen_frage_aus" : "loeschen_frage")}</span>
+            <span>{text("loeschen_frage")}</span>
             <div className="einstellungen-loeschen-knoepfe">
               <button type="button" className="einstellungen-abbrechen" onClick={() => { setLoeschenFragen(false); }}>
                 {t("einstellungen.abbrechen")}
@@ -757,43 +669,21 @@ export function Dienstschluesselbereich(props: {
         )}
         {gespeichert && !loeschenFragen && (
           <div className="einstellungen-zeile">
-            <span className="wachsen">
-              {t("modellzugang.gespeichert_endung", { endung: gespeichert.endung || "????" })}
-              {gespeichertesModell !== null && <span className="klein leise entscheider-modell">{gespeichertesModell}</span>}
-            </span>
+            <span className="wachsen">{t("modellzugang.gespeichert_endung", { endung: gespeichert.endung || "????" })}</span>
             <button type="button" className="einstellungen-loeschen" onClick={() => { setLoeschenFragen(true); }}>
-              {props.inTafel ? t("modellzugang.standard") : text("loeschen")}
+              {text("loeschen")}
             </button>
           </div>
         )}
-        {verfuegbar && !aus && (
+        {verfuegbar && (
           <form className="modellzugang-form" aria-label={text("bereich")} onSubmit={(e) => void speichern(e)}>
-            {props.dienst === "typesafe" && (
-              <label>
-                {t("modelle.anbieter")}
-                <select
-                  value={ueberOpenRouter ? "openrouter" : "typesafe"}
-                  onChange={(e) => {
-                    setUeberOpenRouter(e.target.value === "openrouter");
-                    // Ein halb eingegebener Schlüssel des einen Anbieters soll nicht an den anderen gehen.
-                    setSchluessel("");
-                    setMeldung(null);
-                    setErsetzenFragen(false);
-                  }}
-                >
-                  <option value="typesafe">{t("openrouterentscheider.typesafe")}</option>
-                  <option value="openrouter">{ANBIETERNAME.openrouter}</option>
-                </select>
-              </label>
-            )}
-            {ueberOpenRouter && <Entscheidermodellwahl wert={modell} waehlen={setModell} />}
             <label>
               {gespeichert ? text("ersetzen") : text("schluessel")}
               <input type="password" autoComplete="off" value={schluessel} onChange={(e) => { setSchluessel(e.target.value); }} />
             </label>
             <span className="klein leise">{text("hinweis")}</span>
             {meldung && <span className="klein">{meldung}</span>}
-            <button type="submit" className="haupt" disabled={laeuft || ersetzenFragen || !vollstaendig}>
+            <button type="submit" className="haupt" disabled={laeuft || ersetzenFragen || neuerSchluessel === ""}>
               {laeuft ? t("modellzugang.prueft") : t("modellzugang.speichern")}
             </button>
             {ersetzenFragen && <ErsetzenFrage abbrechen={() => { setErsetzenFragen(false); }} />}
@@ -814,8 +704,8 @@ export function Dienstschluesselbereich(props: {
     <>
       <span className="einstellungen-bereich">{text("bereich")}</span>
       <div className="einstellungen-karte modellzugang">
-        {props.schalter?.zeile}
-        <span className="klein leise">{text(aus ? "aus" : "einleitung")}</span>
+        {props.schalter}
+        <span className="klein leise">{text("einleitung")}</span>
         {inhalt}
       </div>
     </>

@@ -50,7 +50,7 @@ export interface Quellengrundlage {
 
 /**
  * Ab diesem Anteil der Kernwörter auf der genannten Seite ist ein Treffer unklar, bis `TREFFER_AB` ist er klar.
- * Startwert ohne Evidenz, wie die Schwellen des Entscheiders (01-architektur.md, "Was über Jev bekannt ist").
+ * Startwert ohne Evidenz.
  */
 export const UNKLAR_AB = 0.25;
 

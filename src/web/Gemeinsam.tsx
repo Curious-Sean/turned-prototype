@@ -14,7 +14,9 @@ import {
   lernzieleLaden,
   themenLaden,
 } from "./api";
+import { Platzhalter } from "./Attrappe";
 import { ELearningKarte } from "./ELearning";
+import { SCHAUFENSTER } from "./fassung";
 import { Info } from "./Rahmenfelder";
 import { useSprache, useT } from "./sprache";
 import { Icon } from "./Icon";
@@ -44,12 +46,38 @@ export function Gemeinsam(props: {
   zurueck: () => void;
   melden: Melden;
   themenGeaendert: () => void;
-  /** Ticket 42: ein angeklickter Link zu einem E-Learning, steht schon im Dialog "Link öffnen". */
-  link?: string;
   eLearningErstellen: () => void;
   eLearningAendern: (id: string) => void;
   eLearningGeoeffnet: (themaId: string) => void;
 }) {
+  const t = useT();
+  return (
+    <main className="gemeinsam-seite">
+      <Zurueck ziel="profil.zurueck" zurueck={props.zurueck} />
+      <div className="streak-kopf">
+        <Icon name="groups-fill" groesse={38} className="gruppen-symbol" />
+        <h1>{t("gemeinsam.titel")}</h1>
+      </div>
+      <span className="klein">{t("gemeinsam.beschreibung")}</span>
+      {/* Ticket 698: Die App hat nur ein Konto. Im Schaufenster bleibt die Ansicht, wie sie war. */}
+      {SCHAUFENSTER ? (
+        <Challenges {...props} />
+      ) : (
+        <section className="streak-karte" aria-label={t("challenge.titel")}>
+          <Platzhalter attrappe="challenge" icon="groups-fill" text={t("challenge.titel")} />
+        </section>
+      )}
+      <ELearningKarte
+        erstellen={props.eLearningErstellen}
+        aendern={props.eLearningAendern}
+        melden={props.melden}
+        geoeffnet={props.eLearningGeoeffnet}
+      />
+    </main>
+  );
+}
+
+function Challenges(props: { melden: Melden; themenGeaendert: () => void }) {
   const t = useT();
   const [liste, setListe] = useState<Challenge[] | null>(null);
   const [freunde, setFreunde] = useState<Freund[]>([]);
@@ -64,13 +92,7 @@ export function Gemeinsam(props: {
   }, [laden]);
 
   return (
-    <main className="gemeinsam-seite">
-      <Zurueck ziel="profil.zurueck" zurueck={props.zurueck} />
-      <div className="streak-kopf">
-        <Icon name="groups-fill" groesse={38} className="gruppen-symbol" />
-        <h1>{t("gemeinsam.titel")}</h1>
-      </div>
-      <span className="klein">{t("gemeinsam.beschreibung")}</span>
+    <>
       {liste?.length === 0 && <p className="klein leise">{t("challenge.leer")}</p>}
       {liste?.map((c) => (
         <ChallengeKarte
@@ -89,14 +111,7 @@ export function Gemeinsam(props: {
         }}
         melden={props.melden}
       />
-      <ELearningKarte
-        erstellen={props.eLearningErstellen}
-        aendern={props.eLearningAendern}
-        melden={props.melden}
-        geoeffnet={props.eLearningGeoeffnet}
-        {...(props.link === undefined ? {} : { link: props.link })}
-      />
-    </main>
+    </>
   );
 }
 

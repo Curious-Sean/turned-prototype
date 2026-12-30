@@ -1,16 +1,10 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { anbieterSchema, type Anbieter } from "../shared/schemas";
+import type { Anbieter } from "../shared/schemas";
 import { Icon } from "./Icon";
 import { useT } from "./sprache";
 
 /** Eigennamen der Anbieter, in jeder Sprache gleich. */
 export const ANBIETERNAME: Record<Anbieter, string> = { anthropic: "Anthropic", openai: "OpenAI", mistral: "Mistral", google: "Google", openrouter: "OpenRouter" };
-
-/** Der Name eines Anbieters. Eine gespeicherte Wahl kann einen Anbieter nennen, den `anbieterSchema` nicht mehr kennt. */
-export function anbietername(anbieter: string): string {
-  const bekannt = anbieterSchema.safeParse(anbieter);
-  return bekannt.success ? ANBIETERNAME[bekannt.data] : anbieter;
-}
 
 /** Ein wählbarer Eintrag. `preis` ist der fertige Text, `null`, wenn der Preis unbekannt ist. */
 export type Modellwahleintrag = { wert: string; name: string; preis: string | null };
@@ -31,11 +25,10 @@ export function modelleFiltern(gruppen: Modellwahlgruppe[], suche: string): Mode
 }
 
 /**
- * Ticket 331, entschieden am 21.12.2026 vom Gründer: Modellwahl mit Suchfenster, gleich für die Verwaltung und den eigenen
+ * Ticket 331, entschieden am 21.12.2026 vom Gründer: Modellwahl mit Suchfenster für den eigenen
  * Schlüssel in den Einstellungen. Ein Klick auf das Feld öffnet ein kleines Fenster mit Suchfeld und Liste. Pfeiltasten
  * bewegen die Markierung, Enter wählt, Escape schliesst. Unter dem Feld steht der Preis des gewählten Modells, wenn er
- * bekannt ist. `fremd` zeigt eine gespeicherte Wahl, die in keiner Gruppe mehr steht. `gesperrt` zeigt die Wahl, ohne dass
- * sie sich ändern lässt (Ticket 332: die Wahl der Verwaltung, solange die Person keinen eigenen Schlüssel hat).
+ * bekannt ist. `fremd` zeigt eine gespeicherte Wahl, die in keiner Gruppe mehr steht.
  */
 export function Modellwahl(props: {
   bezeichnung: string;
@@ -43,7 +36,6 @@ export function Modellwahl(props: {
   wert: string;
   waehlen: (wert: string) => void;
   fremd?: Modellwahleintrag;
-  gesperrt?: boolean;
 }) {
   const t = useT();
   const id = useId();
@@ -119,7 +111,6 @@ export function Modellwahl(props: {
         aria-haspopup="listbox"
         aria-expanded={offen}
         aria-labelledby={`${id}-name ${id}-wert`}
-        disabled={props.gesperrt}
         onClick={() => { if (offen) schliessen(); else oeffnen(); }}
       >
         <span id={`${id}-wert`} className="modellwahl-wert">{gewaehlt?.name ?? ""}</span>

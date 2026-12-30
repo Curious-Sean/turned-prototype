@@ -90,8 +90,8 @@ import { useEinstellungen } from "./Einstellungen";
 import { useNachfrageBeiStille } from "./stille";
 import { MitschriftWege } from "./MitschriftWege";
 import { AnstreichKontext, Anstreichleiste, Zitate, Zitatkarten, type Anstreichaktionen, type Herkunft, type Zitatziel } from "./Anstreichen";
-import { FotoVomHandy } from "./FotoVomHandy";
-import { alsAnhang, anhangText, bilderAnhaengen, bildEinfuegen, Bildkarte, bilderSpeichern, bildstandNachModell, nurEingefuegtMitText, ohneGesendete, OHNE_BILDER, type Anhang, type Bildstand } from "./Bildanhang";
+import type { Handyfotoablage } from "./FotoVomHandy";
+import { alsAnhang, anhangText, bildEinfuegen, Bildkarte, bilderSpeichern, bildstandNachModell, nurEingefuegtMitText, ohneGesendete, OHNE_BILDER, useHandyfotos, type Anhang, type Bildstand } from "./Bildanhang";
 import { machartLesen } from "./machart";
 import { MODELL_GEWECHSELT } from "./Modellzugang";
 import { Breitengriff } from "./Breitengriff";
@@ -102,7 +102,7 @@ import { Diagramm, Nebenfrageform, NochmalZeichnen, TurnyFragenPfeil, Visualisie
 import { Nebenfenster, Nebenfrageblock, Nebenmarke, Nebenzeile, Zwischenfragerueckblick, type Nebenart } from "./Nebenfenster";
 import { FeiernWahl, GuttunWahl, MerkenAngebot } from "./Guttun";
 import { Icon, type IconName } from "./Icon";
-import { EvidenzKontext, useEvidenzOeffnen, type EvidenzVorgabe } from "./ExterneEvidenz";
+import { EvidenzKontext, useEvidenzOeffnen, useEvidenzZugang, type EvidenzVorgabe } from "./ExterneEvidenz";
 import { useLeistensuche } from "./Leistensuche";
 import type { Abrufantwort } from "./Planabruf";
 import { Nebenkarte } from "./Nebenkarte";
@@ -129,6 +129,7 @@ import { useEscape, useSchliessenDaneben } from "./escape";
  * `abschlussMelden` bekommt nach jedem Laden, wo der Abschluss steht.
  */
 export function Schrittgespraech(props: {
+  handyfoto: Handyfotoablage;
   sessionId: string;
   /**
    * Ticket 356: die Antwort, die die Person während der Planerstellung vorgemerkt hat. Dann steht die Frage zum
@@ -155,6 +156,8 @@ export function Schrittgespraech(props: {
   nachrichtId?: string;
   /** Ticket 152, 217: Der Viewer zeigt die Mitschrift, wie "Öffnen" einer Mitschrift unter Inhalte im Mockup. */
   mitschriftZeigen?: boolean;
+  /** Ticket 709: Jede neue Zahl öffnet den Reiter "Aus dem Web" zu dieser Session, von der Kopfleiste aus. */
+  evidenzNr?: number;
   /**
    * Ticket 83: Die Person bespricht den Plan mit Turny. Das Feld für ihren Wunsch steht im grauen
    * Block im Verlauf (Ticket 554), und nach jeder Antwort von Turny kommt der Plan über `planGeaendert` neu.
@@ -274,7 +277,7 @@ export function Schrittgespraech(props: {
     seite.current?.scrollIntoView({ block: "start" });
   }, [reiter, viewer.offen]);
   const [kontext, setKontext] = useState<Kontext | null>(null);
-  /** Ticket 303: "Dokument hinzufügen" mit aufgeklapptem "Externe Evidenz suchen", für Widerspruchskarte und Chat. */
+  /** Ticket 709: "Dokument hinzufügen" im Reiter "Aus dem Web", für Widerspruchskarte, Chat und Kopfleiste. */
   const leistensuche = useLeistensuche();
   const evidenzOeffnen = useCallback(
     (evidenz: EvidenzVorgabe) => {
@@ -282,7 +285,12 @@ export function Schrittgespraech(props: {
     },
     [leistensuche, props.sessionId],
   );
-  const [fehler, setFehler] = useState<boolean | "kein_schluessel" | "bilder_abgelehnt" | "diagramm_unbrauchbar" | "sprung_gescheitert">(false);
+  const evidenzZugang = useEvidenzZugang();
+  const { evidenzNr } = props;
+  useEffect(() => {
+    if (evidenzNr !== undefined) evidenzOeffnen({});
+  }, [evidenzNr, evidenzOeffnen]);
+  const [fehler, setFehler] = useState<boolean | "kein_schluessel" | "bilder_abgelehnt" | "diagramm_unbrauchbar" | "sprung_gescheitert" | "keine_websuche">(false);
   /** Ticket 602: die letzte Bitte über "Erzeugen", für "Nochmal versuchen". null nach einer getippten Bitte. */
   const letztesDiagramm = useRef<DiagrammEingabe | null>(null);
   const [pausiertBis, setPausiertBis] = useState<string | null>(null);
@@ -322,13 +330,16 @@ export function Schrittgespraech(props: {
     },
   );
   const [editor, setEditor] = useState<{ vorlage: Vorlage | null } | null>(null);
-  /** Ticket 505: der offene QR-Code für ein Foto vom Handy, mit dem Feld, über dem die Fotos erscheinen. */
-  const [handyfoto, setHandyfoto] = useState<Zitatziel | null>(null);
+  useHandyfotos(props.handyfoto, gespraech !== null, (neu) => {
+    setBilder((alt) => ({ ...alt, [eingabeziel]: neu(alt[eingabeziel]) }));
+  });
   /** Ticket 135: die Skizzen, die die Person in dieser Session schon als Antwort schickte, für "Frühere Skizzen". */
   const [fruehere, setFruehere] = useState<SkizzeKurz[]>([]);
   /** Ticket 185: Das Gespräch läuft nur mit, solange die Person ganz unten steht. */
   const verlauf = useAmEndeBleiben();
   const { nachfrageBeiStille } = useEinstellungen();
+  /** Ticket 710: Turny hat eben nachgefragt. Dann steht "Ja, ich bin noch dran" darunter. */
+  const [nachgefragt, setNachgefragt] = useState(false);
 
   const laden = useCallback(async () => {
     const ergebnis = await gespraechLaden(props.sessionId);
@@ -687,11 +698,14 @@ export function Schrittgespraech(props: {
   async function nachfragen() {
     if (laufend !== null) return;
     setLaufend({ eigene: null, turny: "", schritte: [], neben: false });
+    let angekommen = false;
     await nachfrageStellen(props.sessionId, (ereignis) => {
+      if (ereignis.art === "fertig") angekommen = true;
       if (ereignis.art === "stueck") setLaufend((bisher) => bisher && { ...bisher, turny: bisher.turny + ereignis.text });
     }).catch(() => undefined);
     await laden();
     setLaufend(null);
+    setNachgefragt(angekommen);
   }
 
   async function ueberspringenAbschicken(gruende: UeberspringGrund[], anderer: string) {
@@ -713,6 +727,7 @@ export function Schrittgespraech(props: {
   ): Promise<{ planwunsch: boolean }> {
     let planwunsch = false;
     let geleert = false;
+    setNachgefragt(false);
     // Ticket 263: Was die Person zitiert, während Turny schreibt, bleibt für die nächste Nachricht liegen.
     const gesendet = zitate[ziel];
     const eingabeLeeren = () => {
@@ -773,7 +788,12 @@ export function Schrittgespraech(props: {
           planwunsch = true;
           break;
         case "websuche":
-          // Ticket 303: Die Bitte um eine Websuche öffnet "Externe Evidenz suchen" mit ihrem Text. Turny sucht nicht selbst.
+          // Ticket 303: Die Bitte um eine Websuche öffnet den Reiter "Aus dem Web" mit ihrem Text. Turny sucht nicht selbst.
+          // Ticket 709: Ohne Zugang bleibt der Text im Feld, und die Meldung sagt, was fehlt.
+          if (!evidenzZugang) {
+            setFehler("keine_websuche");
+            break;
+          }
           setEingabe("");
           evidenzOeffnen({ frage: ereignis.text });
           break;
@@ -908,12 +928,16 @@ export function Schrittgespraech(props: {
   }
 
   // Ticket 172: Nachfrage bei Stille. Ohne offene Frage, im Planmodus und beim Abschliessen pausiert die Session still.
-  useNachfrageBeiStille({
+  const stillEingabe = eingabe + blockEingabe + nebenfrageText;
+  useEffect(() => {
+    setNachgefragt(false);
+  }, [stillEingabe]);
+  const nochDran = useNachfrageBeiStille({
     bereit: gespraech !== null && props.stillePause !== undefined && !props.ruht && !props.pomodoroPause && laufend === null,
     turnyAntwortet: laufend !== null,
     nachfrageAn: nachfrageBeiStille && gespraech?.offen != null && stand.wartet === null && !gespraech.abschluss,
     // Tickets 222 und 668: Auch wer in der Nebenfrage oder im Block tippt, ist nicht still.
-    eingabe: eingabe + blockEingabe + nebenfrageText,
+    eingabe: stillEingabe,
     nachfragen,
     pausieren: () => props.stillePause?.(),
   });
@@ -1305,7 +1329,7 @@ export function Schrittgespraech(props: {
     );
   };
   return (
-    <EvidenzKontext value={evidenzOeffnen}>
+    <EvidenzKontext value={evidenzZugang ? evidenzOeffnen : null}>
     <AnstreichKontext value={anstreichen}>
     {/* Ticket 493: Daran erkennt die Demo, dass die Person "Abschliessen" bestätigt hat. */}
     <div className="schritt" data-abschliessen={abschliessenNr > 0 ? "" : undefined}>
@@ -1333,6 +1357,20 @@ export function Schrittgespraech(props: {
               <Rueckmeldungskarte rueckmeldung={gespraech.abschluss.rueckmeldung} />
             )}
             {laufend && !laufend.neben && turnyLaeuft}
+            {nachgefragt && !laufend && !props.ruht && (
+              <div>
+                <button
+                  type="button"
+                  className="neben klein-knopf"
+                  onClick={() => {
+                    setNachgefragt(false);
+                    nochDran();
+                  }}
+                >
+                  <Icon name="thumb_up" groesse={16} /> {t("schritt.noch_dran")}
+                </button>
+              </div>
+            )}
             {lage.karte && (
               <Nebenkarte
                 titel={t("nebenfrage.titel")}
@@ -1590,7 +1628,7 @@ export function Schrittgespraech(props: {
                             onClick={() => {
                               setHinzuMenue(false);
                               if (gespraech.ohneBilder) ohneModellMelden();
-                              else setHandyfoto(eingabeziel);
+                              else props.handyfoto.oeffnen();
                             }}
                           >
                             <Icon name="mobile_camera" groesse={18} className="menue-symbol" />
@@ -1682,7 +1720,7 @@ export function Schrittgespraech(props: {
             )}
             {fehler && (
               <Fehlermeldung
-                text={t(fehler === true ? "turny.fehler" : `turny.${fehler}`)}
+                text={t(fehler === true ? "turny.fehler" : fehler === "keine_websuche" ? "websuche.keine" : `turny.${fehler}`)}
                 meldbar={fehler === true || fehler === "sprung_gescheitert"}
                 {...(fehler === "kein_schluessel" ? { klasse: "turny-gesperrt" } : {})}
               >
@@ -1724,19 +1762,6 @@ export function Schrittgespraech(props: {
           />
         )}
       </aside>
-      {handyfoto && (
-        <FotoVomHandy
-          sessionId={props.sessionId}
-          angekommen={(fotos) => {
-            void bilderAnhaengen(fotos, (neu) => {
-              setBilder((alt) => ({ ...alt, [handyfoto]: neu(alt[handyfoto]) }));
-            });
-          }}
-          schliessen={() => {
-            setHandyfoto(null);
-          }}
-        />
-      )}
       {editor && (
         <Skizzeneditor
           // Ticket 135: Wählt die Person eine frühere Skizze, beginnt der Editor neu mit ihr als Vorlage.
@@ -1981,10 +2006,10 @@ function Nachricht(props: {
         <button
           type="button"
           className="text-knopf fahne"
-          title={t("melden.fahne")}
-          aria-label={t("melden.fahne")}
+          title={t("melden.fahne_titel")}
+          aria-label={t("melden.fahne_titel")}
           onClick={() => {
-            meldenOeffnen({ ort: "turny", nachrichtId: n.id });
+            meldenOeffnen({ ort: "turny" });
           }}
         >
           <Icon name="flag" groesse={15} />
@@ -2127,7 +2152,7 @@ function Ergebniskarte(props: { karte: Bewertungskarte; dokumente: BelegDokument
 
   // Ticket 72: Die Quellenprüfung startet sofort wie bisher, auch wenn die Person das Fenster danach schliesst.
   async function melden() {
-    meldenOeffnen({ ort: "loesung", versuchId: k.versuchId });
+    meldenOeffnen({ ort: "loesung" });
     if ((await loesungFalschMelden(k.versuchId)).ok) setGemeldet(true);
   }
 
@@ -2513,8 +2538,8 @@ function Modellwissenmarke() {
 
 /**
  * Ticket 22: ein Widerspruch im Material wie im Mockup, beide Fundstellen nebeneinander mit ihrem Wortlaut, darunter
- * Turnys Vorschlag und der Knopf "Externe Evidenz suchen". Ticket 303: Der Knopf öffnet "Dokument hinzufügen" mit
- * aufgeklapptem "Externe Evidenz suchen", ausgefüllt mit Turnys Vorschlag. Gesucht wird erst dort. Die Fundstelle über
+ * Turnys Vorschlag und der Knopf "Externe Evidenz suchen". Ticket 709: Der Knopf öffnet "Dokument hinzufügen" im Reiter
+ * "Aus dem Web" mit einer Frage zum Widerspruch. Gesucht wird erst dort. Ohne Zugang fehlt er. Die Fundstelle über
  * dem Wortlaut öffnet das Dokument dort, dahinter steht wie im Text das Urteil der Quellenprüfung, wenn sie abweicht.
  */
 function Widerspruchskarte(props: {

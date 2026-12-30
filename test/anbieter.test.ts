@@ -227,7 +227,7 @@ afterEach(async () => {
 });
 
 async function auftragFuer(name: string, teile: Partial<Auftrag> = {}): Promise<Auftrag> {
-  const { personId } = await kontoAnlegen(u.auth, { benutzername: name, startpasswort: "start-passwort-a" });
+  const { personId } = await kontoAnlegen(u.personen, name);
   return {
     personId,
     zweck: "gespraech",

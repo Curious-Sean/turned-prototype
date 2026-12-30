@@ -11,7 +11,7 @@ import type { EinleseAuftrag } from "./dokumente/warteschlange";
 import { schluesselSchwaerzen } from "./verschluesselung";
 
 // Suche nach Bedeutung über die API von Cohere, Ticket 30 (ADR 0004, Ergänzung vom 11.12.2026). Cohere ist nicht im
-// Gateway der Sprachmodelle und hat einen eigenen Schlüssel, `COHERE_API_KEY` (01-architektur.md, "Modelle").
+// Gateway der Sprachmodelle und hat einen eigenen Schlüssel (01-architektur.md, "Modelle").
 // Embeddings: jede Seite beim Upload, die Anfrage bei jeder Suche. Reranker: ordnet die besten Treffer neu.
 
 /**
@@ -26,7 +26,7 @@ export const RERANK_MODELL = "rerank-v5.0-fast";
 /**
  * Preise je Million Eingabe-Tokens, Ticket 158. models.dev führt die beiden Modelle ohne Preis, und cohere.com/pricing
  * nennt keinen. Die Beträge stehen gleich bei Vercel AI Gateway und OpenRouter, gelesen am 16.12.2026. Ändert Cohere
- * den Preis, muss jemand die Konstanten von Hand nachführen, wie bei `JEV_PREIS`. Ticket 143 prüft sie an der Quelle.
+ * den Preis, muss jemand die Konstanten von Hand nachführen. Ticket 143 prüft sie an der Quelle.
  */
 export const EMBEDDING_PREIS: Preis = { eingabe: 0.08, ausgabe: 0, cacheGelesen: 0.08, cacheGeschrieben: 0.08, stufen: [] };
 export const RERANK_PREIS: Preis = { eingabe: 0.02, ausgabe: 0, cacheGelesen: 0.02, cacheGeschrieben: 0.02, stufen: [] };
@@ -62,11 +62,10 @@ export interface Bedeutung {
   /** Name des Embedding-Modells, steht bei jedem Abschnitt. */
   modell: string;
   /**
-   * Ob jetzt ein Schlüssel für Cohere eingerichtet ist (Ticket 261). Ohne sucht die Suche nur nach Wortlaut, und der
-   * Upload bettet nichts ein. Der Administrator kann ihn jederzeit eintragen oder löschen. Mit `personId` zählt auch
-   * der eigene Schlüssel dieser Person (Ticket 332).
+   * Ob die Person einen Schlüssel für Cohere gespeichert hat (Ticket 332). Ohne sucht die Suche nur nach Wortlaut, und
+   * der Upload bettet nichts ein.
    */
-  eingerichtet(personId?: string): Promise<boolean>;
+  eingerichtet(personId: string): Promise<boolean>;
 }
 
 /**
@@ -96,31 +95,22 @@ function normiert(v: number[]): number[] {
 /**
  * Embeddings und Reranker über die API von Cohere. `fetch` ersetzen Tests durch eine Attrappe. Mit `kostenlimit` geht
  * kein Aufruf an Cohere, wenn die Person ihr Limit erreicht hat. `protokoll` schreibt jeden beantworteten Aufruf in
- * `tokenverbrauch`, als Anbieter "cohere". Über den Schlüssel von turned im Modus "turned", er zählt zum Kostenlimit.
- * Seit Ticket 332 (entschieden am 21.12.2026 vom Gründer) kann die Person einen eigenen Cohere-Schlüssel speichern:
- * Dann laufen ihre Aufrufe darüber, im Modus "eigenerSchluessel" und ohne Kostenlimit, wie bei Jev und Deepgram.
+ * `tokenverbrauch`, als Anbieter "cohere". Alle laufen über den Schlüssel der Person (Tickets 332 und 696).
  */
 export function cohereErstellen({
   schluessel,
-  eigenerSchluessel,
   fetch: holen = fetch,
   protokoll,
   kostenlimit,
   jetzt = () => new Date(),
 }: {
-  /** Der Schlüssel von turned, fest oder bei jedem Aufruf neu gelesen (Ticket 261). null: keiner eingerichtet. */
-  schluessel: string | (() => Promise<string | null>);
-  /**
-   * Ticket 332: der eigene Cohere-Schlüssel der Person oder null. Wirft, wenn einer gespeichert, aber nicht lesbar ist:
-   * Dann läuft der Aufruf nicht still über turned.
-   */
-  eigenerSchluessel?: (personId: string) => Promise<string | null>;
+  /** Der Schlüssel der Person, null ohne. Wirft, wenn einer gespeichert, aber nicht lesbar ist. */
+  schluessel: (personId: string) => Promise<string | null>;
   fetch?: typeof fetch;
   protokoll?: Verbrauchsprotokoll;
   kostenlimit?: Kostenlimit;
   jetzt?: () => Date;
 }): Bedeutung {
-  const schluesselJetzt = typeof schluessel === "string" ? () => Promise.resolve(schluessel) : schluessel;
   const abrechnung = abrechnungErstellen({ protokoll, kostenlimit, jetzt });
   async function senden(
     pfad: string,
@@ -130,17 +120,14 @@ export function cohereErstellen({
     zweck: "einbetten" | "suche",
     preis: Preis,
   ): Promise<unknown> {
-    const eigener = eigenerSchluessel
-      ? await eigenerSchluessel(wer.personId).catch((fehler: unknown) => {
-          throw new CohereFehler(`Cohere ${pfad}: eigener Schlüssel nicht lesbar: ${fehler instanceof Error ? fehler.message : String(fehler)}`);
-        })
-      : null;
+    const zugang = await schluessel(wer.personId).catch((fehler: unknown) => {
+      throw new CohereFehler(`Cohere ${pfad}: Schlüssel nicht lesbar: ${fehler instanceof Error ? fehler.message : String(fehler)}`);
+    });
+    if (zugang === null) throw new CohereFehler(`Cohere ${pfad}: kein Schlüssel eingerichtet`);
     try {
       return await abrechnung.aufrufen(
-        { personId: wer.personId, eigen: eigener !== null },
+        wer.personId,
         async (): Promise<unknown> => {
-          const zugang = eigener ?? (await schluesselJetzt());
-          if (zugang === null) throw new CohereFehler(`Cohere ${pfad}: kein Schlüssel eingerichtet`);
           let antwort: Response;
           try {
             antwort = await holen(`${COHERE_URL}${pfad}`, {
@@ -164,19 +151,15 @@ export function cohereErstellen({
         },
       );
     } catch (fehler) {
-      if (fehler instanceof KostenlimitErreicht) throw new CohereFehler(`Cohere ${pfad}: Kostenlimit der Woche erreicht`);
+      if (fehler instanceof KostenlimitErreicht) throw new CohereFehler(`Cohere ${pfad}: Wochenlimit erreicht`);
       throw fehler;
     }
   }
 
   return {
     modell: EMBEDDING_MODELL,
-    eingerichtet: async (personId) => {
-      if ((await schluesselJetzt()) !== null) return true;
-      if (personId === undefined || !eigenerSchluessel) return false;
-      // Ein nicht lesbarer eigener Schlüssel zählt mit: Der Aufruf scheitert dann laut, statt still nach Wortlaut zu suchen.
-      return (await eigenerSchluessel(personId).catch(() => "")) !== null;
-    },
+    // Ein nicht lesbarer Schlüssel zählt mit: Der Aufruf scheitert dann laut, statt still nach Wortlaut zu suchen.
+    eingerichtet: async (personId) => (await schluessel(personId).catch(() => "")) !== null,
     async einbetten(texte, art, wer) {
       const ergebnis: number[][] = [];
       for (let i = 0; i < texte.length; i += TEXTE_PRO_AUFRUF) {

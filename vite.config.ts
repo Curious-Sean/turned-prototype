@@ -6,6 +6,7 @@ import { build, defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import paket from "./package.json" with { type: "json" };
 import { sicherheitskoepfe } from "./src/server/sicherheitskopf";
+import { MERKMAL_KOPF } from "./src/server/zugang";
 
 /**
  * Liefert Hilfsdateien eines Pakets unter `/<praefix>/` von turned selbst aus, im Entwicklungsserver direkt aus
@@ -97,6 +98,7 @@ export default defineConfig(({ command }) => ({
     headers: sicherheitskoepfe(nonce),
     // "/api/" mit Schrägstrich: "/api" allein erfasst auch die Datei /api.ts der Oberfläche,
     // der Server liefert dann HTML statt Skript und die Seite bleibt weiss.
-    proxy: { "/api/": "http://127.0.0.1:3000" },
+    // Ticket 696: das Merkmal der App, `npm run dev` erzeugt es für Server und Oberfläche.
+    proxy: { "/api/": { target: "http://127.0.0.1:3000", headers: { [MERKMAL_KOPF]: process.env.APP_MERKMAL ?? "" } } },
   },
 }));

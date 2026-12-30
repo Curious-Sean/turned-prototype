@@ -3,11 +3,10 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { dokumentSchema, notizSchema } from "../src/shared/schemas";
 import { pdfBauen } from "./pdf";
 import { pngBauen } from "./png";
-import { hochladen, personAnmelden, personMitPasswort, skizzeAnlegen, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
+import { hochladen, personAnmelden, skizzeAnlegen, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
 
-// Ticket 40: "Konto löschen" löscht alle Tabellen der Person und ihre Dateien (05-transparenz-datenschutz.md, "Löschung"),
-// sofort und endgültig, ohne Papierkorb (02-datenmodell.md, "Papierkorb"). Ticket 165: nur mit dem richtigen Passwort
-// (04-oberflaeche.md, "Einstellungen"). Ticket 51: Mit dem Konto verschwindet auch der eigene API-Schlüssel.
+// Ticket 40: "Alles löschen" löscht alle Tabellen der Person und ihre Dateien (05-transparenz-datenschutz.md, "Löschung"),
+// sofort und endgültig, ohne Papierkorb (02-datenmodell.md, "Papierkorb"). Ticket 51: Mit dem Konto verschwindet auch der eigene API-Schlüssel.
 
 let u: Umgebung;
 beforeAll(async () => {
@@ -55,13 +54,13 @@ async function zeilenDerPerson(id: string): Promise<Record<string, number>> {
   });
 }
 
-async function loeschen(cookie: string, body?: unknown) {
-  return u.anfrage("/api/konto", { cookie, methode: "DELETE", body });
+async function loeschen(cookie: string) {
+  return u.anfrage("/api/konto", { cookie, methode: "DELETE" });
 }
 
 describe("Konto löschen", () => {
   test("danach findet keine Abfrage mehr Daten der Person, ihre Dateien sind fort, die einer anderen Person bleiben", async () => {
-    const { cookie, passwort } = await personMitPasswort(u, "mara");
+    const cookie = await personAnmelden(u, "mara");
     const andere = await personAnmelden(u, "ben");
     const themaId = await themaAnlegen(u, cookie, "Kardiologie");
     const pdf = { name: "skript.pdf", daten: pdfBauen([{ zeilen: ["Herzinsuffizienz, Text der Seite"] }]) };
@@ -82,9 +81,9 @@ describe("Konto löschen", () => {
     const mara = await personId("mara");
     const ben = await personId("ben");
     const vorher = await zeilenDerPerson(mara);
-    expect(Object.keys(vorher)).toEqual(expect.arrayContaining(["person", "thema", "dokument", "skizze", "notiz", "zugang", "sitzung", "eigener_schluessel", "uebersicht_vorlage"]));
+    expect(Object.keys(vorher)).toEqual(expect.arrayContaining(["person", "thema", "dokument", "skizze", "notiz", "eigener_schluessel", "uebersicht_vorlage"]));
 
-    const antwort = await loeschen(cookie, { passwort });
+    const antwort = await loeschen(cookie);
 
     expect(antwort.status).toBe(204);
     expect(await zeilenDerPerson(mara)).toEqual({});
@@ -95,29 +94,8 @@ describe("Konto löschen", () => {
     expect((await u.anfrage("/api/ich", { cookie: andere })).status).toBe(200);
   });
 
-  test("ohne Anmeldung löscht die Anfrage nichts", async () => {
-    expect((await loeschen("", { passwort: "irgendein-passwort" })).status).toBe(401);
-  });
-
-  test("ohne richtiges Passwort löscht die Anfrage nichts, die Person bleibt angemeldet", async () => {
-    const { cookie, passwort } = await personMitPasswort(u, "lea");
-    const andere = await personMitPasswort(u, "tom");
-    await themaAnlegen(u, cookie, "Nephrologie");
-    const lea = await personId("lea");
-    const vorher = await zeilenDerPerson(lea);
-
-    const ohne = await loeschen(cookie);
-    const leer = await loeschen(cookie, { passwort: "" });
-    const falsch = await loeschen(cookie, { passwort: `${passwort}x` });
-    const fremd = await loeschen(cookie, { passwort: andere.passwort });
-
-    expect(ohne.status).toBe(400);
-    expect(leer.status).toBe(400);
-    expect(falsch.status).toBe(403);
-    expect(await falsch.json()).toMatchObject({ code: "falsches_passwort" });
-    expect(fremd.status).toBe(403);
-    expect(await zeilenDerPerson(lea)).toEqual(vorher);
-    expect((await u.anfrage("/api/ich", { cookie })).status).toBe(200);
+  test("ohne Person löscht die Anfrage nichts", async () => {
+    expect((await loeschen("")).status).toBe(401);
   });
 
   test("Konto löschen während eines Uploads wartet und löscht danach Datei und Auftrag (Tickets 166, 636)", async () => {
@@ -135,11 +113,11 @@ describe("Konto löschen", () => {
       }),
     });
     try {
-      const { cookie, passwort } = await personMitPasswort(v, "ida");
+      const cookie = await personAnmelden(v, "ida");
       const themaId = await themaAnlegen(v, cookie, "Pulmologie");
       kontoFaellt = async () => {
         kontoFaellt = () => Promise.resolve();
-        loeschen = v.anfrage("/api/konto", { cookie, methode: "DELETE", body: { passwort } });
+        loeschen = v.anfrage("/api/konto", { cookie, methode: "DELETE" });
         await Promise.race([loeschen, new Promise((r) => setTimeout(r, 500))]);
       };
       const pdf = { name: "skript.pdf", daten: pdfBauen([{ zeilen: ["Asthma"] }]) };

@@ -1,5 +1,4 @@
-import { readFileSync } from "node:fs";
-import { de, expect, leisteOeffnen, test, themaVorbereiten } from "./fixtures";
+import { de, expect, herunterladen, leisteOeffnen, test, themaVorbereiten } from "./fixtures";
 
 /** Das Datum in `tage` Tagen als JJJJ-MM-TT, in Ortszeit wie im Browser. */
 function inTagen(tage: number): string {
@@ -47,11 +46,8 @@ test("Termin im Kalender anlegen, als ICS exportieren und erledigen", async ({ p
   await kalender.locator(".kalender-tag").filter({ has: page.locator(".kalender-marke") }).click();
   await expect(kalender.locator(".kalender-liste").getByText("Abgabe Übungsblatt")).toBeVisible();
 
-  const download = page.waitForEvent("download");
-  await kalender.getByRole("link", { name: de["kalender.export"] }).click();
-  const datei = await download;
-  expect(datei.suggestedFilename()).toBe("turned-termine.ics");
-  const inhalt = readFileSync(await datei.path(), "utf8");
+  const { name, inhalt } = await herunterladen(page, kalender.getByRole("link", { name: de["kalender.export"] }));
+  expect(name).toBe("turned-termine.ics");
   expect(inhalt).toContain("SUMMARY:Abgabe Übungsblatt\r\n");
   expect(inhalt).toContain(`DTSTART;VALUE=DATE:${inTagen(2).replaceAll("-", "")}\r\n`);
 
@@ -94,9 +90,7 @@ test("Lerntermin mit Uhrzeit für das offene Thema, ein übriger Termin steht nu
   await expect(kalender.getByRole("button", { name: /Sprechstunde/ })).toContainText(de["termin.art.uebrige"]);
   await expect(kalender.getByRole("button", { name: /Neurologie/ })).toHaveCount(0);
 
-  const download = page.waitForEvent("download");
-  await kalender.getByRole("link", { name: de["kalender.export"] }).click();
-  const inhalt = readFileSync(await (await download).path(), "utf8");
+  const { inhalt } = await herunterladen(page, kalender.getByRole("link", { name: de["kalender.export"] }));
   expect(inhalt).toContain(`DTSTART:${inTagen(1).replaceAll("-", "")}T143000\r\n`);
   expect(inhalt).toContain("SUMMARY:Sprechstunde\r\n");
 

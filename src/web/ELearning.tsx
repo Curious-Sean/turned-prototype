@@ -25,8 +25,9 @@ import {
   themenLaden,
   themenSessionsLaden,
 } from "./api";
-import { useAttrappe } from "./Attrappe";
+import { Platzhalter, useAttrappe } from "./Attrappe";
 import { DialogHintergrund } from "./DialogHintergrund";
+import { SCHAUFENSTER } from "./fassung";
 import { Icon } from "./Icon";
 import type { ELearningMaterial, ZumELearning } from "./Leistensuche";
 import { Fehlermeldung } from "./Meldefenster";
@@ -60,12 +61,12 @@ function passwortErzeugen(): string {
   return `${teil(0)}-${teil(5)}`;
 }
 
-/** Die Karte "E-Learning" in "Gemeinsam lernen" mit der Liste "Deine E-Learnings". `link`: angeklickter Link, öffnet den Dialog. */
-export function ELearningKarte(props: { erstellen: () => void; aendern: (id: string) => void; melden: Melden; link?: string; geoeffnet: (themaId: string) => void }) {
+/** Die Karte "E-Learning" in "Gemeinsam lernen" mit der Liste "Deine E-Learnings". Ticket 698: "Link öffnen" geht nur im Schaufenster auf. */
+export function ELearningKarte(props: { erstellen: () => void; aendern: (id: string) => void; melden: Melden; geoeffnet: (themaId: string) => void }) {
   const t = useT();
   const { sprache } = useSprache();
   const [liste, setListe] = useState<ELearningEintrag[]>([]);
-  const [dialog, setDialog] = useState<string | null>(props.link ?? null);
+  const [dialog, setDialog] = useState(false);
   const [loeschenFrage, setLoeschenFrage] = useState<string | null>(null);
 
   const laden = useCallback(async () => {
@@ -98,17 +99,20 @@ export function ELearningKarte(props: { erstellen: () => void; aendern: (id: str
           <Icon name="add_link" groesse={17} />
           {t("e_learning.erstellen")}
         </button>
-        <button
-          type="button"
-          className="neben"
-          onClick={() => {
-            setDialog("");
-          }}
-        >
-          <Icon name="link" groesse={17} />
-          {t("e_learning.link_oeffnen")}
-        </button>
+        {SCHAUFENSTER && (
+          <button
+            type="button"
+            className="neben"
+            onClick={() => {
+              setDialog(true);
+            }}
+          >
+            <Icon name="link" groesse={17} />
+            {t("e_learning.link_oeffnen")}
+          </button>
+        )}
       </div>
+      {!SCHAUFENSTER && <Platzhalter attrappe="e_learning_link" icon="link" text={t("e_learning.link_oeffnen")} />}
       {liste.length > 0 && (
         <>
           <h3 className="feldname">{t("e_learning.deine")}</h3>
@@ -160,11 +164,10 @@ export function ELearningKarte(props: { erstellen: () => void; aendern: (id: str
           </ul>
         </>
       )}
-      {dialog !== null && (
+      {dialog && (
         <LinkOeffnen
-          link={dialog}
           schliessen={() => {
-            setDialog(null);
+            setDialog(false);
           }}
           geoeffnet={props.geoeffnet}
         />
@@ -174,9 +177,9 @@ export function ELearningKarte(props: { erstellen: () => void; aendern: (id: str
 }
 
 /** Dialog "Link öffnen": Link und Passwort. Jedes Öffnen legt eine neue Kopie an. */
-function LinkOeffnen(props: { link: string; schliessen: () => void; geoeffnet: (themaId: string) => void }) {
+function LinkOeffnen(props: { schliessen: () => void; geoeffnet: (themaId: string) => void }) {
   const t = useT();
-  const [link, setLink] = useState(props.link);
+  const [link, setLink] = useState("");
   const [passwort, setPasswort] = useState("");
   const [laeuft, setLaeuft] = useState(false);
   const [fehler, setFehler] = useState<string | null>(null);
@@ -276,8 +279,9 @@ const MATERIAL_SYMBOL = { dokument: "picture_as_pdf", notiz: "sticky_note_2", mi
 /**
  * Die Ansicht "Neues E-Learning" mit drei Schritten wie im Mockup: Inhalt, Ablauf, Teilen. Mit `aendern` (Ticket 155)
  * steht darin die gespeicherte Auswahl dieses E-Learnings, und am Ende entsteht eine neue Fassung unter demselben Link.
+ * Ticket 698: In der App ist das Teilen ein Platzhalter. Dort öffnet die Person ihr E-Learning gleich selbst als Thema.
  */
-export function ELearningErstellen(props: { aendern?: string; zurueck: () => void; melden: Melden; ausDerSuche: (z: ZumELearning) => void }) {
+export function ELearningErstellen(props: { aendern?: string; zurueck: () => void; melden: Melden; ausDerSuche: (z: ZumELearning) => void; geoeffnet: (themaId: string) => void }) {
   const t = useT();
   const [schritt, setSchritt] = useState(0);
   const [themen, setThemen] = useState<{ id: string; name: string }[]>([]);
@@ -298,7 +302,7 @@ export function ELearningErstellen(props: { aendern?: string; zurueck: () => voi
   const [abfrageAbstand, setAbfrageAbstand] = useState<AbfrageAbstand>("schritt");
   const [weglassen, setWeglassen] = useState("");
   const [tiefenfilter, setTiefenfilter] = useState("");
-  const [passwortAn, setPasswortAn] = useState(true);
+  const [passwortAn, setPasswortAn] = useState(SCHAUFENSTER);
   const [passwort, setPasswort] = useState("");
   const [erstellt, setErstellt] = useState<{ link: string; passwort: string | null } | null>(null);
   const [laeuft, setLaeuft] = useState(false);
@@ -424,6 +428,16 @@ export function ELearningErstellen(props: { aendern?: string; zurueck: () => voi
     }
     const pw = passwortAn ? passwort.trim() : null;
     const ergebnis = await eLearningErstellen({ ...eingabe, passwort: pw });
+    if (ergebnis.ok && !SCHAUFENSTER) {
+      const kopie = await eLearningOeffnen(ergebnis.wert.token, "");
+      if (kopie.ok) {
+        props.geoeffnet(kopie.wert.themaId);
+        return;
+      }
+      props.zurueck();
+      props.melden(t("fehler.allgemein"), true);
+      return;
+    }
     setLaeuft(false);
     if (!ergebnis.ok) {
       props.melden(t("fehler.allgemein"), true);
@@ -770,19 +784,26 @@ export function ELearningErstellen(props: { aendern?: string; zurueck: () => voi
 
         {schritt === 2 && (
           <>
-            <div className="feld e-learning-schenken">
-              <span className="klein">{t("e_learning.schenken_frage")}</span>
-              <div className="knopfreihe">
-                <input className="wachsen" placeholder={t("e_learning.schenken_feld")} />
-                <button type="button" className="haupt" onClick={schenken.klicken}>
-                  {t("e_learning.schenken")}
-                </button>
+            {SCHAUFENSTER ? (
+              <div className="feld e-learning-schenken">
+                <span className="klein">{t("e_learning.schenken_frage")}</span>
+                <div className="knopfreihe">
+                  <input className="wachsen" placeholder={t("e_learning.schenken_feld")} />
+                  <button type="button" className="haupt" onClick={schenken.klicken}>
+                    {t("e_learning.schenken")}
+                  </button>
+                </div>
+                {schenken.hinweis}
               </div>
-              {schenken.hinweis}
-            </div>
+            ) : (
+              <>
+                <Platzhalter attrappe="e_learning_teilen" icon="link" text={t("e_learning.teilen")} />
+                <Platzhalter attrappe="woche_schenken" icon="person_add" text={t("e_learning.schenken")} />
+              </>
+            )}
             {aendern !== undefined ? (
               <p className="hinweis">{t("e_learning.link_bleibt")}</p>
-            ) : (
+            ) : SCHAUFENSTER && (
               <div className="feld">
                 <label className="zustimmung">
                   <input
@@ -829,7 +850,7 @@ export function ELearningErstellen(props: { aendern?: string; zurueck: () => voi
                 sessions: String(sessions.length),
               })}
             </span>
-            {!mitKarten && erstellt === null && <span className="klein">{t("e_learning.ohne_karten")}</span>}
+            {SCHAUFENSTER && !mitKarten && erstellt === null && <span className="klein">{t("e_learning.ohne_karten")}</span>}
             {fehlt && erstellt === null && <span className="warnung klein">{fehlt}</span>}
             {erstellt && (
               <div className="e-learning-link">
@@ -878,8 +899,8 @@ export function ELearningErstellen(props: { aendern?: string; zurueck: () => voi
             </button>
           ) : erstellt === null ? (
             <button type="button" className="haupt" disabled={fehlt !== null || laeuft} onClick={() => void erstellen()}>
-              <Icon name={aendern === undefined ? "link" : "check"} groesse={16} />
-              {t(aendern === undefined ? "e_learning.link_erstellen" : "e_learning.fassung_speichern")}
+              <Icon name={aendern === undefined && SCHAUFENSTER ? "link" : "check"} groesse={16} />
+              {t(aendern === undefined ? (SCHAUFENSTER ? "e_learning.link_erstellen" : "e_learning.erstellen_und_oeffnen") : "e_learning.fassung_speichern")}
             </button>
           ) : (
             <button type="button" className="haupt" onClick={props.zurueck}>

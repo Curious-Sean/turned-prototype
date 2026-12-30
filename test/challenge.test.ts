@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { challengeSchema, einladungSchema, lernzielListeSchema, themenUebersichtSchema, type Challenge } from "../src/shared/schemas";
-import { personAnmelden, personMitPasswort, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
+import { personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
 
 // Ticket 39: XP-Challenge, siehe 04-oberflaeche.md, "Challenge". Nur die erstellende Person lädt ein, nur ihre Freunde.
 // Teilnehmende sehen einander mit Benutzername und XP im Zeitraum, auch wenn jemand XP für sich ausgeblendet hat.
@@ -256,21 +256,21 @@ describe("Blockieren in einer gemeinsamen Challenge", () => {
   });
 });
 
-describe("Konto löschen", () => {
+describe("Alles löschen", () => {
   test("löscht Freundschaften und Teilnahmen, die Challenge der Person läuft für die anderen weiter", async () => {
-    const a = await personMitPasswort(u, "xaver");
-    const b = await personMitPasswort(u, "yara");
-    await befreunden(a.cookie, b.cookie);
-    const id = await anlegen(a.cookie);
-    await einladen(a.cookie, id, "yara");
-    await aktion(b.cookie, id, "beitreten");
+    const a = await personAnmelden(u, "xaver");
+    const b = await personAnmelden(u, "yara");
+    await befreunden(a, b);
+    const id = await anlegen(a);
+    await einladen(a, id, "yara");
+    await aktion(b, id, "beitreten");
 
-    expect((await u.anfrage("/api/konto", { cookie: a.cookie, methode: "DELETE", body: { passwort: a.passwort } })).status).toBe(204);
+    expect((await u.anfrage("/api/konto", { cookie: a, methode: "DELETE" })).status).toBe(204);
 
-    expect(await (await u.anfrage("/api/freunde", { cookie: b.cookie })).json()).toEqual([]);
-    expect(await tafel(b.cookie)).toEqual([["yara", 0]]);
+    expect(await (await u.anfrage("/api/freunde", { cookie: b })).json()).toEqual([]);
+    expect(await tafel(b)).toEqual([["yara", 0]]);
 
-    expect((await u.anfrage("/api/konto", { cookie: b.cookie, methode: "DELETE", body: { passwort: b.passwort } })).status).toBe(204);
+    expect((await u.anfrage("/api/konto", { cookie: b, methode: "DELETE" })).status).toBe(204);
     // Wirft, wenn noch eine Zeile der Challenge oder einer Freundschaft in der Datenbank steht.
     await u.alsVerwaltung(`DO $$ BEGIN
       IF EXISTS (SELECT 1 FROM challenge WHERE id = '${id}') OR EXISTS (SELECT 1 FROM challenge_teilnahme WHERE challenge_id = '${id}') THEN

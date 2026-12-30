@@ -19,10 +19,10 @@ function geschuetzt(antwort: Response): void {
 }
 
 describe("Sicherheitsköpfe (Ticket 518)", () => {
-  test("auch Absagen und Antworten von Better Auth tragen sie", async () => {
+  test("auch Absagen tragen sie", async () => {
     geschuetzt(await u.anfrage("/api/ich"));
     geschuetzt(await u.anfrage("/gibt-es-nicht"));
-    geschuetzt(await u.anfrage("/api/auth/sign-in/username", { body: { username: "niemand", password: "falsch-falsch" } }));
+    geschuetzt(await u.anfrage("/api/ich", { merkmal: null }));
   });
 
   test("der Server hinter dem Handy-Tunnel trägt sie und behält seine strengere Referrer-Policy", async () => {

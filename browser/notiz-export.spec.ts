@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { notizSchema } from "../src/shared/schemas";
-import { de, expect, leiste, leisteOeffnen, test } from "./fixtures";
+import { de, expect, herunterladen, leiste, leisteOeffnen, test } from "./fixtures";
 
 // Ticket 107: Export einer eigenen Notiz. "Als PDF" öffnet das Drucken des Browsers, gedruckt wird nur die Notiz ohne
 // Kopfleiste, Seitenleiste und Knöpfe. "Als MD und PNG" (Ticket 153) lädt ein ZIP mit dem Titel der Notiz als Namen herunter.
@@ -68,10 +68,9 @@ test("Als MD und PNG lädt die Notiz als ZIP mit ihrem Titel herunter", async ({
   await notizOeffnen(page, "Herzzyklus", "Systole");
 
   const wahl = await wahlOeffnen(page);
-  const download = page.waitForEvent("download");
-  await wahl.getByRole("link", { name: de["notiz.als_md_png"] }).click();
+  const datei = await herunterladen(page, wahl.getByRole("link", { name: de["notiz.als_md_png"] }));
 
-  expect((await download).suggestedFilename()).toBe("Herzzyklus.zip");
+  expect(datei.name).toBe("Herzzyklus.zip");
 });
 
 test("Escape und ein Klick daneben schliessen die Wahl, ohne etwas herunterzuladen", async ({ person: { page } }) => {

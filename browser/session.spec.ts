@@ -416,7 +416,9 @@ test("Plan erstellen bleibt gesperrt, solange ein gewähltes Dokument eingelesen
   await themaWaehlen(dialog);
 
   const skript = dialog.getByRole("button", { name: /skript\.pdf/ });
-  await expect(skript).toHaveAttribute("aria-pressed", "true");
+  // Ticket 707: Lernziele ohne Dokument wählen keines vor.
+  await expect(skript).toHaveAttribute("aria-pressed", "false");
+  await skript.click();
   await expect(skript).toContainText(de["dokumente.status.wird_eingelesen"]);
   await dialog.getByRole("button", { name: de["neue_session.weiter"] }).click();
   const planKnopf = dialog.getByRole("button", { name: de["neue_session.plan_erstellen"] });
@@ -439,6 +441,7 @@ test("scheitert das Einlesen, sieht die Person es und startet nach dem Abwählen
   await themaWaehlen(dialog);
   const skript = dialog.getByRole("button", { name: /skript\.pdf/ });
   await expect(skript).toContainText(de["dokumente.status.wird_eingelesen"]);
+  await skript.click();
 
   await einlesestatusSetzen(dokumentId, "fehlgeschlagen");
   await expect(skript).toContainText(de["neue_session.material_gescheitert"], { timeout: 10_000 });
@@ -472,6 +475,8 @@ test("über 200 Seiten Material zusammen: die Person sieht die Summe, Plan erste
 
   const zweimal = dialog.getByRole("button", { name: /skript\.pdf/ });
   await expect(zweimal).toHaveCount(2);
+  await zweimal.first().click();
+  await zweimal.last().click();
   const summe = dialog.getByText("Material zusammen 202 Seiten, höchstens 200 pro Session. Wähle unter Material ab.");
   await expect(summe).toBeVisible();
   await dialog.getByRole("button", { name: de["neue_session.weiter"] }).click();

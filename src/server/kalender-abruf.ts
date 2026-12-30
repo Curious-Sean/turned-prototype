@@ -3,7 +3,7 @@ import { get as httpsGet } from "node:https";
 import { BlockList, isIP } from "node:net";
 
 /**
- * Ticket 393: Adressbereiche, die der Server für einen iCal-Link nie erreicht (Schutz vor SSRF): eigenes Netz,
+ * Ticket 393: Adressbereiche, die der Server für einen iCal-Link oder eine Seite aus dem Web nie erreicht (Schutz vor SSRF): eigenes Netz,
  * Loopback, Link-Local samt Metadaten-Dienst der Cloud (169.254.169.254), Carrier-Grade NAT, Doku- und Testnetze,
  * Multicast und Reserviertes. Bei IPv6 dazu die Formen, die eine IPv4-Adresse einbetten (mapped, NAT64, 6to4, Teredo):
  * Über sie liesse sich eine interne IPv4-Adresse erreichen. Quelle der Bereiche: IANA Special-Purpose Address Registry.
@@ -45,7 +45,7 @@ for (const [netz, laenge] of [
 const GLOBAL_UNICAST = new BlockList();
 GLOBAL_UNICAST.addSubnet("2000::", 3, "ipv6");
 
-/** Ob `ip` eine öffentliche IP-Adresse ist, die der Server für einen iCal-Link abrufen darf. */
+/** Ob `ip` eine öffentliche IP-Adresse ist, die der Server abrufen darf. */
 export function adresseOeffentlich(ip: string): boolean {
   const art = isIP(ip);
   if (art === 4) return !INTERN_V4.check(ip, "ipv4");
@@ -58,7 +58,11 @@ export type AbrufGrund = "ungueltig" | "intern" | "nicht_erreichbar" | "zu_gross
 
 export class KalenderAbrufFehler extends Error {
   override name = "KalenderAbrufFehler";
-  constructor(readonly grund: AbrufGrund) {
+  /** `weg`: Der Server kennt die Seite nicht (404, 410) oder es gibt ihn nicht. */
+  constructor(
+    readonly grund: AbrufGrund,
+    readonly weg = false,
+  ) {
     super(`iCal-Link nicht gelesen: ${grund}`);
   }
 }
@@ -72,6 +76,19 @@ export interface AbrufOptionen {
   erlaubt?: (ip: string) => boolean;
   zeitlimitMs?: number;
   hoechstBytes?: number;
+}
+
+/** Ticket 708: womit sich der Server ausweist und welche Formate er möchte. */
+interface Kopf {
+  accept: string;
+  "user-agent": string;
+}
+const KALENDER_KOPF: Kopf = { accept: "text/calendar, */*;q=0.5", "user-agent": "Turned-Kalender" };
+
+/** Was hinter einer Adresse liegt. `typ`: die Kopfzeile Content-Type, leer ohne Angabe. */
+export interface Abruf {
+  daten: Buffer;
+  typ: string;
 }
 
 /** Zeitlimit für den ganzen Abruf samt Weiterleitungen. */
@@ -96,31 +113,36 @@ export function linkLesen(text: string): URL | null {
   return url;
 }
 
+/** Ticket 393: liest einen iCal-Link als Text. Jeder Fehler wird zu `KalenderAbrufFehler` ohne Link, denn der Link ist ein Geheimnis der Person. */
+export async function kalenderAbrufen(link: string, o: AbrufOptionen = {}): Promise<string> {
+  return (await oeffentlichAbrufen(link, KALENDER_KOPF, o)).daten.toString("utf8");
+}
+
 /**
- * Ticket 393: liest einen iCal-Link als Text, nur von öffentlichen Adressen (Schutz vor SSRF). Geprüft wird die Adresse,
+ * Liest eine Adresse, nur von öffentlichen Servern (Schutz vor SSRF). Geprüft wird die Adresse,
  * mit der sich der Server tatsächlich verbindet: Die Prüfung sitzt in der DNS-Auflösung der Verbindung, so hilft kein
  * Name, der beim zweiten Auflösen auf eine andere Adresse zeigt (DNS-Rebinding). Eine IP-Adresse im Link löst Node nicht
  * auf, sie wird vorher geprüft. Jede Weiterleitung geht durch dieselbe Prüfung. Zeitlimit und Grössenlimit gelten für den
- * ganzen Abruf. Jeder Fehler wird zu `KalenderAbrufFehler` ohne Link, denn der Link ist ein Geheimnis der Person.
+ * ganzen Abruf. Wirft `KalenderAbrufFehler`.
  */
-export async function kalenderAbrufen(link: string, o: AbrufOptionen = {}): Promise<string> {
+export async function oeffentlichAbrufen(link: string, kopf: Kopf, o: AbrufOptionen = {}): Promise<Abruf> {
   const erlaubt = o.erlaubt ?? adresseOeffentlich;
   const ende = Date.now() + (o.zeitlimitMs ?? ZEITLIMIT_MS);
   let url = linkLesen(link);
   for (let schritt = 0; schritt <= HOECHST_WEITERLEITUNGEN; schritt++) {
     if (!url) throw new KalenderAbrufFehler("ungueltig");
-    const antwort = await einmalAbrufen(url, { ...o, erlaubt, ende, hoechstBytes: o.hoechstBytes ?? HOECHST_BYTES });
-    if (antwort.art === "text") return antwort.text;
-    url = linkLesen(new URL(antwort.ziel, url).href);
+    const antwort = await einmalAbrufen(url, { ...o, kopf, erlaubt, ende, hoechstBytes: o.hoechstBytes ?? HOECHST_BYTES });
+    if (antwort.art === "inhalt") return antwort;
+    url = URL.canParse(antwort.ziel, url) ? linkLesen(new URL(antwort.ziel, url).href) : null;
   }
   throw new KalenderAbrufFehler("nicht_erreichbar");
 }
 
-type Antwort = { art: "text"; text: string } | { art: "weiter"; ziel: string };
+type Antwort = ({ art: "inhalt" } & Abruf) | { art: "weiter"; ziel: string };
 
 function einmalAbrufen(
   url: URL,
-  o: AbrufOptionen & { erlaubt: (ip: string) => boolean; ende: number; hoechstBytes: number },
+  o: AbrufOptionen & { kopf: Kopf; erlaubt: (ip: string) => boolean; ende: number; hoechstBytes: number },
 ): Promise<Antwort> {
   const host = url.hostname.replace(/^\[|\]$/g, "");
   if (isIP(host) !== 0 && !o.erlaubt(host)) return Promise.reject(new KalenderAbrufFehler("intern"));
@@ -145,7 +167,7 @@ function einmalAbrufen(
         ...(o.ca === undefined ? {} : { ca: o.ca }),
         // Jede Anfrage auf einer neuen Verbindung: Eine wiederverwendete überspränge die Prüfung in `lookup`.
         agent: false,
-        headers: { accept: "text/calendar, */*;q=0.5", "user-agent": "Turned-Kalender" },
+        headers: { ...o.kopf },
         // Die Verbindung geht nur an Adressen, die diese Auflösung durchlässt.
         lookup: (name: string, optionen: LookupOptions, zurueck: (f: NodeJS.ErrnoException | null, a: string | LookupAddress[], fam?: number) => void) => {
           aufloesen(name, { ...optionen, all: true }, (fehler, adressen) => {
@@ -171,7 +193,7 @@ function einmalAbrufen(
           return;
         }
         if (status !== 200) {
-          beenden(new KalenderAbrufFehler("nicht_erreichbar"));
+          beenden(new KalenderAbrufFehler("nicht_erreichbar", status === 404 || status === 410));
           return;
         }
         if (Number(res.headers["content-length"] ?? 0) > o.hoechstBytes) {
@@ -186,15 +208,15 @@ function einmalAbrufen(
           else teile.push(teil);
         });
         res.on("end", () => {
-          beenden({ art: "text", text: Buffer.concat(teile).toString("utf8") });
+          beenden({ art: "inhalt", daten: Buffer.concat(teile), typ: res.headers["content-type"] ?? "" });
         });
         res.on("error", () => {
           beenden(new KalenderAbrufFehler("nicht_erreichbar"));
         });
       },
     );
-    anfrage.on("error", () => {
-      beenden(new KalenderAbrufFehler(intern ? "intern" : "nicht_erreichbar"));
+    anfrage.on("error", (fehler: NodeJS.ErrnoException) => {
+      beenden(new KalenderAbrufFehler(intern ? "intern" : "nicht_erreichbar", fehler.code === "ENOTFOUND"));
     });
   });
 }

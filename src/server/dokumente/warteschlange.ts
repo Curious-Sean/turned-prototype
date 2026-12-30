@@ -43,8 +43,15 @@ export async function warteschlangeStarten(
   await boss.start();
   // Ein Einlesen darf 30 Minuten dauern. Scheitert es, versucht der Worker es zweimal, mit Pause.
   await boss.createQueue(NAME, { expireInSeconds: 30 * 60, retryLimit: 2, retryDelay: optionen.wiederholungSekunden ?? 30, retryBackoff: true });
-  await boss.work(NAME, { pollingIntervalSeconds: optionen.abfrageSekunden ?? 2 }, async (auftraege) => {
-    for (const a of auftraege) await arbeit(einleseAuftragSchema.parse(a.data));
+  // Ticket 704: Nach jedem Auftrag schaut der Worker sofort nach dem nächsten. Sonst holt pg-boss nur einen je Abfrage, und
+  // ein Ordner mit 100 Dateien brauchte über drei Minuten, auch wenn jede in 0,1 s gelesen ist.
+  let worker: string | null = null;
+  worker = await boss.work(NAME, { pollingIntervalSeconds: optionen.abfrageSekunden ?? 2 }, async (auftraege) => {
+    try {
+      for (const a of auftraege) await arbeit(einleseAuftragSchema.parse(a.data));
+    } finally {
+      if (worker !== null) boss.notifyWorker(worker);
+    }
   });
   return {
     async einreihen(auftrag) {

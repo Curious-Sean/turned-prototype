@@ -1,7 +1,7 @@
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { anweisungenLesen, type Anweisungen } from "./anweisungen";
 import type { AppDb } from "./db/client";
-import { person, thema } from "./db/schema";
+import { dokument, person, thema } from "./db/schema";
 import { vonBesitzer } from "./dokumente/besitz";
 import { exaktWerteFuerTurny } from "./exakt-werte";
 import { materialLesen, type MaterialDokument } from "./material";
@@ -79,11 +79,11 @@ export function rahmenZumThema(
   ].join("\n");
 }
 
-/** Liest Person, Thema und eingelesenes Material. Null, wenn `tx` das Thema nicht sieht. */
-export async function lageLesen(tx: AppDb, personId: string, themaId: string): Promise<Lage | null> {
+/** Liest Person, Thema und eingelesenes Material, mit `nur` allein das dieser Dokumente (Ticket 704). Null, wenn `tx` das Thema nicht sieht. */
+export async function lageLesen(tx: AppDb, personId: string, themaId: string, nur?: string[]): Promise<Lage | null> {
   const [t] = await tx.select().from(thema).where(eq(thema.id, themaId));
   if (!t) return null;
-  return { ...(await personLesen(tx, personId)), thema: t, ...(await materialLesen(tx, vonBesitzer({ art: "thema", themaId }))) };
+  return { ...(await personLesen(tx, personId)), thema: t, ...(await materialLesen(tx, and(vonBesitzer({ art: "thema", themaId }), nur && inArray(dokument.id, nur)))) };
 }
 
 /** Sprache, Hintergrund, Turnys Art, die Einstellung zu Zahlen (Ticket 419) und die eigenen Texte (Ticket 531). */

@@ -14,7 +14,7 @@ function gespeichert(page: Page) {
   return page.waitForResponse((r) => new URL(r.url()).pathname === "/api/ich" && r.request().method() === "PATCH" && r.ok());
 }
 
-test("beim ersten Login begrüsst Turny mit dem Prototyp-Hinweis, nicht mit dem Satz zum Mockup", async ({ neuePerson: { page } }) => {
+test("beim ersten Start begrüsst Turny mit dem Prototyp-Hinweis, nicht mit dem Satz zum Mockup", async ({ neuePerson: { page } }) => {
   const dialog = begruessung(page);
   await expect(dialog).toContainText(de["begruessung.turny"]);
   await expect(dialog).toContainText(

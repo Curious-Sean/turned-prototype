@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, 
 import { LERNZEITZIEL_GRENZEN, type Freund, type Lernzeitziel, type OffeneEinladung, type Profil, type ZielWahl } from "../shared/schemas";
 import type { Schluessel } from "../shared/woerterbuch";
 import { blockieren, einladungAnlegen, einladungenLaden, einladungWiderrufen, freundeLaden, lernzeitzielAendern } from "./api";
+import { Platzhalter } from "./Attrappe";
+import { SCHAUFENSTER } from "./fassung";
 import { useSprache, useT } from "./sprache";
 import { useEinstellungen } from "./Einstellungen";
 import { Turny } from "./Turny";
@@ -491,7 +493,15 @@ function Freunde(props: { profil: Profil; freunde: Freund[]; oeffnen: (wer: "du"
     });
   return (
     <section className="streak-karte" aria-labelledby="freunde-titel">
-      <Einladen melden={props.melden} />
+      {/* Ticket 698: Die App hat nur ein Konto. Die eigene Zeile mit dem XP-Verlauf bleibt. */}
+      {SCHAUFENSTER ? (
+        <Einladen melden={props.melden} />
+      ) : (
+        <>
+          <h2 id="freunde-titel">{t("profil.freunde")}</h2>
+          <Platzhalter attrappe="freunde" icon="person_add" text={t("freunde.einladen")} />
+        </>
+      )}
       {zeilen.map((z, i) =>
         z === "du" ? (
           <button key="du" type="button" className="freund-zeile du" onClick={() => { props.oeffnen("du"); }} title={t("profil.xp_oeffnen")}>

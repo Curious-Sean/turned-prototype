@@ -4,10 +4,11 @@ import { alsPerson, type Datenbank } from "../db/client";
 import { abschnitt, bildbeschreibung, dokument, seite } from "../db/schema";
 import type { Gateway } from "../gateway";
 import type { Ablage } from "./ablage";
-import { bilderBeschreiben, type Leserwahl } from "./bildbeschreibung";
+import { bilderBeschreiben } from "./bildbeschreibung";
 import { dokumentEinbetten, type Bedeutung } from "../bedeutung";
 import { BILDREGELN, DateiUnlesbar, einlesen, PDF } from "./material";
 import { SEITENREGELN } from "../../shared/seitenumbruch";
+import type { MistralLeser } from "./mistral-ocr";
 import type { Arbeit, EinleseAuftrag } from "./warteschlange";
 
 /**
@@ -16,27 +17,27 @@ import type { Arbeit, EinleseAuftrag } from "./warteschlange";
  * Eine unlesbare Datei setzt den Status "fehlgeschlagen". Andere Fehler wirft sie, dann versucht die Warteschlange
  * es nochmals. Wiederholt schreibt sie dieselben Seiten, nicht doppelte.
  *
- * Ist der Text gespeichert, lässt sie für jede gemeldete Seite Jev über `leser` den Leser wählen (Ticket 343) und die
- * Seite über `guenstig`, das Gateway des günstigen Modells, lesen (Tickets 08 und 69). Ohne `leser` gilt "bildmodell". Das Dokument ist dann schon "bereit": Die Session kann starten, auch wenn eine
- * Beschreibung scheitert. Bei einem PDF ohne Textschicht beschreibt sie nichts, sonst ginge das ganze Dokument ans Modell.
+ * Ist der Text gespeichert, liest `guenstig`, das Gateway des günstigen Modells, jede gemeldete Seite (Tickets 08 und
+ * 69), oder `mistral`, wenn die Person es eingeschaltet hat (Ticket 693). Das Dokument ist dann schon "bereit": Die
+ * Session kann starten, auch wenn eine Beschreibung scheitert. Bei einem PDF ohne Textschicht beschreibt sie nichts, sonst ginge das ganze Dokument ans Modell.
  *
  * Danach bettet sie jede Seite mit Text und Bildbeschreibung über `bedeutung` ein, für die Suche nach Bedeutung
  * (Ticket 30). Fällt Cohere aus, bleibt das Dokument ohne Embeddings und die Warteschlange wiederholt nichts: Sonst
  * liefen Einlesen und Bildbeschreibungen nochmals. `npm run embeddings:nachholen` holt es nach. Ohne `bedeutung`,
- * also ohne `COHERE_API_KEY`, bettet sie nichts ein.
+ * also ohne Schlüssel für Cohere, bettet sie nichts ein.
  */
 export function einleserErstellen({
   db,
   ablage,
   guenstig,
   bedeutung = null,
-  leser = null,
+  mistral = null,
 }: {
   db: Datenbank;
   ablage: Ablage;
   guenstig: Gateway;
   bedeutung?: Bedeutung | null;
-  leser?: Leserwahl | null;
+  mistral?: MistralLeser | null;
 }): Arbeit {
   return async ({ dokumentId, personId }) => {
     const [d] = await alsPerson(db, personId, (tx) =>
@@ -84,7 +85,7 @@ export function einleserErstellen({
     });
 
     if (status !== "bereit") return;
-    await bilderBeschreiben({ db, gateway: guenstig, leser }, { personId, dokumentId, daten, seiten, lage: d });
+    await bilderBeschreiben({ db, gateway: guenstig, mistral }, { personId, dokumentId, daten, seiten, lage: d });
     if (bedeutung === null || !(await bedeutung.eingerichtet(personId))) return;
     try {
       await dokumentEinbetten(db, bedeutung, { dokumentId, personId });

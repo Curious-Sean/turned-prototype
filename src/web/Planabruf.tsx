@@ -4,8 +4,8 @@ import { gespraechLaden, skizzeBildAdresse } from "./api";
 import { anhaengen, Mikrofon } from "./Mikrofon";
 import { Sicherheitsregler, sicherheitAus } from "./Sicherheitsregler";
 import { Skizzeneditor } from "./Skizzeneditor";
-import { FotoVomHandy } from "./FotoVomHandy";
-import { anhangText, bilderAnhaengen, bildEinfuegen, Bildkarte, bilderSpeichern, bildstandNachModell, OHNE_BILDER, type Bildstand } from "./Bildanhang";
+import type { Handyfotoablage } from "./FotoVomHandy";
+import { anhangText, bildEinfuegen, Bildkarte, bilderSpeichern, bildstandNachModell, OHNE_BILDER, useHandyfotos, type Bildstand } from "./Bildanhang";
 import { Fehlermeldung } from "./Meldefenster";
 import { Zwischenfragekarte } from "./Zwischenfrage";
 import { useT } from "./sprache";
@@ -32,6 +32,7 @@ export function Planabruf(props: {
   antwort: Abrufantwort | null;
   vormerken: (antwort: Abrufantwort) => void;
   beschaeftigt: (ja: boolean) => void;
+  handyfoto: Handyfotoablage;
 }) {
   const t = useT();
   const [eingabe, setEingabe] = useState("");
@@ -47,8 +48,6 @@ export function Planabruf(props: {
   const [fehler, setFehler] = useState(false);
   const [speichert, setSpeichert] = useState(false);
   const [zeichnet, setZeichnet] = useState(false);
-  /** Ticket 505: Der QR-Code für ein Foto vom Handy ist offen. */
-  const [handyfoto, setHandyfoto] = useState(false);
   const [nimmtAuf, setNimmtAuf] = useState(false);
   /** Der Text der vorgemerkten Antwort im Bearbeiten, null ausserhalb. */
   const [bearbeitet, setBearbeitet] = useState<string | null>(null);
@@ -58,7 +57,7 @@ export function Planabruf(props: {
    * Skizze geöffnet, bleibt die Frage mit ihrem Text stehen, bis sie absendet, auch wenn das Feld inzwischen leer ist.
    */
   const [begonnen, setBegonnen] = useState(false);
-  const jetztBegonnen = eingabe.trim() !== "" || zeichnet || handyfoto || nimmtAuf || bild.bilder.length > 0;
+  const jetztBegonnen = eingabe.trim() !== "" || zeichnet || props.handyfoto.offen || nimmtAuf || bild.bilder.length > 0;
   useEffect(() => {
     if (jetztBegonnen) setBegonnen(true);
   }, [jetztBegonnen]);
@@ -75,6 +74,8 @@ export function Planabruf(props: {
     });
   }, [sessionId]);
   const anhaenge = bildstandNachModell(bild, ohneBilder);
+  // Nach dem Senden steht hier kein Feld mehr. Spätere Fotos warten auf das Gespräch.
+  useHandyfotos(props.handyfoto, props.antwort === null, setBild);
 
   /** Eingefügte Bilder werden erst hier Skizzen der Person. Misslingt das, bleiben Text und Anhänge stehen. */
   async function senden(text: string, sicherheit: Sicherheit | null) {
@@ -238,7 +239,7 @@ export function Planabruf(props: {
                     aria-label={t("handyfoto.titel")}
                     onClick={() => {
                       if (ohneBilder) setBild((alt) => ({ ...alt, grund: "ohne_modell" }));
-                      else setHandyfoto(true);
+                      else props.handyfoto.oeffnen();
                     }}
                   >
                     <Icon name="mobile_camera" groesse={20} />
@@ -267,15 +268,6 @@ export function Planabruf(props: {
           )}
         </div>
       </div>
-      {handyfoto && (
-        <FotoVomHandy
-          sessionId={props.sessionId}
-          angekommen={(fotos) => void bilderAnhaengen(fotos, setBild)}
-          schliessen={() => {
-            setHandyfoto(false);
-          }}
-        />
-      )}
       {zeichnet && (
         <Skizzeneditor
           vorlage={null}

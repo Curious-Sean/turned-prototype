@@ -5,7 +5,7 @@ import { alsPerson } from "../src/server/db/client";
 import { anweisung, session } from "../src/server/db/schema";
 import { schrittRegeln } from "../src/server/schrittregeln";
 import { ANWEISUNG_MAX, anweisungenSchema, lernzielListeSchema, sessionSchema, type AnweisungSchluessel } from "../src/shared/schemas";
-import { alleEreignisse, hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
+import { idAus, alleEreignisse, hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
 import { zipLesen } from "./zip";
 
 // Ticket 531: "Turnys Anweisungen" in den Einstellungen (04-oberflaeche.md, "Einstellungen").
@@ -24,10 +24,8 @@ const laden = async (umgebung: Umgebung, cookie: string) => anweisungenSchema.pa
 const abschnitt = async (umgebung: Umgebung, cookie: string, schluessel: AnweisungSchluessel) =>
   (await laden(umgebung, cookie)).abschnitte.find((a) => a.schluessel === schluessel);
 
-async function personVon(umgebung: Umgebung, cookie: string): Promise<string> {
-  const sitzung = await umgebung.auth.api.getSession({ headers: new Headers({ cookie }) });
-  if (!sitzung) throw new Error("Keine Sitzung");
-  return sitzung.user.id;
+function personVon(umgebung: Umgebung, cookie: string): string {
+  return idAus(cookie);
 }
 
 async function sessionStarten(umgebung: Umgebung, cookie: string) {
@@ -89,7 +87,7 @@ describe("Einstellungen", () => {
     u = await umgebungErstellen();
     const cookie = await personAnmelden(u, "lena");
     await setzen(u, cookie, "fragen", { text: EIGEN, aktiv: true });
-    await alsPerson(u.db, await personVon(u, cookie), (tx) => tx.update(anweisung).set({ originalFassung: "frueher" }));
+    await alsPerson(u.db, personVon(u, cookie), (tx) => tx.update(anweisung).set({ originalFassung: "frueher" }));
 
     await setzen(u, cookie, "fragen", { aktiv: true });
     expect(await abschnitt(u, cookie, "fragen")).toMatchObject({ text: EIGEN, originalGeaendert: true });
@@ -134,7 +132,7 @@ describe("im Auftrag an das Modell", () => {
     expect(schritt).not.toContain(EIGEN);
 
     const neu = await sessionStarten(u, cookie);
-    const [s] = await alsPerson(u.db, await personVon(u, cookie), (tx) => tx.select({ anweisungen: session.anweisungen }).from(session).where(eq(session.id, neu)));
+    const [s] = await alsPerson(u.db, personVon(u, cookie), (tx) => tx.select({ anweisungen: session.anweisungen }).from(session).where(eq(session.id, neu)));
     expect(s?.anweisungen).toEqual({ eigene: "Nenn mir nie Beispiele.", gespraech: EIGEN });
   });
 });

@@ -1,12 +1,13 @@
 // Ticket 585 und 613: Turned als Programm für Windows und den Mac. Dieser Prozess zeigt nur Fenster. Server und Datenbank laufen im Dienst
 // (desktop/dienst/dienst.ts), den er mit dem Node aus Electron startet und beim Schliessen beendet.
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, Notification, powerMonitor, screen, session, shell, systemPreferences, type IpcMainInvokeEvent, type MenuItemConstructorOptions, type WebContents } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, Notification, powerMonitor, screen, session, shell, systemPreferences, type IpcMainInvokeEvent, type MenuItemConstructorOptions, type WebContents } from "electron";
 import { fork, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createWriteStream, existsSync, mkdirSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { access, constants } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { UHRZEIT, type Erinnerung } from "../../src/shared/erinnerung";
+import { MERKMAL_KOPF } from "../../src/server/zugang";
 import { SICHERUNG_PASSWORT_MIN, type SicherungAblehnung, type Sicherungsstand } from "../../src/shared/sicherung";
 import { juengsteMigration } from "../dienst/datenbank";
 import { alsTag } from "../dienst/lernstand-datei";
@@ -16,7 +17,6 @@ import { aktualisierer, QUELLE } from "./aktualisierung";
 import { macAufgabe } from "./aufgabe-mac";
 import { windowsAufgabe } from "./aufgabe-windows";
 import { ERINNERN, ERINNERUNGSTEXTE, istFaellig, lernstandLesen, merkzettelLesen, merkzettelSchreiben, sollErinnern, textWaehlen } from "./erinnerung";
-import { textKopieren } from "./kopieren";
 import { auftragAusfuehren, ENDUNG, sicherungFaellig, sicherungszettelLesen, sicherungszettelSchreiben, sicherungsziel, type Sicherungszettel } from "./sicherung";
 import { texteFuer } from "./texte";
 
@@ -75,11 +75,10 @@ const MITTEILUNG_MS = 60_000;
 let texte = texteFuer("en");
 let dienst: ChildProcess | null = null;
 let adresse: string | null = null;
-/** Die nächste Anmeldung verlangt das Startpasswort, darum nennt das Feld es so (Ticket 678, src/web/App.tsx). */
-let startpasswortGilt = false;
+/** Der Server antwortet nur auf Anfragen mit diesem Merkmal (Ticket 696, src/server/zugang.ts). */
+let merkmal = "";
 let turnedFenster: BrowserWindow | null = null;
 let startfenster: BrowserWindow | null = null;
-let formular: "konto" | "passwort" = "konto";
 let endet = false;
 let danachNeu = false;
 /** Die geprüfte Installationsdatei, die nach dem Beenden startet (Ticket 633). */
@@ -87,8 +86,6 @@ let installation: string | null = null;
 let gestartet = false;
 /** Der Mac meldet die Person ab oder fährt herunter. */
 let macEndet = false;
-/** Wartet auf die Antwort des Dienstes auf das Formular. */
-let antwort: ((nachricht: VomDienst) => void) | null = null;
 /** Turned sichert oder stellt gerade wieder her (Ticket 660). */
 let vorgang: AbortController | null = null;
 let vorgangEnde: Promise<unknown> = Promise.resolve();
@@ -160,18 +157,15 @@ function startfensterZeigen(sichtbar = true, eigenes = false): Promise<void> {
   return fenster.loadFile(join(import.meta.dirname, "start.html"));
 }
 
-function formularZeigen(art: "konto" | "passwort" | "wiederherstellung"): void {
-  if (art !== "wiederherstellung") formular = art;
-  startfenster?.webContents.send("formular", { art, texte: texte.seite });
+function wiederherstellungZeigen(): void {
+  startfenster?.webContents.send("wiederherstellung", texte.seite);
 }
 
 async function turnedZeigen(): Promise<void> {
   if (adresse === null) return;
-  const ziel = startpasswortGilt ? `${adresse}/?startpasswort` : adresse;
-  startpasswortGilt = false;
   if (turnedFenster) {
     startfenster?.close();
-    await turnedFenster.loadURL(ziel);
+    await turnedFenster.loadURL(adresse);
     return;
   }
   const { width, height } = screen.getPrimaryDisplay().workAreaSize;
@@ -186,14 +180,27 @@ async function turnedZeigen(): Promise<void> {
   });
   turnedFenster = fenster;
   fenster.on("closed", () => (turnedFenster = null));
+  // Ticket 710: Die Seite hält das Schliessen und Neuladen auf, solange sie hochlädt. Electron fragt nicht von selbst nach.
+  fenster.webContents.on("will-prevent-unload", (ereignis) => {
+    const { message, detail, trotzdem, bleiben } = texte.laedtHoch;
+    const wahl = dialog.showMessageBoxSync(fenster, { type: "warning", title: "Turned", message, detail, buttons: [trotzdem, bleiben], defaultId: 1, cancelId: 1 });
+    // `preventDefault` heisst hier: trotz der Seite schliessen.
+    if (wahl === 0) ereignis.preventDefault();
+  });
   // Windows meldet sich ab oder fährt herunter: Der Dienst stoppt die Datenbank, soweit die Zeit reicht.
   fenster.on("session-end", () => anDienst({ art: "beenden" }));
-  // Ticket 621: Nach dem Aktualisieren käme sonst die Oberfläche der alten Version. Die Anmeldung bleibt.
+  // Ticket 621: Nach dem Aktualisieren käme sonst die Oberfläche der alten Version. Der Browser-Speicher bleibt.
   await session.defaultSession.clearCache();
-  await fenster.loadURL(ziel);
+  await fenster.loadURL(adresse);
   fenster.show();
   startfenster?.close();
   await meldungZeigen();
+}
+
+/** Schliesst zuerst das Fenster, damit die Rückfrage aus Ticket 710 auch hier kommt. Danach endet Turned über `window-all-closed`. */
+function beenden(): void {
+  if (turnedFenster && !vorgang) turnedFenster.close();
+  else app.quit();
 }
 
 function menueSetzen(): void {
@@ -209,7 +216,7 @@ function menueSetzen(): void {
       { role: "hideOthers", label: m.andereAusblenden },
       { role: "unhide", label: m.alleEinblenden },
       trenner,
-      { role: "quit", label: m.turnedBeenden },
+      { label: m.turnedBeenden, accelerator: "Command+Q", click: beenden },
     ],
   };
   const fenster: MenuItemConstructorOptions = {
@@ -222,7 +229,7 @@ function menueSetzen(): void {
       ...(MAC ? [programm] : []),
       {
         label: m.datei,
-        submenu: [{ label: m.daten, click: () => void shell.openPath(DATEN) }, trenner, MAC ? { role: "close", label: m.schliessen } : { role: "quit", label: m.beenden }],
+        submenu: [{ label: m.daten, click: () => void shell.openPath(DATEN) }, trenner, MAC ? { role: "close", label: m.schliessen } : { label: m.beenden, click: beenden }],
       },
       {
         label: m.bearbeiten,
@@ -256,8 +263,7 @@ function menueSetzen(): void {
         role: "help",
         label: m.hilfe,
         submenu: [
-          { label: m.passwort, click: () => { if (!startfenster) void startfensterZeigen(false).then(() => { formularZeigen("passwort"); startfenster?.show(); }); } },
-          { label: m.wiederherstellen, click: () => { if (!startfenster) void startfensterZeigen(false, true).then(() => { formularZeigen("wiederherstellung"); startfenster?.show(); }); } },
+          { label: m.wiederherstellen, click: () => { if (!startfenster) void startfensterZeigen(false, true).then(() => { wiederherstellungZeigen(); startfenster?.show(); }); } },
           { label: m.lizenzen, click: () => void shell.openPath(join(process.resourcesPath, "lizenzen")) },
           { label: m.version.replace("{version}", app.getVersion()), enabled: false },
         ],
@@ -277,6 +283,13 @@ function rechteSetzen(): void {
     else entscheiden(ja);
   });
   session.defaultSession.setPermissionCheckHandler((_inhalt, recht, herkunft, angaben) => eigene(herkunft) && erlaubt(recht, [angaben.mediaType ?? "audio"]));
+}
+
+/** Turned antwortet nur seinem Fenster (Ticket 696): Jede Anfrage an die eigene Adresse trägt das Merkmal, eine fremde nie. */
+function merkmalMitschicken(): void {
+  session.defaultSession.webRequest.onBeforeSendHeaders(({ url, requestHeaders }, weiter) => {
+    weiter({ requestHeaders: eigene(url) ? { ...requestHeaders, [MERKMAL_KOPF]: merkmal } : requestHeaders });
+  });
 }
 
 async function fehlerZeigen(titel: string, meldung: string): Promise<void> {
@@ -302,17 +315,12 @@ function dienstStarten(): void {
     if (nachricht.art === "schritt") startfenster?.webContents.send("stand", texte.schritt[nachricht.schritt]);
     else if (nachricht.art === "bereit") {
       adresse = nachricht.adresse;
-      startpasswortGilt = nachricht.startpasswortGilt;
-      if (nachricht.kontoFehlt) {
-        formularZeigen("konto");
-        void meldungZeigen();
-      }
-      else void turnedZeigen();
+      merkmal = nachricht.merkmal;
+      void turnedZeigen();
     } else if (nachricht.art === "fehler") {
       gemeldet = true;
       void fehlerZeigen(texte.fehlerTitel, `${texte.startfehler[nachricht.grund]}\n${nachricht.einzelheit}`.trim());
-    } else if (nachricht.art === "lernstand") erinnern(nachricht.sessionOffen);
-    else antwort?.(nachricht);
+    } else erinnern(nachricht.sessionOffen);
   });
   prozess.once("exit", (code) => {
     dienst = null;
@@ -354,18 +362,6 @@ function nurStartfenster<T>(tun: (wert: string) => T) {
     return absender === startfenster?.webContents ? tun(String(wert)) : undefined;
   };
 }
-ipcMain.handle("absenden", nurStartfenster(async (benutzername) => {
-  const nachricht = await new Promise<VomDienst>((fertig) => {
-    antwort = fertig;
-    anDienst({ art: formular, benutzername });
-  });
-  antwort = null;
-  if (nachricht.art === "startpasswort") startpasswortGilt = true;
-  return nachricht.art === "abgelehnt" ? { ablehnung: texte.ablehnung[nachricht.grund] } : nachricht;
-}));
-ipcMain.handle("kopieren", nurStartfenster((text) => textKopieren(clipboard, text)));
-ipcMain.handle("weiter", nurStartfenster(() => turnedZeigen()));
-
 /** Nur das Hauptfenster mit Turned selbst, kein eingebetteter Inhalt. */
 function vonTurned({ sender, senderFrame }: IpcMainInvokeEvent): boolean {
   return sender === turnedFenster?.webContents && senderFrame === sender.mainFrame && eigene(senderFrame.url);
@@ -492,22 +488,6 @@ ipcMain.handle("wiederherstellen", nurStartfenster((passwort) => {
   return lauf;
 }));
 
-/**
- * Ob das angemeldete Konto Administrator ist. Das sagt der Server zur Anmeldung im Fenster, nicht die Seite: Eine Sicherung
- * enthält alle Konten.
- */
-async function darfSichern(): Promise<boolean> {
-  if (adresse === null) return false;
-  try {
-    const kekse = await session.defaultSession.cookies.get({ url: adresse });
-    const antwort = await fetch(`${adresse}/api/admin/rolle`, { headers: { cookie: kekse.map(({ name, value }) => `${name}=${value}`).join("; ") } });
-    return antwort.status === 204;
-  } catch (fehler) {
-    console.error(fehler);
-    return false;
-  }
-}
-
 function sicherungsstand(aenderung: Partial<Sicherungszettel> = {}): Sicherungsstand {
   const zettel = { ...sicherungszettelLesen(DATEN), ...aenderung };
   if (Object.keys(aenderung).length > 0) sicherungszettelSchreiben(DATEN, zettel);
@@ -515,13 +495,13 @@ function sicherungsstand(aenderung: Partial<Sicherungszettel> = {}): Sicherungss
   // Der Name genügt der Seite. Ein ganzer Datenträger, etwa ein USB-Stick, hat keinen, dann steht er selbst da.
   return { ordner: ordner === null ? null : basename(ordner) || ordner, letzte, erinnern, faellig: sicherungFaellig(zettel) };
 }
-const nurAdministrator = <T>(tun: (wert: unknown) => T | Promise<T>) => async (ereignis: IpcMainInvokeEvent, wert: unknown): Promise<T | null> =>
-  vonTurned(ereignis) && (await darfSichern()) ? tun(wert) : null;
+const nurTurned = <T>(tun: (wert: unknown) => T | Promise<T>) => (ereignis: IpcMainInvokeEvent, wert: unknown): T | Promise<T> | null =>
+  vonTurned(ereignis) ? tun(wert) : null;
 
-ipcMain.handle("sicherung-lesen", nurAdministrator(() => sicherungsstand()));
-ipcMain.handle("sicherung-erinnern", nurAdministrator((an) => sicherungsstand({ erinnern: an === true })));
-ipcMain.handle("sicherung-spaeter", nurAdministrator(() => sicherungsstand({ spaeter: new Date().toISOString() })));
-ipcMain.handle("sicherung-ordner", nurAdministrator(async () => {
+ipcMain.handle("sicherung-lesen", nurTurned(() => sicherungsstand()));
+ipcMain.handle("sicherung-erinnern", nurTurned((an) => sicherungsstand({ erinnern: an === true })));
+ipcMain.handle("sicherung-spaeter", nurTurned(() => sicherungsstand({ spaeter: new Date().toISOString() })));
+ipcMain.handle("sicherung-ordner", nurTurned(async () => {
   if (!turnedFenster) return null;
   const { filePaths } = await dialog.showOpenDialog(turnedFenster, { title: texte.sicherung.ordnerWaehlen, properties: ["openDirectory", "createDirectory"] });
   const [ordner] = filePaths;
@@ -533,7 +513,7 @@ ipcMain.handle("sicherung-ordner", nurAdministrator(async () => {
   }
   return sicherungsstand({ ordner });
 }));
-ipcMain.handle("sicherung-sichern", nurAdministrator(async (passwort): Promise<SicherungAblehnung | "laeuft"> => {
+ipcMain.handle("sicherung-sichern", nurTurned(async (passwort): Promise<SicherungAblehnung | "laeuft"> => {
   if (typeof passwort !== "string" || passwort.length < SICHERUNG_PASSWORT_MIN) return "passwort";
   const { ordner } = sicherungszettelLesen(DATEN);
   if (ordner === null || !(await access(ordner, constants.W_OK).then(() => true, () => false))) return "ordner";
@@ -591,7 +571,7 @@ ipcMain.handle("aktualisierung-ausfuehren", async (ereignis): Promise<boolean> =
 });
 
 /**
- * Startet den Installationshelfer ohne Fenster. Er ersetzt die alte Version und öffnet Turned wieder. `--updated` heisst
+ * Startet den Installationshelfer. Er zeigt den Fortschritt, ersetzt die alte Version und öffnet Turned wieder. `--updated` heisst
  * für ihn: Daten, Verknüpfungen und Erinnerung bleiben. false: Windows liess ihn nicht starten.
  */
 function installieren(datei: string): Promise<boolean> {
@@ -653,6 +633,7 @@ async function starten(): Promise<void> {
   }
   menueSetzen();
   rechteSetzen();
+  merkmalMitschicken();
   if (laufzeitFehlt()) {
     const { response } = await dialog.showMessageBox({ type: "warning", title: "Turned", message: texte.laufzeitTitel, detail: texte.laufzeit, buttons: [texte.laufzeitHolen, texte.menue.beenden], cancelId: 1 });
     if (response === 0) await shell.openExternal("https://aka.ms/vs/17/release/vc_redist.x64.exe");

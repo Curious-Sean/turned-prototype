@@ -5,16 +5,18 @@ import { einlesestand } from "../shared/einlesestand";
 import type { Dokument, LernzieleSpeichern, LernzielVorschlag, Prioritaet } from "../shared/schemas";
 import type { Schluessel } from "../shared/woerterbuch";
 import { Icon } from "./Icon";
+import { useLaedtHoch } from "./hintergrund";
+import { useEvidenzZugang, useHinzufuegenName } from "./ExterneEvidenz";
 import { useT } from "./sprache";
 import { Fehlermeldung } from "./Meldefenster";
 
 /**
  * Ein Lernziel im Dialog, bevor es gespeichert ist: ein Vorschlag von Turny oder ein eigenes der Person.
  * `grundlagen` zählt Stellen in der Liste des Dialogs. `an` heisst ausgewählt. Ticket 326: `prioritaet` und `aufgabe` setzt
- * die Person in "Neue Session" ohne Thema, sonst fehlen sie und es gilt der Standard. Ticket 561: `dokumentId` nennt in "Neues Thema"
+ * die Person in "Neue Session" ohne Thema, sonst fehlen sie und es gilt der Standard. Ticket 561: `dokumentId` nennt
  * das Dokument der Fundstelle, weil sich dessen Stelle ändert, wenn die Person Dokumente entfernt.
  */
-export type ZielEntwurf = LernzielVorschlag & { an: boolean; eigen: boolean; prioritaet?: Prioritaet; aufgabe?: boolean; dokumentId?: string };
+export type ZielEntwurf = LernzielVorschlag & { an: boolean; eigen: boolean; prioritaet?: Prioritaet; aufgabe?: boolean };
 
 /**
  * Die ausgewählten Lernziele als Anfrage zum Speichern, dazu ein Text, der noch im Eingabefeld steht. Grundlagen zählen
@@ -40,6 +42,7 @@ export function zumSpeichern(ziele: ZielEntwurf[], eingabe: string): LernzieleSp
       ...(z.gruppe ? { gruppe: z.gruppe } : {}),
       ...(z.prioritaet ? { prioritaet: z.prioritaet } : {}),
       ...(z.aufgabe === undefined ? {} : { aufgabe: z.aufgabe }),
+      ...(z.dokumentId ? { dokumentId: z.dokumentId, ...(z.fundstelle ? { fundstelle: z.fundstelle } : {}) } : {}),
     }));
 }
 
@@ -59,7 +62,7 @@ export function eigenesZiel(text: string): ZielEntwurf {
  * Hängt einen Vorschlag von Turny an die Entwürfe an. Ticket 561: Alle bisherigen bleiben stehen, auch abgewählte, denn
  * Turny kennt sie und schlägt nur vor, was fehlt. Die Grundlagen des Vorschlags zählen danach in der ganzen Liste.
  */
-export function mitVorschlag(bisher: ZielEntwurf[], vorschlag: (LernzielVorschlag & { dokumentId?: string })[]): ZielEntwurf[] {
+export function mitVorschlag(bisher: ZielEntwurf[], vorschlag: LernzielVorschlag[]): ZielEntwurf[] {
   return [...bisher, ...vorschlag.map((v) => ({ ...v, grundlagen: v.grundlagen.map((g) => g + bisher.length), an: true, eigen: false }))];
 }
 
@@ -107,6 +110,87 @@ export function ZielListe(props: { ziele: ZielEntwurf[]; setZiele: Dispatch<SetS
   );
 }
 
+/** Die Dokumente, aus denen Turny vorschlägt: alle ausser den abgewählten und denen ohne lesbaren Text. */
+export function gewaehlteDokumente(dokumente: Dokument[], abgewaehlt: ReadonlySet<string>): Dokument[] {
+  return dokumente.filter((d) => einlesestand(d.status) !== "gescheitert" && !abgewaehlt.has(d.id));
+}
+
+/**
+ * Ticket 704, gewünscht am 30.12.2026 vom Gründer: Die Person wählt, aus welchen Dokumenten Turny Lernziele vorschlägt,
+ * vorgewählt sind alle. Darunter die Warnung, wenn ein gewähltes noch eingelesen wird oder das Hochladen noch läuft.
+ */
+export function DokumentAuswahl(props: {
+  themaId: string;
+  dokumente: Dokument[];
+  abgewaehlt: ReadonlySet<string>;
+  setAbgewaehlt: (ids: ReadonlySet<string>) => void;
+}) {
+  const t = useT();
+  const { dokumente, abgewaehlt, setAbgewaehlt } = props;
+  const laedtHoch = useLaedtHoch(props.themaId);
+  const lesbar = dokumente.filter((d) => einlesestand(d.status) !== "gescheitert");
+  const gewaehlt = gewaehlteDokumente(dokumente, abgewaehlt);
+  const wartet = gewaehlt.filter((d) => einlesestand(d.status) === "wartet").length;
+  const alle = gewaehlt.length === lesbar.length;
+  return (
+    <>
+      {dokumente.length > 1 && (
+        <div className="dokument-auswahl">
+          <div className="dokument-auswahl-kopf">
+            <span className="feldname">{t("lernziele.auswahl", { n: String(gewaehlt.length), von: String(dokumente.length) })}</span>
+            <button
+              type="button"
+              className="link"
+              onClick={() => {
+                setAbgewaehlt(new Set(alle ? lesbar.map((d) => d.id) : []));
+              }}
+            >
+              {t(alle ? "lernziele.auswahl_keine" : "lernziele.auswahl_alle")}
+            </button>
+          </div>
+          <ul className="lernziele" aria-label={t("dokumente.titel")}>
+            {dokumente.map((d) => {
+              const stand = einlesestand(d.status);
+              return (
+                <li key={d.id}>
+                  <label>
+                    <input
+                      type="checkbox"
+                      disabled={stand === "gescheitert"}
+                      checked={gewaehlt.includes(d)}
+                      onChange={() => {
+                        const neu = new Set(abgewaehlt);
+                        if (!neu.delete(d.id)) neu.add(d.id);
+                        setAbgewaehlt(neu);
+                      }}
+                    />
+                    <span>
+                      {d.dateiname}
+                      {stand === "wartet" && <span className="leise klein"> · {t("dokumente.status.wird_eingelesen")}</span>}
+                      {stand === "gescheitert" && <span className="warnung klein"> · {t("neue_session.material_gescheitert")}</span>}
+                    </span>
+                  </label>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+      {laedtHoch && (
+        <p className="hinweis warnung" role="status">
+          {t("lernziele.warnung_laedt_hoch")}
+        </p>
+      )}
+      {wartet > 0 && (
+        <p className="hinweis warnung" role="status">
+          {t("lernziele.warnung_liest_ein", { n: String(wartet), von: String(gewaehlt.length) })}
+          {wartet < gewaehlt.length && ` ${t("lernziele.warnung_abwaehlen")}`}
+        </p>
+      )}
+    </>
+  );
+}
+
 /** Feld für ein eigenes Lernziel, gestrichelt mit Plus wie im Mockup. Enter fügt an, mit `beimVerlassen` auch das Verlassen. */
 export function EigenesZielFeld(props: { wert: string; setWert: (text: string) => void; anfuegen: () => void; beimVerlassen?: boolean }) {
   const t = useT();
@@ -137,6 +221,10 @@ export function EigenesZielFeld(props: { wert: string; setWert: (text: string) =
  * Dokument. Darunter ein Feld für eigene Lernziele, Enter oder Verlassen fügt sie an.
  */
 export function LernzielWahl(props: {
+  themaId: string;
+  /** Ticket 704: Dokumente, aus denen Turny nichts vorschlagen soll. */
+  abgewaehlt: ReadonlySet<string>;
+  setAbgewaehlt: (ids: ReadonlySet<string>) => void;
   /** Die Dokumente des Themas. Leer: ohne Material. */
   dokumente: Dokument[];
   hinweis: string;
@@ -154,7 +242,9 @@ export function LernzielWahl(props: {
   vorschlagAbbrechen: () => void;
 }) {
   const t = useT();
-  const lesbar = props.dokumente.filter((d) => einlesestand(d.status) !== "gescheitert");
+  const zugang = useEvidenzZugang();
+  const hinzufuegenName = useHinzufuegenName("lernziele.dokument_hochladen");
+  const lesbar = gewaehlteDokumente(props.dokumente, props.abgewaehlt);
   const namen = (lesbar.length > 0 ? lesbar : props.dokumente).map((d) => d.dateiname).join(", ");
   const mitMaterial = props.dokumente.length > 0;
   const wartet = lesbar.some((d) => einlesestand(d.status) === "wartet");
@@ -192,8 +282,8 @@ export function LernzielWahl(props: {
         <div className="ohne-dokument">
           <div className="ohne-dokument-wege">
             <button type="button" className="neben" onClick={props.hochladen}>
-              <Icon name="upload" groesse={16} />
-              {t("lernziele.dokument_hochladen")}
+              <Icon name={zugang ? "add" : "upload"} groesse={16} />
+              {t(hinzufuegenName)}
             </button>
             {/* Einmal reicht: Ohne neues Material fände Turny kaum Weiteres. */}
             {props.ziele.every((z) => z.eigen) && (
@@ -206,8 +296,11 @@ export function LernzielWahl(props: {
         </div>
       )}
       {!props.laedt && mitMaterial && (
+        <DokumentAuswahl themaId={props.themaId} dokumente={props.dokumente} abgewaehlt={props.abgewaehlt} setAbgewaehlt={props.setAbgewaehlt} />
+      )}
+      {!props.laedt && mitMaterial && (
         <div>
-          <button type="button" className="neben klein-knopf" onClick={props.vorschlagHolen}>
+          <button type="button" className="neben klein-knopf" disabled={lesbar.length === 0 && props.abgewaehlt.size > 0} onClick={props.vorschlagHolen}>
             {t(props.fehler ? "lernziele.nochmals" : ausDatei ? "lernziele.weitere_vorschlagen" : "neue_session.vorschlagen")}
           </button>
         </div>

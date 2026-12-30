@@ -3,12 +3,12 @@ import { z } from "zod";
 import { abrechnungErstellen } from "../abrechnung";
 import { alsPerson, type Datenbank } from "../db/client";
 import { person } from "../db/schema";
-import { KostenlimitErreicht, type Verbrauchsprotokoll } from "../gateway";
+import type { Verbrauchsprotokoll } from "../gateway";
 import type { Kostenlimit } from "../gateway/kostenlimit";
 import { schluesselSchwaerzen } from "../verschluesselung";
 
 // Ticket 344, Schritt 3 der Pipeline zum Einlesen (01-architektur.md, "Pipeline zum Einlesen (Ticket 259)", entschieden
-// am 21.12.2026 vom Gründer): Mistral OCR liest die Seiten mit Wahl "mistral" als Markdown, getrennt von Kopf- und
+// am 21.12.2026 vom Gründer): Mistral OCR liest die Bildseiten als Markdown, getrennt von Kopf- und
 // Fusszeile. Jedes ausgeschnittene Bild liest eine bbox-Annotation mit den Feldern `text` und `struktur`.
 
 export const MISTRAL_OCR_URL = "https://api.mistral.ai/v1/ocr";
@@ -170,14 +170,14 @@ export async function mistralPruefen(schluessel: string, fetch: typeof globalThi
 /** Mistral als Leser im Worker. */
 export interface MistralLeser {
   /**
-   * Liest die Seiten `nummern` (ab 1) des PDFs, über den eigenen Schlüssel der Person, sonst über den von turned. Gibt
-   * null zurück, wenn die Person Mistral OCR ausgeschaltet hat (Ticket 562), kein Schlüssel da ist oder das Kostenlimit (nur über den Schlüssel von turned) erreicht ist: Dann
-   * liest das günstige Modell. Jede gelesene Seite steht in `tokenverbrauch`. Wirft `MistralFehler`.
+   * Liest die Seiten `nummern` (ab 1) des PDFs über den eigenen Schlüssel der Person. Gibt null zurück, wenn die Person
+   * "Mistral liest Bildseiten" nicht eingeschaltet hat oder keinen eigenen Schlüssel hat: Dann liest das günstige Modell.
+   * Jede gelesene Seite steht in `tokenverbrauch`. Wirft `MistralFehler`.
    */
   lesen: (personId: string, pdf: Uint8Array, nummern: number[]) => Promise<Map<number, string> | null>;
 }
 
-/** Ticket 562: ob die Person Mistral OCR eingeschaltet hat, bei jedem Lesen neu gefragt. */
+/** Tickets 562 und 693: ob die Person "Mistral liest Bildseiten" eingeschaltet hat, bei jedem Lesen neu gefragt. */
 export const mistralEingeschaltet =
   (db: Datenbank) =>
   async (personId: string): Promise<boolean> => {
@@ -185,53 +185,39 @@ export const mistralEingeschaltet =
     return p?.an ?? false;
   };
 
-/**
- * `schluessel`: der von turned, die Vorgabe des Administrators oder `MISTRAL_API_KEY`. `eigenerSchluessel`: der der
- * Person, er geht vor und zählt nicht zum Kostenlimit, wie bei der Websuche (Tickets 284 und 291). `eingeschaltet`: der
- * Schalter "Mistral OCR verwenden" der Person, siehe `mistralEingeschaltet`.
- */
+/** `eingeschaltet`: der Schalter "Mistral liest Bildseiten" der Person, siehe `mistralEingeschaltet`. */
 export function mistralLeserErstellen({
   eingeschaltet,
-  schluessel,
   eigenerSchluessel,
   fetch = globalThis.fetch,
   protokoll,
-  kostenlimit = null,
-  jetzt = () => new Date(),
+  kostenlimit,
 }: {
   eingeschaltet: (personId: string) => Promise<boolean>;
-  schluessel: () => Promise<string | null>;
   eigenerSchluessel: (personId: string) => Promise<string | null>;
   fetch?: typeof globalThis.fetch;
   protokoll?: Verbrauchsprotokoll;
-  kostenlimit?: Kostenlimit | null;
-  jetzt?: () => Date;
+  kostenlimit?: Kostenlimit;
 }): MistralLeser {
-  const abrechnung = abrechnungErstellen({ protokoll, kostenlimit, jetzt });
+  const abrechnung = abrechnungErstellen({ protokoll, kostenlimit });
   return {
     lesen: async (personId, pdf, nummern) => {
       if (!(await eingeschaltet(personId))) return null;
-      const eigen = await eigenerSchluessel(personId);
-      const zugang = eigen ?? (await schluessel());
-      if (zugang === null) return null;
-      try {
-        return await abrechnung.aufrufen(
-          { personId, eigen: eigen !== null },
-          () => mistralLesen(fetch, zugang, pdf, nummern),
-          // Mistral rechnet jede verarbeitete Seite ab, auch eine ohne Text.
-          () =>
-            nummern.map(() => ({
-              anbieter: "mistral-ocr" as const,
-              modell: MISTRAL_OCR_MODELL,
-              zweck: "bildbeschreibung" as const,
-              sessionId: null,
-              kostenDollar: MISTRAL_PREIS_PRO_SEITE,
-            })),
-        );
-      } catch (fehler) {
-        if (fehler instanceof KostenlimitErreicht) return null;
-        throw fehler;
-      }
+      const schluessel = await eigenerSchluessel(personId);
+      if (schluessel === null) return null;
+      return abrechnung.aufrufen(
+        personId,
+        () => mistralLesen(fetch, schluessel, pdf, nummern),
+        // Mistral rechnet jede verarbeitete Seite ab, auch eine ohne Text.
+        () =>
+          nummern.map(() => ({
+            anbieter: "mistral-ocr" as const,
+            modell: MISTRAL_OCR_MODELL,
+            zweck: "bildbeschreibung" as const,
+            sessionId: null,
+            kostenDollar: MISTRAL_PREIS_PRO_SEITE,
+          })),
+      );
     },
   };
 }

@@ -28,19 +28,3 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
-  - package-ecosystem: docker
-    directory: /
-    schedule:
-      interval: weekly
-    cooldown:
-      default-days: 7
-  - package-ecosystem: docker-compose
-    directory: /
-    schedule:
-      interval: weekly
-    cooldown:
-      default-days: 7
-    ignore:
-      # Eine neue Hauptfassung von Postgres liest die alten Daten nicht ohne Umzug.
-      - dependency-name: postgres
-        update-types: ["version-update:semver-major"]

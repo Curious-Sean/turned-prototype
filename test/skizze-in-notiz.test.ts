@@ -4,7 +4,7 @@ import { alsPerson } from "../src/server/db/client";
 import { notiz as notizTabelle } from "../src/server/db/schema";
 import { notizSchema, skizzeSchema } from "../src/shared/schemas";
 import { pngBauen } from "./png";
-import { personAnmelden, skizzeFormular, umgebungErstellen, type Umgebung } from "./umgebung";
+import { idAus, personAnmelden, skizzeFormular, umgebungErstellen, type Umgebung } from "./umgebung";
 
 // Ticket 102: Skizze in einer eigenen Notiz. Die Skizze liegt in der Tabelle `skizze`, der Block in der Notiz nennt nur
 // ihre ID. Im Markdown für Turny steht `![[Skizzentitel]]`.
@@ -32,14 +32,13 @@ async function notizMit(cookie: string, inhalt: unknown[]) {
 }
 
 /** Die Person zu einem Cookie, für Lesen direkt in der Datenbank als sie selbst. */
-async function personId(cookie: string) {
-  const sitzung = await u.auth.api.getSession({ headers: new Headers({ cookie }) });
-  return sitzung?.user.id ?? "";
+function personId(cookie: string) {
+  return idAus(cookie);
 }
 
 // Die Spalte markdown hat keinen Weg nach aussen, bis Suche und Turny sie lesen (Tickets 82, 103). Darum direkt gelesen.
 async function markdown(cookie: string, id: string) {
-  const [zeile] = await alsPerson(u.db, await personId(cookie), (tx) =>
+  const [zeile] = await alsPerson(u.db, personId(cookie), (tx) =>
     tx.select({ markdown: notizTabelle.markdown }).from(notizTabelle).where(eq(notizTabelle.id, id)),
   );
   return zeile?.markdown;

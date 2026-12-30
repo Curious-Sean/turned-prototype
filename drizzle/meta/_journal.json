@@ -1422,6 +1422,34 @@
       "when": 1798584299171,
       "tag": "0202_entscheidermodell",
       "breakpoints": true
+    },
+    {
+      "idx": 203,
+      "version": "7",
+      "when": 1798630008918,
+      "tag": "0203_zwei_fassungen",
+      "breakpoints": true
+    },
+    {
+      "idx": 204,
+      "version": "7",
+      "when": 1798633405646,
+      "tag": "0204_app_ohne_login",
+      "breakpoints": true
+    },
+    {
+      "idx": 205,
+      "version": "7",
+      "when": 1798633408077,
+      "tag": "0205_umzug_ohne_login",
+      "breakpoints": true
+    },
+    {
+      "idx": 206,
+      "version": "7",
+      "when": 1798640333984,
+      "tag": "0206_flawless_giant_man",
+      "breakpoints": true
     }
   ]
 }

@@ -5,6 +5,7 @@ import type { Schluessel } from "../shared/woerterbuch";
 import {
   dokumenteLaden,
   dokumentHochladen,
+  fundHinzufuegen,
   kurzbeschreibungSchreiben,
   lernzielVorschlagHolen,
   themaAendern,
@@ -16,7 +17,7 @@ import {
   type Ergebnis,
 } from "./api";
 import { DeinHintergrund } from "./DeinHintergrund";
-import { artAusName, ausschnittBilden, DateiWahl, dokumentIcon, hochgeladen, HochladenDialog, hochladenMeldungen, META, NichtVertraulich } from "./Dokumente";
+import { artAusName, ausschnittBilden, DateiWahl, dokumentIcon, hochgeladen, HochladenDialog, hochladenMeldungen, HochladenStand, META, NichtVertraulich } from "./Dokumente";
 import { DokumentLoeschen } from "./DokumentLoeschen";
 import type { Auswahl } from "./hochladeauswahl";
 import { Seitenwahl } from "./Seitenwahl";
@@ -27,7 +28,8 @@ import { Info, Rahmenfelder } from "./Rahmenfelder";
 import { FachzeichenWahl } from "./FachzeichenWahl";
 import { ExaktVorschlaege } from "./ExaktVorschlaege";
 import { useT } from "./sprache";
-import { useImHintergrund } from "./hintergrund";
+import { AusDemWeb, Dokumentreiterzeile, fundschluessel, useEvidenzSuche, type Fund } from "./ExterneEvidenz";
+import { ABGEBROCHEN, useHochladen, useImHintergrund } from "./hintergrund";
 import { abstandText, heuteIso, tageBis } from "../shared/termine";
 import { useTermine } from "./Termine";
 import { Fehlermeldung } from "./Meldefenster";
@@ -47,9 +49,8 @@ const LERNZIELE = 3;
 /** Eintrag "Neuer Ordner …" im Dropdown. Kein Ordner heisst so, Ordner tragen eine UUID. */
 const NEUER_ORDNER = "neu";
 
-/** So lange fragt der Dialog nach dem Vorschlag, während der Server das Material noch einliest. */
+/** Wie oft der Dialog nach dem Vorschlag fragt, während der Server das Material noch einliest. */
 const WARTEN_MS = 2000;
-const VERSUCHE = 150;
 
 /** Zustand des Vorschlags: Turny arbeitet, ist fertig, fand nichts Neues oder meldet einen Fehler. */
 type Vorschlag = { art: "ruht" } | { art: "laedt" } | { art: "nichts_neues" } | { art: "fehler"; text: Schluessel };
@@ -117,6 +118,10 @@ export function NeuesThema(props: {
     setSeitenfehler(null);
   }
   const [nichtVertraulich, setNichtVertraulich] = useState(false);
+  /** Ticket 709: gewählte Funde aus dem Web. Das Thema gibt es noch nicht, sie kommen wie die Dateien bei "Weiter" dazu. */
+  const [funde, setFunde] = useState<Fund[]>([]);
+  const suche = useEvidenzSuche({ aktiv: schritt === MATERIAL, ort: { themaId: null } });
+  const imWeb = suche.reiter === "web";
   /** Ticket 515: In der Demo sind die Probe-PDFs vorgewählt. */
   const [demo] = useState(demoLaeuft);
   const [probe, setProbe] = useState(demo);
@@ -129,6 +134,9 @@ export function NeuesThema(props: {
   const hinweis = [hinweise.termin, hinweise.upload].filter((h) => h !== "").join(" ");
   /** Die Dokumente des Themas, in der Reihenfolge des Hochladens. */
   const [dokumente, setDokumente] = useState<Dokument[]>([]);
+  /** Ticket 704: Aus diesen Dokumenten schlägt Turny nichts vor. */
+  const [abgewaehlt, setAbgewaehlt] = useState<ReadonlySet<string>>(new Set());
+  const upload = useHochladen();
   const [probeIds, setProbeIds] = useState<string[]>([]);
   const [hochladenOffen, setHochladenOffen] = useState(false);
   const [ziele, setZiele] = useState<ZielEntwurf[]>([]);
@@ -146,6 +154,22 @@ export function NeuesThema(props: {
       offen.current = false;
     };
   }, []);
+  // Ticket 704: Die Warnung vor dem Vorschlag braucht den Stand des Einlesens. Läuft der Vorschlag, fragt er selbst.
+  const themaId = thema?.id;
+  const nachfragen = schritt === LERNZIELE && vorschlag.art !== "laedt" && dokumente.some((d) => einlesestand(d.status) === "wartet");
+  useEffect(() => {
+    if (!nachfragen || themaId === undefined) return;
+    const takt = setInterval(() => {
+      void dokumenteLaden(themaId).then((liste) => {
+        if (!liste.ok) return;
+        const neuste = new Map(liste.wert.map((d) => [d.id, d]));
+        setDokumente((alt) => alt.map((d) => neuste.get(d.id) ?? d));
+      });
+    }, WARTEN_MS);
+    return () => {
+      clearInterval(takt);
+    };
+  }, [nachfragen, themaId]);
   // Als Funktion, damit die Prüfung nach jedem await den aktuellen Wert liest.
   const geschlossen = () => !offen.current;
   // Ticket 650: Schliesst die Person das Fenster, schlägt Turny weiter vor. Die Lernziele stehen dann unter "+" im Thema.
@@ -194,7 +218,8 @@ export function NeuesThema(props: {
    * Holt den Vorschlag, mit `material` aus dem Material. Liest der Server es noch ein, fragt der Dialog alle zwei
    * Sekunden erneut. Was schon in der Liste steht, bleibt stehen, Turny ergänzt nur.
    */
-  async function vorschlagHolen(themaId: string, material: Dokument[] = dokumente) {
+  async function vorschlagHolen(themaId: string, alle: Dokument[] = dokumente) {
+    const material = alle.filter((d) => !abgewaehlt.has(d.id));
     const dieser = ++lauf.current;
     const veraltet = () => geschlossen() || lauf.current !== dieser;
     setVorschlag({ art: "laedt" });
@@ -203,7 +228,7 @@ export function NeuesThema(props: {
     const aufruf = async (signal: AbortSignal): Promise<Ergebnis<LernzielVorschlag[]>> => {
       let ergebnis: Ergebnis<LernzielVorschlag[]> = { ok: false, status: 0, code: null };
       const vorbei = () => lauf.current !== dieser || signal.aborted;
-      for (let versuch = 0; versuch < VERSUCHE && !vorbei(); versuch++) {
+      for (let versuch = 0; !vorbei(); versuch++) {
         if (versuch > 0) await new Promise((fertig) => setTimeout(fertig, WARTEN_MS));
         if (material.length > 0) {
           const liste = await dokumenteLaden(themaId);
@@ -214,7 +239,10 @@ export function NeuesThema(props: {
           // Ohne lesbaren Text schlüge der Server aus Name, Zweck und Rahmen vor, und hier stünde "aus dem Dokument".
           if (stand.gelesen.length === 0) break;
         }
-        ergebnis = await lernzielVorschlagHolen(themaId, { entwuerfe: zieleJetzt.current.map((z) => z.wortlaut) }, signal);
+        ergebnis = await lernzielVorschlagHolen(themaId, {
+          entwuerfe: zieleJetzt.current.map((z) => z.wortlaut),
+          ...(material.length > 0 ? { dokumentIds: stand.gelesen.map((d) => d.id) } : {}),
+        }, signal);
         if (ergebnis.ok || ergebnis.code !== "material_wird_eingelesen") break;
       }
       return ergebnis;
@@ -266,6 +294,7 @@ export function NeuesThema(props: {
   async function themaSpeichern() {
     // Mit Datei geht es nur mit Häkchen, wie im Dialog "Dokument hinzufügen".
     if (datei && !nichtVertraulich) {
+      suche.setReiter("geraet");
       setMeldung("neues_thema.nicht_vertraulich_fehlt");
       return;
     }
@@ -276,6 +305,7 @@ export function NeuesThema(props: {
     if (geschnitten && !geschnitten.ok) {
       setSendet(false);
       setMeldung(null);
+      suche.setReiter("geraet");
       setSeitenfehler(geschnitten.text);
       return;
     }
@@ -304,11 +334,21 @@ export function NeuesThema(props: {
         setProbe(false);
       } else uploads.push(probePdfs);
     }
-    if (geschnitten) uploads.push(await dokumentHochladen(jetzt.id, geschnitten.datei, true, null, geschnitten.ausschnitt));
-    else for (const { datei: d } of auswahl?.dateien ?? []) uploads.push(await dokumentHochladen(jetzt.id, d, true));
+    const { id } = jetzt;
+    const dateien = auswahl?.dateien ?? [];
+    const laden: ((signal: AbortSignal) => Promise<Ergebnis<DokumentHochgeladen>>)[] = [
+      ...(geschnitten
+        ? [(signal: AbortSignal) => dokumentHochladen(id, geschnitten.datei, true, null, geschnitten.ausschnitt, signal)]
+        : dateien.map((d) => (signal: AbortSignal) => dokumentHochladen(id, d.datei, true, null, null, signal))),
+      ...funde.map((f) => (signal: AbortSignal) => fundHinzufuegen(id, f, signal)),
+    ];
+    if (laden.length > 0) uploads.push(...(await upload.starten(id, laden.length, (i, signal) => (laden[i] as (typeof laden)[number])(signal))));
     setSendet(false);
+    // Ticket 707: Abgebrochen, bevor etwas oben war. Die Person bleibt beim Material, ihre Wahl steht noch da.
+    if (uploads.includes(ABGEBROCHEN) && hochgeladen(uploads).length === 0) return;
     // Was hochgeladen ist, steht jetzt in der Liste. Das Häkchen gilt für den nächsten Upload neu.
     dateiWaehlen(null);
+    setFunde([]);
     setNichtVertraulich(false);
     setHinweise({ termin: terminOk ? "" : t("neues_thema.termin_fehler"), upload: uploads.length > 0 ? hochladenMeldungen(uploads, t).text : "" });
     setMeldung(null);
@@ -316,7 +356,9 @@ export function NeuesThema(props: {
     materialDazu(jetzt.id, hochgeladen(uploads));
   }
 
-  function materialDazu(themaId: string, neu: Dokument[]) {
+  function materialDazu(themaId: string, dazu: Dokument[]) {
+    // Einen Fund, den das Thema schon hat, legt der Server nicht noch einmal an.
+    const neu = dazu.filter((d) => !dokumente.some((x) => x.id === d.id));
     if (neu.length === 0) return;
     const alle = [...dokumente, ...neu];
     setDokumente(alle);
@@ -531,7 +573,8 @@ export function NeuesThema(props: {
           </>
         )}
 
-        {schritt === 2 && (
+        {schritt === 2 && upload.zahl && <HochladenStand zahl={upload.zahl} abbrechen={upload.abbrechen} />}
+        {schritt === 2 && !upload.zahl && (
           <>
             <span className="feldname">
               {t("neues_thema.schritt.material")} <Info text={t("neues_thema.material_hilfe")} />
@@ -561,6 +604,45 @@ export function NeuesThema(props: {
                 ))}
               </ul>
             )}
+            {funde.length > 0 && (
+              <ul className="dokumente" aria-label={t("evidenz.ausgewaehlt")}>
+                {funde.map((f) => (
+                  <li key={fundschluessel(f)}>
+                    <div className="dokument-zeile">
+                      <Icon name={f.art === "quelle" ? "public" : "description"} groesse={17} className="dokument-art" />
+                      <span className="dokument-name">{f.titel}</span>
+                      <button
+                        type="button"
+                        className="symbol"
+                        title={t("evidenz.entfernen")}
+                        aria-label={`${t("evidenz.entfernen")}: ${f.titel}`}
+                        onClick={() => {
+                          setFunde((alt) => alt.filter((x) => x !== f));
+                          suche.setFundstand((alt) => ({ ...alt, [fundschluessel(f)]: undefined }));
+                        }}
+                      >
+                        <Icon name="close" groesse={16} />
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {suche.zugang && <Dokumentreiterzeile reiter={suche.reiter} waehlen={suche.setReiter} />}
+            {imWeb && (
+              <AusDemWeb
+                suche={suche}
+                drin={funde}
+                hinzufuegen={(fund) => {
+                  setFunde((alt) => [...alt, fund]);
+                  return Promise.resolve(null);
+                }}
+              />
+            )}
+          </>
+        )}
+        {schritt === 2 && !upload.zahl && !imWeb && (
+          <>
             {demo && probeWahl && (
               <>
                 {probeWahl}
@@ -579,6 +661,9 @@ export function NeuesThema(props: {
 
         {schritt === LERNZIELE && thema && (
           <LernzielWahl
+            themaId={thema.id}
+            abgewaehlt={abgewaehlt}
+            setAbgewaehlt={setAbgewaehlt}
             dokumente={dokumente}
             hinweis={hinweis}
             laedt={vorschlag.art === "laedt"}
@@ -643,7 +728,8 @@ export function NeuesThema(props: {
             setHochladenOffen(false);
           }}
           fertig={(ergebnisse) => {
-            setHochladenOffen(false);
+            // Nach einem Upload schliesst der Dialog sich selbst, bei Funden aus dem Web bleibt er offen.
+            if (hochgeladen(ergebnisse).length === 0) setHochladenOffen(false);
             setHinweise((alt) => ({ ...alt, upload: hochladenMeldungen(ergebnisse, t).text }));
             materialDazu(thema.id, hochgeladen(ergebnisse));
           }}

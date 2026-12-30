@@ -1,13 +1,14 @@
 import { de, expect, kartenEinfuegen, setAnlegen, test } from "./fixtures";
 
-// Ticket 42: E-Learning erstellen und über den angeklickten Link öffnen (03-lernablauf.md, "E-Learning erstellen",
-// Zeilen "Link, Passwort", "Öffnen" und "Löschen").
+// Ticket 42: E-Learning erstellen und öffnen (03-lernablauf.md, "E-Learning erstellen"). Ticket 698: Teilen ist in der App
+// ein Platzhalter, die Person öffnet ihr E-Learning selbst als Thema. Link und Passwort prüft test/e-learning.test.ts.
+
+/** Ordner für Bilder zu Ticket 698. */
+const BILDER = process.env.TURNED_BILDER_698;
 
 const ursprung = { origin: process.env.TURNED_BROWSER_URL ?? "" };
 
-test("E-Learning mit Passwort erstellen, Link öffnen gibt ein eigenes Thema, Löschen nach Rückfrage", async ({ person, zweitePerson }) => {
-  const a = person;
-  const b = await zweitePerson();
+test("E-Learning für sich erstellen gibt ein eigenes Thema, Teilen ist ein Platzhalter, Löschen nach Rückfrage", async ({ person: a }) => {
   const thema = await a.page.request.post("/api/themen", { headers: ursprung, data: { name: "Herz" } });
   const { id: themaId } = (await thema.json()) as { id: string };
   const lernziele = ["Kreislauf beschreiben", "Herztöne zuordnen"].map((wortlaut) => ({ wortlaut, denkstufe: "understand", erkennbarAn: "" }));
@@ -36,28 +37,18 @@ test("E-Learning mit Passwort erstellen, Link öffnen gibt ein eigenes Thema, L�
   await expect(a.page.getByRole("button", { name: `${de["e_learning.material_entfernen"]}: Merkblatt Lunge` })).toBeVisible();
   await a.page.getByRole("button", { name: de["e_learning.weiter"] }).click();
   await a.page.getByRole("button", { name: de["e_learning.weiter"] }).click();
-  await a.page.getByRole("button", { name: de["e_learning.erzeugen"] }).click();
-  const passwort = await a.page.getByRole("textbox", { name: de["e_learning.passwort"] }).inputValue();
-  expect(passwort).toMatch(/^[a-z2-9]{5}-[a-z2-9]{5}$/);
-  await expect(a.page.getByText(de["e_learning.ohne_karten"])).toBeVisible();
-  await a.page.getByRole("button", { name: de["e_learning.link_erstellen"] }).click();
-  const link = await a.page.locator(".e-learning-adresse").innerText();
-  expect(link).toContain("/e/");
-
-  await b.page.goto(new URL(link).pathname);
-  const dialog = b.page.getByRole("dialog", { name: de["e_learning.link_oeffnen"] });
-  await expect(dialog.getByRole("textbox", { name: de["e_learning.link"] })).toHaveValue(link);
-  await expect(b.page).toHaveURL(/\/$/);
-  await dialog.getByRole("textbox", { name: de["e_learning.passwort"] }).fill("falsch");
-  await dialog.getByRole("button", { name: de["e_learning.oeffnen"] }).click();
-  await expect(dialog.getByText(de["e_learning.falsches_passwort"])).toBeVisible();
-  await dialog.getByRole("textbox", { name: de["e_learning.passwort"] }).fill(passwort);
-  await dialog.getByRole("button", { name: de["e_learning.oeffnen"] }).click();
-  await expect(b.page.getByRole("button", { name: "Kreislauf beschreiben" })).toBeVisible();
+  await expect(a.page.getByText(de["e_learning.passwort_verlangen"])).toHaveCount(0);
+  await a.page.getByRole("button", { name: de["e_learning.teilen"] }).click();
+  await expect(a.page.getByRole("status")).toHaveText(de["attrappe.hinweis"]);
+  if (BILDER) await a.page.screenshot({ path: `${BILDER}/e-learning.png` });
+  await a.page.getByRole("button", { name: de["e_learning.erstellen_und_oeffnen"] }).click();
+  await expect(a.page.getByRole("heading", { name: "Herz für Einsteiger" })).toBeVisible();
+  await expect(a.page.getByRole("button", { name: "Kreislauf beschreiben" })).toBeVisible();
   // Ticket 487: Die lernende Person entscheidet selbst, ob sie mit Turny lernt.
-  await expect(b.page.getByRole("main").getByRole("button", { name: de["neue_session.titel"] })).toBeVisible();
+  await expect(a.page.getByRole("main").getByRole("button", { name: de["neue_session.titel"] })).toBeVisible();
 
-  await a.page.getByRole("button", { name: de["e_learning.fertig"] }).click();
+  await a.page.locator(".kopf .marke").click();
+  await a.page.getByRole("button", { name: de["gemeinsam.oeffnen"] }).click();
   const karte = a.page.getByRole("region", { name: de["e_learning.titel"] });
   await expect(karte.getByText("Herz für Einsteiger")).toBeVisible();
   await karte.getByRole("button", { name: de["e_learning.loeschen"] }).click();
@@ -114,13 +105,10 @@ test("Karteikarten sind einzeln wählbar, und eine gewählte Session fragt nach 
 
   await page.getByRole("button", { name: de["e_learning.weiter"] }).click();
   await page.getByRole("button", { name: de["e_learning.weiter"] }).click();
-  await expect(page.getByText(de["e_learning.ohne_karten"])).toHaveCount(0);
   await expect(page.getByText("1 Lernziele · 0 Materialien · 1 Karteikarten · 1 Sessions")).toBeVisible();
 });
 
-test("Neue Fassung: Auswahl ändern unter demselben Link, die lernende Person übernimmt die Änderungen (Ticket 155)", async ({ person, zweitePerson }) => {
-  const a = person.page;
-  const b = (await zweitePerson()).page;
+test("Neue Fassung: Auswahl ändern unter demselben Link, die Person übernimmt die Änderungen in ihrem Thema (Ticket 155)", async ({ person: { page: a } }) => {
   const { id: themaId } = (await (await a.request.post("/api/themen", { headers: ursprung, data: { name: "Herz" } })).json()) as { id: string };
   const wortlaute = ["Kreislauf beschreiben", "Herztöne zuordnen"].map((wortlaut) => ({ wortlaut, denkstufe: "understand", erkennbarAn: "" }));
   const lernziele = (await (await a.request.post(`/api/themen/${themaId}/lernziele`, { headers: ursprung, data: { lernziele: wortlaute } })).json()) as {
@@ -133,7 +121,7 @@ test("Neue Fassung: Auswahl ändern unter demselben Link, die lernende Person ü
   ])) as { id: string }[];
   const auswahl = { titel: "Herz für Einsteiger", themaId, lernziele: [lernziele[0]?.id], karten: [karten[0]?.id], passwort: null };
   const { token } = (await (await a.request.post("/api/e-learnings", { headers: ursprung, data: auswahl })).json()) as { token: string };
-  expect((await b.request.post("/api/e-learnings/oeffnen", { headers: ursprung, data: { token, passwort: "" } })).status()).toBe(201);
+  expect((await a.request.post("/api/e-learnings/oeffnen", { headers: ursprung, data: { token, passwort: "" } })).status()).toBe(201);
 
   // Der Assistent zeigt die gespeicherte Auswahl.
   await a.request.patch(`/api/karten/${karten[0]?.id ?? ""}`, { headers: ursprung, data: { antwort: "Blut in zwei Kreisläufe" } });
@@ -154,18 +142,18 @@ test("Neue Fassung: Auswahl ändern unter demselben Link, die lernende Person ü
   await expect(a.getByText(de["e_learning.fassung_gespeichert"])).toBeVisible();
   await expect(karte.getByText("Herz für Einsteiger")).toBeVisible();
 
-  await b.reload();
+  await a.locator(".kopf .marke").click();
   // Der Name steht auch unter "Karten wiederholen", dort wählt ein Klick nur den Stapel ab.
-  const themaKnopf = b.getByRole("region", { name: de["start.themen"] }).getByRole("button", { name: "Herz für Einsteiger" });
+  const themaKnopf = a.getByRole("region", { name: de["start.themen"] }).getByRole("button", { name: "Herz für Einsteiger" });
   await themaKnopf.click();
-  const hinweis = b.getByRole("region", { name: de["neue_fassung.titel"] });
+  const hinweis = a.getByRole("region", { name: de["neue_fassung.titel"] });
   await expect(hinweis.getByRole("listitem").filter({ hasText: "Herztöne zuordnen" })).toBeVisible();
   await expect(hinweis.getByRole("listitem").filter({ hasText: "Was pumpt das Herz?" })).toBeVisible();
   await hinweis.getByRole("button", { name: de["neue_fassung.uebernehmen"] }).click();
   await expect(hinweis).toHaveCount(0);
-  await expect(b.getByText("Herztöne zuordnen")).toBeVisible();
-  await b.reload();
+  await expect(a.getByText("Herztöne zuordnen")).toBeVisible();
+  await a.reload();
   await themaKnopf.click();
-  await expect(b.getByText("Herztöne zuordnen")).toBeVisible();
+  await expect(a.getByText("Herztöne zuordnen")).toBeVisible();
   await expect(hinweis).toHaveCount(0);
 });

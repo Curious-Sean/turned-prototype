@@ -51,8 +51,6 @@ export interface LokalerZugang {
   /** Prüft beide Modelle und speichert erst, wenn sie antworten. Wirft `SchluesselAbgelehnt`, ohne etwas zu ändern. */
   speichern: (personId: string, wahl: LokalSpeichern) => Promise<void>;
   loeschen: (personId: string) => Promise<void>;
-  /** Ob die Person über ihre eigene Adresse läuft. Dann entscheidet ihr Modell statt Jev, damit nichts an Jev geht. */
-  aktiv: (personId: string) => Promise<boolean>;
   /** Der Zugang für einen Aufruf, oder null ohne eigene Adresse. */
   zugang: (personId: string, art: Modellart) => Promise<EigenerZugang | null>;
 }
@@ -164,8 +162,6 @@ export function lokalerZugangErstellen({
     loeschen: async (personId) => {
       await alsPerson(db, personId, (tx) => tx.delete(tabelle).where(eq(tabelle.personId, personId)));
     },
-
-    aktiv: async (personId) => (await zeile(personId)) !== undefined,
 
     zugang: async (personId, art) => {
       const z = await zeile(personId);

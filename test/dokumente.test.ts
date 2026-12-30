@@ -40,6 +40,18 @@ async function dokumenteLesen(cookie: string, themaId: string) {
   return dokumentSchema.array().parse(await antwort.json());
 }
 
+test("bricht die Person das Hochladen ab, entsteht kein Dokument (Ticket 707)", async () => {
+  const cookie = await personAnmelden(u, "abgebrochen");
+  const themaId = await themaAnlegen(u, cookie);
+  const body = new FormData();
+  body.set("datei", new File([new Uint8Array(ZWEI_SEITEN.daten)], ZWEI_SEITEN.name));
+  body.set("nichtVertraulich", "true");
+
+  await u.anfrage(`/api/themen/${themaId}/dokumente`, { cookie, body, signal: AbortSignal.abort() }).catch(() => null);
+
+  expect(await dokumenteLesen(cookie, themaId)).toEqual([]);
+});
+
 describe("Häkchen nicht vertraulich", () => {
   test("ohne Häkchen lehnt der Server den Upload ab und speichert nichts", async () => {
     const cookie = await personAnmelden(u, "ohne_haekchen");

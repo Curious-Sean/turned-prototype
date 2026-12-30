@@ -93,32 +93,32 @@ describe("Liste wählbarer Modelle", () => {
 
   test("das gute Modell braucht Werkzeugaufrufe, ohne Bilder ist es wählbar und steht hinten (Ticket 264)", () => {
     // Codestral nimmt keine Bilder, Gemini 3.1 Flash Image ruft keine Werkzeuge, Nemotron nimmt keine Bilder.
-    expect(katalog().waehlbar("mistral", "gut", "eigenerSchluessel").map((m) => [m.id, m.bilder])).toEqual([
+    expect(katalog().waehlbar("mistral", "gut").map((m) => [m.id, m.bilder])).toEqual([
       ["mistral-medium-latest", true],
       ["codestral-2508", false],
     ]);
-    expect(ids(katalog().waehlbar("google", "gut", "eigenerSchluessel"))).toEqual(["gemini-flash-latest"]);
-    expect(ids(katalog().waehlbar("openrouter", "gut", "turned"))).toEqual([
+    expect(ids(katalog().waehlbar("google", "gut"))).toEqual(["gemini-flash-latest"]);
+    expect(ids(katalog().waehlbar("openrouter", "gut"))).toEqual([
       "anthropic/claude-haiku-5.5",
       "anthropic/claude-opus-5.5",
       "anthropic/claude-sonnet-5.5",
       "nvidia/nemotron-3.5-lightning",
       "nvidia/nemotron-3.5-lightning:free",
+      "openrouter/auto",
       "qwen/qwen3.7-flash",
     ]);
   });
 
   test("das günstige Modell braucht nur Bilder als Eingabe", () => {
-    expect(ids(katalog().waehlbar("google", "guenstig", "turned"))).toEqual(["gemini-3.1-flash-image", "gemini-flash-latest"]);
+    expect(ids(katalog().waehlbar("google", "guenstig"))).toEqual(["gemini-3.1-flash-image", "gemini-flash-latest"]);
   });
 
-  test("im Modus Modell von turned ist ein Modell ohne Preis nicht wählbar, mit eigenem Schlüssel schon", () => {
-    expect(ids(katalog().waehlbar("openai", "guenstig", "turned"))).toEqual(["gpt-5.6"]);
-    expect(ids(katalog().waehlbar("openai", "guenstig", "eigenerSchluessel"))).toEqual(["gpt-5.6", "gpt-image-2"]);
+  test("ein Modell ohne Preis ist wählbar", () => {
+    expect(ids(katalog().waehlbar("openai", "guenstig"))).toEqual(["gpt-5.6", "gpt-image-2"]);
   });
 
-  test("jedes Modell der Liste nennt Name und Preis, damit der Administrator einen falschen Preis bemerkt", () => {
-    expect(katalog().waehlbar("anthropic", "gut", "turned")).toContainEqual({
+  test("jedes Modell der Liste nennt Name und Preis", () => {
+    expect(katalog().waehlbar("anthropic", "gut")).toContainEqual({
       id: "claude-sonnet-5-5",
       name: "Claude Sonnet 5.5",
       bilder: true,

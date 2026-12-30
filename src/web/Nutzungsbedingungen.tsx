@@ -4,7 +4,7 @@ import { useT } from "./sprache";
 const PUNKTE = ["prototyp", "ki", "dokumente", "anbieter", "inhalte", "lizenz"] as const;
 
 /**
- * Ticket 644: der volle Wortlaut der Nutzungsbedingungen. Er steht beim ersten Login hinter dem Link im Kästchen und
+ * Ticket 644: der volle Wortlaut der Nutzungsbedingungen. Er steht beim ersten Start hinter dem Link im Kästchen und
  * danach auf der Seite "Transparenz und Datenschutz". Ändert er sich, bekommt `ZUSTIMMUNGSFASSUNG` ein neues Datum.
  */
 export function Nutzungsbedingungen() {

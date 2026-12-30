@@ -152,7 +152,7 @@ export function sekundeWeiter(u: Uhr, plan: Zeitplan, strickt: boolean, inSessio
 }
 
 /** Längere Lücken zwischen zwei Takten zählen nicht als Lernzeit: Der Computer hat geschlafen. */
-const LUECKE_MAX = 90;
+export const LUECKE_MAX = 90;
 
 /**
  * Ticket 470: ganze Sekunden seit dem letzten Takt. Browser rufen einen Tab im Hintergrund nach einigen Minuten nur noch

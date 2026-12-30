@@ -17,6 +17,7 @@ import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { build } from "vite";
+import { cloudflaredBeilegen, type DATEIEN } from "./cloudflared.ts";
 import { angabenDatei, OEFFENTLICHE, schluesselVerlangen, systemName, unsignierteDatei, type Angaben } from "./fenster/unterschrift.ts";
 import { architekturBehalten, programmLesen } from "./mac/macho.ts";
 import { paketPruefen, signieren } from "./mac/signieren.ts";
@@ -103,7 +104,7 @@ async function dienstBauen(): Promise<Set<string>> {
       minify: false,
       copyPublicDir: false,
       rolldownOptions: {
-        input: [join(HIER, "dienst", "dienst.ts"), join(HIER, "dienst", "sicherung-prozess.ts"), join(WURZEL, "src", "server", "schaltplan-programm.ts"), join(WURZEL, "src", "server", "umschrift-prozess.ts")],
+        input: [join(HIER, "dienst", "dienst.ts"), join(HIER, "dienst", "sicherung-prozess.ts"), join(WURZEL, "src", "server", "schaltplan-programm.ts"), join(WURZEL, "src", "server", "umschrift-prozess.ts"), join(WURZEL, "src", "server", "tunnel-prozess.ts")],
         output: { format: "es", preserveModules: true, preserveModulesRoot: WURZEL, entryFileNames: "[name].js" },
       },
     },
@@ -198,7 +199,7 @@ function lizenzenSammeln(): void {
       "Source code: https://github.com/Curious-Sean/turned-prototype",
       "",
       "npm-packages.txt: libraries used by the server and the interface.",
-      "programme: PostgreSQL, its libraries and the PDF reader.",
+      "programme: PostgreSQL, its libraries, the PDF reader and cloudflared.",
       `Electron and Chromium: LICENSE.electron.txt and LICENSES.chromium.html in ${mac ? "the folder above this one" : "the installation folder"}.`,
       "",
     ].join("\r\n"),
@@ -213,7 +214,7 @@ async function fensterBauen(): Promise<void> {
     ssr: { external: true, target: "node" },
     build: { ssr: true, target: "node22", outDir: FENSTER, emptyOutDir: true, minify: false, rolldownOptions: { input: join(HIER, "fenster", "haupt.ts"), external: ["electron"], output: { entryFileNames: "haupt.js" } } },
   });
-  for (const datei of ["start.html", "start.css", "start.js", "preload.cjs", "preload-turned.cjs", "logo.png"]) cpSync(join(HIER, "fenster", datei), join(FENSTER, datei));
+  for (const datei of ["start.html", "start.css", "start.js", "preload.cjs", "preload-turned.cjs"]) cpSync(join(HIER, "fenster", datei), join(FENSTER, datei));
   writeFileSync(
     join(FENSTER, "package.json"),
     JSON.stringify({ name: "turned", productName: "Turned", version: paket.version, description: "Turned", author: "Turned", license: paket.license, type: "module", main: "haupt.js" }),
@@ -269,6 +270,7 @@ for (const ordner of mitAbhaengigkeiten(pakete)) {
   });
 }
 postgresKopieren();
+await cloudflaredBeilegen(`${system}-${prozessor}` as keyof typeof DATEIEN, { ziel: join(TURNED, "cloudflared"), zwischenlager: join(HIER, "bau", "cloudflared") });
 lizenzenSammeln();
 await fensterBauen();
 

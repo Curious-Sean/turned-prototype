@@ -4,7 +4,7 @@ import { alsPerson } from "../src/server/db/client";
 import { notiz as notizTabelle } from "../src/server/db/schema";
 import { dokumentSchema, lernzielListeSchema, linkZieleSchema, markierungSchema, notizSchema, sessionSchema, verlinktVonNachZielSchema, verlinktVonSchema } from "../src/shared/schemas";
 import { pdfBauen } from "./pdf";
-import { hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
+import { idAus, hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
 
 // Ticket 100, Regel "Links" in 02-datenmodell.md: Die Person setzt Links zwischen ihren eigenen Notizen, auch auf eine
 // Überschrift darin. Jedes Ziel zeigt "Verlinkt von" mit allen Notizen, die darauf zeigen. Die Tabelle `link` folgt bei
@@ -68,8 +68,7 @@ describe("Verlinkt von", () => {
 
 /** Das Markdown der Notiz, das Suche und Turny bekommen, gelesen als die Person. */
 async function fuerTurny(cookie: string, id: string) {
-  const sitzung = await u.auth.api.getSession({ headers: new Headers({ cookie }) });
-  const [zeile] = await alsPerson(u.db, sitzung?.user.id ?? "", (tx) =>
+  const [zeile] = await alsPerson(u.db, idAus(cookie), (tx) =>
     tx.select({ markdown: notizTabelle.markdown }).from(notizTabelle).where(eq(notizTabelle.id, id)),
   );
   return zeile?.markdown;

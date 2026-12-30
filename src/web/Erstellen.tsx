@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { diagrammAnlegen } from "./api";
 import { hochgeladen, HochladenDialog, hochladenMeldungen } from "./Dokumente";
+import { useEvidenzZugang, useHinzufuegenName } from "./ExterneEvidenz";
 import { Icon, type IconName } from "./Icon";
 import { Skizzeneditor } from "./Skizzeneditor";
 import { useT } from "./sprache";
@@ -25,13 +26,15 @@ export function Erstellen(props: {
 }) {
   const t = useT();
   const [offen, setOffen] = useState<Offen>(null);
+  const zugang = useEvidenzZugang();
+  const hinzufuegenName = useHinzufuegenName("start.erstellen.dokument");
   const schliessen = () => {
     setOffen(null);
   };
   const eintraege: { name: Schluessel; symbol: IconName; tun: () => void }[] = [
     {
-      name: "start.erstellen.dokument",
-      symbol: "upload",
+      name: hinzufuegenName,
+      symbol: zugang ? "add" : "upload",
       tun: () => {
         setOffen({ art: "dokument" });
       },
@@ -101,9 +104,7 @@ export function Erstellen(props: {
           fertig={(ergebnisse) => {
             const meldung = hochladenMeldungen(ergebnisse, t);
             props.melden(meldung.text, meldung.stoerung);
-            if (hochgeladen(ergebnisse).length === 0) return;
-            schliessen();
-            props.hochgeladen();
+            if (hochgeladen(ergebnisse).length > 0) props.hochgeladen();
           }}
         />
       )}

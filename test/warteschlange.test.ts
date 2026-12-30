@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { expect, test } from "vitest";
 import { warteschlangeStarten, type EinleseAuftrag } from "../src/server/dokumente/warteschlange";
 import { datenbankAusVorlage } from "./umgebung";
@@ -30,6 +31,19 @@ test("ein eingereihter Auftrag kommt beim Worker an, auch nach einem gescheitert
     await angekommen;
     expect(erhalten).toEqual([auftrag]);
     expect(versuche).toBe(2);
+  } finally {
+    await w.stoppen();
+  }
+}, 30_000);
+
+test("mehrere Aufträge laufen ohne Pause nacheinander, Ticket 704", async () => {
+  const { verbindungen } = await datenbankAusVorlage();
+  let erledigt = 0;
+  // Mit einer Pause von 5 s nach jedem Auftrag dauerten sechs mindestens 25 s.
+  const w = await warteschlangeStarten(verbindungen.app, () => { erledigt += 1; return Promise.resolve(); }, { abfrageSekunden: 5 });
+  try {
+    for (let i = 0; i < 6; i++) await w.einreihen({ dokumentId: randomUUID(), personId: randomUUID() });
+    await expect.poll(() => erledigt, { timeout: 12_000, interval: 100 }).toBe(6);
   } finally {
     await w.stoppen();
   }

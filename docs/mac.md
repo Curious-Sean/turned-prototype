@@ -14,12 +14,11 @@ You need macOS 13 or later and about 2 GB of free space.
 4. **Move "Turned" to the "Applications" folder.** Do this before you open it for the first time.
 5. **Open it once.** Double-click "Turned". macOS blocks it, because Apple has not checked this program. That check, called notarization, needs a paid account with Apple. Close the message. Do not choose "Move to Trash".
 6. **Allow it.** Open "System Settings", then "Privacy & Security", and scroll down. Next to the message about Turned, click "Open Anyway" and confirm. macOS can ask for your password. Apple describes the steps [here](https://support.apple.com/en-us/102445). From then on, a double-click is enough.
-7. **Create your account.** Type a username. Turned shows a start password once. Copy it, click "Continue to sign-in", sign in with it and choose your own password.
-8. **Connect a language model.** Turny needs one to answer. See [Connecting a language model](language-model.md). The sign-in at OpenAI opens in your normal browser. Return to Turned afterwards. For a Claude subscription, see [Claude Code](#claude-code).
+7. **Connect a language model.** Turny needs one to answer. See [Connecting a language model](language-model.md). The sign-in at OpenAI opens in your normal browser. Return to Turned afterwards. For a Claude subscription, see [Claude Code](#claude-code).
 
 The first start takes longer because Turned sets up its database. When you speak an answer for the first time, macOS asks whether Turned may use the microphone. You can change this later in "System Settings", "Privacy & Security", "Microphone".
 
-macOS can ask for access to "Turned Safe Storage" in your keychain, the password store of macOS. Turned keeps the key there that encrypts the sign-in data of its window. Choose "Always Allow". The question can return with each new version. If you decline, you may have to sign in again.
+macOS can ask for access to "Turned Safe Storage" in your keychain, the password store of macOS. Turned keeps the key there that encrypts the data of its window. Choose "Always Allow". The question can return with each new version.
 
 ## Claude Code
 
@@ -53,7 +52,7 @@ Everything is in one folder: `~/Library/Application Support/Turned`. In Turned, 
 
 | Name | Content |
 |---|---|
-| `datenbank` | Accounts, topics, learning progress |
+| `datenbank` | Topics, learning progress, settings |
 | `ablage` | Uploaded documents |
 | `turned.env` | Secrets. Without this file, neither the database nor stored API keys can be opened. |
 | `sicherungen` | Copies of the database that Turned makes before an update changes it. It keeps the last three. |
@@ -69,8 +68,6 @@ Turned does not encrypt the folder. Anyone who can use your Mac account can read
 
 ### Backing up
 
-Only an administrator of this Turned can back up, because a backup contains all accounts.
-
 1. Open "Settings", "Data", "Backup of all of Turned".
 2. Click "Choose folder", for example on a USB stick.
 3. Click "Back up now" and type a password twice, at least 12 characters. **Without this password the backup is useless.** Turned does not store it, and nobody can reset it.
@@ -85,11 +82,10 @@ The backup is one encrypted file, `Turned-Sicherung-<date>-<time>.turned-sicheru
 ### Restoring
 
 1. Install Turned on the new computer, in the same version as the backup or a newer one.
-2. In the window for the first account, click "Restore from backup". If you already have an account, use "Help", "Restore from backup …".
+2. Open Turned. In the menu bar, choose "Help", "Restore from backup …".
 3. Choose the file and type its password. Turned first checks the whole file. If something is wrong, nothing changes.
-4. Sign in with an account from the backup.
 
-The backup replaces all accounts and data. What was there before moves to a folder `vor-wiederherstellung-<date>-<time>` in the data folder.
+The backup replaces all data. What was there before moves to a folder `vor-wiederherstellung-<date>-<time>` in the data folder.
 
 A backup cannot move from a Mac to Windows, or between a Mac with an Apple chip and one with an Intel chip. Turned says so before it changes anything.
 
@@ -111,10 +107,6 @@ Close Turned, unpack the new file and replace "Turned" in "Applications". macOS 
 
 You see your version under "Settings", "Help".
 
-## Forgotten password
-
-Open "Help" in the menu bar, then "Forgotten password". Enter your username, and Turned shows a new start password. Your documents and learning progress stay.
-
 ## Uninstalling
 
 If you use the study reminder, turn it off first. This removes the file `~/Library/LaunchAgents/ch.turned.app.erinnerung.plist`. If the file stays behind, it does no harm, and you can delete it yourself.
@@ -123,7 +115,7 @@ Move "Turned" from "Applications" to the Trash. Your data stays in `~/Library/Ap
 
 ## Limits
 
-- "Photo from phone" does not work, because the phone cannot reach this computer.
+- "Photo from phone" uses a small program by Cloudflare that comes with Turned. The connection starts with the first QR code and stays open until you quit Turned. The first QR code can take a few minutes to appear. It does not work if a network blocks the outgoing port 7844. Cloudflare gives no guarantee for such connections.
 - Other people cannot use this installation from their computers.
 - Do not run Turned twice with the same data folder, for example from two computers through a synchronised folder.
 

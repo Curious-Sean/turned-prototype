@@ -1,9 +1,9 @@
 import type { Locator, Page } from "@playwright/test";
-import type { DienstschluesselStand, Entscheidermodelle, Modellzugang } from "../src/shared/schemas";
+import type { Modellzugang } from "../src/shared/schemas";
 import { de, expect, leisteOeffnen, test } from "./fixtures";
 
 // Ticket 51: eigener Schlüssel für die Sprachmodelle, ADR 0007. Seit Ticket 332 in der Tafel "Sprachmodell" unter dem Weg
-// einer Eingabe, mit der Wahl der Verwaltung als Standard. Der Prüfaufruf beim Speichern ginge an einen echten Anbieter;
+// einer Eingabe, mit der Wahl von turned als Standard. Der Prüfaufruf beim Speichern ginge an einen echten Anbieter;
 // die Tests beantworten PUT /api/modellzugang darum selbst. Löschen läuft über den echten Server.
 
 async function oeffnen(page: Page) {
@@ -19,37 +19,25 @@ async function oeffnen(page: Page) {
 const tafel = (fenster: Locator) => fenster.getByRole("form", { name: de["modelle.station.sprach.name"], exact: true });
 const speichern = (fenster: Locator) => tafel(fenster).getByRole("button", { name: de["modellzugang.speichern"] });
 
-test("ohne eigenen Schlüssel gilt die Wahl der Verwaltung, gesperrt; jede Station hat eine Tafel", async ({ person: { page } }) => {
+test("ohne eigenen Schlüssel ist nichts verbunden, die Wahl ist frei; jede Station hat eine Tafel", async ({ person: { page } }) => {
   const fenster = await oeffnen(page);
   const weg = fenster.getByRole("group", { name: de["modelle.weg.titel"] });
   await expect(weg).toBeVisible();
-  // Kein Monitoring in den Einstellungen.
-  await expect(fenster.getByText(de["modelle.menue.monitoring"])).toHaveCount(0);
+  await expect(tafel(fenster).getByText(de["schluessel.gilt_keiner"])).toBeVisible();
+  await expect(tafel(fenster).getByRole("button", { name: de["modelle.sprach.gut"] })).toBeEnabled();
 
-  const standard = ((await (await page.request.get("/api/modellzugang")).json()) as Modellzugang).standard;
-  expect(standard).not.toBeNull();
-  const gut = tafel(fenster).getByRole("button", { name: de["modelle.sprach.gut"] });
-  await expect(gut).toBeDisabled();
-  await expect(gut).toContainText(standard?.gut.name ?? "");
-  await expect(tafel(fenster).getByText(de["modellzugang.freigeben"])).toBeVisible();
-
-  // Erst ein eingegebener Schlüssel gibt die Wahl frei.
-  await tafel(fenster).getByLabel(de["modellzugang.schluessel"]).fill("sk-test-1234");
-  await expect(gut).toBeEnabled();
-  await expect(tafel(fenster).getByText(de["modellzugang.freigeben"])).toHaveCount(0);
-
-  for (const station of ["deepgram", "typesafe", "cohere", "tavily"] as const) {
+  for (const station of ["deepgram", "cohere", "tavily"] as const) {
     await weg.getByRole("button", { name: de[`modelle.station.${station}.name`] }).click();
     await expect(fenster.getByRole("region", { name: de[`modelle.station.${station}.name`] })).toBeVisible();
   }
   await page.screenshot({ path: test.info().outputPath("weg.png") });
 });
 
-test("mit eigenem Schlüssel: Hinweis vor dem Speichern, danach nur die letzten vier Zeichen, Zurück zum Standard löscht ihn", async ({ person: { page } }) => {
+test("mit eigenem Schlüssel: Hinweis vor dem Speichern, danach nur die letzten vier Zeichen, Löschen fragt nach", async ({ person: { page } }) => {
   const fenster = await oeffnen(page);
   const modell = tafel(fenster);
-  // Ticket 284: Die Tafel sagt, welcher Schlüssel gilt.
-  await expect(modell.getByText(de["schluessel.gilt_vorgabe"])).toBeVisible();
+  // Ticket 284: Die Tafel sagt, ob ein Schlüssel gilt.
+  await expect(modell.getByText(de["schluessel.gilt_keiner"])).toBeVisible();
 
   const anbieter = modell.getByRole("combobox", { name: de["modelle.anbieter"] });
   await expect(anbieter.locator("option")).toHaveText(["Anthropic", "OpenAI", "Mistral", "Google", "OpenRouter"]);
@@ -82,16 +70,15 @@ test("mit eigenem Schlüssel: Hinweis vor dem Speichern, danach nur die letzten 
   await expect(modell.getByText(de["schluessel.gilt_eigener"])).toBeVisible();
   await page.screenshot({ path: test.info().outputPath("eigener.png") });
 
-  await modell.getByRole("button", { name: de["modellzugang.standard"] }).click();
+  await modell.getByRole("button", { name: de["modellzugang.loeschen"] }).click();
   await fenster.getByRole("group", { name: de["modellzugang.loeschen"] }).getByRole("button", { name: de["modellzugang.loeschen"] }).click();
 
   await expect(fenster.getByText(de["modellzugang.gespeichert_endung"].replace("{endung}", "1234"))).toHaveCount(0);
-  await expect(modell.getByText(de["schluessel.gilt_vorgabe"])).toBeVisible();
-  await expect(modell.getByRole("button", { name: de["modelle.sprach.gut"] })).toBeDisabled();
-  await page.screenshot({ path: test.info().outputPath("vorgabe.png") });
+  await expect(modell.getByText(de["schluessel.gilt_keiner"])).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("geloescht.png") });
 });
 
-test("lehnt der Anbieter ab, zeigt die Tafel den Grund und es gilt weiter die Wahl der Verwaltung", async ({ person: { page } }) => {
+test("lehnt der Anbieter ab, zeigt die Tafel den Grund und es bleibt nichts verbunden", async ({ person: { page } }) => {
   await page.route("/api/modellzugang", (route) =>
     route.request().method() === "PUT"
       ? route.fulfill({ status: 400, json: { code: "schluessel_abgelehnt", meldung: "anthropic lehnt Schlüssel oder Modell ab: invalid x-api-key" } })
@@ -136,43 +123,4 @@ test("ein neuer eigener Schlüssel ersetzt den gespeicherten erst nach der Rück
 
   await expect(fenster.getByText(de["modellzugang.gespeichert_endung"].replace("{endung}", "bbbb"))).toBeVisible();
   expect(gesendet).toHaveLength(2);
-});
-
-// Ticket 683. OpenRouter ist nachgestellt, der Weg vom Server dorthin steht in test/jev-schluessel.test.ts.
-test("Entscheider: über OpenRouter ein kostenloses Modell wählen und speichern", async ({ person: { page } }) => {
-  await page.route("/api/entscheidermodelle", (route) =>
-    route.fulfill({
-      json: {
-        modelle: [
-          { id: "perplexity/pplx-decider-v1.3:free", name: "Perplexity: pplx-decider v1.3 (free)", eingabeDollar: 0, gratis: true, bilder: true },
-          { id: "liquid/d1.3", name: "Liquid: D1.3", eingabeDollar: 0.02, gratis: false, bilder: true },
-        ],
-      } satisfies Entscheidermodelle,
-    }),
-  );
-  let gesendet: unknown = null;
-  await page.route("/api/dienstschluessel/typesafe", async (route) => {
-    gesendet = route.request().postDataJSON();
-    const echt = (await (await page.request.get("/api/dienstschluessel")).json()) as DienstschluesselStand;
-    return route.fulfill({ json: { ...echt, typesafe: { endung: "1234", modell: "perplexity/pplx-decider-v1.3:free" } } });
-  });
-  const fenster = await oeffnen(page);
-  await fenster.getByRole("group", { name: de["modelle.weg.titel"] }).getByRole("button", { name: de["modelle.station.typesafe.name"] }).click();
-  const entscheider = fenster.getByRole("region", { name: de["modelle.station.typesafe.name"] });
-  await entscheider.getByRole("combobox", { name: de["modelle.anbieter"] }).selectOption("openrouter");
-  const speichern = entscheider.getByRole("button", { name: de["modellzugang.speichern"] });
-  await entscheider.getByLabel(de["openrouterentscheider.schluessel"]).fill("sk-or-geheim-1234");
-  await expect(speichern).toBeDisabled();
-  await entscheider.getByRole("button", { name: de["openrouterentscheider.modell"] }).click();
-  await page.screenshot({ path: test.info().outputPath("entscheider-liste.png") });
-  await fenster.getByRole("option", { name: /pplx-decider/ }).click();
-  await expect(entscheider.getByText(de["openrouterentscheider.gratis_grenze"])).toBeVisible();
-  await entscheider.scrollIntoViewIfNeeded();
-  await page.screenshot({ path: test.info().outputPath("entscheider-gewaehlt.png") });
-  await speichern.click();
-  await expect(entscheider.getByText(de["openrouterentscheider.gespeichert"])).toBeVisible();
-  expect(gesendet).toEqual({ schluessel: "sk-or-geheim-1234", modell: "perplexity/pplx-decider-v1.3:free" });
-  // Danach genügt das Modell, der Schlüssel ist gespeichert.
-  await expect(speichern).toBeEnabled();
-  await page.screenshot({ path: test.info().outputPath("entscheider-gespeichert.png") });
 });

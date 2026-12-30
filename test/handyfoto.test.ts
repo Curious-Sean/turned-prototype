@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { GILT_MINUTEN, handyfotosErstellen, HOECHSTENS_FOTOS, HOECHSTENS_VERSUCHE, jpegOhneAngaben } from "../src/server/handyfoto";
+import { GILT_MINUTEN, handyfotosErstellen, HOECHSTENS_VERSUCHE, jpegOhneAngaben } from "../src/server/handyfoto";
 import { handyAppErstellen, wegPerTunnel } from "../src/server/handytunnel";
 import { fotoVerschluesseln } from "../src/shared/fotoschluessel";
-import { handyfotoSchema, handykanalSchema } from "../src/shared/schemas";
+import { HANDYFOTOS_JE_CODE, handyfotoSchema, handykanalSchema } from "../src/shared/schemas";
 import { freieSession, personAnmelden, umgebungErstellen, URSPRUNG, type Umgebung } from "./umgebung";
 
-// Ticket 505: Fotos vom Handy per QR-Code. Das Token darf nur hochladen, 10 Minuten und 10 Fotos lang.
+// Ticket 505: Fotos vom Handy per QR-Code. Das Token darf nur hochladen, solange der Computer danach fragt und höchstens 50 Fotos.
 // Ticket 508: Das Handy verschlüsselt, und über den Tunnel erreicht es nur die Seite zum Hochladen.
 
 let u: Umgebung;
@@ -77,35 +77,37 @@ describe("Foto vom Handy", () => {
     expect((await u.anfrage(`/api/sessions/${await freieSession(u, cookie)}/handykanal`, { cookie: fremd, body: {} })).status).toBe(404);
   });
 
-  test("nach 10 Minuten gilt das Token nicht mehr, ein neuer QR-Code derselben Person schon", async () => {
+  test("das Token gilt, solange der Computer nach Fotos fragt, und 10 Minuten danach nicht mehr", async () => {
     const cookie = await personAnmelden(u, "ida");
     const alt = await oeffnen(cookie);
     await hochladen(alt);
 
-    uhr = new Date(uhr.getTime() + GILT_MINUTEN * 60_000);
+    for (let i = 0; i < 3; i++) {
+      uhr = new Date(uhr.getTime() + (GILT_MINUTEN - 1) * 60_000);
+      expect((await abholen(cookie, alt.id)).status).toBe(200);
+    }
+    expect(await hochladen(alt)).toBe(204);
 
+    uhr = new Date(uhr.getTime() + GILT_MINUTEN * 60_000);
     expect(await hochladen(alt)).toBe(404);
     expect((await abholen(cookie, alt.id)).status).toBe(404);
     expect(await hochladen(await oeffnen(cookie))).toBe(204);
   });
 
-  test("Schliessen und Abmelden beenden das Token", async () => {
+  test("Schliessen beendet das Token", async () => {
     const cookie = await personAnmelden(u, "mia");
     const erster = await oeffnen(cookie);
     const zweiter = await oeffnen(cookie);
 
     await u.anfrage(`/api/handykanal/${erster.id}`, { cookie, methode: "DELETE" });
     expect([await hochladen(erster), await hochladen(zweiter)]).toEqual([404, 204]);
-
-    expect((await u.anfrage("/api/auth/sign-out", { cookie, body: {} })).status).toBe(200);
-    expect(await hochladen(zweiter)).toBe(404);
   });
 
-  test("nach 10 Fotos oder 30 Versuchen ist Schluss, auch bei gleichzeitigen Anfragen", async () => {
+  test("nach 50 Fotos oder 70 Versuchen ist Schluss, auch bei gleichzeitigen Anfragen", async () => {
     const cookie = await personAnmelden(u, "noa");
     const kanal = await oeffnen(cookie);
-    const status = await Promise.all(Array.from({ length: HOECHSTENS_FOTOS + 3 }, () => hochladen(kanal)));
-    expect(status.filter((s) => s === 204)).toHaveLength(HOECHSTENS_FOTOS);
+    const status = await Promise.all(Array.from({ length: HANDYFOTOS_JE_CODE + 3 }, () => hochladen(kanal)));
+    expect(status.filter((s) => s === 204)).toHaveLength(HANDYFOTOS_JE_CODE);
     expect(status.filter((s) => s === 429)).toHaveLength(3);
 
     const anderer = await oeffnen(cookie);
@@ -132,10 +134,10 @@ describe("Foto vom Handy", () => {
       body: fotoVerschluesseln(Buffer.from(schluessel, "base64url"), SAUBER),
     });
     expect(hoch.status).toBe(204);
-    for (const pfad of ["/", "/api/ich", "/api/auth/get-session", "/admin", "/index.html", "/handy/../index.html"]) {
+    for (const pfad of ["/", "/api/ich", "/api/profil", "/admin", "/index.html", "/handy/../index.html"]) {
       expect((await tunnel.request(pfad, { headers: { cookie } })).status, pfad).toBe(404);
     }
-    for (const pfad of ["/api/auth/sign-in/username", `/api/handykanal/${id}/abholen`]) {
+    for (const pfad of ["/api/zustimmungen", `/api/handykanal/${id}/abholen`]) {
       expect((await tunnel.request(pfad, { method: "POST", headers: { cookie, origin: URSPRUNG } })).status, pfad).toBe(404);
     }
   });

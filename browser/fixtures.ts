@@ -1,12 +1,17 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import pg from "pg";
-import { test as basis, expect, type APIRequestContext, type Browser, type Locator, type Page } from "@playwright/test";
-import { authErstellen, type Auth } from "../src/server/auth";
+import { test as basis, expect, type Browser, type BrowserContext, type Locator, type Page } from "@playwright/test";
+import { poolOeffnen } from "../src/server/db/pool";
 import { verbindungenAbleiten } from "../src/server/db/rollen";
+import { EIGENER_ZWECK } from "../src/server/eigener-schluessel";
 import { neueKarte } from "../src/server/fsrs";
+import { STANDARD_MODELL } from "../src/server/gateway/anbieter";
 import { kontoAnlegen } from "../src/server/konto";
+import { schluesselAbleiten, verschluesseln } from "../src/server/verschluesselung";
+import { MERKMAL_KOPF } from "../src/server/zugang";
 import { dokumentHochgeladenSchema, dokumentSchema, gespraechSchema, sessionSchema, type Einlesestatus, type Gespraech, type PlanSchritt, type SessionStatus } from "../src/shared/schemas";
 import { de } from "../src/shared/woerterbuch/de";
+import { PERSON_COOKIE } from "./person";
 
 export { expect, de };
 
@@ -22,43 +27,51 @@ function neuerBenutzername(): string {
 }
 
 /**
- * Legt ein Konto an wie `npm run konto:anlegen`, meldet die Person über die API an und erledigt den ersten Login.
- * Die Cookies landen in `request`, bei `page.request` also im Browser der Seite.
+ * Legt eine Person an, wählt sie mit dem Cookie im Browser der Seite und stimmt über die API zu wie beim ersten Start.
+ * `zustimmen: false` lässt den ersten Start offen.
  */
-async function personAnmelden(
-  auth: Auth,
-  request: APIRequestContext,
-  { begruessungOffen = false }: { begruessungOffen?: boolean } = {},
-): Promise<{ benutzername: string; passwort: string }> {
+export async function personOeffnen(
+  personen: pg.Pool,
+  kontext: BrowserContext,
+  { begruessungOffen = false, zustimmen = true }: { begruessungOffen?: boolean; zustimmen?: boolean } = {},
+): Promise<{ benutzername: string; personId: string }> {
   const adresse = umgebung("TURNED_BROWSER_URL");
   const benutzername = neuerBenutzername();
-  const passwort = `start-${randomUUID()}`;
-  await kontoAnlegen(auth, { benutzername, startpasswort: passwort });
+  const { personId } = await kontoAnlegen(personen, benutzername);
+  await kontext.addCookies([{ name: PERSON_COOKIE, value: personId, url: adresse }]);
+  if (!zustimmen) return { benutzername, personId };
   const kopf = { origin: adresse };
-  const login = await request.post(`${adresse}/api/auth/sign-in/username`, {
+  const zugestimmt = await kontext.request.post(`${adresse}/api/zustimmungen`, {
     headers: kopf,
-    data: { username: benutzername, password: passwort },
+    data: { sprache: "de", arten: ["nutzungsbedingungen", "datenschutz"] },
   });
-  if (!login.ok()) throw new Error(`Anmelden gab ${String(login.status())}`);
-  const neuesPasswort = randomUUID();
-  const erster = await request.post(`${adresse}/api/erster-login`, {
-    headers: kopf,
-    data: { neuesPasswort, sprache: "de", zustimmungen: { nutzungsbedingungen: true, datenschutz: true } },
-  });
-  if (erster.status() !== 204) throw new Error(`Erster Login gab ${String(erster.status())}`);
-  // Ticket 41: Turnys Begrüssung erscheint beim ersten Login über allem. Für alle Tests ausser denen der Begrüssung gilt
+  if (zugestimmt.status() !== 204) throw new Error(`Zustimmen gab ${String(zugestimmt.status())}`);
+  // Ticket 41: Turnys Begrüssung erscheint beim ersten Start über allem. Für alle Tests ausser denen der Begrüssung gilt
   // sie als gesehen, wie nach "Schliessen".
   if (!begruessungOffen) {
-    const gesehen = await request.patch(`${adresse}/api/ich`, { headers: kopf, data: { begruessungGesehen: true } });
+    const gesehen = await kontext.request.patch(`${adresse}/api/ich`, { headers: kopf, data: { begruessungGesehen: true } });
     if (!gesehen.ok()) throw new Error(`Begrüssung als gesehen setzen gab ${String(gesehen.status())}`);
   }
-  return { benutzername, passwort: neuesPasswort };
+  return { benutzername, personId };
+}
+
+/** Gibt der Person einen eigenen Schlüssel für Anthropic, ohne den Prüfaufruf beim Speichern. Kein Anbieter kennt ihn. */
+async function turnyVerbinden(personId: string): Promise<void> {
+  const geheimnis = schluesselAbleiten(umgebung("TURNED_BROWSER_GEHEIMNIS"), EIGENER_ZWECK);
+  const db = new pg.Client({ connectionString: umgebung("TURNED_BROWSER_DATENBANK") });
+  await db.connect();
+  await db.query("INSERT INTO eigener_schluessel (person_id, anbieter, modell_gut, schluessel) VALUES ($1, 'anthropic', $2, $3)", [
+    personId,
+    STANDARD_MODELL.anthropic,
+    verschluesseln(geheimnis, personId, "nur-fuer-browser-tests"),
+  ]);
+  await db.end();
 }
 
 export interface Person {
+  /** Der gespeicherte Name. Turned fragt nicht danach, Freunde und Challenges zeigen ihn. */
   benutzername: string;
-  /** Das eigene Passwort aus dem ersten Login, etwa für "Konto löschen" (Ticket 165). */
-  passwort: string;
+  personId: string;
   page: Page;
 }
 
@@ -67,7 +80,7 @@ export interface Person {
  * jede Person abgeschaltet, wie nach dem Schalter in der Hilfe. Ticket 495: ebenso den Zähler "Noch n Hinweise" im Fuss
  * der Seitenleiste, wie nach seinem Kreuz.
  */
-async function hinweiseAus(page: Page): Promise<void> {
+export async function hinweiseAus(page: Page): Promise<void> {
   await page.addInitScript(() => {
     localStorage.setItem("turned-hinweise-aus", "1");
     localStorage.setItem("turned-hinweise-zaehler-aus", "1");
@@ -75,27 +88,28 @@ async function hinweiseAus(page: Page): Promise<void> {
 }
 
 /**
- * `person`: eine frisch angemeldete Person auf der Übersicht, eigene pro Test, damit Tests sich nicht sehen.
+ * `person`: eine frische Person auf der Übersicht, eigene pro Test, damit Tests sich nicht sehen.
  * `zweitePerson(browser)`: eine weitere Person in einem eigenen Browserkontext, also mit eigenen Cookies.
- * `neuePerson`: wie `person`, aber Turnys Begrüssung zum ersten Login steht noch offen (Ticket 41).
+ * `neuePerson`: Turnys Begrüssung zum ersten Start steht noch offen (Ticket 41). Turny ist schon verbunden, ausser mit
+ * `test.use({ verbunden: false })`, dann kommt vor der Begrüssung "Turny verbinden" (Ticket 610).
  */
 export const test = basis.extend<
-  { person: Person; neuePerson: Person; zweitePerson: () => Promise<Person>; ohneCspVerstoss: undefined },
-  { auth: Auth }
+  { verbunden: boolean; person: Person; neuePerson: Person; zweitePerson: () => Promise<Person>; ohneCspVerstoss: undefined },
+  { personen: pg.Pool }
 >({
   baseURL: async ({}, use) => {
     await use(umgebung("TURNED_BROWSER_URL"));
   },
-  auth: [
+  // Ticket 696: Ohne das Merkmal der App weist der Server jede Anfrage ab. In der App setzt es der Hauptprozess.
+  extraHTTPHeaders: async ({}, use) => {
+    await use({ [MERKMAL_KOPF]: umgebung("TURNED_BROWSER_MERKMAL") });
+  },
+  verbunden: [true, { option: true }],
+  personen: [
     async ({}, use) => {
-      const verbindungen = verbindungenAbleiten(umgebung("TURNED_BROWSER_DATENBANK"), umgebung("TURNED_BROWSER_GEHEIMNIS"));
-      const anmeldung = authErstellen(verbindungen.auth, {
-        secret: umgebung("TURNED_BROWSER_GEHEIMNIS"),
-        baseURL: umgebung("TURNED_BROWSER_URL"),
-        vertrauteUrspruenge: [],
-      });
-      await use(anmeldung.auth);
-      await anmeldung.schliessen();
+      const { pool, schliessen } = poolOeffnen(verbindungenAbleiten(umgebung("TURNED_BROWSER_DATENBANK"), umgebung("TURNED_BROWSER_GEHEIMNIS")).auth);
+      await use(pool);
+      await schliessen();
     },
     { scope: "worker" },
   ],
@@ -113,34 +127,48 @@ export const test = basis.extend<
     },
     { auto: true },
   ],
-  person: async ({ auth, page }, use) => {
-    const { benutzername, passwort } = await personAnmelden(auth, page.request);
+  person: async ({ personen, page }, use) => {
+    const { benutzername, personId } = await personOeffnen(personen, page.context());
     await hinweiseAus(page);
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: `Hallo ${benutzername}` })).toBeVisible();
-    await use({ benutzername, passwort, page });
+    await expect(page.getByRole("heading", { name: de["start.hallo"], exact: true })).toBeVisible();
+    await use({ benutzername, personId, page });
   },
-  neuePerson: async ({ auth, page }, use) => {
-    const { benutzername, passwort } = await personAnmelden(auth, page.request, { begruessungOffen: true });
+  neuePerson: async ({ personen, page, verbunden }, use) => {
+    const { benutzername, personId } = await personOeffnen(personen, page.context(), { begruessungOffen: true });
+    if (verbunden) await turnyVerbinden(personId);
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: `Hallo ${benutzername}` })).toBeVisible();
-    await use({ benutzername, passwort, page });
+    await expect(page.getByRole("heading", { name: de["start.hallo"], exact: true })).toBeVisible();
+    await use({ benutzername, personId, page });
   },
-  zweitePerson: async ({ auth, browser, baseURL }, use) => {
+  zweitePerson: async ({ personen, browser, baseURL, extraHTTPHeaders }, use) => {
     const offen: Awaited<ReturnType<Browser["newContext"]>>[] = [];
     await use(async () => {
-      const kontext = await browser.newContext({ baseURL, locale: "de-CH", reducedMotion: "reduce" });
+      const kontext = await browser.newContext({ baseURL, locale: "de-CH", reducedMotion: "reduce", extraHTTPHeaders });
       offen.push(kontext);
       const page = await kontext.newPage();
-      const { benutzername, passwort } = await personAnmelden(auth, page.request);
+      const { benutzername, personId } = await personOeffnen(personen, page.context());
       await hinweiseAus(page);
       await page.goto("/");
-      await expect(page.getByRole("heading", { name: `Hallo ${benutzername}` })).toBeVisible();
-      return { benutzername, passwort, page };
+      await expect(page.getByRole("heading", { name: de["start.hallo"], exact: true })).toBeVisible();
+      return { benutzername, personId, page };
     });
     await Promise.all(offen.map((k) => k.close()));
   },
 });
+
+/**
+ * Die Datei hinter einem Link zum Herunterladen. Ohne Klick: Playwright schickt die `extraHTTPHeaders` bei einem Download nicht
+ * mit, der Server wiese ihn ab. Electron setzt das Merkmal auch dort (Ticket 696, geprüft mit Electron 45.8.2).
+ */
+export async function herunterladen(page: Page, link: Locator): Promise<{ name: string; inhalt: string }> {
+  await expect(link).toHaveAttribute("download");
+  const antwort = await page.request.get((await link.getAttribute("href")) ?? "");
+  expect(antwort.status()).toBe(200);
+  const angabe = antwort.headers()["content-disposition"] ?? "";
+  const name = /filename\*=UTF-8''([^;]+)/.exec(angabe)?.[1] ?? /filename="?([^";]+)/.exec(angabe)?.[1] ?? "";
+  return { name: decodeURIComponent(name), inhalt: await antwort.text() };
+}
 
 /** Die Seitenleiste hinter ☰. */
 export function leiste(page: Page): Locator {

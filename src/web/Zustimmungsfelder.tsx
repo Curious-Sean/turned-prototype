@@ -8,7 +8,7 @@ import { Transparenzseite } from "./Transparenz";
 
 /**
  * Ein Kästchen pro Zustimmung, mit dem Text aus dem Wörterbuch. Der Name des Dokuments darin öffnet es (Ticket 644): Vor
- * dem ersten Login gibt es keinen anderen Weg dorthin.
+ * dem Zustimmen gibt es keinen anderen Weg dorthin.
  */
 export function Zustimmungsfelder(props: {
   arten: readonly LoginZustimmung[];

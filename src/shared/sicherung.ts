@@ -20,8 +20,8 @@ export interface Sicherungsstand {
 export type SicherungAblehnung = "ordner" | "passwort" | "fehler";
 
 /**
- * Was die Desktop-App der Oberfläche als `window.turnedSicherung` gibt. Im Browser fehlt es. Vor jedem Aufruf fragt das
- * Fensterprogramm den Server, ob das angemeldete Konto Administrator ist. Sonst antwortet es mit null und tut nichts.
+ * Was die Desktop-App der Oberfläche als `window.turnedSicherung` gibt. Im Browser fehlt es. Einer
+ * anderen Seite als Turned antwortet das Fensterprogramm mit null und tut nichts.
  */
 export interface SicherungZugang {
   lesen: () => Promise<Sicherungsstand | null>;

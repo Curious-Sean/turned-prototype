@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from "vitest";
-import { entscheiderMitLehrmodell, JEV_EINORDNUNG, REGELN_ENTSCHEIDER, type Einordnung, type Entscheider } from "../src/server/entscheider";
+import { entscheiderMitLehrmodell, REGELN_ENTSCHEIDER, type Einordnung, type Entscheider } from "../src/server/entscheider";
 import type { Auftrag, Gateway } from "../src/server/gateway";
 import { lernhandlungenLesen, wegDerEingabe } from "../src/server/lernhandlung";
-import { verbrauchLesen } from "../src/server/gateway";
+import { KostenlimitErreicht, verbrauchLesen } from "../src/server/gateway";
 import {
   gespraechSchema,
   lernzielListeSchema,
@@ -10,7 +10,7 @@ import {
   type Gespraech,
   type SchrittEingabe,
 } from "../src/shared/schemas";
-import { ANTWORT_MIT_BEGRUENDUNG, alleEreignisse, hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
+import { idAus, ANTWORT_MIT_BEGRUENDUNG, alleEreignisse, hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
 
 // Der Entscheider leitet weiter, Ticket 19. Siehe 01-architektur.md, "Entscheider", 03-lernablauf.md, "Abweichung" und
 // "Lernhandlung". Die Messages-API ist durch Aufnahmen ersetzt, der Entscheider meist durch eine feste Einordnung.
@@ -29,6 +29,9 @@ const MOTIVATIONAL: Einordnung = {
   art: "organisatorisches",
   konfidenz: null,
 };
+
+/** Die drei Aussagen zu den Absichten, keine trifft zu (Ticket 692). */
+const KEINE_ABSICHT = { absicht_antwort: "nein", absicht_plan: "nein", absicht_motivation: "nein" };
 
 const EINSCHAETZUNG = "Schreibe alles auf, was du über „Der Kreislauf“ weisst und wo du dich unsicher fühlst.";
 
@@ -91,10 +94,8 @@ describe("Abweichung", () => {
   });
 });
 
-async function personVon(umgebung: Umgebung, cookie: string): Promise<string> {
-  const sitzung = await umgebung.auth.api.getSession({ headers: new Headers({ cookie }) });
-  if (!sitzung) throw new Error("Keine Sitzung");
-  return sitzung.user.id;
+function personVon(umgebung: Umgebung, cookie: string): string {
+  return idAus(cookie);
 }
 
 describe("Lernhandlung", () => {
@@ -113,7 +114,7 @@ describe("Lernhandlung", () => {
     ];
 
     const nachrichten = (await gespraech(u, cookie, id)).nachrichten.filter((n) => n.rolle === "person");
-    expect(await lernhandlungenLesen(u.db, await personVon(u, cookie), id)).toEqual([
+    expect(await lernhandlungenLesen(u.db, personVon(u, cookie), id)).toEqual([
       { nachrichtId: nachrichten[0]?.id, versuchId: null, lernhandlung: "proaktiv", art: "antwort_mit_begruendung", eingeordnetVon: "entscheider", konfidenz: null },
       { nachrichtId: nachrichten[1]?.id, versuchId: null, lernhandlung: "reaktiv", art: "antwort_ohne_begruendung", eingeordnetVon: "entscheider", konfidenz: null },
     ]);
@@ -175,7 +176,7 @@ describe("Weiterleiten", () => {
     expect((await gespraech(u, cookie, id)).offen).toEqual({ art: "einschaetzung", text: EINSCHAETZUNG });
   });
 
-  // Ticket 303, Option A vom 21.12.2026: Turny sucht nie selbst im Web, die Bitte öffnet "Externe Evidenz suchen".
+  // Ticket 303, Option A vom 21.12.2026: Turny sucht nie selbst im Web, die Bitte öffnet den Reiter "Aus dem Web".
   test("die Bitte um eine Websuche öffnet das Fenster mit ihrem Text, ohne Turny und ohne Suche", async () => {
     const text = "Kannst du in PubMed nachschauen, was die Studien sagen?";
     u = await umgebungErstellen(["plan.sse"], undefined, {
@@ -283,12 +284,12 @@ describe("Lehrmodell als Entscheider", () => {
     expect(u.api.anfragen).toHaveLength(4);
     expect(ereignisse.map((e) => e.art)).toEqual(["grobfrage"]);
 
-    const lernhandlungen = await lernhandlungenLesen(u.db, await personVon(u, cookie), id);
+    const lernhandlungen = await lernhandlungenLesen(u.db, personVon(u, cookie), id);
     expect(lernhandlungen.map((l) => [l.lernhandlung, l.art, l.eingeordnetVon])).toEqual([
       ["proaktiv", "antwort_mit_begruendung", "entscheider"],
       ["kein_lernanliegen", "organisatorisches", "entscheider"],
     ]);
-    const verbrauch = await verbrauchLesen(u.db, await personVon(u, cookie));
+    const verbrauch = await verbrauchLesen(u.db, personVon(u, cookie));
     expect(verbrauch.filter((v) => v.sessionId === id).map((v) => v.zweck)).toEqual(["entscheider", "gespraech", "entscheider"]);
   });
 });
@@ -302,7 +303,7 @@ describe("Art Rest", () => {
       geformt: <T,>(a: Auftrag, schema: { parse: (wert: unknown) => T }) => {
         auftraege.push(a);
         return Promise.resolve(
-          schema.parse({ weiterleitung: "sonstiges", versuch: "nein", diagrammart: "keine", lernhandlung: "kein_lernanliegen", art: "rest" }),
+          schema.parse({ weiterleitung: "sonstiges", versuch: "nein", diagrammart: "keine", lernhandlung: "kein_lernanliegen", art: "rest", ...KEINE_ABSICHT }),
         );
       },
     } as unknown as Gateway;
@@ -331,7 +332,7 @@ describe("Art Rest", () => {
 describe("Lehrmodell: Versuch und Art des Diagramms", () => {
   async function einordnenMit(antwort: Record<string, string>) {
     const gateway = {
-      geformt: <T,>(_a: Auftrag, schema: { parse: (wert: unknown) => T }) => Promise.resolve(schema.parse(antwort)),
+      geformt: <T,>(_a: Auftrag, schema: { parse: (wert: unknown) => T }) => Promise.resolve(schema.parse({ ...KEINE_ABSICHT, ...antwort })),
     } as unknown as Gateway;
     return entscheiderMitLehrmodell(gateway).einordnen({ personId: "lena", sessionId: crypto.randomUUID(), frage: EINSCHAETZUNG, text: "…" });
   }
@@ -354,6 +355,13 @@ describe("Lehrmodell: Versuch und Art des Diagramms", () => {
   test("einen Versuch gibt es nur bei einer Antwort, eine Art nur bei einer Visualisierung", async () => {
     await expect(einordnenMit({ weiterleitung: "plan", versuch: "ja", diagrammart: "keine", lernhandlung: "kein_lernanliegen", art: "organisatorisches" })).rejects.toThrow();
     await expect(einordnenMit({ weiterleitung: "nebenfrage", versuch: "nein", diagrammart: "ablauf", lernhandlung: "proaktiv", art: "gezielte_frage" })).rejects.toThrow();
+  });
+
+  test("Ticket 692: eine Antwort mit Planwunsch und eine Pause ohne Lust, aus demselben Aufruf", async () => {
+    const antwort = { weiterleitung: "antwort", versuch: "ja", diagrammart: "keine", lernhandlung: "reaktiv", art: "antwort_ohne_begruendung" };
+    expect(await einordnenMit({ ...antwort, absicht_antwort: "ja", absicht_plan: "ja" })).toMatchObject({ weiterleitung: "antwort", eigenerVersuch: true, dazu: ["plan"] });
+    const pause = { weiterleitung: "pause", versuch: "nein", diagrammart: "keine", lernhandlung: "kein_lernanliegen", art: "organisatorisches" };
+    expect(await einordnenMit({ ...pause, absicht_motivation: "ja" })).toMatchObject({ weiterleitung: "pause" });
   });
 });
 
@@ -414,7 +422,7 @@ describe("Begründung erkennt der Entscheider", () => {
     const cookie = await personAnmelden(u, "lena");
 
     const einordnung = await entscheiderMitLehrmodell(u.gateway).einordnen({
-      personId: await personVon(u, cookie),
+      personId: personVon(u, cookie),
       sessionId: crypto.randomUUID(),
       frage: ENTLASTUNG,
       text,
@@ -464,7 +472,7 @@ describe("Weiterleitung erkennt der Entscheider", () => {
     const cookie = await personAnmelden(u, "lena");
 
     const einordnung = await entscheiderMitLehrmodell(u.gateway).einordnen({
-      personId: await personVon(u, cookie),
+      personId: personVon(u, cookie),
       sessionId: crypto.randomUUID(),
       frage: ENTLASTUNG,
       text,
@@ -473,7 +481,6 @@ describe("Weiterleitung erkennt der Entscheider", () => {
     expect(einordnung).toMatchObject(erwartet);
     expect(wegDerEingabe(einordnung)).toBe(weg);
     expect(REGELN_ENTSCHEIDER).not.toContain(text);
-    expect(JSON.stringify(JEV_EINORDNUNG)).not.toContain(text);
   });
 });
 
@@ -483,7 +490,7 @@ describe("Lehrmodell mit dem umgewandelten Schema des Entscheiders", () => {
   async function einordnen(umgebung: Umgebung) {
     const cookie = await personAnmelden(umgebung, "lena");
     return entscheiderMitLehrmodell(umgebung.gateway).einordnen({
-      personId: await personVon(umgebung, cookie),
+      personId: personVon(umgebung, cookie),
       sessionId: crypto.randomUUID(),
       frage: ENTLASTUNG,
       text: "Was genau ist eigentlich Angiotensin II?",
@@ -501,5 +508,63 @@ describe("Lehrmodell mit dem umgewandelten Schema des Entscheiders", () => {
 
     expect(await einordnen(u)).toMatchObject({ weiterleitung: "nebenfrage", eigenerVersuch: false });
     expect(JSON.stringify(u.api.anfragen[1])).toContain("Antworte nur mit JSON nach diesem Schema");
+  });
+});
+
+describe("Ticket 692: Das Lehrmodell prüft Turnys Antwort und Turnys Frage", () => {
+  const WER = { personId: "lena", sessionId: "s" };
+  const FALL = { ...WER, frage: "Was folgt?", antwort: "Die Nachlast sinkt.", offen: [{ wortlaut: "Das Herz braucht weniger Kraft", urteil: "fehlt" as const }], turny: "<hinweis>Die Folge fehlt.</hinweis>" };
+  const gatewayMit = (geformt: (a: Auftrag) => unknown, auftraege: Auftrag[] = []) =>
+    ({
+      geformt: <T,>(a: Auftrag, schema: { parse: (wert: unknown) => T }) => {
+        auftraege.push(a);
+        return Promise.resolve().then(() => schema.parse(geformt(a)));
+      },
+    }) as unknown as Gateway;
+
+  test("Lösung verraten: Es sieht die offenen Punkte und Turnys Text ohne Tags", async () => {
+    const auftraege: Auftrag[] = [];
+    const entscheider = entscheiderMitLehrmodell(gatewayMit(() => ({ urteil: "verraten" }), auftraege));
+
+    expect(await entscheider.verratPruefen?.(FALL)).toEqual({ verraten: true, von: "lehrmodell", wahrscheinlichkeit: null });
+    const lage = JSON.stringify(auftraege[0]?.verlauf);
+    expect(lage).toContain("Das Herz braucht weniger Kraft (fehlt)");
+    expect(lage).toContain("Die Folge fehlt.");
+    expect(lage).not.toContain("<hinweis>");
+  });
+
+  test("Zahl im Zusammenhang: alle Punkte in einem Aufruf, ein Urteil je Punkt in ihrer Reihenfolge", async () => {
+    const auftraege: Auftrag[] = [];
+    const entscheider = entscheiderMitLehrmodell(gatewayMit(() => ({ urteile: ["nein", "ja"] }), auftraege));
+
+    expect(await entscheider.zusammenhangVerlangt?.("Was gilt?", ["Punkt A", "Punkt B"], WER)).toEqual([false, true]);
+    expect(auftraege).toHaveLength(1);
+  });
+
+  test("Ticket 706: Antwortet das Lehrmodell nicht rechtzeitig, läuft der Turn ohne die Prüfung weiter", async () => {
+    const haengt = {
+      geformt: ({ abbruch }: Auftrag) =>
+        new Promise((_, ablehnen) => {
+          abbruch?.addEventListener("abort", () => { ablehnen(new Error("abgebrochen")); });
+        }),
+    } as unknown as Gateway;
+    const entscheider = entscheiderMitLehrmodell(haengt, 10);
+
+    expect(await entscheider.verratPruefen?.(FALL)).toBeNull();
+    expect(await entscheider.zusammenhangVerlangt?.("Was gilt?", ["Punkt A"], WER)).toEqual([true]);
+  });
+
+  test("scheitert das Lehrmodell, gibt es kein Urteil über den Verrat und keinen Mangel, am Kostenlimit stoppt der Turn", async () => {
+    const kaputt = entscheiderMitLehrmodell(gatewayMit(() => ({ urteile: ["ja"] })));
+    expect(await kaputt.verratPruefen?.(FALL)).toBeNull();
+    expect(await kaputt.zusammenhangVerlangt?.("Was gilt?", ["Punkt A", "Punkt B"], WER)).toEqual([true, true]);
+
+    const amLimit = entscheiderMitLehrmodell(
+      gatewayMit(() => {
+        throw new KostenlimitErreicht(new Date());
+      }),
+    );
+    await expect(amLimit.verratPruefen?.(FALL)).rejects.toThrow(KostenlimitErreicht);
+    await expect(amLimit.zusammenhangVerlangt?.("Was gilt?", ["Punkt A"], WER)).rejects.toThrow(KostenlimitErreicht);
   });
 });

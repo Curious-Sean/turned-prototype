@@ -1,13 +1,11 @@
 // Ticket 585: was das Fenster (desktop/fenster/haupt.ts) und der Dienst (dienst.ts) einander schicken.
 
 export type AnDienst =
-  | { art: "konto" | "passwort"; benutzername: string }
   | { art: "beenden" }
   /** Turned möchte ans Lernen erinnern und fragt, ob gerade jemand lernt (Ticket 611). */
   | { art: "lernstand" };
 
 export type Schritt = "datenbank" | "sicherung" | "server";
-export type Ablehnung = "ungueltig" | "vergeben" | "unbekannt" | "fehler";
 
 /** `neuereDaten`: Eine neuere Fassung hat die Daten angelegt. `geheimnisse`: turned.env fehlt, die Datenbank aber nicht. */
 export type Startfehlergrund = "neuereDaten" | "geheimnisse" | "datenbank" | "sonst";
@@ -22,11 +20,8 @@ export class Startfehler extends Error {
 
 export type VomDienst =
   | { art: "schritt"; schritt: Schritt }
-  /** Turned antwortet unter `adresse`. `kontoFehlt`: Es gibt noch kein Konto, die Person legt das erste an.
-   *  `startpasswortGilt`: Bei jedem Konto gilt noch das Startpasswort (Ticket 678). */
-  | { art: "bereit"; adresse: string; kontoFehlt: boolean; startpasswortGilt: boolean }
-  | { art: "startpasswort"; benutzername: string; startpasswort: string }
-  | { art: "abgelehnt"; grund: Ablehnung }
+  /** Turned antwortet unter `adresse`, aber nur auf Anfragen mit `merkmal` (Ticket 696, src/server/zugang.ts). */
+  | { art: "bereit"; adresse: string; merkmal: string }
   /** Der Stand in lernstand.json ist neu. */
   | { art: "lernstand"; sessionOffen: boolean }
   /** Der Start ist gescheitert, der Dienst endet. `einzelheit`: ein Pfad oder die Meldung des Programms. */

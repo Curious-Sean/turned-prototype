@@ -5,8 +5,8 @@ import { useSprache, useT } from "./sprache";
 import { Sprachwahl } from "./Sprachwahl";
 import { mitAuswahl, Zustimmungsfelder } from "./Zustimmungsfelder";
 
-/** Nach einer neuen Textfassung: nur den geänderten Texten erneut zustimmen. Das Passwort bleibt. */
-export function ZustimmungNachholen(props: { offen: readonly LoginZustimmung[]; erledigt: () => void }) {
+/** Beim ersten Start beiden Texten zustimmen (Ticket 696), nach einer neuen Fassung nur den geänderten. */
+export function ZustimmungNachholen(props: { offen: readonly LoginZustimmung[]; ersterStart: boolean; erledigt: () => void }) {
   const t = useT();
   const { sprache } = useSprache();
   const [gewaehlt, setGewaehlt] = useState<ReadonlySet<LoginZustimmung>>(new Set());
@@ -33,8 +33,8 @@ export function ZustimmungNachholen(props: { offen: readonly LoginZustimmung[]; 
     <div className="mitte">
       <form className="karte breit" onSubmit={(e) => void absenden(e)}>
         <Sprachwahl />
-        <h1>{t("zustimmung_neu.titel")}</h1>
-        <p className="leise">{t("zustimmung_neu.einleitung")}</p>
+        <h1>{t(props.ersterStart ? "erster_start.titel" : "zustimmung_neu.titel")}</h1>
+        <p className="leise">{t(props.ersterStart ? "erster_start.einleitung" : "zustimmung_neu.einleitung")}</p>
         <Zustimmungsfelder
           arten={props.offen}
           gewaehlt={gewaehlt}

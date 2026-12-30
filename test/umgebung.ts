@@ -6,13 +6,13 @@ import pg from "pg";
 import { z } from "zod";
 import { inject } from "vitest";
 import { wiedergabe, type Aufnahme, type Wiedergabe } from "../scripts/aufnahme";
-import { cookieAus } from "../scripts/http";
 import { asc, eq } from "drizzle-orm";
 import { alsPerson, datenbankVerbinden, type Datenbank } from "../src/server/db/client";
 import { ueberspringen } from "../src/server/db/schema";
 import { schluesselPruefen } from "../src/server/schluesselpruefung";
 import { verbindungenAbleiten, type Verbindungen } from "../src/server/db/rollen";
-import { authErstellen, type Auth } from "../src/server/auth";
+import { poolOeffnen } from "../src/server/db/pool";
+import { MERKMAL_KOPF } from "../src/server/zugang";
 import { appErstellen } from "../src/server/app";
 import { KalenderAbrufFehler } from "../src/server/kalender-abruf";
 import { ablageImOrdner, type Ablage } from "../src/server/dokumente/ablage";
@@ -31,7 +31,6 @@ import { kontoAnlegen } from "../src/server/konto";
 import { entscheiderFest, entscheiderMitLehrmodell, type Entscheider, type Einordnung } from "../src/server/entscheider";
 import type { FundstellenEntscheider } from "../src/server/quellenpruefung";
 import { katalogAus, kopieLesen } from "../src/server/gateway/katalog";
-import { modellwahlErstellen, type Modellwahl } from "../src/server/modellwahl";
 import { mistralEingeschaltet, mistralLeserErstellen } from "../src/server/dokumente/mistral-ocr";
 import { chatgptZugangErstellen, lokalerRuecksprung } from "../src/server/chatgpt-zugang";
 import { lokalerZugangErstellen } from "../src/server/lokaler-zugang";
@@ -41,40 +40,32 @@ import type { GefundeneCli } from "../src/server/gateway/claude-code-cli";
 import { eigenerSchluesselErstellen, pruefaufrufUeberApi, zugangNachModus, type EigenerSchluessel } from "../src/server/eigener-schluessel";
 import { vorschreiberErstellen, type Vorschreiber } from "../src/server/schritt";
 import { dienstschluesselErstellen, type Dienstschluessel } from "../src/server/dienstschluessel";
-import { jevErstellen, type Jev } from "../src/server/jev";
-import { diensteVonTurnedErstellen } from "../src/server/dienste-von-turned";
 import { deepgramErstellen } from "../src/server/deepgram";
+import type { Webabruf } from "../src/server/webseite";
 import { websucheErstellen } from "../src/server/websuche";
 import { gespraechSchema, lernzielListeSchema, sessionSchema, themaSchema, turnyEreignisSchema, type Dienst, type TurnyEreignis } from "../src/shared/schemas";
 import { sseLesen } from "../src/shared/sse";
 import { testordnerAnlegen } from "../scripts/testablage";
 import { cohereErstellen, type Bedeutung } from "../src/server/bedeutung";
-import { einbettenNachholenErstellen } from "../src/server/einbetten-nachholen";
 import type { CohereAttrappe } from "./cohere-attrappe";
-
-export { cookieAus };
 
 export const URSPRUNG = "http://localhost:3000";
 
+/** Das Merkmal, an dem der Server in Tests das Fenster der App erkennt (Ticket 696). */
+export const MERKMAL = "test-merkmal-mindestens-32-zeichen-lang";
+
 export interface Umgebung {
   db: Datenbank;
-  auth: Auth;
+  /** Verbindungen als turned_auth, für `kontoAnlegen`. */
+  personen: pg.Pool;
   gateway: Gateway;
   app: ReturnType<typeof appErstellen>;
-  /** Die Wahl des Administrators, mit dem Auszug aus models.dev im Testordner und `MODELL_UMGEBUNG`. */
-  modellwahl: Modellwahl;
   /** Ticket 51: eigene Schlüssel der Personen. Der Prüfaufruf beim Speichern spielt wie Turny die nächste Aufnahme ab. */
   eigenerSchluessel: EigenerSchluessel;
   /**
-   * Tickets 202 und 203: eigene Schlüssel der Personen für Jev und Deepgram. Der Prüfaufruf geht an die Attrappe aus `jev`
-   * oder `deepgram` in der Wahl.
+   * Ticket 203: eigene Schlüssel der Personen für die Dienste. Der Prüfaufruf geht an die Attrappe des Dienstes in der Wahl.
    */
   dienstschluessel: Dienstschluessel;
-  /**
-   * Jev wie im Server, mit dem Schlüssel "ts-turned" von turned oder dem der Person, gegen die Attrappe aus `jev` in der
-   * Wahl. Jeder Aufruf steht in `tokenverbrauch`. Der Entscheider der Umgebung nutzt ihn nicht.
-   */
-  jev: Jev;
   /** Die API des Anbieters in dieser Umgebung: spielt Aufnahmen ab und hält jede Anfrage fest. */
   api: Wiedergabe;
   /** Was das Gateway ins Server-Log schreibt, in der Reihenfolge des Schreibens. */
@@ -90,10 +81,16 @@ export interface Umgebung {
   entfernt: { personId: string; nachAuftraegen: number }[];
   /** Ticket 86: schreibt Abfragen als Zwischenfrage voraus. null ohne `vorschreiben` in der Wahl. */
   vorschreiber: Vorschreiber | null;
-  /** Schickt eine Anfrage an den Webserver, wie es der Browser täte. `FormData` geht als multipart/form-data. */
+  /** Wochenlimit, das `personAnmelden` jeder Person gibt, siehe `LimitWahl`. */
+  wochenlimit: number | undefined;
+  /**
+   * Schickt eine Anfrage an den Webserver, wie es das Fenster der App täte. `FormData` geht als multipart/form-data.
+   * `cookie` wählt die Person: Im Server gibt es nur eine, Tests zur Trennung der Daten brauchen mehrere. `merkmal` null
+   * lässt das Merkmal der App weg.
+   */
   anfrage: (
     pfad: string,
-    optionen?: { methode?: string; body?: unknown; cookie?: string; ursprung?: string | null; signal?: AbortSignal },
+    optionen?: { methode?: string; body?: unknown; cookie?: string; ursprung?: string | null; merkmal?: string | null; signal?: AbortSignal },
   ) => Promise<Response>;
   /** Adresse der Datenbank dieser Umgebung für den Superuser, wie `DATABASE_URL` im Server. */
   verwaltungUrl: string;
@@ -142,12 +139,6 @@ export interface ModellWahl {
   modell: string;
 }
 
-/**
- * Umgebung der Modellwahl in Tests: Schlüssel nur für Anthropic und OpenRouter, ohne `TURNY_*`. Ohne gespeicherte Wahl
- * gelten also claude-opus-5-5 von Anthropic für beide Modelle.
- */
-export const MODELL_UMGEBUNG = { ANTHROPIC_API_KEY: "sk-ant-test", OPENROUTER_API_KEY: "sk-or-test" };
-
 /** Der Auszug aus models.dev im Testordner (Ticket 56). */
 export const TESTKATALOG = katalogAus(kopieLesen(new URL("katalog/models-dev.json", import.meta.url)));
 
@@ -164,15 +155,13 @@ export const TESTPREIS: Preis = { eingabe: 4, ausgabe: 20, cacheGelesen: 0.2, ca
 export interface LimitWahl {
   /** Hülle um die Ablage, etwa um einen Ablauf beim Speichern zu erzwingen. Ohne Angabe die Ablage im Testordner. */
   ablage?: (ablage: Ablage) => Ablage;
-  /** Startwert des Kostenlimits in Dollar pro Woche. Ohne Angabe so hoch, dass kein Test es erreicht. */
-  startwert?: number;
+  /** Wochenlimit in Dollar für jede Person aus `personAnmelden`. Ohne Angabe keines. Mit 0 ist es sofort erreicht. */
+  wochenlimit?: number;
   /** Die Uhr des Gateways. Ohne Angabe die echte Zeit. */
   jetzt?: () => Date;
   /** Ticket 508: die offenen QR-Codes und der Weg des Handys zum Server. */
   handyfotos?: Handyfotos;
   handyweg?: Handyweg;
-  /** Ticket 541: Name oder Adresse des Vermittlers, dessen `x-forwarded-for` zählt. Ohne Angabe keiner. */
-  vertrauterVermittler?: string;
   /** Ticket 393: Attrappe für den Abruf eines iCal-Links. Ohne Angabe ist kein Link erreichbar. */
   kalenderAbruf?: (link: string) => Promise<string>;
   /** Ticket 663: Attrappe für Meldungen an die Entwicklung. Ohne Angabe ist turned.ch nicht erreichbar. */
@@ -202,7 +191,7 @@ export interface LimitWahl {
   vorschreiben?: boolean;
   /**
    * Attrappe der API von Cohere für Embeddings und Reranker (Ticket 30). Ohne Angabe ist Cohere nicht eingerichtet,
-   * wie ohne `COHERE_API_KEY`: Die Suche sucht nur nach Wortlaut.
+   * wie ohne Schlüssel: Die Suche sucht nur nach Wortlaut.
    */
   cohere?: CohereAttrappe;
   /** Ticket 51: wie ohne SCHLUESSEL_GEHEIMNIS in `.env`. Ohne Angabe ist das Geheimnis gesetzt. */
@@ -211,46 +200,37 @@ export interface LimitWahl {
   claudeCode?: () => Promise<GefundeneCli>;
   /** Ticket 618: wie in der Desktop-App. */
   claudeCodeDesktop?: ClaudeCodeDesktop | null;
+  /** Ticket 693: falsch heisst, Turned läuft nicht lokal. */
+  claudeCodeNutzbar?: boolean;
   /** Ticket 584: nachgestellter Server von OpenAI, dazu BASE_URL und die Uhr. Ohne Angabe scheitert jeder Aufruf dorthin. */
   chatgpt?: { fetch: typeof globalThis.fetch; baseUrl?: string; jetzt?: () => number };
   /** Ticket 634: nachgestellter Modellserver. `nutzbar` falsch: Turned läuft nicht lokal. */
   lokal?: { fetch: typeof globalThis.fetch; nutzbar?: boolean };
   /** Ticket 662: Umschrift auf diesem Computer. Ohne Angabe läuft Turned nicht lokal. */
   lokaleUmschrift?: LokaleUmschrift;
-  /** Ticket 202: Attrappe der API von Jev für `jev` und den Prüfaufruf eines Jev-Schlüssels. Ohne Angabe scheitert jeder Aufruf. */
-  jev?: typeof globalThis.fetch;
   /**
-   * Ticket 203: Attrappe der API von Deepgram für die Umschrift des Mikrofons, mit dem Schlüssel "dg-turned" von turned
-   * oder dem der Person, und für den Prüfaufruf eines Deepgram-Schlüssels. Ohne Angabe scheitert jeder Aufruf.
+   * Ticket 203: Attrappe der API von Deepgram für die Umschrift des Mikrofons, mit dem Schlüssel "dg-test"
+   * oder dem gespeicherten der Person, und für den Prüfaufruf eines Deepgram-Schlüssels. Ohne Angabe scheitert jeder Aufruf.
    */
   deepgram?: typeof globalThis.fetch;
   /**
-   * Ticket 291: Attrappe der API von Tavily für die Websuche, mit dem Schlüssel "tvly-turned" von turned oder dem der
-   * Person, und für den Prüfaufruf eines Schlüssels. Ohne Angabe scheitert jeder Aufruf.
+   * Ticket 291: Attrappe der API von Tavily für die Websuche, mit dem Schlüssel "tvly-test" oder dem
+   * gespeicherten der Person, und für den Prüfaufruf eines Schlüssels. Ohne Angabe scheitert jeder Aufruf.
    */
   tavily?: typeof globalThis.fetch;
+  /** Ticket 708: nachgestelltes Web für den Abruf ganzer Seiten. Ohne Angabe lehnt jede Seite den Abruf ab. */
+  webabruf?: Webabruf;
   /**
-   * Ticket 344: Attrappe der API von Mistral OCR, mit dem Schlüssel "mistral-turned" von turned oder dem der Person, und
-   * für den Prüfaufruf eines Schlüssels. Ohne Angabe hat turned keinen Mistral-Schlüssel, das günstige Modell liest.
+   * Ticket 344: Attrappe der API von Mistral OCR, mit dem Schlüssel der Person, und für den Prüfaufruf eines
+   * Schlüssels. Ohne Angabe scheitert jeder Aufruf.
    */
   mistral?: typeof globalThis.fetch;
-  /** Ticket 203: wie ohne DEEPGRAM_API_KEY in `.env`. Ohne Angabe hat turned den Schlüssel "dg-turned". */
-  ohneDeepgramSchluessel?: boolean;
-  /**
-   * Ticket 261: die Umgebung für die Schlüssel von turned bei Cohere, Jev und Deepgram (COHERE_API_KEY, TYPESAFE_API_KEY,
-   * DEEPGRAM_API_KEY). Ohne Angabe "co-test" mit Cohere-Attrappe, "ts-turned" und "dg-turned" ausser bei
-   * `ohneDeepgramSchluessel`. Mit `{}` hat turned keinen, bis der Administrator einen einträgt.
-   */
-  dienstUmgebung?: Partial<Record<string, string>>;
-  /**
-   * Ticket 70: Umgebung der Modellwahl statt `MODELL_UMGEBUNG`. Mit Angabe nimmt Turny wie im Server die Wahl des
-   * Administrators und deren Schlüssel, statt fest `wahl` zu nutzen.
-   */
-  modellUmgebung?: Partial<Record<string, string>>;
+  /** Ticket 696: Es gelten nur Schlüssel, die die Person gespeichert hat. Ohne Angabe hat jede schon welche. */
+  ohneSchluessel?: boolean;
 }
 
-/** BETTER_AUTH_SECRET jeder Umgebung. Daraus leitet die Modellwahl den Schlüssel für gespeicherte API-Schlüssel ab (Ticket 70). */
-const AUTH_GEHEIMNIS = "test-geheimnis-mindestens-32-zeichen-lang";
+/** BETTER_AUTH_SECRET jeder Umgebung. Es verschlüsselt die Verbindungen mit ChatGPT und einer eigenen Adresse. */
+export const AUTH_GEHEIMNIS = "test-geheimnis-mindestens-32-zeichen-lang";
 
 /** SCHLUESSEL_GEHEIMNIS jeder Umgebung (Ticket 51). */
 export const SCHLUESSEL_GEHEIMNIS = "test-geheimnis-fuer-eigene-schluessel-32-zeichen";
@@ -294,69 +274,37 @@ function umgebungAuf(
   limit: LimitWahl,
 ): Umgebung {
   const db = datenbankVerbinden(verbindungen.app);
-  const anmeldung = authErstellen(verbindungen.auth, {
-    secret: AUTH_GEHEIMNIS,
-    baseURL: URSPRUNG,
-    vertrauteUrspruenge: [],
-  });
+  const personen = poolOeffnen(verbindungen.auth);
   const api = wiedergabe(aufnahmen);
   const meldungen: string[] = [];
-  const kostenlimit = kostenlimitAusDatenbank(db, { startwert: limit.startwert ?? 1000, zeitzone: "Europe/Zurich" });
+  const kostenlimit = kostenlimitAusDatenbank(db, { zeitzone: "Europe/Zurich" });
   const eigenerSchluessel = eigenerSchluesselErstellen({
     db,
     geheimnis: limit.ohneSchluesselGeheimnis ? undefined : SCHLUESSEL_GEHEIMNIS,
     katalog: TESTKATALOG,
     pruefaufruf: pruefaufrufUeberApi(api.fetch),
   });
-  const jevFetch = limit.jev ?? (() => Promise.reject(new Error("Keine Attrappe für Jev in dieser Umgebung")));
   const deepgramFetch = limit.deepgram ?? (() => Promise.reject(new Error("Keine Attrappe für Deepgram in dieser Umgebung")));
   const tavilyFetch = limit.tavily ?? (() => Promise.reject(new Error("Keine Attrappe für Tavily in dieser Umgebung")));
   const mistralFetch = limit.mistral ?? (() => Promise.reject(new Error("Keine Attrappe für Mistral in dieser Umgebung")));
   const cohereFetch = limit.cohere?.fetch ?? (() => Promise.reject(new Error("Keine Attrappe für Cohere in dieser Umgebung")));
-  const netz: Record<Dienst, typeof fetch> = { typesafe: jevFetch, deepgram: deepgramFetch, tavily: tavilyFetch, mistral: mistralFetch, cohere: cohereFetch };
-  const pruefen = (dienst: Dienst, schluessel: string, modell: string | null = null) => schluesselPruefen(dienst, schluessel, netz[dienst], modell);
-  const mistralVonTurned = () => Promise.resolve(limit.mistral ? "mistral-turned" : null);
-  // Ticket 261: wie im Server, ohne `dienstUmgebung` mit den Schlüsseln, die die Tests schon immer hatten.
-  const dienste = diensteVonTurnedErstellen({
-    db,
-    umgebung: {
-      BETTER_AUTH_SECRET: AUTH_GEHEIMNIS,
-      ...(limit.dienstUmgebung ?? {
-        TYPESAFE_API_KEY: "ts-turned",
-        ...(limit.ohneDeepgramSchluessel ? {} : { DEEPGRAM_API_KEY: "dg-turned" }),
-        ...(limit.cohere ? { COHERE_API_KEY: "co-test" } : {}),
-        ...(limit.tavily ? { TAVILY_API_KEY: "tvly-turned" } : {}),
-      }),
-    },
-    pruefen,
-  });
+  const netz: Record<Dienst, typeof fetch> = { deepgram: deepgramFetch, tavily: tavilyFetch, mistral: mistralFetch, cohere: cohereFetch };
+  const pruefen = (dienst: Dienst, schluessel: string) => schluesselPruefen(dienst, schluessel, netz[dienst]);
   const dienstschluessel = dienstschluesselErstellen({
     db,
     geheimnis: limit.ohneSchluesselGeheimnis ? undefined : SCHLUESSEL_GEHEIMNIS,
-    angeboten: { typesafe: true, deepgram: true, tavily: true, mistral: true, cohere: true },
-    vorgabe: async (dienst) => (dienst === "mistral" ? await mistralVonTurned() : await dienste.schluessel(dienst)) !== null,
     pruefaufruf: pruefen,
   });
-  const jev = jevErstellen({
-    schluessel: () => dienste.schluessel("typesafe"),
-    eigenerSchluessel: (personId) => dienstschluessel.entscheider(personId),
-    fetch: jevFetch,
-    protokoll: verbrauchInDatenbank(db),
-    kostenlimit,
-});
-  const modellwahl = modellwahlErstellen({
-    db,
-    umgebung: { BETTER_AUTH_SECRET: AUTH_GEHEIMNIS, ...(limit.modellUmgebung ?? MODELL_UMGEBUNG) },
-    katalog: TESTKATALOG,
-  });
-  // Wie im Server: mit eigenem Schlüssel der der Person (Ticket 51), sonst `wahl` oder mit `modellUmgebung` die Wahl des
-  // Administrators.
-  const turned = limit.modellUmgebung
-    ? () => modellwahl.zugang("gut")
-    : () => Promise.resolve({ ...wahl, schluessel: "nur-fuer-tests" });
+  // Die meisten Tests handeln nicht von Schlüsseln: Hat die Person keinen gespeichert, gilt einer aus dem Test.
+  const ersatz: Partial<Record<Dienst, string>> = limit.ohneSchluessel ? {} : { deepgram: "dg-test", ...(limit.cohere ? { cohere: "co-test" } : {}), ...(limit.tavily ? { tavily: "tvly-test" } : {}) };
+  const dienstSchluesselVon = async (personId: string, dienst: Dienst) => (await dienstschluessel.schluessel(personId, dienst)) ?? ersatz[dienst] ?? null;
+  const modellSchluesselVon: Pick<EigenerSchluessel, "zugang"> = {
+    zugang: async (personId, art) => (await eigenerSchluessel.zugang(personId, art)) ?? (limit.ohneSchluessel ? null : { ...wahl, schluessel: "nur-fuer-tests" }),
+  };
   // Ticket 466: ohne `claudeCode` gibt es keine CLI, auch wenn auf diesem Rechner eine installiert ist.
   const claudeCode = claudeCodeZugangErstellen({
     db,
+    nutzbar: limit.claudeCodeNutzbar ?? true,
     desktop: limit.claudeCodeDesktop ?? null,
     suchen: limit.claudeCode ?? limit.claudeCodeDesktop?.suchen ?? (() => Promise.resolve({ stand: { stand: "fehlt", version: null, mindestens: "2.1.259", desktop: null }, programm: null })),
   });
@@ -375,7 +323,7 @@ function umgebungAuf(
     fetch: limit.lokal?.fetch ?? (() => Promise.reject(new Error("Tests rufen keinen Modellserver auf"))),
   });
   const gateway = gatewayMitWahl({
-    zugang: zugangNachModus(eigenerSchluessel, "gut", turned, claudeCode, chatgpt, lokal),
+    zugang: zugangNachModus(modellSchluesselVon, "gut", claudeCode, chatgpt, lokal),
     fetch: api.fetch,
     katalog: {
       preis: () => TESTPREIS,
@@ -394,8 +342,7 @@ function umgebungAuf(
     },
   });
   const umschreiber = deepgramErstellen({
-    schluessel: () => dienste.schluessel("deepgram"),
-    eigenerSchluessel: (personId) => dienstschluessel.schluessel(personId, "deepgram"),
+    schluessel: (personId) => dienstSchluesselVon(personId, "deepgram"),
     fetch: deepgramFetch,
     protokoll: verbrauchInDatenbank(db),
     kostenlimit,
@@ -403,8 +350,7 @@ function umgebungAuf(
   });
   const websuche = websucheErstellen({
     guenstig: gateway,
-    schluessel: (dienst) => dienste.schluessel(dienst),
-    eigenerSchluessel: (personId, dienst) => dienstschluessel.schluessel(personId, dienst),
+    schluessel: dienstSchluesselVon,
     fetch: tavilyFetch,
     protokoll: verbrauchInDatenbank(db),
     kostenlimit,
@@ -414,8 +360,7 @@ function umgebungAuf(
   const auftraege: EinleseAuftrag[] = [];
   const bedeutung = limit.cohere
     ? cohereErstellen({
-        schluessel: () => dienste.schluessel("cohere"),
-        eigenerSchluessel: (personId) => dienstschluessel.schluessel(personId, "cohere"),
+        schluessel: (personId) => dienstSchluesselVon(personId, "cohere"),
         fetch: limit.cohere.fetch,
         protokoll: verbrauchInDatenbank(db),
         kostenlimit,
@@ -427,20 +372,13 @@ function umgebungAuf(
     ablage,
     guenstig: gateway,
     bedeutung,
-    leser: {
-      jev,
-      kostenlimit,
-      mistral: mistralLeserErstellen({
-        eingeschaltet: mistralEingeschaltet(db),
-        schluessel: mistralVonTurned,
-        eigenerSchluessel: (personId) => dienstschluessel.schluessel(personId, "mistral"),
-        fetch: mistralFetch,
-        protokoll: verbrauchInDatenbank(db),
-        kostenlimit,
-        ...(limit.jetzt ? { jetzt: limit.jetzt } : {}),
-      }),
+    mistral: mistralLeserErstellen({
+      eingeschaltet: mistralEingeschaltet(db),
+      eigenerSchluessel: (personId) => dienstschluessel.schluessel(personId, "mistral"),
+      fetch: mistralFetch,
+      protokoll: verbrauchInDatenbank(db),
       ...(limit.jetzt ? { jetzt: limit.jetzt } : {}),
-    },
+    }),
   });
   const entfernt: { personId: string; nachAuftraegen: number }[] = [];
   const warteschlange = {
@@ -457,26 +395,24 @@ function umgebungAuf(
   const app = appErstellen({
     vorschreiber,
     db,
-    auth: anmeldung.auth,
-    vertrauterVermittler: limit.vertrauterVermittler,
+    personen: personen.pool,
+    merkmal: MERKMAL,
+    konto: (kopf) => Promise.resolve(idAus(kopf.get("cookie") ?? "") || null),
+    vertrauteUrspruenge: [URSPRUNG],
     gateway,
     dokumente: { ablage, warteschlange },
-    modellwahl,
     eigenerSchluessel,
     claudeCode,
     chatgpt,
     lokal,
     dienstschluessel,
-    diensteVonTurned: dienste,
     umschreiber,
     lokaleUmschrift: limit.lokaleUmschrift ?? null,
     websuche,
+    webabruf: limit.webabruf ?? (() => Promise.reject(new KalenderAbrufFehler("nicht_erreichbar"))),
     entscheider: entscheiderWaehlen(limit.entscheider, gateway, db),
     bedeutung,
-    einbettenNachholen: einbettenNachholenErstellen({ db, bedeutung, verwaltungUrl: adminUrl }),
     wochenkosten: kostenlimit.woche,
-    jev,
-    kostenlimit,
     ...(limit.fundstellen === "ohne_angabe" ? {} : { fundstellen: limit.fundstellen ?? null }),
     ...(limit.handyfotos ? { handyfotos: limit.handyfotos } : {}),
     ...(limit.handyweg ? { handyweg: limit.handyweg } : {}),
@@ -485,17 +421,16 @@ function umgebungAuf(
     anEntwicklung: limit.anEntwicklung ?? (() => Promise.resolve(false)),
   });
   const verbindungenSchliessen = async () => {
-    await Promise.all([db.schliessen(), anmeldung.schliessen()]);
+    await Promise.all([db.schliessen(), personen.schliessen()]);
   };
   return {
     db,
-    auth: anmeldung.auth,
+    personen: personen.pool,
+    wochenlimit: limit.wochenlimit,
     gateway,
     app,
-    modellwahl,
     eigenerSchluessel,
     dienstschluessel,
-    jev,
     api,
     meldungen,
     ablage,
@@ -509,6 +444,7 @@ function umgebungAuf(
       const formular = optionen.body instanceof FormData;
       if (optionen.body !== undefined && !formular) headers.set("content-type", "application/json");
       if (optionen.cookie) headers.set("cookie", optionen.cookie);
+      if (optionen.merkmal !== null) headers.set(MERKMAL_KOPF, optionen.merkmal ?? MERKMAL);
       const init: RequestInit = { method: optionen.methode ?? (optionen.body === undefined ? "GET" : "POST"), headers, ...(optionen.signal ? { signal: optionen.signal } : {}) };
       if (optionen.body instanceof FormData) init.body = optionen.body;
       else if (optionen.body !== undefined) init.body = JSON.stringify(optionen.body);
@@ -532,27 +468,22 @@ function umgebungAuf(
   };
 }
 
-/** Legt ein Konto an, meldet die Person an und erledigt den ersten Login. Gibt das Cookie der Sitzung zurück. */
-export async function personAnmelden(u: Umgebung, benutzername: string): Promise<string> {
-  return (await personMitPasswort(u, benutzername)).cookie;
+/** Die Person hinter dem Cookie aus `personAnmelden`. */
+export function idAus(cookie: string): string {
+  return cookie.replace(/^person=/, "");
 }
 
-/** Wie `personAnmelden`, gibt dazu das eigene Passwort aus dem ersten Login zurück. */
-export async function personMitPasswort(u: Umgebung, benutzername: string): Promise<{ cookie: string; passwort: string }> {
-  const startpasswort = `start-${randomUUID()}`;
-  await kontoAnlegen(u.auth, { benutzername, startpasswort });
-  const login = await u.anfrage("/api/auth/sign-in/username", { body: { username: benutzername, password: startpasswort } });
-  const cookie = cookieAus(login);
-  const passwort = randomUUID();
-  const erster = await u.anfrage("/api/erster-login", {
-    cookie,
-    body: { neuesPasswort: passwort, sprache: "de", zustimmungen: { nutzungsbedingungen: true, datenschutz: true } },
-  });
-  if (erster.status !== 204) throw new Error(`Erster Login gab ${String(erster.status)}`);
+/** Legt eine Person an und erledigt den ersten Start. Gibt das Cookie zurück, mit dem `anfrage` sie wählt. */
+export async function personAnmelden(u: Umgebung, benutzername: string): Promise<string> {
+  const { personId: id } = await kontoAnlegen(u.personen, benutzername);
+  const cookie = `person=${id}`;
+  const erster = await u.anfrage("/api/zustimmungen", { cookie, body: { sprache: "de", arten: ["nutzungsbedingungen", "datenschutz"] } });
+  if (erster.status !== 204) throw new Error(`Der erste Start gab ${String(erster.status)}`);
   // Ticket 658: Neue Konten schreiben automatisch in die Mitschrift. Das kostet nach jeder Bewertung einen Modellaufruf, für
   // den die Aufnahmen der meisten Tests keine Antwort haben. Tests zur Mitschrift schalten es selbst ein.
   await u.anfrage("/api/ich", { cookie, methode: "PATCH", body: { mitschriftAutomatisch: false } });
-  return { cookie, passwort };
+  if (u.wochenlimit !== undefined) await u.alsVerwaltung(`UPDATE person SET kostenlimit_dollar = ${String(u.wochenlimit)} WHERE id = '${id}'`);
+  return cookie;
 }
 
 /** Liest die Ereignisse eines SSE-Streams von Turny, geprüft mit dem gemeinsamen Schema. */

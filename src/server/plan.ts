@@ -14,6 +14,7 @@ import { modellFehler } from "./modellfehler";
 import { rahmenZumThema } from "./themenlage";
 import { exaktWerteFuerTurny, type ExaktWerteDesThemas } from "./exakt-werte";
 import { gruppenAusSchritten, themenplanLesen, turnyPlantEin, turnySetztPfeile } from "./themenplan";
+import { dokumenteLesen } from "./session-dokumente";
 import { sessionLesen } from "./sessions";
 import { nurProbePdfs } from "./probe-pdfs";
 import { ART_SPALTEN, REGELN_FUER_ALLE, rahmenDerPerson, SACHLICH, type TurnysArt } from "./turny";
@@ -130,6 +131,8 @@ export interface Lage {
   abschliessenAm: Date | null;
   /** Ticket 422: die Exakt-Werte einer Session ohne Thema. Mit Thema leer, dort gelten die des Themas. */
   exaktOhneThema: ExaktWerteDesThemas;
+  /** Ticket 705: je ID eines Lernziels die Stelle, aus der es stammt, etwa "D1 S. 3". Nur aus Dokumenten, die Turny hier liest. */
+  fundstellen: ReadonlyMap<string, string>;
 }
 
 /**
@@ -163,6 +166,8 @@ export async function lageLesen(tx: AppDb, personId: string, sessionId: string):
     .from(session)
     .where(eq(session.id, sessionId));
   const themenplan = t ? (await themenplanLesen(tx, t.id)).plan : null;
+  const lernziele = await lernzieleLesen(tx, besitzerInSession(sessionId, t?.id ?? null));
+  const kurzVon = new Map((await dokumenteLesen(tx, sessionId)).filter((d) => d.an && !d.entfernt).map((d) => [d.id, d.kurz]));
   return {
     session: s,
     sprache: p?.sprache ?? "de",
@@ -175,7 +180,13 @@ export async function lageLesen(tx: AppDb, personId: string, sessionId: string):
     themenplan,
     sessionPfeile: t ? [] : (ab?.pfeile ?? []),
     exaktOhneThema: { exaktWerte: ab?.exaktWerte ?? "", exaktVorschlaege: ab?.exaktVorschlaege ?? [] },
-    lernziele: await lernzieleLesen(tx, besitzerInSession(sessionId, t?.id ?? null)),
+    lernziele,
+    fundstellen: new Map(
+      lernziele.flatMap((l) => {
+        const kurz = l.dokumentId && kurzVon.get(l.dokumentId);
+        return kurz && l.fundstelle ? [[l.id, `${kurz} ${l.fundstelle}`] as const] : [];
+      }),
+    ),
   };
 }
 

@@ -30,10 +30,9 @@ test("Häufige Fragen klappen auf, die Antwort zur KI nennt die Materialtreue st
   await expect(antwort).toBeHidden();
 });
 
-// Alle Anbieter, an die Texte der Person gehen können: die fünf Anbieter, aus denen der Administrator das gute und das
-// günstige Modell wählt (ADR 0007, `anbieterSchema`), Cohere für Embeddings und Reranker (ADR 0004) und TypeSafe für den
-// Entscheider Jev (ADR 0002).
-const ANBIETER = ["Anthropic", "OpenAI", "Mistral", "Google", "OpenRouter", "Cohere", "TypeSafe"];
+// Alle Anbieter, an die Texte der Person gehen können: die fünf Anbieter, aus denen das gute und das günstige
+// Modell stammen (ADR 0007, `anbieterSchema`), und Cohere für Embeddings und Reranker (ADR 0004).
+const ANBIETER = ["Anthropic", "OpenAI", "Mistral", "Google", "OpenRouter", "Cohere"];
 
 test("Datenschutz öffnet die Transparenzseite, sie nennt jeden Anbieter aus dem Datenfluss", async ({ person: { page } }) => {
   const hilfe = await hilfeOeffnen(page);
@@ -121,12 +120,12 @@ const GEAENDERTE_ANTWORTEN = [
   {
     frage: "Was kostet Turned?",
     antwort:
-      "Der Prototyp ist für dich kostenlos. turned bezahlt die KI bis zu einem Kostenlimit pro Woche. Ist es erreicht, pausiert Turny bis zur nächsten Woche.",
+      de["hilfe.faq.kosten.antwort"],
   },
   {
     frage: "Wer sieht meine Daten?",
     antwort:
-      "Deine Inhalte siehst in turned nur du. Damit Turny antworten kann, gehen deine Texte, Teile deiner Dokumente und deine Skizzen an die Modellanbieter, die die Transparenzseite nennt. Feedback lesen die Administratoren im Wortlaut. Alles Weitere steht in der Datenschutzerklärung.",
+      "Deine Inhalte siehst in turned nur du. Damit Turny antworten kann, gehen deine Texte, Teile deiner Dokumente und deine Skizzen an die Modellanbieter, die die Transparenzseite nennt. Feedback geht im angezeigten Wortlaut an die Entwicklung von Turned. Alles Weitere steht in der Datenschutzerklärung.",
   },
 ];
 for (const { frage, antwort } of GEAENDERTE_ANTWORTEN) {

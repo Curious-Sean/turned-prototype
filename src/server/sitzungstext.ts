@@ -31,7 +31,7 @@ export function sitzungText(
     "Plan:",
     ...plan,
     aktuell ? `Aktuelle Lernzielgruppe: ${String(aktuell.nr)}. ${aktuell.name}` : "Aktuelle Lernzielgruppe: keine, alle Lernzielgruppen sind erledigt.",
-    ...lernzieleZeilen(lernziele, seitenJeLernziel),
+    ...lernzieleZeilen(lernziele, lage.fundstellen, seitenJeLernziel),
     `Antwort auf die Einstiegsfrage: ${einschaetzung ?? "(noch keine)"}`,
     vorgabe.zeile,
     ...steuerzeilen,
@@ -44,15 +44,17 @@ export type Lernziel = Lage["lernziele"][number];
 
 /**
  * Die Lernziele für <sitzung>: Kurznummer, Denkstufe, Priorität, Wortlaut und woran man es erkennt. Ticket 400: dahinter
- * die Seiten, die der Code für das Lernziel in den Verlauf geholt hat, wenn `seiten` welche nennt.
+ * die Seiten, die der Code für das Lernziel in den Verlauf geholt hat, wenn `seiten` welche nennt. Ticket 705: davor die
+ * Fundstelle, aus der das Lernziel stammt.
  */
-function lernzieleZeilen(lernziele: Lernziel[], seiten?: ReadonlyMap<string, string[]>): string[] {
+function lernzieleZeilen(lernziele: Lernziel[], fundstellen: ReadonlyMap<string, string>, seiten?: ReadonlyMap<string, string[]>): string[] {
   if (lernziele.length === 0) return [];
   return [
     "Lernziele:",
     ...lernziele.map((l) => {
       const marken = seiten?.get(l.kurznummer) ?? [];
-      return `${l.kurznummer} (${l.denkstufe}, Priorität ${l.prioritaet}): ${l.wortlaut}${l.erkennbarAn === "" ? "" : ` Erkennbar an: ${l.erkennbarAn}`}${marken.length === 0 ? "" : ` Seiten: ${marken.join(", ")}`}`;
+      const fundstelle = fundstellen.get(l.id);
+      return `${l.kurznummer} (${l.denkstufe}, Priorität ${l.prioritaet}): ${l.wortlaut}${l.erkennbarAn === "" ? "" : ` Erkennbar an: ${l.erkennbarAn}`}${fundstelle === undefined ? "" : ` Fundstelle: ${fundstelle}`}${marken.length === 0 ? "" : ` Seiten: ${marken.join(", ")}`}`;
     }),
   ];
 }

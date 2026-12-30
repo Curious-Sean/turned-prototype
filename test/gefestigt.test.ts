@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "vitest";
 import { alsPerson } from "../src/server/db/client";
 import { gefestigtNachfuehren } from "../src/server/gefestigt";
 import { lernzielListeSchema } from "../src/shared/schemas";
-import { personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
+import { idAus, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
 
 // Ticket 271, Stand "gefestigt" (03-lernablauf.md, "Gefestigt"): zwei richtige Belege ohne Hilfe mit mindestens 24
 // Stunden Abstand, der erste "ohne Hilfe später". Multiple Choice und Karteikarten zählen nicht. Der Code leitet den
@@ -41,8 +41,7 @@ test("ein Lernziel mit zwei Belegen ohne Hilfe an verschiedenen Tagen ist gefest
   `);
 
   const vorher = lernzielListeSchema.parse(await (await u.anfrage(`/api/themen/${themaId}/lernziele`, { cookie })).json());
-  const sitzung = await u.auth.api.getSession({ headers: new Headers({ cookie }) });
-  await alsPerson(u.db, sitzung?.user.id ?? "", async (tx) => {
+  await alsPerson(u.db, idAus(cookie), async (tx) => {
     for (const l of vorher) await gefestigtNachfuehren(tx, l.id);
   });
 

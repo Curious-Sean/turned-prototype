@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, test } from "vitest";
 import { verbrauchLesen } from "../src/server/gateway";
+import { alsPerson } from "../src/server/db/client";
 import { ZEICHEN_GANZ } from "../src/server/material";
+import { lageLesen } from "../src/server/plan";
 import { REGELN_FUER_ALLE } from "../src/server/turny";
 import {
   fehlerSchema,
@@ -11,7 +13,7 @@ import {
   themenplanSchema,
 } from "../src/shared/schemas";
 import { pdfBauen, type TestSeite } from "./pdf";
-import { hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
+import { idAus, hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
 
 // Lernziele vorschlagen, Ticket 11. Siehe 03-lernablauf.md ("Thema anlegen", Schritt 4), 02-datenmodell.md ("Lernziel")
 // und 01-architektur.md ("Was der Code dem Modell mitgibt"). Die Messages-API ist durch Aufnahmen ersetzt.
@@ -23,10 +25,8 @@ afterEach(async () => {
 });
 
 /** Die ID der Person hinter dem Cookie. */
-async function personVon(umgebung: Umgebung, cookie: string): Promise<string> {
-  const sitzung = await umgebung.auth.api.getSession({ headers: new Headers({ cookie }) });
-  if (!sitzung) throw new Error("Keine Sitzung");
-  return sitzung.user.id;
+function personVon(umgebung: Umgebung, cookie: string): string {
+  return idAus(cookie);
 }
 
 /** Die Blöcke vor dem Verlauf: Regeln, dann Rahmen der Person (Reihenfolge aus Ticket 44). */
@@ -53,18 +53,20 @@ describe("Turny schlägt Lernziele vor", () => {
     u = await umgebungErstellen(["lernziele-vorschlag.sse"]);
     const cookie = await personAnmelden(u, "lena");
     const themaId = await themaAnlegen(u, cookie, "Herzinsuffizienz");
-    expect((await hochladen(u, cookie, themaId, SKRIPT)).status).toBe(201);
+    const { id: dokumentId } = (await (await hochladen(u, cookie, themaId, SKRIPT)).json()) as { id: string };
 
     const antwort = await u.anfrage(`/api/themen/${themaId}/lernziele/vorschlag`, { cookie, body: {} });
 
     expect(antwort.status).toBe(200);
     const vorschlag = lernzielVorschlagListeSchema.parse(await antwort.json());
+    // Ticket 705: Das einzige Dokument steht an jedem Vorschlag, auch ohne Fundstelle.
     expect(vorschlag).toEqual([
       {
         wortlaut: "die Ursachen der Herzinsuffizienz nennen",
         denkstufe: "remember",
         erkennbarAn: "Du zählst ohne Hilfe mindestens drei Ursachen auf.",
         fundstelle: "S. 1",
+        dokumentId,
         grundlagen: [],
       },
       {
@@ -72,6 +74,7 @@ describe("Turny schlägt Lernziele vor", () => {
         denkstufe: "understand",
         erkennbarAn: "Du beschreibst die Senkung der Nachlast in eigenen Worten.",
         fundstelle: "S. 2",
+        dokumentId,
         grundlagen: [0],
       },
       // Turny nennt das Lernziel selbst als Grundlage. Der Code lässt nur Grundlagen weiter oben gelten.
@@ -80,6 +83,7 @@ describe("Turny schlägt Lernziele vor", () => {
         denkstufe: "apply",
         erkennbarAn: "Du wählst bei einem neuen Fall ein Medikament und begründest es.",
         fundstelle: null,
+        dokumentId,
         grundlagen: [1],
       },
     ]);
@@ -104,7 +108,7 @@ describe("Turny schlägt Lernziele vor", () => {
     expect(anfrage).toContain("Weglassen: Kinderkardiologie");
     // Unter der Grenze steht das Material ganz im Auftrag, die Werkzeuge sind gesperrt (Ticket 55).
     expect(u.api.anfragen[0]).toMatchObject({ tool_choice: { type: "none" } });
-    const verbrauch = await verbrauchLesen(u.db, await personVon(u, cookie));
+    const verbrauch = await verbrauchLesen(u.db, personVon(u, cookie));
     expect(verbrauch.map((v) => v.zweck)).toEqual(["lernziele"]);
   });
 
@@ -165,6 +169,8 @@ describe("Turny schlägt Lernziele vor", () => {
         erkennbarAn: "Du erklärst Mittelwert und Streuung an einem Beispiel.",
         fundstelle: null,
         grundlagen: [],
+        // Ticket 710: Der Name der Gruppe kommt bis in die Auswahl, von dort speichert ihn die Person mit.
+        gruppe: "Streuung verstehen",
       },
     ]);
     // Die Regeln nennen den Tag, die Nachrichten tragen ohne Material keinen.
@@ -182,6 +188,8 @@ describe("Turny schlägt Lernziele vor", () => {
 
     expect(JSON.stringify(u.api.anfragen[0])).toContain("Dokument D2: digitalis.txt");
     const vorschlag = lernzielVorschlagListeSchema.parse(await antwort.json());
+    expect(vorschlag[0]?.dokumentId).not.toBe(vorschlag[1]?.dokumentId);
+    expect(vorschlag.map((l) => l.dokumentId === undefined)).toEqual([false, false, true]);
     expect(vorschlag.map((l) => [l.fundstelle, l.dokument])).toEqual([
       ["S. 1", 0],
       ["S. 1", 1],
@@ -354,7 +362,7 @@ describe(`Über ${String(ZEICHEN_GANZ)} Zeichen holt Turny die Seiten für den V
     const vorschlag = lernzielVorschlagListeSchema.parse(await antwort.json());
     expect(vorschlag.map((l) => l.fundstelle)).toEqual(["S. 33", "S. 78", null]);
     // Beide Runden zählen mit Zweck lernziele.
-    const verbrauch = await verbrauchLesen(u.db, await personVon(u, cookie));
+    const verbrauch = await verbrauchLesen(u.db, personVon(u, cookie));
     expect(verbrauch.map((v) => v.zweck)).toEqual(["lernziele", "lernziele"]);
   });
 });
@@ -568,7 +576,7 @@ describe("Kurzbeschreibung", () => {
     const gelesen = await u.anfrage(`/api/themen/${themaId}`, { cookie });
     expect(themaSchema.parse(await gelesen.json()).kurzbeschreibung).toBe(text);
     expect(JSON.stringify(u.api.anfragen[0])).toContain("L1: die Ursachen nennen");
-    const verbrauch = await verbrauchLesen(u.db, await personVon(u, cookie));
+    const verbrauch = await verbrauchLesen(u.db, personVon(u, cookie));
     expect(verbrauch.map((v) => v.zweck)).toEqual(["kurzbeschreibung"]);
   });
 
@@ -706,5 +714,61 @@ describe("Plan der Lernziele bearbeiten, Tickets 168 und 218", () => {
     expect((await u.anfrage(pfad, { methode: "PUT", cookie: fremd, body: { schritte: { [ids[0] ?? ""]: 1 }, pfeile: [] } })).status).toBe(404);
     expect((await u.anfrage(pfad, { methode: "DELETE", cookie: fremd })).status).toBe(404);
     expect(await planLesen(u, cookie, themaId)).toEqual(vorschlag(ids));
+  });
+});
+
+describe("Lernziele nur aus gewählten Dokumenten, Ticket 704", () => {
+  test("Turny sieht nur die gewählten, ein anderes darf noch eingelesen werden, ein fremdes lehnt der Server ab", async () => {
+    u = await umgebungErstellen(["lernziele-vorschlag.sse"]);
+    const cookie = await personAnmelden(u, "rita");
+    const themaId = await themaAnlegen(u, cookie, "Herzinsuffizienz");
+    const id = async (antwort: Response) => ((await antwort.json()) as { id: string }).id;
+    const skript = await id(await hochladen(u, cookie, themaId, SKRIPT));
+    const digitalis = await id(await hochladen(u, cookie, themaId, { name: "digitalis.txt", daten: "Digoxin hemmt die Na-K-ATPase." }));
+    await u.alsVerwaltung(`UPDATE dokument SET status = 'wird_eingelesen' WHERE id = '${digitalis}'`);
+    const vorschlag = async (dokumentIds: string[]) => u?.anfrage(`/api/themen/${themaId}/lernziele/vorschlag`, { cookie, body: { dokumentIds } });
+
+    expect((await vorschlag([skript, digitalis]))?.status).toBe(409);
+    expect((await vorschlag([skript]))?.status).toBe(200);
+    expect(JSON.stringify(u.api.anfragen[0])).not.toContain("digitalis.txt");
+
+    const fremd = await id(await hochladen(u, cookie, await themaAnlegen(u, cookie, "Niere"), SKRIPT));
+    expect((await vorschlag([fremd]))?.status).toBe(404);
+
+    await u.alsVerwaltung(`UPDATE dokument SET status = 'fehlgeschlagen' WHERE id = '${digitalis}'`);
+    const ohneText = await vorschlag([digitalis]);
+    expect(ohneText?.status).toBe(409);
+    expect(fehlerSchema.parse(await ohneText?.json()).code).toBe("datei_unlesbar");
+    expect(u.api.anfragen).toHaveLength(1);
+  });
+});
+
+describe("Fundstelle am Lernziel, Ticket 705", () => {
+  test("bleibt nach dem Speichern, Turny sieht sie in der Session, ein fremdes Dokument fällt weg", async () => {
+    u = await umgebungErstellen();
+    const cookie = await personAnmelden(u, "sina");
+    const themaId = await themaAnlegen(u, cookie, "Herzinsuffizienz");
+    const id = async (antwort: Response) => ((await antwort.json()) as { id: string }).id;
+    const skript = await id(await hochladen(u, cookie, themaId, SKRIPT));
+    const fremd = await id(await hochladen(u, cookie, await themaAnlegen(u, cookie, "Niere"), SKRIPT));
+    const ziel = (wortlaut: string, dokumentId: string) => ({ wortlaut, denkstufe: "understand", erkennbarAn: "", dokumentId, fundstelle: "S. 1" });
+
+    const antwort = await u.anfrage(`/api/themen/${themaId}/lernziele`, { cookie, body: { lernziele: [ziel("die Ursachen erklären", skript), ziel("die Niere erklären", fremd)] } });
+
+    const ziele = lernzielListeSchema.parse(await antwort.json());
+    expect(ziele.map((l) => [l.dokumentId, l.fundstelle])).toEqual([
+      [skript, "S. 1"],
+      [undefined, undefined],
+    ]);
+
+    const gestartet = await u.anfrage("/api/sessions", {
+      cookie,
+      body: { themaId, dokumentIds: [skript], lernzielIds: ziele.map((l) => l.id), vorwissen: "erstes_lernen", fokus: "verstehen", tiefe: "standard" },
+    });
+    expect(gestartet.status).toBe(201);
+    const sessionId = await id(gestartet);
+    const personId = personVon(u, cookie);
+    const lage = await alsPerson(u.db, personId, (tx) => lageLesen(tx, personId, sessionId));
+    expect([...(lage?.fundstellen ?? [])]).toEqual([[ziele[0]?.id, "D1 S. 1"]]);
   });
 });

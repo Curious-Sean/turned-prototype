@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { LUECKE_MAX } from "./pomodorouhr";
 
 /**
  * Ticket 172: Nachfrage bei Stille (04-oberflaeche.md, "Heatmap"). Schreibt die Person so viele Minuten nichts, fragt Turny
@@ -46,7 +47,7 @@ export function useNachfrageBeiStille(lage: {
   eingabe: string;
   nachfragen: () => Promise<void>;
   pausieren: () => void;
-}): void {
+}): () => void {
   const [anstoss, setAnstoss] = useState(() => Date.now());
   /** Nachfragen ohne Reaktion, auch fehlgeschlagene. So pausiert die Session auch, wenn das Modell nicht antwortet. */
   const zahl = useRef(0);
@@ -68,8 +69,15 @@ export function useNachfrageBeiStille(lage: {
   useEffect(() => {
     if (!lage.bereit) return;
     const schritt = naechsterStillschritt({ seit: anstoss, nachfragen: zahl.current, nachfrageAn: lage.nachfrageAn });
-    const uhr = window.setTimeout(() => {
-      if (schritt.art === "pause") {
+    let letzter = Date.now();
+    const uhr = window.setInterval(() => {
+      const jetzt = Date.now();
+      // Ticket 703, entschieden am 30.12.2026 vom Gründer: Hat der Computer geschlafen, ist die Session danach pausiert.
+      const geschlafen = jetzt - letzter > LUECKE_MAX * 1000;
+      letzter = jetzt;
+      if (!geschlafen && jetzt < schritt.um) return;
+      window.clearInterval(uhr);
+      if (geschlafen || schritt.art === "pause") {
         zahl.current = 0;
         tun.current.pausieren();
         return;
@@ -80,9 +88,15 @@ export function useNachfrageBeiStille(lage: {
         nachfragend.current = false;
         setAnstoss(Date.now());
       });
-    }, Math.max(0, schritt.um - Date.now()));
+    }, 1000);
     return () => {
-      window.clearTimeout(uhr);
+      window.clearInterval(uhr);
     };
   }, [lage.bereit, lage.nachfrageAn, anstoss]);
+
+  // Ticket 710: "Ja, ich bin noch dran" zählt wie Tippen.
+  return () => {
+    zahl.current = 0;
+    setAnstoss(Date.now());
+  };
 }

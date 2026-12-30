@@ -458,7 +458,7 @@ export function Zeile(props: {
   /** Ticket 256: der Grund hinter dem Namen, die Farbe der Fundstellen des Dokuments. */
   grund?: string;
   getrennt: boolean;
-  /** Ticket 303: Ein Fund aus "Externe Evidenz suchen" zeigt das Symbol der Webquelle, es öffnet die Seite. */
+  /** Ticket 303: Ein Fund aus dem Web zeigt das Symbol der Webquelle, es öffnet die Seite. */
   webadresse?: string | null;
   oeffnen?: () => void;
   schalten: (an: boolean) => void;

@@ -1,10 +1,6 @@
-import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, test } from "vitest";
 import { z } from "zod";
-import { eq } from "drizzle-orm";
-import { LESERFRAGE, REGELN_BILDSEITE } from "../src/server/dokumente/bildbeschreibung";
-import { alsPerson } from "../src/server/db/client";
-import { leserwahl } from "../src/server/db/schema";
+import { REGELN_BILDSEITE } from "../src/server/dokumente/bildbeschreibung";
 import { seitenLesen } from "../src/server/dokumente/seiten";
 import { verbrauchLesen } from "../src/server/gateway";
 import { kontoAnlegen } from "../src/server/konto";
@@ -119,7 +115,7 @@ describe("Über Gateway und Warteschlange", () => {
 
   test("ist das Kostenlimit erreicht, fragt der Worker für die übrigen Seiten nicht mehr", async () => {
     // Ein Aufruf aus der Aufnahme kostet zum Testpreis rund 0.007 Dollar und überschreitet so das Limit.
-    u = await umgebungErstellen(["bildseite-beschreibung.sse", "bildseite-beschreibung.sse"], undefined, { startwert: 0.005 });
+    u = await umgebungErstellen(["bildseite-beschreibung.sse", "bildseite-beschreibung.sse"], undefined, { wochenlimit: 0.005 });
 
     const { personId, dokumentId } = await pdfHochladen(
       "limit",
@@ -155,7 +151,7 @@ describe("Ohne Fundstelle im Wortlaut", () => {
   test("eine andere Person liest die Seiten und ihre Beschreibung nicht", async () => {
     u = await umgebungErstellen(["bildseite-beschreibung.sse"]);
     const { dokumentId } = await pdfHochladen("eigentuemer", pdfBauen([{ zeilen: ["Frank-Starling"], bild: true }]));
-    const { personId: fremd } = await kontoAnlegen(u.auth, { benutzername: "fremd", startpasswort: randomUUID() });
+    const { personId: fremd } = await kontoAnlegen(u.personen, "fremd");
 
     expect(await seitenLesen(u.db, fremd, dokumentId, [1])).toEqual([]);
   });
@@ -221,130 +217,58 @@ describe("Scheitert der Aufruf", () => {
   });
 });
 
-describe("Jev wählt den Leser (Ticket 343)", () => {
-  test("ab 0.95 für keines geht die Seite an kein Modell, Wahl und Wahrscheinlichkeiten stehen bei der Seite, der Aufruf im Verbrauch", async () => {
-    const jev = jevAttrappe({ keines: 0.97, bildmodell: 0.02, mistral: 0.01 });
-    u = await umgebungErstellen([], undefined, { jev: jev.fetch });
+describe("Schalter \"Mistral liest Bildseiten\" (Ticket 693)", () => {
+  const ZWEI_SEITEN = pdfBauen([{ zeilen: VIEL }, { zeilen: ["JAK-STAT"], bild: true }]);
+  const EIGENER = "mistral-eigen-1234";
 
-    const { personId, dokumentId } = await pdfHochladen("keines", pdfBauen([{ zeilen: ["Frank-Starling"], bild: true }]));
+  /** Lädt das PDF mit einer Bildseite als neue Person hoch, mit eigenem Mistral-Schlüssel und Schalter nach `wahl`. */
+  async function mitWahl(name: string, wahl: { schluessel: boolean; an: boolean }) {
+    const cookie = await personAnmelden(u, name);
+    if (wahl.schluessel) expect((await u.anfrage("/api/dienstschluessel/mistral", { cookie, methode: "PUT", body: { schluessel: EIGENER } })).status).toBe(200);
+    if (wahl.an) expect((await u.anfrage("/api/ich", { cookie, methode: "PATCH", body: { mistralOcr: true } })).status).toBe(200);
+    expect((await hochladen(u, cookie, await themaAnlegen(u, cookie), { name: "seiten.pdf", daten: ZWEI_SEITEN })).status).toBe(201);
+    const auftrag = u.auftraege.at(-1);
+    const [seite] = await seitenLesen(u.db, auftrag?.personId ?? "", auftrag?.dokumentId ?? "", [2]);
+    return { personId: auftrag?.personId ?? "", beschreibung: seite?.bildbeschreibung };
+  }
 
-    expect(u.api.anfragen).toHaveLength(0);
-    expect(jev.bilder).toEqual([1]);
-    expect(await leserwahlenLesen(personId, dokumentId)).toEqual([
-      { nr: 1, leser: "keines", wahrscheinlichkeiten: { keines: 0.97, bildmodell: 0.02, mistral: 0.01 } },
-    ]);
-    expect(await verbrauchLesen(u.db, personId)).toEqual([expect.objectContaining({ anbieter: "typesafe", eingabeTokens: 3400 })]);
-  });
-
-  test("unter 0.95 gilt die wahrscheinlichste der übrigen, ein Aufruf nur für die gemeldete Seite, und das günstige Modell liest auch für mistral", async () => {
-    const jev = jevAttrappe({ keines: 0.9, mistral: 0.06, bildmodell: 0.04 });
-    u = await umgebungErstellen(["bildseite-beschreibung.sse"], undefined, { jev: jev.fetch });
-
-    const { personId, dokumentId } = await pdfHochladen(
-      "mistral",
-      pdfBauen([{ zeilen: VIEL }, { zeilen: ["Frank-Starling"], bild: true }]),
-    );
-
-    expect(jev.bilder).toEqual([1]);
-    expect(await leserwahlenLesen(personId, dokumentId)).toEqual([
-      { nr: 2, leser: "mistral", wahrscheinlichkeiten: { keines: 0.9, mistral: 0.06, bildmodell: 0.04 } },
-    ]);
-    const seiten = await seitenLesen(u.db, personId, dokumentId, [2]);
-    expect(seiten[0]?.bildbeschreibung?.text).toBe(FRANK_STARLING);
-  });
-
-  test("fällt Jev aus, gilt bildmodell ohne Wahrscheinlichkeiten", async () => {
-    u = await umgebungErstellen(["bildseite-beschreibung.sse"]);
-
-    const { personId, dokumentId } = await pdfHochladen("ausfall", pdfBauen([{ zeilen: ["Frank-Starling"], bild: true }]));
-
-    expect(await leserwahlenLesen(personId, dokumentId)).toEqual([{ nr: 1, leser: "bildmodell", wahrscheinlichkeiten: null }]);
-    expect(u.api.anfragen).toHaveLength(1);
-  });
-});
-
-describe("Eigene Kriterien (Ticket 345)", () => {
-  test("Jev bekommt den Satz der Person nur in der Beschreibung von bildmodell, ohne Beispielbild", async () => {
-    const jev = jevAttrappe({ keines: 0.97, bildmodell: 0.02, mistral: 0.01 });
-    u = await umgebungErstellen([], undefined, { jev: jev.fetch });
-    const cookie = await personAnmelden(u, "kriterium");
-    const satz = "Diagramme, die Gene, Loci oder Signalwege als Listen oder Netze zeigen.";
-    expect((await u.anfrage("/api/ich", { cookie, methode: "PATCH", body: { bildkriterium: satz } })).status).toBe(200);
-
-    const themaId = await themaAnlegen(u, cookie);
-    await hochladen(u, cookie, themaId, { name: "k.pdf", daten: pdfBauen([{ zeilen: ["Venn"], bild: true }]) });
-
-    expect(jev.bilder).toEqual([1]);
-    expect(jev.optionen[0]?.bildmodell).toBe(`${LESERFRAGE.optionen.bildmodell} Dazu nach Regel der Person: ${satz}`);
-    expect(jev.optionen[0]?.keines).toBe(LESERFRAGE.optionen.keines);
-    expect(jev.optionen[0]?.mistral).toBe(LESERFRAGE.optionen.mistral);
-  });
-});
-
-describe("Mistral liest die Seiten mit Wahl mistral (Ticket 344)", () => {
-  test("Mistral bekommt nur die Seite, ihr Markdown mit der Annotation des Bildes ist die Abschrift, der Verbrauch zählt die Seite", async () => {
-    const jev = jevAttrappe({ keines: 0.01, mistral: 0.9, bildmodell: 0.09 });
+  test("ohne Schalter oder ohne eigenen Schlüssel liest das Bildmodell der Person", async () => {
     const mistral = mistralAttrappe();
-    u = await umgebungErstellen([], undefined, { jev: jev.fetch, mistral: mistral.fetch });
+    u = await umgebungErstellen(["bildseite-beschreibung.sse", "bildseite-beschreibung.sse"], undefined, { mistral: mistral.fetch });
 
-    const { personId, dokumentId } = await pdfHochladen(
-      "mistral_liest",
-      pdfBauen([{ zeilen: VIEL }, { zeilen: ["JAK-STAT"], bild: true }]),
-    );
+    expect((await mitWahl("nur_schluessel", { schluessel: true, an: false })).beschreibung?.text).toBe(FRANK_STARLING);
+    expect((await mitWahl("nur_schalter", { schluessel: false, an: true })).beschreibung?.text).toBe(FRANK_STARLING);
+    expect(mistral.anfragen).toHaveLength(0);
+  });
+
+  test("an mit eigenem Schlüssel: Mistral bekommt nur die Bildseite, ihr Markdown mit der Annotation des Bildes ist die Abschrift", async () => {
+    const mistral = mistralAttrappe();
+    u = await umgebungErstellen([], undefined, { mistral: mistral.fetch });
+
+    const { personId, beschreibung } = await mitWahl("mistral_liest", { schluessel: true, an: true });
 
     expect(mistral.anfragen).toHaveLength(1);
     const [anfrage] = mistral.anfragen;
-    expect(anfrage?.schluessel).toBe("mistral-turned");
+    expect(anfrage?.schluessel).toBe(EIGENER);
     expect(anfrage?.body).toMatchObject({ model: "mistral-ocr-4-1", pages: [0], extract_header: true, extract_footer: true });
     expect(anfrage?.seitentexte).toEqual(["JAK-STAT"]);
-    const [seite] = await seitenLesen(u.db, personId, dokumentId, [2]);
-    expect(seite?.bildbeschreibung).toEqual({
+    expect(beschreibung).toEqual({
       art: "abschrift",
       text: "# JAK-STAT\n\nText im Bild:\nIL-6R\nJAK1\n\nVerbindungen im Bild:\nIL-6R -> JAK1\n\nQuelle: Lehrbuch",
       fundstelleImWortlaut: false,
     });
     expect(u.api.anfragen).toHaveLength(0);
     expect(await verbrauchLesen(u.db, personId)).toContainEqual(
-      expect.objectContaining({ anbieter: "mistral-ocr", modell: "mistral-ocr-4-1", zweck: "bildbeschreibung", kostenDollar: 0.005, modus: "turned" }),
+      expect.objectContaining({ anbieter: "mistral-ocr", modell: "mistral-ocr-4-1", zweck: "bildbeschreibung", kostenDollar: 0.005, modus: "eigenerSchluessel" }),
     );
   });
 
-  test("der eigene Mistral-Schlüssel der Person geht vor", async () => {
-    const jev = jevAttrappe({ keines: 0.01, mistral: 0.9, bildmodell: 0.09 });
-    const mistral = mistralAttrappe();
-    u = await umgebungErstellen([], undefined, { jev: jev.fetch, mistral: mistral.fetch });
-    const cookie = await personAnmelden(u, "eigen");
-    const gespeichert = await u.anfrage("/api/dienstschluessel/mistral", { cookie, methode: "PUT", body: { schluessel: "mistral-eigen-1234" } });
-    expect(gespeichert.status).toBe(200);
-    const themaId = await themaAnlegen(u, cookie);
-    expect((await hochladen(u, cookie, themaId, { name: "eigen.pdf", daten: pdfBauen([{ zeilen: ["JAK-STAT"], bild: true }]) })).status).toBe(201);
+  test("fällt Mistral aus, liest das Bildmodell die Seite", async () => {
+    const ausfall = (_url: string | URL | Request, init?: RequestInit) =>
+      Promise.resolve(init?.method === "POST" ? new Response("Service Unavailable", { status: 503 }) : Response.json({ data: [] }));
+    u = await umgebungErstellen(["bildseite-beschreibung.sse"], undefined, { mistral: ausfall });
 
-    expect(mistral.anfragen.at(-1)?.schluessel).toBe("mistral-eigen-1234");
-    const personId = u.auftraege.at(-1)?.personId ?? "";
-    expect(await verbrauchLesen(u.db, personId)).toContainEqual(expect.objectContaining({ anbieter: "mistral-ocr", modus: "eigenerSchluessel" }));
-  });
-
-  test("ausgeschaltet geht keine Seite an Mistral, auch mit eigenem Schlüssel; wieder an liest Mistral mit demselben Schlüssel (Ticket 562)", async () => {
-    const jev = jevAttrappe({ keines: 0.01, mistral: 0.9, bildmodell: 0.09 });
-    const mistral = mistralAttrappe();
-    u = await umgebungErstellen(["bildseite-beschreibung.sse"], undefined, { jev: jev.fetch, mistral: mistral.fetch });
-    const cookie = await personAnmelden(u, "aus");
-    expect((await u.anfrage("/api/dienstschluessel/mistral", { cookie, methode: "PUT", body: { schluessel: "mistral-eigen-1234" } })).status).toBe(200);
-    const themaId = await themaAnlegen(u, cookie);
-    const schalten = async (an: boolean) => {
-      expect((await u.anfrage("/api/ich", { cookie, methode: "PATCH", body: { mistralOcr: an } })).status).toBe(200);
-    };
-
-    await schalten(false);
-    expect((await hochladen(u, cookie, themaId, { name: "aus.pdf", daten: pdfBauen([{ zeilen: ["Frank-Starling"], bild: true }]) })).status).toBe(201);
-    expect(mistral.anfragen).toHaveLength(0);
-    const auftrag = u.auftraege.at(-1);
-    const [seite] = await seitenLesen(u.db, auftrag?.personId ?? "", auftrag?.dokumentId ?? "", [1]);
-    expect(seite?.bildbeschreibung?.text).toBe(FRANK_STARLING);
-
-    await schalten(true);
-    expect((await hochladen(u, cookie, themaId, { name: "an.pdf", daten: pdfBauen([{ zeilen: ["JAK-STAT"], bild: true }]) })).status).toBe(201);
-    expect(mistral.anfragen.map((a) => a.schluessel)).toEqual(["mistral-eigen-1234"]);
+    expect((await mitWahl("ausfall", { schluessel: true, an: true })).beschreibung?.text).toBe(FRANK_STARLING);
   });
 });
 
@@ -392,39 +316,6 @@ async function seitenTexte(pdf: Uint8Array): Promise<string[]> {
   }
   await dokument.destroy();
   return texte;
-}
-
-/**
- * Attrappe der API von Jev: wählt die Option mit der höchsten Wahrscheinlichkeit aus `wahrscheinlichkeiten`.
- * `bilder` zählt pro Anfrage die mitgeschickten Bilder.
- */
-function jevAttrappe(wahrscheinlichkeiten: Record<string, number>) {
-  const bilder: number[] = [];
-  const optionen: Record<string, string>[] = [];
-  const wahl = Object.entries(wahrscheinlichkeiten).sort((a, b) => b[1] - a[1])[0]?.[0];
-  const fetch = (_url: string | URL | Request, init?: RequestInit) => {
-    const body = z
-      .object({
-        assets: z.record(z.string(), z.unknown()).optional(),
-        questions: z.record(z.string(), z.object({ criteria: z.record(z.string(), z.string()) })),
-      })
-      .parse(JSON.parse(init?.body as string));
-    bilder.push(Object.keys(body.assets ?? {}).length);
-    optionen.push(...Object.values(body.questions).map((q) => q.criteria));
-    const answers = { frage: { choice: wahl, probabilities: wahrscheinlichkeiten, confidence: 0.9 } };
-    return Promise.resolve(new Response(JSON.stringify({ answers, usage: { input_tokens: 3400 } })));
-  };
-  return { bilder, optionen, fetch };
-}
-
-async function leserwahlenLesen(personId: string, dokumentId: string) {
-  return alsPerson(u.db, personId, (tx) =>
-    tx
-      .select({ nr: leserwahl.nr, leser: leserwahl.leser, wahrscheinlichkeiten: leserwahl.wahrscheinlichkeiten })
-      .from(leserwahl)
-      .where(eq(leserwahl.dokumentId, dokumentId))
-      .orderBy(leserwahl.nr),
-  );
 }
 
 /**

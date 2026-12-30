@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Nachgestellte Claude Code CLI für test/claude-code.test.ts (Ticket 466). Schreibt jeden Aufruf neben sich in
 // aufrufe.jsonl und antwortet mit Zeilen, wie sie die echte Version 2.1.352 am 24.12.2026 schrieb.
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 const argv = process.argv.slice(2);
@@ -33,15 +33,23 @@ const ende = (stop_reason) => {
 };
 const rufen = (name, input) => {
   beginn();
-  ereignis({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "toolu_1", name: `mcp__turned__${name}`, input: {} } });
+  ereignis({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "toolu_1", name, input: {} } });
   ereignis({ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: JSON.stringify(input) } });
   ereignis({ type: "content_block_stop", index: 0 });
   ende("tool_use");
 };
 
 if (text.includes("OHNE ANMELDUNG")) zeile({ type: "result", subtype: "success", is_error: true, result: "Not logged in · Please run /login" });
-else if (werkzeuge.includes("antwort_abgeben")) rufen("antwort_abgeben", { zahl: 42 });
-else if (werkzeuge.includes("suche") && !text.includes("<werkzeugergebnis")) rufen("suche", { anfrage: "Digoxin" });
+// Ticket 708: Der Aufruf für externe Evidenz sucht mit den eingebauten Werkzeugen, so oft der Auftrag es nennt, und gibt dann ab.
+else if (nach("--tools") !== "") {
+  const mal = Number(/SUCHE (\d+)x/.exec(text)?.[1] ?? 1);
+  for (let i = 0; i < mal; i++) rufen("WebSearch", { query: "digoxin" });
+  rufen("WebFetch", { url: "https://example.org/dig", prompt: "x" });
+  const antwort = path.join(import.meta.dirname, "evidenz.json");
+  rufen("mcp__turned__antwort_abgeben", existsSync(antwort) ? JSON.parse(readFileSync(antwort, "utf8")) : { zahl: 42 });
+}
+else if (werkzeuge.includes("antwort_abgeben")) rufen("mcp__turned__antwort_abgeben", { zahl: 42 });
+else if (werkzeuge.includes("suche") && !text.includes("<werkzeugergebnis")) rufen("mcp__turned__suche", { anfrage: "Digoxin" });
 else {
   beginn();
   ereignis({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });

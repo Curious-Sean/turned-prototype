@@ -8,13 +8,14 @@ import type { Fehler, Vorgangsliste, Vorgangsstand } from "../shared/schemas";
  * Anfrage nach Karten oder Plan wartet auf ihn, statt das Modell ein zweites Mal zu bezahlen. Bricht die Verbindung ab, etwa weil die Seite neu
  * lädt, hebt er das Ergebnis auf, bis es abgeholt ist. Alles liegt im Arbeitsspeicher, ein Neustart beendet es wie bisher.
  * Ticket 681: Einen Vorschlag für Lernziele kann die Person abbrechen, das beendet auch den Aufruf beim Modell.
+ * Ticket 708: Ebenso die Suche nach externer Evidenz.
  */
 
 /** Die POST-Wege mit langem Modellaufruf, relativ zu /api. */
-export const LANGE_WEGE = ["/themen/:id/karten", "/themen/:id/lernziele/vorschlag", "/lernziele/vorschlag", "/sessions/:id/plan"];
+export const LANGE_WEGE = ["/themen/:id/karten", "/themen/:id/lernziele/vorschlag", "/lernziele/vorschlag", "/sessions/:id/plan", "/evidenz/suche"];
 
 /** Diese Wege achten auf `abbruch`. Karten und Plan speichern selbst, sie laufen immer zu Ende. */
-const abbrechbar = (weg: string) => weg.endsWith("/lernziele/vorschlag");
+const abbrechbar = (weg: string) => weg.endsWith("/lernziele/vorschlag") || weg.endsWith("/evidenz/suche");
 
 /** So lange liegt ein nicht abgeholtes Ergebnis bereit. */
 const AUFBEWAHREN_MS = 30 * 60_000;

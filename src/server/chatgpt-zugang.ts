@@ -4,7 +4,7 @@ import { createLocalJWKSet, jwtVerify, type JSONWebKeySet } from "jose";
 import { z } from "zod";
 import type { ChatGpt, ChatGptErgebnis, ChatGptHinweis, ChatGptModell, ChatGptModelle, ModellzugangStand } from "../shared/schemas";
 import { alsPerson, type Datenbank } from "./db/client";
-import { chatgptZugang as tabelle, person } from "./db/schema";
+import { chatgptZugang as tabelle } from "./db/schema";
 import { SchluesselAbgelehnt, type EigenerZugang } from "./eigener-schluessel";
 import { AnbieterFehler, fehlerMelden, grundAus, schluesselSchwaerzen as musterSchwaerzen } from "./fehlergrund";
 import { chatgptPruefen, type ChatGptAnschluss } from "./gateway/chatgpt";
@@ -85,7 +85,7 @@ interface Versuch {
 }
 
 /** Was der Browser nach dem Rücksprung zeigt. */
-export type Rueckkehr = { ergebnis: "angemeldet"; konto: string } | { ergebnis: ChatGptHinweis["art"] | "ungueltig" };
+export type Rueckkehr = { ergebnis: "angemeldet" } | { ergebnis: ChatGptHinweis["art"] | "ungueltig" };
 
 export interface ChatGptZugang {
   /** Der Zugang für die Einstellungen. Beides null, wenn Turned nicht lokal läuft und niemand angemeldet ist. */
@@ -100,8 +100,6 @@ export interface ChatGptZugang {
   modelleSpeichern: (personId: string, wahl: ChatGptModelle) => Promise<void>;
   /** Lädt die Modellliste neu und startet den Selbsttest im Hintergrund. */
   pruefen: (personId: string) => Promise<void>;
-  /** Ob die Person über ChatGPT läuft. Dann entscheidet das Lehrmodell im Abo statt Jev auf Kosten von turned. */
-  aktiv: (personId: string) => Promise<boolean>;
   /** Liest das Token vor "Konto löschen" und "Turned zurücksetzen". Die Rückgabe widerruft es, sobald die Zeile weg ist. */
   widerrufVorbereiten: (personId: string) => Promise<() => Promise<void>>;
   /**
@@ -439,8 +437,7 @@ export function chatgptZugangErstellen({
       await widerrufen(clientId, antwort.refresh_token);
       throw fehler;
     }
-    const [ich] = await alsPerson(db, personId, (tx) => tx.select({ name: person.name }).from(person).where(eq(person.id, personId)));
-    return { ergebnis: "angemeldet", konto: ich?.name ?? "" };
+    return { ergebnis: "angemeldet" };
   }
 
   return {
@@ -584,8 +581,6 @@ export function chatgptZugangErstellen({
     pruefen: async (personId) => {
       if ((await zeile(personId))?.stand === "angemeldet") testen(personId, () => modelleLaden(personId));
     },
-
-    aktiv: async (personId) => ((await zeile(personId))?.stand ?? "abgemeldet") !== "abgemeldet",
 
     widerrufVorbereiten: async (personId) => {
       const z = await zeile(personId);

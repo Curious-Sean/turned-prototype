@@ -17,7 +17,7 @@ async function qrCode(page: Page, klick: () => Promise<void>): Promise<Handykana
 }
 
 async function handyOeffnen(browser: Browser, page: Page, { token, schluessel, adresse }: Handykanal): Promise<Page> {
-  const kontext = await browser.newContext({ viewport: { width: 390, height: 800 }, locale: "de-CH" });
+  const kontext = await browser.newContext({ viewport: { width: 390, height: 800 }, locale: "de-CH", extraHTTPHeaders: {} });
   const handy = await kontext.newPage();
   const seite = await handy.goto(`${new URL("/foto", adresse ?? page.url()).href}#${token}.${schluessel}`);
   expect(seite?.headers()["referrer-policy"]).toBe("no-referrer");
@@ -51,18 +51,46 @@ test("ein Foto vom Handy erscheint über dem Eingabefeld, ein zweiter QR-Code ni
     await handy.screenshot({ path: `${process.env.TURNED_BILDER_505}/handy.png` });
   }
 
-  const geschlossen = page.waitForResponse((r) => r.request().method() === "DELETE" && r.url().includes("/api/handykanal/"));
+  // Ticket 702: Der QR-Code gilt nach dem Schliessen des Fensters weiter.
   await dialog.getByRole("button", { name: de["handyfoto.fertig"] }).click();
-  await geschlossen;
   await expect(karten).toHaveCount(1);
   await handy.getByLabel(de["handyseite.waehlen"]).setInputFiles(FOTO);
-  await expect(handy.getByRole("alert")).toHaveText(de["handyseite.abgelaufen"]);
+  await expect(karten).toHaveCount(2);
+  await oeffnen();
+  await expect(dialog.getByText(de["handyfoto.angekommen"].replace("{n}", "2"))).toBeVisible();
 
-  // Am Ende der Session ein neuer QR-Code. Der Server verwirft ihn hier wie nach 10 Minuten, der Dialog bietet den nächsten an.
-  const zweiter = await qrCode(page, oeffnen);
-  await page.request.delete(`/api/handykanal/${zweiter.id}`, { headers: { origin: new URL(page.url()).origin } });
+  // Der Server verwirft ihn hier wie nach langem Schlaf des Computers, der Dialog bietet den nächsten an.
+  await page.request.delete(`/api/handykanal/${erster.id}`, { headers: { origin: new URL(page.url()).origin } });
   await expect(dialog.getByText(de["handyfoto.abgelaufen"])).toBeVisible();
   const dritter = await qrCode(page, () => dialog.getByRole("button", { name: de["handyfoto.neuer_code"] }).click());
   await (await handyOeffnen(browser, page, dritter)).getByLabel(de["handyseite.waehlen"]).setInputFiles([FOTO, FOTO]);
-  await expect(karten).toHaveCount(3);
+  await expect(karten).toHaveCount(4);
+
+  // Wer die Session verlässt, beendet ihn.
+  await dialog.getByRole("button", { name: de["handyfoto.fertig"] }).click();
+  const beendet = page.waitForResponse((r) => r.request().method() === "DELETE" && r.url().endsWith(`/api/handykanal/${dritter.id}`));
+  await page.getByRole("button", { name: de["pomodoro.anhalten"], exact: true }).first().click();
+  await beendet;
+});
+
+test("solange die Verbindung entsteht, steht es im Dialog, und nach einem Fehlschlag geht es mit \"Erneut versuchen\" weiter", async ({ person: { page } }) => {
+  await sessionMitAntwort(page, "Schau dir das EKG an.", { art: "lernzielfrage", text: "Was zeigt das EKG?", eigenschaften: [] });
+  const dialog = page.getByRole("dialog", { name: de["handyfoto.titel"] });
+  // Wie in der App ohne Internet: Der Server antwortet erst nach einer Weile, dann ohne Verbindung.
+  let antworten: () => void = () => undefined;
+  const gewartet = new Promise<void>((weiter) => { antworten = weiter; });
+  let anfragen = 0;
+  await page.route("**/handykanal", async (route) => {
+    // Zuerst entsteht die Verbindung noch, der Dialog fragt von selbst weiter.
+    if (++anfragen > 1) await gewartet;
+    await route.fulfill({ status: 503, json: { code: anfragen > 1 ? "tunnel_nicht_bereit" : "tunnel_verbindet" } });
+  }, { times: 2 });
+  await page.getByRole("button", { name: de["skizze.hinzufuegen"], exact: true }).click();
+  await page.getByRole("menuitem", { name: de["handyfoto.titel"] }).click();
+  await expect(dialog.getByRole("status")).toHaveText(de["handyfoto.verbindet"]);
+  if (process.env.TURNED_BILDER_505) await page.screenshot({ path: `${process.env.TURNED_BILDER_505}/verbindet.png` });
+  antworten();
+  await expect(dialog.getByRole("status")).toHaveText(de["handyfoto.nicht_bereit"]);
+  if (process.env.TURNED_BILDER_505) await page.screenshot({ path: `${process.env.TURNED_BILDER_505}/fehlschlag.png` });
+  await qrCode(page, () => dialog.getByRole("button", { name: de["handyfoto.nochmals"] }).click());
 });

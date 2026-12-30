@@ -2,42 +2,22 @@ import { Hono } from "hono";
 import { html } from "hono/html";
 import { uebersetzen } from "../shared/woerterbuch";
 import { chatgptAnmeldenSchema, chatgptModelleSchema, claudeCodeAnmeldenSchema, claudeCodeSpeichernSchema, lokaleModelleSuchenSchema, lokalSpeichernSchema, modellzugangSpeichernSchema, type ClaudeCodeVorgang, type Fehler, type LokaleModelle, type Modellzugang } from "../shared/schemas";
-import { SchluesselAbgelehnt, type EigenerSchluessel, type ZugangOhneStandard } from "./eigener-schluessel";
+import { SchluesselAbgelehnt, type EigenerSchluessel, type NurSchluessel } from "./eigener-schluessel";
 import { RUECKKEHR_PFAD, type ChatGptZugang } from "./chatgpt-zugang";
 import type { LokalerZugang } from "./lokaler-zugang";
-import type { ClaudeCodeDesktop } from "./claude-code-desktop";
 import type { ClaudeCodeZugang } from "./claude-code-zugang";
 import type { Angemeldet } from "./http";
-import type { Modellwahl } from "./modellwahl";
 import { eingabeLesen } from "./http";
 
 /**
- * Ticket 332: die Wahl der Verwaltung als Standard der Person, mit Name und Preis aus der Seite "Verwaltung". Die Person
- * erfährt Anbieter und Modell, nie den Schlüssel von turned, nur ob es ihn gibt.
- */
-export async function standardLesen(modellwahl: Pick<Modellwahl, "seite">): Promise<Modellzugang["standard"]> {
-  // Besteht die Wahl die Prüfung nicht mehr, etwa ohne Preis im Katalog, zeigen die Einstellungen keinen Standard.
-  const seite = await modellwahl.seite().catch(() => null);
-  if (!seite) return null;
-  const modell = (art: "gut" | "guenstig") => {
-    const { anbieter, modell: id } = seite.wahl[art];
-    const eintrag = seite.modelle.find((m) => m.anbieter === anbieter)?.[art].find((m) => m.id === id);
-    return { anbieter, modell: id, name: eintrag?.name ?? id, eingabe: eintrag?.eingabe ?? null, ausgabe: eintrag?.ausgabe ?? null };
-  };
-  const schluessel = seite.schluessel.some((s) => s.anbieter === seite.wahl.gut.anbieter && s.gilt !== null);
-  return { gut: modell("gut"), guenstig: modell("guenstig"), schluessel };
-}
-
-/**
  * GET, PUT und DELETE /api/modellzugang: der Modellzugang der Person in den Einstellungen (ADR 0007, Ticket 51).
- * PUT speichert einen eigenen Schlüssel erst nach einem erfolgreichen Prüfaufruf, DELETE schaltet zurück auf "Modell von
- * turned". Seit Ticket 332 steht in jeder Antwort die Wahl der Verwaltung, der Standard der Person.
+ * PUT speichert einen eigenen Schlüssel erst nach einem erfolgreichen Prüfaufruf, DELETE löscht ihn.
  *
- * PUT und DELETE /api/modellzugang/claude-code: Claude Code ein- und ausschalten (Ticket 466), nur mit der Rolle
- * Administrator. Ausschalten geht immer.
+ * PUT und DELETE /api/modellzugang/claude-code: Claude Code ein- und ausschalten (Ticket 466), nur wenn Turned lokal
+ * läuft. Ausschalten geht immer.
  *
- * GET …/claude-code/vorgang, POST …/holen, …/anmelden, …/fenster und …/abbrechen: Claude Code holen und anmelden (Ticket 618), nur mit
- * der Rolle Administrator. Ausserhalb der Desktop-App gibt es diese Wege nicht.
+ * GET …/claude-code/vorgang, POST …/holen, …/anmelden, …/fenster und …/abbrechen: Claude Code holen und anmelden (Ticket 618).
+ * Ausserhalb der Desktop-App gibt es diese Wege nicht.
  *
  * POST /api/modellzugang/chatgpt/anmelden, PUT …/modelle, POST …/pruefen und DELETE /api/modellzugang/chatgpt: "Sign in
  * with ChatGPT" (Ticket 584), nur wenn Turned lokal läuft. Abmelden geht immer.
@@ -45,13 +25,13 @@ export async function standardLesen(modellwahl: Pick<Modellwahl, "seite">): Prom
  * POST /api/modellzugang/lokal/modelle, PUT und DELETE /api/modellzugang/lokal: ein Modellserver unter eigener Adresse
  * (Ticket 634), nur wenn Turned lokal läuft. Ausschalten geht immer.
  */
-export function modellzugangRouten(eigenerSchluessel: EigenerSchluessel, modellwahl?: Pick<Modellwahl, "seite">, claudeCode?: ClaudeCodeZugang, chatgpt?: ChatGptZugang, lokal?: LokalerZugang) {
+export function modellzugangRouten(eigenerSchluessel: EigenerSchluessel, claudeCode?: ClaudeCodeZugang, chatgpt?: ChatGptZugang, lokal?: LokalerZugang) {
   const routen = new Hono<Angemeldet>();
-  const ergaenzt = async (personId: string, zugang: ZugangOhneStandard): Promise<Modellzugang> => {
+  const ergaenzt = async (personId: string, zugang: NurSchluessel): Promise<Modellzugang> => {
     const { cli, stand } = (await claudeCode?.lesen(personId)) ?? { cli: null, stand: null };
     const abo = (await chatgpt?.lesen(personId)) ?? { chatgpt: null, stand: null };
     const server = (await lokal?.lesen(personId)) ?? { lokal: null, stand: null };
-    return { ...zugang, stand: stand ?? abo.stand ?? server.stand ?? zugang.stand, chatgpt: abo.chatgpt, lokal: server.lokal, standard: modellwahl ? await standardLesen(modellwahl) : null, claudeCode: cli };
+    return { ...zugang, stand: stand ?? abo.stand ?? server.stand ?? zugang.stand, chatgpt: abo.chatgpt, lokal: server.lokal, claudeCode: cli };
   };
 
   routen.get("/modellzugang", async (c) => c.json<Modellzugang>(await ergaenzt(c.var.personId, await eigenerSchluessel.lesen(c.var.personId))));
@@ -72,7 +52,7 @@ export function modellzugangRouten(eigenerSchluessel: EigenerSchluessel, modellw
     routen.put("/modellzugang/claude-code", async (c) => {
       const { personId } = c.var;
       const eingabe = await eingabeLesen(c, claudeCodeSpeichernSchema);
-      if ((await claudeCode.lesen(personId)).cli === null) return c.json<Fehler>({ code: "kein_administrator" }, 403);
+      if ((await claudeCode.lesen(personId)).cli === null) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
       try {
         await claudeCode.speichern(personId, eingabe);
       } catch (fehler) {
@@ -91,30 +71,24 @@ export function modellzugangRouten(eigenerSchluessel: EigenerSchluessel, modellw
 
   if (claudeCode?.desktop) {
     const { desktop } = claudeCode;
-    const wege = new Hono<Angemeldet & { Variables: { desktop: ClaudeCodeDesktop } }>();
-    wege.use(async (c, next) => {
-      const erlaubt = await desktop(c.var.personId);
-      if (!erlaubt) return c.json<Fehler>({ code: "kein_administrator" }, 403);
-      c.set("desktop", erlaubt);
-      return next();
-    });
-    wege.get("/vorgang", (c) => c.json<ClaudeCodeVorgang>(c.var.desktop.vorgang()));
+    const wege = new Hono<Angemeldet>();
+    wege.get("/vorgang", (c) => c.json<ClaudeCodeVorgang>(desktop.vorgang()));
     wege.post("/holen", (c) => {
-      c.var.desktop.holen();
-      return c.json<ClaudeCodeVorgang>(c.var.desktop.vorgang());
+      desktop.holen();
+      return c.json<ClaudeCodeVorgang>(desktop.vorgang());
     });
     wege.post("/anmelden", async (c) => {
       const { konsole } = await eingabeLesen(c, claudeCodeAnmeldenSchema);
-      c.var.desktop.anmelden(konsole);
-      return c.json<ClaudeCodeVorgang>(c.var.desktop.vorgang());
+      desktop.anmelden(konsole);
+      return c.json<ClaudeCodeVorgang>(desktop.vorgang());
     });
     wege.post("/fenster", (c) => {
-      c.var.desktop.imFenster();
-      return c.json<ClaudeCodeVorgang>(c.var.desktop.vorgang());
+      desktop.imFenster();
+      return c.json<ClaudeCodeVorgang>(desktop.vorgang());
     });
     wege.post("/abbrechen", (c) => {
-      c.var.desktop.abbrechen();
-      return c.json<ClaudeCodeVorgang>(c.var.desktop.vorgang());
+      desktop.abbrechen();
+      return c.json<ClaudeCodeVorgang>(desktop.vorgang());
     });
     routen.route("/modellzugang/claude-code", wege);
   }
@@ -185,8 +159,7 @@ export function modellzugangRouten(eigenerSchluessel: EigenerSchluessel, modellw
 }
 
 /**
- * GET /api/chatgpt/rueckkehr: Hierhin leitet OpenAI den Browser nach der Anmeldung (Ticket 584). Die Seite nennt das Konto
- * in Turned, für das die Anmeldung gilt: Öffnet jemand den Link einer anderen Person, fällt es hier auf.
+ * GET /api/chatgpt/rueckkehr: Hierhin leitet OpenAI den Browser nach der Anmeldung (Ticket 584). Die Seite sagt, ob es geklappt hat.
  */
 export function chatgptRueckkehrRoute(chatgpt: Pick<ChatGptZugang, "rueckkehr">) {
   return new Hono().get(RUECKKEHR_PFAD, async (c) => {
@@ -196,7 +169,7 @@ export function chatgptRueckkehrRoute(chatgpt: Pick<ChatGptZugang, "rueckkehr">)
     const titel = uebersetzen(sprache, gelungen ? "chatgpt.rueckkehr_titel" : "chatgpt.rueckkehr_titel_nein");
     const text =
       rueckkehr.ergebnis === "angemeldet"
-        ? uebersetzen(sprache, "chatgpt.rueckkehr", { konto: rueckkehr.konto })
+        ? uebersetzen(sprache, "chatgpt.rueckkehr")
         : rueckkehr.ergebnis === "ungueltig"
           ? uebersetzen(sprache, "chatgpt.rueckkehr_ungueltig")
           : uebersetzen(sprache, `chatgpt.hinweis.${rueckkehr.ergebnis}`);

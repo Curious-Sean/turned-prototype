@@ -1,5 +1,6 @@
-import type { ClipboardEvent } from "react";
+import { useEffect, useRef, type ClipboardEvent } from "react";
 import { skizzeBildAdresse, skizzeSpeichern } from "./api";
+import type { Handyfotoablage } from "./FotoVomHandy";
 import { Icon } from "./Icon";
 import { JPEG_QUALITAET, zeichnen } from "./bildVerkleinern";
 import { seitenSzene } from "./seitenskizze";
@@ -74,6 +75,19 @@ export async function bilderAnhaengen(dateien: Blob[], aendern: (neu: (alt: Bild
   const ergebnisse = await Promise.allSettled(dateien.map(aufbereiten));
   const neue = ergebnisse.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
   aendern((alt) => ({ bilder: [...alt.bilder, ...neue], grund: neue.length < ergebnisse.length ? "unlesbar" : null }));
+}
+
+/** Ticket 702: Hängt wartende Fotos vom Handy an, sobald das Eingabefeld `da` ist. */
+export function useHandyfotos({ fotos, uebernommen }: Handyfotoablage, da: boolean, aendern: (neu: (alt: Bildstand) => Bildstand) => void) {
+  const anhaengen = useRef(aendern);
+  useEffect(() => {
+    anhaengen.current = aendern;
+  });
+  useEffect(() => {
+    if (!da || fotos.length === 0) return;
+    void bilderAnhaengen(fotos, (neu) => { anhaengen.current(neu); });
+    uebernommen();
+  }, [fotos, da, uebernommen]);
 }
 
 /**

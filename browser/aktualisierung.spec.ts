@@ -48,6 +48,8 @@ test("die Desktop-App fragt nach dem Aktualisieren, von Hand suchen geht in der 
   await expect(hinweis).toHaveCount(0);
   await fenster.getByRole("button", { name: de["einstellungen.schliessen"] }).click();
   await expect(hinweis).toContainText(frage);
+  // Ticket 701: Vor dem Klick steht da, dass sich Turned schliesst und wieder öffnet.
+  await expect(hinweis).toContainText(de["aktualisierung.ablauf"]);
   await page.screenshot({ path: "browser/ergebnisse/633-frage.png" });
   await hinweis.getByRole("button", { name: de["aktualisierung.ja"], exact: true }).click();
   expect(await page.evaluate(() => window.aufrufe)).toEqual(["ausfuehren"]);

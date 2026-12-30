@@ -105,6 +105,20 @@ foreignObject{pointer-events:none;overflow:visible}
 #knoepfe [role=group]{display:flex;gap:2px}#knoepfe [data-sprache]{padding:6px 9px}
 body.handy #knoepfe{right:8px;top:8px;gap:4px}body.handy #knoepfe button{font-size:12px;padding:5px 9px}
 body.liest #knoepfe{display:none}
+/* Ticket 689: Stockwerke hinter drei Strichen, als kleines Haus. Vor der Tür fehlt das Menü. */
+#stockwerke{position:relative;display:none}body.drin #stockwerke{display:block}
+#knoepfe #menueBtn{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:4px;width:36px;height:100%;min-height:30px;padding:0;border:0;border-radius:10px;background:#fbf3e0d9;box-shadow:0 2px 5px #0003}
+#menueBtn i{width:17px;height:2.5px;border-radius:2px;background:#5f3e26}#knoepfe #menueBtn:hover{background:#fbf3e0}
+#haus{position:absolute;right:0;top:calc(100% + 8px);width:128px;filter:drop-shadow(0 8px 12px #0005);animation:auf .16s ease-out;transform-origin:100% 0}
+#haus[hidden]{display:none}#haus svg{display:block}
+#knoepfe #haus button{display:block;width:110px;height:36px;margin:0 9px;padding:0;border:0;border-radius:0;background:#fbf3e0;color:#2b2419;font-size:13px}
+#knoepfe #haus button+button{border-top:2px solid #d9c298}
+#knoepfe #haus button:hover{background:#f0e0bd}
+#knoepfe #haus button:last-child{width:128px;margin:0;border:0;background:#3b4441;color:#fbf3e0}#knoepfe #haus button:last-child:hover{background:#4a5551}
+#knoepfe #haus button[aria-current]{background:#ffe08a;color:#2b2419}
+#stockwerke button:focus-visible{outline:3px solid #1f6a5a;outline-offset:-3px}
+body.handy #knoepfe #haus button{height:42px}
+@media (prefers-reduced-motion:reduce){#haus{animation:none}}
 @keyframes auf{from{opacity:0;transform:scale(.96)}}
 /* Buch: Einband, Seitenstapel, Wölbung zum Falz, Leseband */
 #buch .seiten{background:linear-gradient(#7a5233,#5f3e26);padding:16px 22px 20px;border-radius:12px;box-shadow:0 26px 60px #000a,inset 0 0 0 2px #ffffff1c,inset 0 0 0 5px #0000002a}
@@ -241,6 +255,9 @@ body.handy #buch .seiten.rueck .seite{animation:hRueck .26s ease-out;transform-o
 #buch .foto figcaption{max-width:46ch}
 body.handy #buch .zeichen button{font-size:13px !important;padding:8px 11px 54px !important}
 @media (max-width:385px){body.handy #buch .zeichen button{font-size:12px !important;padding-left:8px !important;padding-right:8px !important}}
+/* Ticket 689: Fünf Lesezeichen passen am Handy nur schmaler neben das Kreuz */
+body.handy #buch .zeichen:has(:nth-child(5)) button{font-size:11px !important;padding-left:5px !important;padding-right:5px !important}
+@media (max-width:385px){body.handy #buch .zeichen:has(:nth-child(5)){gap:1px}body.handy #buch .zeichen:has(:nth-child(5)) button{font-size:10px !important;padding-left:4px !important;padding-right:4px !important}}
 body.handy .blase{font-size:16.5px;line-height:1.38;padding:14px 20px 15px}
 body.handy .blase h2,body.handy .b1 .blase h2{font-size:25px;margin:0 0 6px}
 /* Anordnung 3: nur der Titel, der Rest auf Druck */
@@ -290,8 +307,7 @@ body.handy #buch .lauf .foto{width:86% !important;margin:30px auto 14px !importa
 .papier h1,.papier h2{font-family:Georgia,serif;font-weight:400;font-style:italic;line-height:1.12;margin:0 0 12px}
 .papier h1{font-size:clamp(30px,4vw,50px)}.papier h2{font-size:28px;margin-top:38px}
 .papier p{margin:0 0 12px;max-width:66ch}.papier ol{padding-left:1.3em;max-width:66ch}.papier ul{margin:8px 0 10px;padding-left:1.2em}.papier li{margin-bottom:8px}
-.papier header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 20px;margin-bottom:10px}.papier header h1{margin:0}
-.stempel{font:800 19px "Plus Jakarta Sans",sans-serif;color:#a8452c;border:3px solid;border-radius:6px;padding:5px 12px;transform:rotate(-5deg)}
+.papier h1+h2{margin-top:20px}.papier .braucht{margin-top:16px;font-size:15px;color:#5a5040}.papier .quelle{margin:18px 0 0;font-size:13px;color:#5a5040}
 .kn{display:inline-block;font:700 16px/1.2 "Plus Jakarta Sans",sans-serif;background:#1f6a5a;color:#fbf3e0;border:0;border-radius:99px;padding:12px 22px;cursor:pointer;text-decoration:none}
 .kn.hell{background:none;color:#1f6a5a;box-shadow:inset 0 0 0 2px #1f6a5a}
 .kn:hover{filter:brightness(1.12)}.kn:focus-visible{outline:3px solid #e9b872;outline-offset:2px}
@@ -309,7 +325,7 @@ body.handy #buch .lauf .foto{width:86% !important;margin:30px auto 14px !importa
 /* Karteikarte aus einer Schublade */
 .mappe.karte{height:auto;max-height:100%;width:min(620px,100%);background:none;padding:0;box-shadow:none;display:flex}
 .karte .papier{height:auto;max-height:100%;width:100%;padding:30px 36px 34px;background:#fbf3e0;border-radius:0 8px 8px 8px;box-shadow:0 20px 50px #0008}
-.karte .reiter{background:#fbf3e0;color:#2b2419}.karte.gelb .papier,.karte.gelb .reiter{background:#ffe9a0}
+.karte .reiter{background:#fbf3e0;color:#2b2419}
 .karte h1{font-size:32px}
 body.handy #akte{padding:50px 8px 14px}body.handy .mappe{padding:8px}body.handy .mappe.karte{padding:0}
 body.handy .papier{padding:24px 18px 30px;background:#fbf3e0}body.handy .karte.gelb .papier{background:#ffe9a0}
@@ -330,6 +346,10 @@ body.handy .reiter{font-size:14px;padding:7px 14px 5px}body.handy #akte .kreuz{t
 <nav id="knoepfe">
   <button id="tBtn" type="button" aria-pressed="false"></button>
   <span role="group" aria-label="Sprache / Language"><button type="button" data-sprache="de" lang="de" title="Deutsch">DE</button><button type="button" data-sprache="en" lang="en" title="English">EN</button></span>
+  <div id="stockwerke">
+    <button id="menueBtn" type="button" aria-expanded="false" aria-controls="haus"><i></i><i></i><i></i></button>
+    <div id="haus" hidden><svg width="128" height="40" viewBox="0 0 128 40" aria-hidden="true"><path d="M92 8h12v24H92z" fill="#8a4a35"/><path d="M64 0l64 35v5H0v-5z" fill="#1f6a5a"/><path d="M0 35h128v5H0z" fill="#17534a"/><circle cx="64" cy="24" r="6.4" fill="#ffe08a" stroke="#5a3a26" stroke-width="2"/></svg><div id="etagen"></div></div>
+  </div>
 </nav>
 
 <script>
@@ -529,7 +549,7 @@ const kasten = (x, w, y, kante, ax, tx, ty, html, k = '') => `<g class="sprech $
     '<g class="blaettchen">' + R(x + w * .14, y - h + 14, w * .72, h * .7, '#fbf3e0', 2) + `<path d="M${x + w * .22} ${y - h + 32} h${w * .4} M${x + w * .22} ${y - h + 46} h${w * .54}" stroke="#2b241955" stroke-width="4"/></g>` +
     R(x, y - h + 26, w, h - 26, f, 4) + R(x + w * .14, y - h * .68, w * .72, h * .54, '#fbf3e0', 3) + schrift(x + w / 2, y - h * .43, w * .125, b.name, '#2b2419', 800) + schrift(x + w / 2, y - h * .25, w * .078, `${X.archiv.beta} ${DOWNLOAD.version}`, '#a8452c') +
     '<g class="deckel">' + R(x - 5, y - h - 4, w + 10, 38, mix(f, '#ffffff', .08), 4) + `<rect x="${x + w / 2 - 20}" y="${y - h + 11}" width="40" height="9" rx="4.5" fill="#0004"/></g></g>`; };
-  const schublade = (x, y, w, h, i, g) => `<g class="fach" data-fach="${i}"><title>${X.archiv.faecher[i][0]}</title><g class="karton">` + R(x, y, w, h, S.holz, 4) + '</g>' + R(x + w * .07, y + h * .16, w * .86, h * .4, i ? '#fbf3e0' : '#ffe9a0', 2) +
+  const schublade = (x, y, w, h, i, g) => `<g class="fach" data-fach="${i}"><title>${X.archiv.faecher[i][0]}</title><g class="karton">` + R(x, y, w, h, S.holz, 4) + '</g>' + R(x + w * .07, y + h * .16, w * .86, h * .4, '#fbf3e0', 2) +
     schrift(x + w / 2, y + h * .36 + g * .36, g, X.archiv.faecher[i][0]) + `<rect x="${x + w / 2 - 17}" y="${y + h * .7}" width="34" height="8" rx="4" fill="#e9b872"/></g>`;
   const schachteln = (x, y, hs) => hs.map(([w, h, f], i) => { const a = x + hs.slice(0, i).reduce((q, z) => q + z[0] + 7, 0); return R(a, y - h, w, h, f, 3) + R(a - 3, y - h - 3, w + 6, 16, f, 3) + `<rect x="${a}" y="${y - h + 13}" width="${w}" height="3" fill="#0003"/>` + R(a + w * .25, y - h * .6, w * .5, h * .28, '#fbf3e0', 2); }).join('');
   /* --- Aussen: die Tür. Die Fassade hat ein Loch in Türform, dahinter liegt der Lernraum. --- */
@@ -600,7 +620,7 @@ const kasten = (x, w, y, kante, ax, tx, ty, html, k = '') => `<g class="sprech $
     L(.02, R(520, 96, 740, 636, S.holzD, 5) + R(534, 110, 712, 610, '#54371f') +
       schachteln(552, 232, [[86, 96, '#8a7a5a'], [74, 84, '#2a7a6a'], [104, 100, '#d9a05a'], [80, 88, '#b8653f'], [92, 98, '#1f5a52'], [84, 80, '#8a7a5a'], [100, 96, '#2a7a6a']]) + R(520, 232, 740, 14, S.holz) +
       box(588, 478, 270, 200, 'win') + box(922, 478, 270, 200, 'mac') + R(520, 478, 740, 14, S.holz) +
-      X.archiv.faecher.map((_, i) => schublade(538 + i % 2 * 354, 498 + (i >> 1) * 111, 350, 107, i, 20)).join('')) +
+      X.archiv.faecher.map((_, i) => schublade(538 + i % 2 * 354, 498 + (i >> 1) * 111, i === 2 ? 704 : 350, 107, i, 20)).join('')) +
     L(.02, treppeLoch(2, -60, 780) + weiser(424, X.stock[1], 1, -1, -60, 452) + weiser(480, X.stock[3], 3, 1, 452, 830), false) +
     L(.03, lampe(400, 110, 140) + ranke(80, 210) + ranke(1300, 110)) +
     L(.045, E(270, 800, 190, 26, S.teppich) + E(270, 800, 150, 17, S.teppich2) + turny(213, 620, .95, S.strich)),
@@ -698,7 +718,7 @@ const kasten = (x, w, y, kante, ax, tx, ty, html, k = '') => `<g class="sprech $
     const hA = svg(
       boden(S.wand, S.wand2, S.boden) + L(.02, schacht, false) +
       L(.02, box(52, 262, 136, 128, 'win') + box(202, 262, 136, 128, 'mac') + R(42, 262, 306, 11, S.holz, 2) + R(66, 273, 9, 18, S.holzD) + R(314, 273, 9, 18, S.holzD)) +
-      L(.03, turny(60, g - 296, .6, S.strich) + schachteln(168, g - 187, [[46, 66, '#8a7a5a'], [40, 54, '#d9a05a'], [48, 72, '#1f5a52']]) + R(44, g - 187, 304, 187, S.holzD, 4) + X.archiv.faecher.map((_, i) => schublade(50 + i % 2 * 148, g - 181 + (i >> 1) * 89, 144, 85, i, 15)).join('')) +
+      L(.03, turny(60, g - 296, .6, S.strich) + schachteln(168, g - 187, [[46, 66, '#8a7a5a'], [40, 54, '#d9a05a'], [48, 72, '#1f5a52']]) + R(44, g - 187, 304, 187, S.holzD, 4) + X.archiv.faecher.map((_, i) => schublade(50 + i % 2 * 148, g - 181 + (i >> 1) * 89, i === 2 ? 292 : 144, 85, i, 15)).join('')) +
       L(.02, treppeH(2, -60) + schild(m1 - 36, X.stock[1], 1, -1, -60, m1) + schild(m1 + 36, X.stock[3], 3, 1, m1, f + 90), false),
       '', kasten(46, 296, g - 322, 'u', 100, 96, g - 301, klapp(X.blasen.archiv), 'klappt'));
 
@@ -743,6 +763,8 @@ function zeige() {
   document.documentElement.lang = sprache; document.title = X.titel;
   $('#textfassung').innerHTML = TEXTFASSUNG(X); $('meta[name=description]').content = X.beschreibung;
   document.querySelectorAll('[data-sprache]').forEach(b => b.setAttribute('aria-pressed', b.dataset.sprache === sprache));
+  $('#menueBtn').setAttribute('aria-label', X.stockwerke); $('#menueBtn').title = X.stockwerke;
+  $('#etagen').innerHTML = X.stock.map((n, i) => `<button type="button" data-etage="${i}">${n}</button>`).join('');
   buehne.innerHTML = szenen(STILE.F, handy ? 3 : 0);
   const r = $('#rolle'); r.style.scrollBehavior = 'auto'; r.scrollTop = stand; r.style.scrollBehavior = '';
   if (auf) $('#st0').classList.add('auf');
@@ -817,14 +839,24 @@ function sprung(i) {
 }
 /* Ticket 655: Ein Link wie ?sprache=en#archiv öffnet den Stock in dieser Sprache. Die Adresszeile geht mit. */
 const STOCKNAMEN = ['lernraum', 'hauptstock', 'archiv', 'keller'];
+const stockJetzt = () => { const r = $('#rolle'); return Math.max(0, Math.min(3, Math.round(r.scrollTop / r.clientHeight))); };
 function adresse() {
-  const drin = $('#st0').classList.contains('auf'), r = $('#rolle');
-  return `?sprache=${sprache}` + (drin ? '#' + STOCKNAMEN[Math.max(0, Math.min(3, Math.round(r.scrollTop / r.clientHeight)))] : '');
+  const drin = $('#st0').classList.contains('auf');
+  return `?sprache=${sprache}` + (drin ? '#' + STOCKNAMEN[stockJetzt()] : '');
 }
 function adresseSetzen() { try { history.replaceState(null, '', adresse()); } catch { /* manche Browser sperren das bei Dateien */ } }
 function zumStockDerAdresse() { const i = STOCKNAMEN.indexOf(location.hash.slice(1)); if (i >= 0) sprung(i); }
 let adressUhr = 0;
 document.addEventListener('scroll', e => { if (e.target.id === 'rolle') { clearTimeout(adressUhr); adressUhr = setTimeout(adresseSetzen, 250); } }, true);
+/* Ticket 689: Das Haus zeigt beim Öffnen und beim Scrollen, in welchem Stock die Person ist. */
+function hausSetzen(offen) {
+  $('#haus').hidden = !offen; $('#menueBtn').setAttribute('aria-expanded', offen);
+  if (offen) $('#etagen').querySelectorAll('button').forEach((b, i) => i === stockJetzt() ? b.setAttribute('aria-current', 'true') : b.removeAttribute('aria-current'));
+}
+$('#menueBtn').onclick = () => hausSetzen($('#haus').hidden);
+$('#etagen').onclick = e => { const b = e.target.closest('button'); if (!b) return; hausSetzen(false); $('#menueBtn').focus(); $('#st' + b.dataset.etage).scrollIntoView(); };
+document.addEventListener('click', e => { if (!e.target.closest('#stockwerke')) hausSetzen(false); });
+document.addEventListener('scroll', e => { if (e.target.id === 'rolle' && !$('#haus').hidden) hausSetzen(true); }, true);
 function insArchiv() {
   buehne.style.transition = 'opacity .3s'; buehne.style.opacity = 0;
   setTimeout(() => { sprung(2); buehne.style.opacity = 1; }, 300);
@@ -833,12 +865,13 @@ const akteBox = os => { const A = X.archiv, b = A.boxen[os];
   const knopf = ([d, name]) => DOWNLOAD[d] ? `<a class="kn" href="${DOWNLOAD[d]}" data-laden>${name}</a>` : `<button type="button" class="kn" disabled>${b.chip ? `${name}<span class="bald">${A.baldDa}</span>` : A.baldDa}</button>`;
   const macfenster = ([was, marke, rest]) => `<div class="macfenster"><i></i>${b.chip.fenster}<p><span>${was}</span><b>${marke}</b> ${rest}</p></div>`;
   return { farbe: BOXFARBE[os], reiter: b.name, html: `
-  <header><h1>${b.titel}</h1><span class="stempel">${A.beta} ${DOWNLOAD.version}</span></header><p>${b.braucht}</p>
+  <h1>${b.titel}</h1>
   ${handy ? `<p>${A.handy}</p><p><button type="button" class="kn" data-teilen>${A.teilen}</button></p>`
     : (b.chip ? `<h2>${b.chip.frage}</h2><p>${b.chip.weg}</p><div class="holen chips">${b.dateien.map((d, i) => `<div>${macfenster(b.chip.zeilen[i])}${knopf(d)}</div>`).join('')}</div>` : `<p class="holen">${b.dateien.map(d => knopf(d)).join('')}</p>`) + `<p class="meldung" role="status" hidden></p>`}
+  <p class="braucht">${b.braucht}</p>
   <h2>${A.erstesMal}</h2><p>${b.warnung}</p><ol>${b.schritte.map(s => `<li>${s}</li>`).join('')}</ol><p>${A.verweis}</p>
-  <footer><h2>${A.demoTitel}</h2><p>${A.demoText}</p><button type="button" class="kn hell" data-demo>${A.demo}</button></footer>` }; };
-const akteFach = i => { const [titel, text] = X.archiv.faecher[i]; return { klein: i ? 'karte' : 'karte gelb', reiter: titel, html: `<h1>${titel}</h1>${text}` }; };
+  <footer><h2>${A.demoTitel}</h2><p>${A.demoText}</p><button type="button" class="kn hell" data-demo>${A.demo}</button><p class="quelle">${A.demoQuelle}</p></footer>` }; };
+const akteFach = i => { const [titel, text] = X.archiv.faecher[i]; return { klein: 'karte', reiter: titel, html: `<h1>${titel}</h1>${text}` }; };
 let akteVon = null, akteUhr = 0; // akteVon: die offene Box oder Schublade
 function akteAuf(von, a) {
   if (akteVon) return;
@@ -886,7 +919,7 @@ function blasenFormen() {
 if (document.fonts) document.fonts.ready.then(blasenFormen);
 
 /* Aufgeschlagenes Buch: b Buch, i Kapitel, sn Seite am Handy (0 links, 1 rechts). Lesezeichen stehen für Kapitel */
-const BANDFARBE = [['#1f6a5a', '#c25f3f', '#9a6a44', '#3f7a8a'], ['#5b4a7a', '#a5663a', '#8a3f4a', '#3f7a6a']];
+const BANDFARBE = [['#1f6a5a', '#c25f3f', '#5b4a7a', '#9a6a44', '#3f7a8a'], ['#5b4a7a', '#a5663a', '#8a3f4a', '#3f7a6a']];
 let offen = null; // { b, p }, p zählt die Seiten eines Buchs ab 0
 function buchZeigen(b, i, sn = 0) {
   clearTimeout(zuTimer); zuTimer = 0; $('#buch').classList.remove('schliesst');
@@ -922,7 +955,7 @@ function buchZu() { // erst zuklappen lassen, dann ausblenden
   offen = null; $('#gross').classList.remove('offen'); $('#buch').classList.add('schliesst');
   zuTimer = setTimeout(() => { zuTimer = 0; $('#buch').classList.remove('offen', 'schliesst'); document.body.classList.remove('liest'); }, 260);
 }
-addEventListener('keydown', e => { if (e.key === 'Escape') { buchZu(); akteZu(); } });
+addEventListener('keydown', e => { if (e.key === 'Escape') { buchZu(); akteZu(); if (!$('#haus').hidden) { hausSetzen(false); $('#menueBtn').focus(); } } });
 
 /* Eintreten: Die Fassade wächst um die Tür, der Raum dahinter wächst langsamer und wird scharf.
    Tür, Turny und Kamera hängen an einer Uhr, zeit in Millisekunden. Stockt das Gerät, bleibt die Uhr mit stehen, danach
@@ -941,7 +974,7 @@ function zoomSetzen() {
   // Linke Bildkante beim kleinsten Massstab der Fahrt (.7) minus Turnys Platz, dazu etwas mehr als Turnys Breite
   s.style.setProperty('--rand', `${Math.round(vb / 2 - W / 2 / m / .7 - (handy ? 56 + 90 : 722 + 120))}px`);
   s.classList.toggle('hinein', drin);
-  $('#rolle').classList.toggle('zu', !drin);
+  $('#rolle').classList.toggle('zu', !drin); document.body.classList.toggle('drin', drin);
   a.querySelector('.tuerL').style.transform = `scaleX(${(1 - .87 * t).toFixed(4)}) skewY(${(7 * t).toFixed(3)}deg)`;
   a.querySelector('.tuerR').style.transform = `scaleX(${(1 - .87 * t).toFixed(4)}) skewY(${(-7 * t).toFixed(3)}deg)`;
   a.querySelector('.turnyT').style.transform = `translateX(${(-26 * sanft(anteil(300, 1400))).toFixed(2)}px)`;
@@ -973,7 +1006,7 @@ addEventListener('mousemove', e => {
   const li = $('#licht'); li.style.left = e.clientX + 'px'; li.style.top = e.clientY + 'px';
 });
 
-/* Musik: eine Aufnahme, blendet langsam ein. Nachweis (CC BY 4.0) steht im Buch "Für Lernende", Lesezeichen "Betaversion" */
+/* Musik: eine Aufnahme, blendet langsam ein. Nachweis (CC BY 4.0) steht unten links im Keller */
 let musik = null, uhr = 0, spielt = false;
 // Ticket 535: Lautsprecher statt Wort, mit Wellen bei laufender Musik, sonst durchgestrichen
 const lautsprecher = an => `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5Z" fill="currentColor"/>${an ? '<path d="M15.5 9q2 3 0 6M18.5 6.5q4 5.5 0 11"/>' : '<path d="M16 9.5l5 5M21 9.5l-5 5"/>'}</svg>`;

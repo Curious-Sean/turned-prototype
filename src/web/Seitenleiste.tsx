@@ -6,7 +6,7 @@ import { freitextFiltern } from "../shared/inhalte-suche";
 import { anfrageZerlegen, ersteStelle, imNamen } from "../shared/freitext";
 import { useMelden } from "./Meldefenster";
 import { dokumenteLaden, fehlerLaden, inhalteLaden, kontextAendern, notizenLaden, sessionLaden, skizzenLaden, suchen } from "./api";
-import { ExterneEvidenz } from "./ExterneEvidenz";
+import { useHinzufuegenName } from "./ExterneEvidenz";
 import { hochgeladen, HochladenDialog, hochladenMeldungen, META, NACHSCHAUEN_MS } from "./Dokumente";
 import { SUCHE_WARTET_MS, useZurSession, type ELearningMaterial, type ZumELearning, type ZurSession } from "./Leistensuche";
 import { NichtZugeordnetListe } from "./NichtZugeordnet";
@@ -170,15 +170,6 @@ export function Seitenleiste(props: {
               {t("kontext.auswahl.fertig")}
             </button>
           </div>
-        )}
-        {zurSession && (
-          <ExterneEvidenz
-            key={JSON.stringify(zurSession.evidenz ?? null)}
-            sessionId={zurSession.sessionId}
-            vorgabe={zurSession.evidenz}
-            geaendert={zurSession.geaendert}
-            melden={props.melden}
-          />
         )}
         <div className="leiste-suche">
           <label>
@@ -380,7 +371,10 @@ export function Seitenleiste(props: {
  */
 function SessionBand(props: { zurSession: ZurSession; melden: (text: string, stoerung?: boolean) => void; fertig: () => void }) {
   const t = useT();
-  const [hochladen, setHochladen] = useState(false);
+  const { evidenz } = props.zurSession;
+  /** Ticket 709: Mit Vorgabe, etwa aus der Karte "Widerspruch im Material", steht der Reiter "Aus dem Web" gleich offen. */
+  const [hochladen, setHochladen] = useState(evidenz !== undefined);
+  const hinzufuegenName = useHinzufuegenName("upload.hochladen");
   /** Das Thema der Session, null ohne Thema. undefined, solange die Session noch nicht gelesen ist. */
   const [themaId, setThemaId] = useState<string | null | undefined>(undefined);
   const { zurSession, melden } = props;
@@ -400,7 +394,7 @@ function SessionBand(props: { zurSession: ZurSession; melden: (text: string, sto
           setHochladen(true);
         }}
       >
-        {t("upload.hochladen")}
+        {t(hinzufuegenName)}
       </button>
       <button type="button" className="haupt" onClick={props.fertig}>
         {t("kontext.auswahl.fertig")}
@@ -408,15 +402,17 @@ function SessionBand(props: { zurSession: ZurSession; melden: (text: string, sto
       {hochladen && themaId !== undefined && (
         <HochladenDialog
           themaId={themaId}
+          sessionId={zurSession.sessionId}
+          vorgabe={evidenz}
           schliessen={() => {
-            setHochladen(false);
+            // Aus der Karte oder dem Chat geöffnet, führt Schliessen dorthin zurück.
+            if (evidenz) props.fertig();
+            else setHochladen(false);
           }}
           fertig={(ergebnisse) => {
             const meldung = hochladenMeldungen(ergebnisse, t);
             melden(meldung.text, meldung.stoerung);
             const liste = hochgeladen(ergebnisse);
-            if (liste.length === 0) return;
-            setHochladen(false);
             // Ticket 395: Ein Ordner kommt flach in die Session. Die Grenze von 200 Seiten prüft der Server je Dokument.
             for (const neu of liste) {
               nachEinlesenHinzufuegen(zurSession, neu.id, () => {
@@ -868,6 +864,7 @@ function InhalteGruppen(props: {
   neuAnlegen: (art: PlusArt) => void;
 }) {
   const t = useT();
+  const quellenName = useHinzufuegenName(PLUS_ARTEN.quellen);
   const anzahl: Partial<Record<string, number>> = { ...props.artZahlen, notizen: props.notizen.length, skizzen: props.skizzen.length };
   return (
     <>
@@ -917,7 +914,7 @@ function InhalteGruppen(props: {
                       name={t(`leiste.inhalte.${e}`)}
                       punkte={[]}
                       plus={{
-                        name: t(PLUS_ARTEN[e]),
+                        name: t(e === "quellen" ? quellenName : PLUS_ARTEN[e]),
                         tun: () => {
                           props.neuAnlegen(e);
                         },

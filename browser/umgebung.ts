@@ -1,5 +1,5 @@
 // Eigener Prozess für `browser/global-setup.ts`: startet einen leeren Postgres und den echten Webserver aus
-// `src/server/index.ts` darauf, auf freien Ports. Meldet Adresse, Datenbank und Geheimnis als eine Zeile JSON.
+// `browser/server.ts` darauf, auf freien Ports. Meldet Adresse, Datenbank, Geheimnis und Merkmal als eine Zeile JSON.
 // Räumt auf, sobald der Elternprozess SIGTERM schickt oder die Eingabe schliesst, also auch nach einem Absturz.
 // Eigener Prozess, weil embedded-postgres sich in den Prozess einhakt, der es lädt, und beim Beenden des
 // Testlaufs sonst eine Warnung schreibt.
@@ -8,7 +8,6 @@ import { randomBytes } from "node:crypto";
 import { chmodSync, copyFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { freienPortHolen, postgresStarten } from "../scripts/db/embedded";
-import { STANDARD_MODELL } from "../src/server/gateway/anbieter";
 import { URHEBER } from "../src/shared/betreiber";
 import { testordnerAnlegen } from "../scripts/testablage";
 
@@ -16,6 +15,8 @@ export interface BrowserUmgebung {
   adresse: string;
   datenbank: string;
   geheimnis: string;
+  /** Das Merkmal der App, ohne das der Server keine Anfrage annimmt (Ticket 696). */
+  merkmal: string;
 }
 
 const verzeichnis = testordnerAnlegen("turned-browser-pg-");
@@ -28,9 +29,10 @@ const pg = await postgresStarten({ verzeichnis, persistent: false });
 const port = await freienPortHolen();
 const adresse = `http://127.0.0.1:${String(port)}`;
 const geheimnis = randomBytes(32).toString("hex");
+const merkmal = randomBytes(32).toString("hex");
 
-// Turny wird nicht aufgerufen. Der Schlüssel ist nur ein Platzhalter, damit der Server startet.
-const server = spawn(process.execPath, ["--import", "tsx", "src/server/index.ts"], {
+// Turny wird nicht aufgerufen: Niemand hat hier einen echten Schlüssel.
+const server = spawn(process.execPath, ["--import", "tsx", "browser/server.ts"], {
   env: {
     ...process.env,
     PATH: [cli, process.env.PATH ?? ""].join(path.delimiter),
@@ -39,11 +41,9 @@ const server = spawn(process.execPath, ["--import", "tsx", "src/server/index.ts"
     BASE_URL: adresse,
     VERTRAUTE_URSPRUENGE: adresse,
     PORT: String(port),
-    TURNY_ANBIETER: "anthropic",
-    TURNY_MODELL: STANDARD_MODELL.anthropic,
-    ANTHROPIC_API_KEY: "nur-fuer-browser-tests",
+    APP_MERKMAL: merkmal,
     // Ticket 51: Die Einstellungen bieten den eigenen Schlüssel nur mit Geheimnis an.
-    SCHLUESSEL_GEHEIMNIS: randomBytes(32).toString("hex"),
+    SCHLUESSEL_GEHEIMNIS: geheimnis,
     ABLAGE_ORDNER: ablage,
     // Ticket 542: Das Impressum zeigt so den Gründer, wie auf seiner eigenen Instanz.
     BETREIBER_NAME: URHEBER.name,
@@ -86,11 +86,11 @@ try {
   await aufraeumen();
   process.exit(1);
 }
-const umgebung: BrowserUmgebung = { adresse, datenbank: pg.url, geheimnis };
+const umgebung: BrowserUmgebung = { adresse, datenbank: pg.url, geheimnis, merkmal };
 console.log(JSON.stringify(umgebung));
 
 /**
- * Wartet, bis GET /api/ich antwortet. Ohne Anmeldung ist das 401.
+ * Wartet, bis GET /api/ich antwortet. Ohne das Merkmal der App ist das 401.
  * Bis zu 240 s: Im Haupt-Checkout auf dem Windows-Mount übersetzt tsx den Server deutlich langsamer
  * (gemessen 10.12.2026: über 60 s, im Worktree auf ext4 2 s).
  */

@@ -3,20 +3,20 @@ import { rmSync } from "node:fs";
 import pg from "pg";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { testordnerAnlegen } from "../scripts/testablage";
-import { authErstellen, type Anmeldung } from "../src/server/auth";
+import { poolOeffnen, type Pool } from "../src/server/db/pool";
 import { alsPerson, datenbankVerbinden, type Datenbank } from "../src/server/db/client";
 import { ordner } from "../src/server/db/schema";
 import { ablageImOrdner, type Ablage } from "../src/server/dokumente/ablage";
 import { warteschlangeStarten, type Arbeit, type EinleseAuftrag } from "../src/server/dokumente/warteschlange";
 import { kontoAnlegen, kontoLoeschen } from "../src/server/konto";
-import { datenbankAusVorlage, datenbankLoeschen, URSPRUNG } from "./umgebung";
+import { datenbankAusVorlage, datenbankLoeschen } from "./umgebung";
 
 // Ticket 166: "Konto löschen" entfernt auch die Aufträge der Person in der Warteschlange pg-boss
 // (05-transparenz-datenschutz.md, "Löschung"). Hier mit der echten Warteschlange, nicht der sofortigen der übrigen Tests.
 
 let adminUrl: string;
 let db: Datenbank;
-let anmeldung: Anmeldung;
+let personen: Pool;
 let ablage: Ablage;
 let ablageOrdner: string;
 let appUrl: string;
@@ -27,18 +27,14 @@ beforeEach(async () => {
   adminUrl = neu.adminUrl;
   appUrl = neu.verbindungen.app;
   db = datenbankVerbinden(neu.verbindungen.app);
-  anmeldung = authErstellen(neu.verbindungen.auth, {
-    secret: "test-geheimnis-mindestens-32-zeichen-lang",
-    baseURL: URSPRUNG,
-    vertrauteUrspruenge: [],
-  });
+  personen = poolOeffnen(neu.verbindungen.auth);
   ablageOrdner = testordnerAnlegen("turned-test-ablage-");
   ablage = ablageImOrdner(ablageOrdner);
 });
 
 afterEach(async () => {
   for (const s of stoppen.splice(0)) await s();
-  await Promise.all([db.schliessen(), anmeldung.schliessen()]);
+  await Promise.all([db.schliessen(), personen.schliessen()]);
   await datenbankLoeschen(adminUrl);
   rmSync(ablageOrdner, { recursive: true, force: true });
 });
@@ -49,10 +45,8 @@ async function starten(arbeit: Arbeit, wiederholungSekunden = 1) {
   return w;
 }
 
-async function konto(benutzername: string): Promise<{ personId: string; passwort: string }> {
-  const passwort = `start-${randomUUID()}`;
-  const { personId } = await kontoAnlegen(anmeldung.auth, { benutzername, startpasswort: passwort });
-  return { personId, passwort };
+async function konto(benutzername: string): Promise<{ personId: string }> {
+  return kontoAnlegen(personen.pool, benutzername);
 }
 
 function auftrag(personId: string): EinleseAuftrag {
@@ -114,7 +108,7 @@ test("nach Konto löschen findet keine Abfrage in den Tabellen von pg-boss die I
   // Erst wenn pg-boss die Ergebnisse geschrieben hat, stehen Erledigt und Fehlermeldung in seinen Tabellen.
   await expect.poll(async () => Object.values(await zeilenInPgboss(mara.personId)).reduce((s, n) => s + n, 0)).toBeGreaterThanOrEqual(2);
 
-  expect(await kontoLoeschen(anmeldung.auth, { ablage, warteschlange: w }, mara.personId, mara.passwort)).toBe("geloescht");
+  await kontoLoeschen(personen.pool, { ablage, warteschlange: w }, mara.personId);
 
   expect(await zeilenInPgboss(mara.personId)).toEqual({});
   expect(Object.keys(await zeilenInPgboss(ben.personId)).length).toBeGreaterThan(0);
@@ -166,7 +160,7 @@ test("ein laufender Auftrag schreibt nach Konto löschen keine Zeile mehr für d
   await w.einreihen(wartend);
   await gestartet.versprechen;
 
-  expect(await kontoLoeschen(anmeldung.auth, { ablage, warteschlange: w }, mara.personId, mara.passwort)).toBe("geloescht");
+  await kontoLoeschen(personen.pool, { ablage, warteschlange: w }, mara.personId);
   weiter.erfuellen();
 
   // Der Fremdschlüssel auf person lässt keine Zeile ohne Konto zu.
@@ -196,13 +190,13 @@ test("schreibt ein laufender Auftrag während Konto löschen, löscht das Konto 
   await w.einreihen(auftrag(mara.personId));
   await offen.versprechen;
 
-  const loeschen = kontoLoeschen(anmeldung.auth, { ablage, warteschlange: w }, mara.personId, mara.passwort);
+  const loeschen = kontoLoeschen(personen.pool, { ablage, warteschlange: w }, mara.personId);
   // Das Löschen der Person wartet auf die Transaktion, denn ihr Fremdschlüssel sperrt die Zeile in person.
   await new Promise((r) => setTimeout(r, 500));
   weiter.erfuellen();
   await fertig.versprechen;
 
-  expect(await loeschen).toBe("geloescht");
+  await loeschen;
   expect(await ordnerDerPerson(mara.personId)).toBe(0);
   expect(await zeilenInPgboss(mara.personId)).toEqual({});
 }, 30_000);
@@ -221,7 +215,7 @@ test("ein Auftrag, den ein Upload während Konto löschen noch einreiht, bleibt 
     },
   };
 
-  expect(await kontoLoeschen(anmeldung.auth, { ablage, warteschlange: mitUpload }, mara.personId, mara.passwort)).toBe("geloescht");
+  await kontoLoeschen(personen.pool, { ablage, warteschlange: mitUpload }, mara.personId);
 
   expect(await zeilenInPgboss(mara.personId)).toEqual({});
 }, 30_000);

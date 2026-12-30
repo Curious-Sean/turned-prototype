@@ -5,14 +5,28 @@ import {
   dokumentInhaltSchema,
   sessionSchema,
   ZUSAMMENFASSEN_AB_MAX,
+  lernzieleSpeichernSchema,
+  ordnerAendernSchema,
+  ordnerAnlegenSchema,
+  terminAnlegenSchema,
+  terminSchema,
+  themaAendernSchema,
+  themaAnlegenSchema,
   themaSchema,
+  type Dokument,
   type DokumentInhalt,
   type Ich,
+  type Lernziel,
   type Session,
   type Profil,
   type Sprache,
+  type Termin,
   type Thema,
+  type ThemaAendern,
+  type Themenkarte,
+  type ThemenOrdner,
   type TurnyEreignis,
+  type EvidenzStand,
   type Vorgangsstand,
   type Weitermachen,
   type ThemenUebersicht,
@@ -27,6 +41,16 @@ import { WEGE, type Antworten, type Antwortart, type Aufnahme } from "./aufnahme
  * zum nächsten Stand. Was die Aufnahme nicht kennt, ist im Schaufenster nicht verfügbar.
  */
 
+/** Ticket 688: ein Ordner der Person. `themaId` null: ein gewöhnlicher Ordner, sonst einer innerhalb dieses Themas. */
+type EigenerOrdner = Omit<ThemenOrdner, "themaId"> & { themaId: string | null };
+
+/** Ticket 688: ein Thema, das nicht aus der Aufnahme kommt. `probe`: Die Beispiel-PDFs liegen darin. */
+interface EigenesThema {
+  thema: Thema;
+  lernziele: Lernziel[];
+  probe: boolean;
+}
+
 /** Wo die Person steht. Bleibt im Browser-Tab, damit das Neuladen und der Wechsel der Sprache nichts verlieren. */
 export interface Lage {
   /** Name des Stands in der Aufnahme. */
@@ -39,12 +63,31 @@ export interface Lage {
   sicherheiten: (number | null)[];
   /** Geänderte Einstellungen. */
   ich: Partial<Ich>;
+  /** Ticket 688: was die Person selbst anlegt und ändert. Es bleibt in diesem Tab. */
+  ordner: EigenerOrdner[];
+  eigene: EigenesThema[];
+  termine: Termin[];
+  /** Was die Person am aufgenommenen Thema änderte, ohne den Namen. */
+  themaAenderung: Partial<Thema>;
+  /** Ob die Beispiel-PDFs unter "Nicht zugeordnet" liegen. */
+  probeLose: boolean;
 }
 
-export const LAGE_AM_ANFANG = (jetzt: number): Lage => ({ stand: "leer", beginn: jetzt, thema: null, sicherheiten: [], ich: {} });
+export const LAGE_AM_ANFANG = (jetzt: number): Lage => ({
+  stand: "leer",
+  beginn: jetzt,
+  thema: null,
+  sicherheiten: [],
+  ich: {},
+  ordner: [],
+  eigene: [],
+  termine: [],
+  themaAenderung: {},
+  probeLose: false,
+});
 
 /** Warum eine Anfrage nicht geht. */
-export type Ablehnung = "nichtVerfuegbar" | "keineDateien" | "nurEinThema" | "weissNicht" | "ende" | "zuFrueh";
+export type Ablehnung = "nichtVerfuegbar" | "keineDateien" | "keinVorschlag" | "weissNicht" | "ende" | "zuFrueh";
 
 export interface Umgebung {
   sprache: Sprache;
@@ -67,6 +110,7 @@ const ZEITPUNKT = /"(\d{4}-\d{2}-\d{2})(T[\d:.]+(?:Z|[+-]\d{2}:\d{2}))?"/g;
 /** Anfragen, die von selbst kommen und keine Antwort brauchen. */
 const STILL = /\/(aktivitaet|zusammenhang|nachfrage|unterbrechen|weitermachen|befinden|abmelden|bildschirm|geoeffnet)$/;
 
+/** Der Beispielordner aus Ticket 527. Ohne Namen heisst er wie im Wörterbuch, so folgt er der Sprache. */
 const ORDNER_ID = "00000000-0000-4000-8000-000000000527";
 
 export class Nachbau {
@@ -150,6 +194,11 @@ export class Nachbau {
     return JSON.parse(text) as unknown;
   }
 
+  /** Eine Antwort aus Eigenem. `anpassen` würde darin Daten verschieben und Namen ersetzen. */
+  private eigenes(wert: unknown, status = 200): Response {
+    return new Response(JSON.stringify(wert), { status, headers: { "content-type": "application/json" } });
+  }
+
   /** Beantwortet eine Anfrage an `/api/…`. */
   async beantworten(methode: string, adresse: string, inhalt: unknown): Promise<Response> {
     const url = new URL(adresse, "http://schaufenster");
@@ -157,10 +206,31 @@ export class Nachbau {
     if (methode === "GET") return this.lesen(pfad, url.searchParams);
     if (STILL.test(pfad)) return new Response(null, { status: 204 });
     if (methode === "PATCH" && pfad === "/api/ich") return this.einstellen(inhalt as Partial<Ich>);
+    const [, bereich, id = "", ...rest] = pfad.split("/").slice(1);
+    const teil = rest.join("/");
+    if (bereich === "ordner") return this.ordnerSchreiben(methode, id, teil, inhalt);
+    if (bereich === "termine") return this.terminSchreiben(methode, id, teil, inhalt);
+    if (bereich === "themen" && id !== "") {
+      const eigenes = this.u.lage.eigene.find((e) => e.thema.id === id);
+      if (eigenes) return this.imEigenenThema(methode, eigenes, teil, inhalt);
+      if (this.stand === "leer" || id !== this.themaId) return this.ablehnen("nichtVerfuegbar");
+      if (methode === "PATCH" && teil === "") return this.themaAendern(inhalt);
+      if (methode === "DELETE" && teil === "") {
+        this.setzen({ stand: "leer", thema: null, themaAenderung: {}, sicherheiten: [], termine: this.u.lage.termine.filter((t) => t.themaId !== id) });
+        return new Response(null, { status: 204 });
+      }
+    }
     if (methode === "POST") {
-      if (pfad === "/api/themen") return this.themaAnlegen(inhalt as Partial<Thema>);
+      if (pfad === "/api/themen") return this.themaAnlegen(inhalt);
       if (pfad === "/api/sessions") return this.sessionStarten(inhalt as { dokumentIds?: string[] });
-      const themaTeil = pfad.startsWith(`/api/themen/${this.u.lage.stand === "leer" ? "-" : this.themaId}/`) ? pfad.split("/").slice(4).join("/") : null;
+      if (pfad === "/api/probe-pdfs") {
+        this.setzen({ probeLose: true });
+        return this.eigenes(this.probePdfs(null), 201);
+      }
+      if (pfad === "/api/lernziele/vorschlag") {
+        return (inhalt as { dokumentIds?: string[] }).dokumentIds?.length ? this.json(await this.spaeter(this.wert("vorschlag"), 900)) : this.ablehnen("keinVorschlag");
+      }
+      const themaTeil = bereich === "themen" ? teil : null;
       if (themaTeil === "probe-pdfs") return this.json(this.wert("probe-pdfs"), 201);
       if (themaTeil === "lernziele/vorschlag") return this.json(await this.spaeter(this.wert("vorschlag"), 900));
       if (themaTeil === "lernziele" && this.stand === "thema") return this.json(this.wert("lernziele"), 201);
@@ -192,17 +262,216 @@ export class Nachbau {
     return this.lesen("/api/ich", new URLSearchParams());
   }
 
-  private themaAnlegen(eingabe: Partial<Thema>): Response {
-    if (this.stand !== "leer") return this.ablehnen("nurEinThema");
-    this.setzen({ stand: "thema", thema: eingabe.name?.trim() ?? null });
-    return this.json({ ...themaSchema.parse(this.wert("thema")), ...(eingabe.zweck ? { zweck: eingabe.zweck } : {}) }, 201);
+  /**
+   * Ticket 688: Jedes Thema beginnt als eigenes. Liegt es zuerst da und kommen die Beispiel-PDFs hinein, übernimmt die
+   * Aufnahme. Darum trägt es schon ihre ID.
+   */
+  private themaAnlegen(eingabe: unknown): Response {
+    const { lage } = this.u;
+    const frei = this.stand === "leer" && !lage.eigene.some((e) => e.thema.id === this.themaId);
+    const angaben = themaAnlegenSchema.parse(eingabe);
+    const ordnerId = angaben.ordnerId ?? (frei && lage.eigene.length === 0 ? this.beispielordner() : null);
+    const thema: Thema = { ...themaSchema.parse(this.wert("thema")), ...angaben, ordnerId, id: frei ? this.themaId : crypto.randomUUID() };
+    this.setzen({ eigene: [...lage.eigene, { thema, lernziele: [], probe: false }] });
+    return this.eigenes(thema, 201);
   }
 
+  /** Ticket 527: Das erste Thema liegt in einem Beispielordner, damit die Seitenleiste zeigt, wie Ordner aussehen. */
+  private beispielordner(): string {
+    if (!this.u.lage.ordner.some((o) => o.id === ORDNER_ID)) {
+      this.setzen({ ordner: [...this.u.lage.ordner, { id: ORDNER_ID, name: "", oberordnerId: null, themaId: null }] });
+    }
+    return ORDNER_ID;
+  }
+
+  /** Das eigene Thema wird zum aufgenommenen, mit Name, Ordner und Rahmen, wie die Person sie wählte. */
+  private uebernehmen(eigenes: EigenesThema, stand: string): void {
+    const { zweck, rahmen, ordnerId, fachzeichen } = eigenes.thema;
+    this.setzen({
+      stand,
+      thema: eigenes.thema.name,
+      themaAenderung: { zweck, rahmen, ordnerId, fachzeichen },
+      eigene: this.u.lage.eigene.filter((e) => e !== eigenes),
+    });
+  }
+
+  private themaGeaendert(thema: Thema, inhalt: unknown): Thema {
+    const { rahmen, ...rest }: ThemaAendern = themaAendernSchema.parse(inhalt);
+    return themaSchema.parse({ ...thema, ...rest, rahmen: { ...thema.rahmen, ...rahmen } });
+  }
+
+  private themaAendern(inhalt: unknown): Response {
+    const neu = this.themaGeaendert(this.aufgenommenesThema(), inhalt);
+    this.setzen({ thema: neu.name, themaAenderung: neu });
+    return this.eigenes(this.aufgenommenesThema());
+  }
+
+  private aufgenommenesThema(): Thema {
+    const { lage, aufnahme } = this.u;
+    const thema = themaSchema.parse(aufnahme.staende[lage.stand]?.[`/api/themen/${this.themaId}`] ?? this.wert("thema"));
+    return { ...thema, ordnerId: null, ...lage.themaAenderung, name: lage.thema ?? thema.name };
+  }
+
+  private probePdfs(themaId: string | null): Dokument[] {
+    return (this.wert("probe-pdfs") as Dokument[]).map((d) => ({ ...d, themaId }));
+  }
+
+  private async imEigenenThema(methode: string, eigenes: EigenesThema, teil: string, inhalt: unknown): Promise<Response> {
+    const { lage } = this.u;
+    const { id } = eigenes.thema;
+    const ersetzen = (neu: Partial<EigenesThema>) => {
+      this.setzen({ eigene: lage.eigene.map((e) => (e === eigenes ? { ...e, ...neu } : e)) });
+    };
+    const weg = `${methode} ${teil}`;
+    if (weg === "PATCH ") {
+      const thema = this.themaGeaendert(eigenes.thema, inhalt);
+      ersetzen({ thema });
+      return this.eigenes(thema);
+    }
+    if (weg === "DELETE ") {
+      this.setzen({ eigene: lage.eigene.filter((e) => e !== eigenes), termine: lage.termine.filter((t) => t.themaId !== id) });
+      return new Response(null, { status: 204 });
+    }
+    if (weg === "POST probe-pdfs") {
+      if (id === this.themaId && this.stand === "leer") this.uebernehmen(eigenes, "thema");
+      else ersetzen({ probe: true });
+      return this.eigenes(this.probePdfs(id), 201);
+    }
+    if (weg === "POST lernziele/vorschlag") return eigenes.probe ? this.json(await this.spaeter(this.wert("vorschlag"), 900)) : this.ablehnen("keinVorschlag");
+    if (weg === "POST lernziele") {
+      const bisher = eigenes.lernziele;
+      const ids = lernzieleSpeichernSchema.parse(inhalt).lernziele.map((l) => ({ ...l, id: crypto.randomUUID() }));
+      const neu = ids.map((l, i): Lernziel => ({
+        id: l.id,
+        kurznummer: `L${String(bisher.length + i + 1)}`,
+        wortlaut: l.wortlaut,
+        denkstufe: l.denkstufe,
+        erkennbarAn: l.erkennbarAn,
+        prioritaet: l.prioritaet ?? "normal",
+        stand: "open",
+        ausKontextEntfernt: false,
+        aufgabe: l.aufgabe ?? false,
+        grundlagen: l.grundlagen.flatMap((g) => ids[g]?.id ?? []),
+      }));
+      ersetzen({ lernziele: [...bisher, ...neu] });
+      return this.eigenes([...bisher, ...neu], 201);
+    }
+    if (weg === "POST kurzbeschreibung") return this.eigenes(eigenes.thema);
+    return this.ablehnen(weg === "POST dokumente" ? "keineDateien" : "nichtVerfuegbar");
+  }
+
+  /** Was die App über ein eigenes Thema liest. undefined: kennt der Nachbau nicht. */
+  private ausEigenemThema({ thema, lernziele, probe }: EigenesThema, teil: string): unknown {
+    const antworten: Record<string, unknown> = {
+      "": thema,
+      sessions: [],
+      "verlinkt-von": {},
+      "e-learning-fassung": null,
+      lernziele,
+      dokumente: probe ? this.probePdfs(thema.id) : [],
+      sicherheit: [],
+      lernzielplan: {
+        schritte: Object.fromEntries(lernziele.map((l, i) => [l.id, i + 1])),
+        pfeile: lernziele.flatMap((l) => l.grundlagen.map((von) => ({ von, nach: l.id }))),
+        gruppen: [],
+        wieVorschlag: true,
+      },
+      karten: [],
+      umfang: {
+        sessions: 0,
+        dokumente: probe ? this.probePdfs(thema.id).length : 0,
+        notizen: 0,
+        lernziele: lernziele.length,
+        termine: this.u.lage.termine.filter((t) => t.themaId === thema.id).length,
+        karteikarten: 0,
+      },
+      "e-learning-auswahl": { karten: [], dokumente: [] },
+    };
+    return antworten[teil];
+  }
+
+  private ordnerSchreiben(methode: string, id: string, teil: string, inhalt: unknown): Response {
+    const { lage } = this.u;
+    if (methode === "POST" && id === "") {
+      const neu: EigenerOrdner = { id: crypto.randomUUID(), ...ordnerAnlegenSchema.parse(inhalt) };
+      this.setzen({ ordner: [...lage.ordner, neu] });
+      return this.eigenes(neu, 201);
+    }
+    if (methode === "PUT" && id === "reihenfolge") {
+      const { ids } = inhalt as { ids: string[] };
+      const platz = (o: EigenerOrdner) => (ids.includes(o.id) ? ids.indexOf(o.id) : -1);
+      this.setzen({ ordner: [...lage.ordner].sort((a, b) => platz(a) - platz(b)) });
+      return new Response(null, { status: 204 });
+    }
+    const ordner = lage.ordner.find((o) => o.id === id);
+    if (!ordner || teil !== "") return this.ablehnen("nichtVerfuegbar");
+    if (methode === "PATCH") {
+      const { name = ordner.name, oberordnerId = ordner.oberordnerId } = ordnerAendernSchema.parse(inhalt);
+      const neu = { ...ordner, name, oberordnerId };
+      if (oberordnerId !== null && this.mitUnterordnern(id).has(oberordnerId)) return new Response(JSON.stringify({ code: "ordner_in_sich_selbst" }), { status: 409 });
+      this.setzen({ ordner: lage.ordner.map((o) => (o === ordner ? neu : o)) });
+      return this.eigenes(this.mitName(neu));
+    }
+    if (methode === "DELETE") {
+      // Was darin liegt, geht mit. Das aufgenommene Thema trägt die Demo, es bleibt ohne Ordner stehen.
+      const weg = this.mitUnterordnern(id);
+      const drin = (ordnerId: string | null | undefined) => ordnerId != null && weg.has(ordnerId);
+      this.setzen({
+        ordner: lage.ordner.filter((o) => !weg.has(o.id)),
+        eigene: lage.eigene.filter((e) => !drin(e.thema.ordnerId)),
+        ...(drin(lage.themaAenderung.ordnerId) ? { themaAenderung: { ...lage.themaAenderung, ordnerId: null } } : {}),
+      });
+      return new Response(null, { status: 204 });
+    }
+    return this.ablehnen("nichtVerfuegbar");
+  }
+
+  private mitUnterordnern(id: string): Set<string> {
+    const alle = new Set([id]);
+    for (const wurzel of alle) for (const o of this.u.lage.ordner) if (o.oberordnerId === wurzel) alle.add(o.id);
+    return alle;
+  }
+
+  private mitName(ordner: EigenerOrdner): EigenerOrdner {
+    return ordner.name === "" ? { ...ordner, name: TEXTE[this.u.sprache].ordner } : ordner;
+  }
+
+  private terminSchreiben(methode: string, id: string, teil: string, inhalt: unknown): Response {
+    const { termine } = this.u.lage;
+    const bisher = termine.find((t) => t.id === id);
+    if (methode === "POST" && teil === "erledigt" && bisher) {
+      this.setzen({ termine: termine.filter((t) => t !== bisher) });
+      return this.eigenes({ planungEndet: false });
+    }
+    if (methode === "DELETE" && bisher) {
+      this.setzen({ termine: termine.filter((t) => t !== bisher) });
+      return new Response(null, { status: 204 });
+    }
+    if ((methode === "POST" && id === "") || (methode === "PATCH" && bisher)) {
+      const angaben = terminAnlegenSchema.parse(inhalt);
+      const termin = terminSchema.parse({ uhrzeit: null, endeDatum: null, endeUhrzeit: null, themaId: null, ...angaben, themaName: null, id: bisher?.id ?? crypto.randomUUID() });
+      this.setzen({ termine: bisher ? termine.map((t) => (t === bisher ? termin : t)) : [...termine, termin] });
+      return this.eigenes(this.mitThemaname(termin), bisher ? 200 : 201);
+    }
+    return this.ablehnen("nichtVerfuegbar");
+  }
+
+  private mitThemaname(termin: Termin): Termin {
+    return { ...termin, themaName: this.themen().find((t) => t.id === termin.themaId)?.name ?? null };
+  }
+
+  /** Alle Themen, das aufgenommene zuerst. */
+  private themen(): Thema[] {
+    return [...(this.stand === "leer" ? [] : [this.aufgenommenesThema()]), ...this.u.lage.eigene.map((e) => e.thema)];
+  }
+
+  /** Ticket 688: Jede neue Session ist die aufgenommene, sie beginnt dann von vorne. */
   private sessionStarten(eingabe: { dokumentIds?: string[] }): Response {
-    if (this.stand !== "thema") return this.ablehnen("nichtVerfuegbar");
-    const session = this.session;
-    if (eingabe.dokumentIds?.join() !== session.dokumentIds.join()) this.u.hinweis("nurBrotLagern");
-    this.setzen({ stand: "s" });
+    const { lage } = this.u;
+    if (this.stand !== "thema" || eingabe.dokumentIds?.join() !== this.session.dokumentIds.join()) this.u.hinweis("nurBrotLagern");
+    const eigenes = lage.eigene.find((e) => e.thema.id === this.themaId);
+    if (eigenes) this.uebernehmen(eigenes, "s");
+    this.setzen({ stand: "s", sicherheiten: [] });
     return this.json(this.wert("session"), 201);
   }
 
@@ -282,15 +551,25 @@ export class Nachbau {
     if (pfad === "/api/weitermachen") return this.json(this.weitermachen());
     if (pfad === "/api/aktivitaet") return this.json({ minuten: [] });
     if (pfad === "/api/modellzugang") {
-      return this.json({ verfuegbar: false, stand: { modus: "turned" }, auswahl: { gut: [], guenstig: [] }, standard: null, claudeCode: null, chatgpt: null, lokal: null });
+      return this.json({ verfuegbar: false, stand: { modus: "turned" }, auswahl: { gut: [], guenstig: [] }, claudeCode: null, chatgpt: null, lokal: null });
     }
     if (pfad === "/api/dienstschluessel") {
       const keiner = { typesafe: false, deepgram: false, tavily: false, mistral: false, cohere: false };
-      return this.json({ verfuegbar: keiner, vorgabe: keiner, typesafe: null, deepgram: null, tavily: null, mistral: null, cohere: null });
+      return this.json({ verfuegbar: keiner, typesafe: null, deepgram: null, tavily: null, mistral: null, cohere: null });
     }
     if (pfad === "/api/mikrofon") return this.json({ weg: "deepgram", modell: null, rechner: null });
     // Ticket 650: Im Schaufenster läuft nichts auf einem Server weiter.
+    // Ohne Server gibt es keine Suche im Web, der Reiter "Aus dem Web" fehlt (Ticket 709).
+    if (pfad === "/api/evidenz") return this.json({ weg: null } satisfies EvidenzStand);
     if (pfad === "/api/vorgaenge") return this.json({ art: "keiner" } satisfies Vorgangsstand);
+    const [, thema, teil = ""] = /^\/api\/themen\/([^/]+)(?:\/(.*))?$/.exec(pfad) ?? [];
+    const eigenes = lage.eigene.find((e) => e.thema.id === thema);
+    if (eigenes) {
+      const antwort = this.ausEigenemThema(eigenes, teil);
+      return antwort === undefined ? this.ablehnen("nichtVerfuegbar") : this.eigenes(antwort);
+    }
+    if (pfad === "/api/termine") return this.eigenes(lage.termine.map((t) => this.mitThemaname(t)));
+    if (pfad === "/api/dokumente" && lage.probeLose) return this.eigenes(this.probePdfs(null));
     if (pfad.endsWith("/zwischenfrage")) return new Response(null, { status: 204 });
     if (/^\/api\/sessions\/[^/]+\/gespraech$/.test(pfad)) {
       const g = this.gespraech(pfad);
@@ -298,19 +577,26 @@ export class Nachbau {
     }
     // Ticket 582: Die Aufnahme ist älter als das Tagebuch. Leer zeigt die Seitenleiste 0 statt einer Meldung.
     if (pfad === "/api/inhalte/tagebuch") return this.json([]);
-    const stand = aufnahme.staende[lage.stand] ?? {};
+    // Ticket 688: Die Beispiel-PDFs liegen auch in eigenen Themen, wenn das aufgenommene noch fehlt.
+    const stand = { ...(pfad.startsWith("/api/dokumente/") ? aufnahme.staende.thema : {}), ...aufnahme.staende[lage.stand] };
     if (!(pfad in stand)) return this.ablehnen("nichtVerfuegbar");
     // Ticket 661: jünger als die Aufnahme. Das aufgenommene Konto hat noch kein Ziel gewählt und nichts geplant.
     if (pfad === "/api/profil") {
       return this.json({ ...(stand[pfad] as Profil), zielWahl: null, plan: null, nachholen: false } satisfies Profil);
     }
-    // Ticket 527: Das Thema liegt in einem Beispielordner, damit die Seitenleiste zeigt, wie Ordner in der App aussehen.
-    if (lage.stand !== "leer" && pfad === "/api/themen") {
-      const { themen } = stand[pfad] as ThemenUebersicht;
-      const ordner = { id: ORDNER_ID, name: TEXTE[this.u.sprache].ordner, oberordnerId: null };
-      return this.json({ ordner: [ordner], themen: themen.map((t) => ({ ...t, ordnerId: ORDNER_ID })) } satisfies ThemenUebersicht);
+    if (pfad === "/api/themen") {
+      const alle = lage.ordner.map((o) => this.mitName(o));
+      return this.eigenes({
+        ordner: alle.filter((o) => o.themaId === null),
+        themenOrdner: alle.flatMap((o) => (o.themaId === null ? [] : [{ ...o, themaId: o.themaId }])),
+        themen: this.themen(),
+      } satisfies ThemenUebersicht);
     }
-    if (pfad === `/api/themen/${this.themaId}`) return this.json({ ...themaSchema.parse(stand[pfad]), ordnerId: ORDNER_ID });
+    if (pfad === "/api/themenkarten") {
+      const eigene = lage.eigene.map(({ thema: t, lernziele: l }): Themenkarte => ({ id: t.id, name: t.name, lernzeitFaktor: t.lernzeitFaktor, staende: l.length > 0 ? { open: l.length } : {} }));
+      return this.eigenes([...(this.anpassen(stand[pfad]) as Themenkarte[]), ...eigene]);
+    }
+    if (pfad === `/api/themen/${this.themaId}`) return this.eigenes(this.aufgenommenesThema());
     return this.json(stand[pfad]);
   }
 

@@ -22,9 +22,16 @@ export function Lernsuche(props: {
   inAllemSuchen: (anfrage: string) => void;
   /** Ticket 570: Auf der Themenseite findet die Suche nur Sessions und Karten dieses Themas. */
   themaId?: string;
+  /** Ticket 697: Cohere ist eingerichtet, die Suche findet auch nach Bedeutung. Feld und "i" sagen es. */
+  nachBedeutung: boolean;
 }) {
   const t = useT();
-  const feld = t(props.themaId === undefined ? "lernsuche.feld" : "lernsuche.feld_thema");
+  const feld = t(props.themaId !== undefined ? "lernsuche.feld_thema" : props.nachBedeutung ? "lernsuche.feld_bedeutung" : "lernsuche.feld");
+  const hinweis = t(
+    props.themaId === undefined
+      ? props.nachBedeutung ? "lernsuche.hinweis_bedeutung" : "lernsuche.hinweis"
+      : props.nachBedeutung ? "lernsuche.hinweis_thema_bedeutung" : "lernsuche.hinweis_thema",
+  );
   const hinweisId = useId();
   const [eingabe, setEingabe] = useState("");
   /** Zählt jedes Abschicken. Nur die Antwort auf das letzte gilt. */
@@ -72,7 +79,7 @@ export function Lernsuche(props: {
             setEingabe(e.target.value);
           }}
         />
-        <Info id={hinweisId} text={t(props.themaId === undefined ? "lernsuche.hinweis" : "lernsuche.hinweis_thema")} />
+        <Info id={hinweisId} text={hinweis} />
         {(eingabe !== "" || stand !== null || fehler) && (
           <button type="button" className="lernfeld-leeren" onClick={leeren} title={t("lernsuche.leeren")} aria-label={t("lernsuche.leeren")}>
             <Icon name="close" groesse={18} />
@@ -90,8 +97,8 @@ export function Lernsuche(props: {
 
 /**
  * Ticket 258: Was zur Eingabe passt. Die Sessions und Kartendecks der Person, das Passendste zuoberst mit grünem Rahmen
- * und "Empfohlen" wie die empfohlene Session im Mockup, ohne Grossbuchstaben (Ticket 351). Die Reihenfolge kommt von Jev, bei einem Ausfall von der
- * Stichwortsuche. Passt nichts, sagt die Liste das und bietet "Neues Thema" an.
+ * und "Empfohlen" wie die empfohlene Session im Mockup, ohne Grossbuchstaben (Ticket 351). Die Reihenfolge kommt vom
+ * Server. Passt nichts, sagt die Liste das und bietet "Neues Thema" an.
  * Darunter steht immer "In allem suchen" (Ticket 267): Das Wort kann in einer Folie stehen, ohne dass eine Session so heisst.
  */
 function Treffer(props: {
@@ -103,6 +110,8 @@ function Treffer(props: {
   const t = useT();
   const { stand } = props;
   const { treffer } = stand.ergebnis;
+  // Ticket 712: Die Suche nach Bedeutung findet immer etwas, auch wenn nichts passt.
+  const empfohlen = (i: number) => i === 0 && !stand.ergebnis.nurBedeutung;
   return (
     <section className="lernsuche" aria-label={t("lernsuche.titel")}>
       <span className="lernsuche-titel">{t("lernsuche.titel")}</span>
@@ -122,12 +131,12 @@ function Treffer(props: {
             <li key={`${x.art}-${x.id}`}>
               <button
                 type="button"
-                className={i === 0 ? "lerntreffer empfohlen" : "lerntreffer"}
+                className={empfohlen(i) ? "lerntreffer empfohlen" : "lerntreffer"}
                 onClick={() => {
                   props.oeffnen(x);
                 }}
               >
-                {i === 0 && <span className="lerntreffer-marke">{t("lernsuche.empfohlen")}</span>}
+                {empfohlen(i) && <span className="lerntreffer-marke">{t("lernsuche.empfohlen")}</span>}
                 <span className="lerntreffer-zeile">
                   <Icon name={x.art === "deck" ? "style" : SESSION_SYMBOL} groesse={18} className="gruen-symbol" />
                   <span className="lerntreffer-name" title={x.name}>{x.name}</span>

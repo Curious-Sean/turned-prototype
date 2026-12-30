@@ -4,9 +4,8 @@ import type { Verbrauchsprotokoll } from "./gateway";
 import type { Kostenlimit } from "./gateway/kostenlimit";
 import { schluesselSchwaerzen } from "./verschluesselung";
 
-// Umschrift des Mikrofons über Deepgram, Ticket 203 (entschieden am 15.12.2026 vom Gründer). Ohne eigenen Schlüssel der
-// Person läuft sie über DEEPGRAM_API_KEY von turned und zählt zum Kostenlimit; mit eigenem Schlüssel darüber, ohne Limit
-// (entschieden am 16.12.2026, Option A). Siehe 01-architektur.md, "Eigener Schlüssel", und 05-transparenz-datenschutz.md.
+// Umschrift des Mikrofons über Deepgram, Ticket 203 (entschieden am 15.12.2026 vom Gründer). Sie läuft über
+// den Schlüssel der Person aus den Einstellungen. Siehe 01-architektur.md, "Eigener Schlüssel", und 05-transparenz-datenschutz.md.
 
 export const DEEPGRAM_URL = "https://api.deepgram.com/v1/listen";
 /**
@@ -57,7 +56,7 @@ export class KeinDeepgramSchluessel extends Error {
 export interface Umschreiber {
   /**
    * Schreibt die Aufnahme um und gibt den Text zurück, leer, wenn nichts zu verstehen war. Wirft `KostenlimitErreicht`,
-   * `KeinDeepgramSchluessel` oder `DeepgramFehler`, und was `eigenerSchluessel` wirft.
+   * `KeinDeepgramSchluessel` oder `DeepgramFehler`, und was `schluessel` wirft.
    */
   umschreiben: (ton: Ton, personId: string) => Promise<string>;
 }
@@ -137,22 +136,18 @@ export async function deepgramPruefen(schluessel: string, fetch: typeof globalTh
 }
 
 /**
- * `schluessel`: DEEPGRAM_API_KEY von turned, null ohne. `eigenerSchluessel`: der Schlüssel der Person, null ohne. Wirft
- * er, etwa weil SCHLUESSEL_GEHEIMNIS fehlt, wirft die Umschrift: Sie läuft dann nicht still über turned.
+ * `schluessel`: der Schlüssel der Person, null ohne. Wirft er, etwa weil SCHLUESSEL_GEHEIMNIS fehlt, wirft die Umschrift.
  * `protokoll` schreibt jede beantwortete Umschrift in `tokenverbrauch`, als Anbieter "deepgram" mit der Dauer der
- * Aufnahme in `tonSekunden` und ohne Tokens. `kostenlimit` prüft nur Aufrufe über den Schlüssel von turned.
+ * Aufnahme in `tonSekunden` und ohne Tokens.
  */
 export function deepgramErstellen({
   schluessel,
-  eigenerSchluessel,
   fetch = globalThis.fetch,
   protokoll,
   kostenlimit,
   jetzt = () => new Date(),
 }: {
-  /** Der Schlüssel von turned, fest oder bei jedem Aufruf neu gelesen (Ticket 261). null: keiner eingerichtet. */
-  schluessel: string | null | (() => Promise<string | null>);
-  eigenerSchluessel?: (personId: string) => Promise<string | null>;
+  schluessel: (personId: string) => Promise<string | null>;
   fetch?: typeof globalThis.fetch;
   protokoll?: Verbrauchsprotokoll;
   kostenlimit?: Kostenlimit;
@@ -161,13 +156,12 @@ export function deepgramErstellen({
   const abrechnung = abrechnungErstellen({ protokoll, kostenlimit, jetzt });
   return {
     umschreiben: async (ton, personId) => {
-      const eigen = eigenerSchluessel ? await eigenerSchluessel(personId) : null;
-      const zugang = eigen ?? (typeof schluessel === "function" ? await schluessel() : schluessel);
+      const zugang = await schluessel(personId);
       if (zugang === null) {
-        throw new KeinDeepgramSchluessel("Kein Deepgram-Schlüssel: weder auf der Seite Modelle noch in DEEPGRAM_API_KEY, und die Person hat keinen eigenen.");
+        throw new KeinDeepgramSchluessel("Kein Deepgram-Schlüssel in den Einstellungen.");
       }
       const antwort = await abrechnung.aufrufen(
-        { personId, eigen: eigen !== null },
+        personId,
         () => anfragen(fetch, zugang, ton),
         (a) => {
           const sekunden = a.metadata?.duration ?? null;

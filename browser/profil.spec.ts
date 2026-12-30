@@ -31,7 +31,7 @@ const PROFIL: Profil = {
   zielWahl: null,
   plan: null,
   nachholen: false,
-  verbrauch: { dollarMonat: 3.9, kwhMonat: 0.84, limitWoche: 5, restWoche: 3.25, bisWoche: new Date(Date.now() + 4.5 * 24 * 60 * 60 * 1000).toISOString() },
+  verbrauch: { dollarMonat: 3.9, dollarWoche: 1.75, kwhMonat: 0.84, limitWoche: 5, restWoche: 3.25, bisWoche: new Date(Date.now() + 4.5 * 24 * 60 * 60 * 1000).toISOString() },
   anlaesse: { letztesThema: null, pruefung: null, sicherstesThema: null },
 };
 

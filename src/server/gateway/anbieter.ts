@@ -29,18 +29,13 @@ export const SCHLUESSEL_VARIABLE = {
 export const STANDARD_MODELL = { anthropic: "claude-opus-5-5" } as const satisfies Partial<Record<Anbieter, string>>;
 
 /**
- * Für den Anbieter ist kein Schlüssel eingerichtet, weder in der Umgebung noch auf der Seite "Modelle" (Ticket 70). Der
- * Server startet trotzdem. Jeder Modellaufruf im Modus "Modell von turned" scheitert mit diesem Fehler, bevor etwas an
- * einen Anbieter geht, und die Person sieht "Kein Schlüssel eingerichtet".
+ * Die Person hat Turny mit nichts verbunden (Ticket 70). Jeder Modellaufruf scheitert mit diesem Fehler, bevor etwas an einen
+ * Anbieter geht, und die Person sieht "Kein Schlüssel eingerichtet".
  */
 export class KeinSchluessel extends Error {
   override name = "KeinSchluessel";
-  constructor(
-    readonly anbieter: Anbieter,
-    readonly modell: string,
-    readonly variable: string,
-  ) {
-    super(`Kein Schlüssel eingerichtet für ${anbieter} (${variable} fehlt). Trag ihn auf der Seite "Modelle" ein oder setze ${variable} in der Umgebung.`);
+  constructor() {
+    super("Turny ist mit keinem Anbieter verbunden. Das geht in den Einstellungen.");
   }
 }
 

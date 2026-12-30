@@ -3,7 +3,7 @@ import { verbrauchLesen } from "../src/server/gateway";
 import { suchergebnisSchema } from "../src/shared/schemas";
 import { cohereAttrappe, type CohereAttrappe } from "./cohere-attrappe";
 import { pdfBauen } from "./pdf";
-import { hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
+import { idAus, hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
 
 // Ticket 158: Embeddings und Reranker von Cohere zählen zum Kostenlimit der Person (01-architektur.md, "Kostenlimit").
 // Preise: Embed 5 Fast 0.08 Dollar, Rerank 5 Fast 0.02 Dollar je Million Eingabe-Tokens (Vercel AI Gateway und
@@ -15,10 +15,8 @@ afterEach(async () => {
   await u.schliessen();
 });
 
-async function personVon(cookie: string): Promise<string> {
-  const sitzung = await u.auth.api.getSession({ headers: new Headers({ cookie }) });
-  if (!sitzung) throw new Error("Keine Sitzung");
-  return sitzung.user.id;
+function personVon(cookie: string): string {
+  return idAus(cookie);
 }
 
 async function suchen(cookie: string, anfrage: string) {
@@ -38,17 +36,17 @@ describe("Kosten von Cohere", () => {
 
     await suchen(cookie, "Herzschwäche");
 
-    const vonCohere = (await verbrauchLesen(u.db, await personVon(cookie))).filter((v) => v.anbieter === "cohere");
+    const vonCohere = (await verbrauchLesen(u.db, personVon(cookie))).filter((v) => v.anbieter === "cohere");
     expect(vonCohere).toEqual([
-      expect.objectContaining({ modell: "embed-v5.0-fast", zweck: "einbetten", eingabeTokens: 2000, kostenDollar: 0.00016, modus: "turned" }),
-      expect.objectContaining({ modell: "embed-v5.0-fast", zweck: "suche", eingabeTokens: 1000, kostenDollar: 0.00008, modus: "turned" }),
-      expect.objectContaining({ modell: "rerank-v5.0-fast", zweck: "suche", eingabeTokens: 2000, kostenDollar: 0.00004, modus: "turned" }),
+      expect.objectContaining({ modell: "embed-v5.0-fast", zweck: "einbetten", eingabeTokens: 2000, kostenDollar: 0.00016, modus: "eigenerSchluessel" }),
+      expect.objectContaining({ modell: "embed-v5.0-fast", zweck: "suche", eingabeTokens: 1000, kostenDollar: 0.00008, modus: "eigenerSchluessel" }),
+      expect.objectContaining({ modell: "rerank-v5.0-fast", zweck: "suche", eingabeTokens: 2000, kostenDollar: 0.00004, modus: "eigenerSchluessel" }),
     ]);
   });
 
   test("bei erreichtem Limit geht kein Aufruf an Cohere, die Suche findet nach Wortlaut", async () => {
     cohere = cohereAttrappe();
-    u = await umgebungErstellen([], undefined, { cohere, startwert: 0 });
+    u = await umgebungErstellen([], undefined, { cohere, wochenlimit: 0 });
     const cookie = await personAnmelden(u, "nils");
     expect((await hochladen(u, cookie, await themaAnlegen(u, cookie), SKRIPT)).status).toBe(201);
 
@@ -58,10 +56,10 @@ describe("Kosten von Cohere", () => {
     expect(treffer.map((t) => t.seite)).toEqual([1]);
   });
 
-  // Ticket 332: Mit eigenem Cohere-Schlüssel laufen Upload und Suche darüber und zählen nicht zum Kostenlimit.
-  test("mit eigenem Schlüssel gehen die Aufrufe über ihn, im Modus eigenerSchluessel und trotz erreichtem Limit", async () => {
+  // Ticket 332: Mit eigenem Cohere-Schlüssel laufen Upload und Suche darüber.
+  test("mit eigenem Schlüssel gehen die Aufrufe über ihn, im Modus eigenerSchluessel", async () => {
     cohere = cohereAttrappe();
-    u = await umgebungErstellen([], undefined, { cohere, startwert: 0 });
+    u = await umgebungErstellen([], undefined, { cohere });
     const cookie = await personAnmelden(u, "ida");
     const gespeichert = await u.anfrage("/api/dienstschluessel/cohere", { cookie, methode: "PUT", body: { schluessel: "co-eigen-1234" } });
     expect(gespeichert.status).toBe(200);
@@ -71,7 +69,7 @@ describe("Kosten von Cohere", () => {
 
     // Prüfaufruf beim Speichern, Einbetten beim Upload, Einbetten und Rerank bei der Suche.
     expect(cohere.anfragen.map((a) => a.schluessel)).toEqual(["co-eigen-1234", "co-eigen-1234", "co-eigen-1234", "co-eigen-1234"]);
-    const vonCohere = (await verbrauchLesen(u.db, await personVon(cookie))).filter((v) => v.anbieter === "cohere");
+    const vonCohere = (await verbrauchLesen(u.db, personVon(cookie))).filter((v) => v.anbieter === "cohere");
     expect(vonCohere.map((v) => v.modus)).toEqual(["eigenerSchluessel", "eigenerSchluessel", "eigenerSchluessel"]);
   });
 });

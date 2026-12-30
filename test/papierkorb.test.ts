@@ -7,7 +7,7 @@ import { aufraeumenStarten, papierkorbAufraeumen } from "../src/server/papierkor
 import { diagrammSchema, dokumentSchema, notizBildSchema, ordnerSchema, notizKurzSchema, notizSchema, papierkorbEintragSchema, skizzeKurzSchema } from "../src/shared/schemas";
 import { pdfBauen } from "./pdf";
 import { pngBauen } from "./png";
-import { hochladen, personAnmelden, skizzeFormular, umgebungErstellen, type Umgebung } from "./umgebung";
+import { idAus, hochladen, personAnmelden, skizzeFormular, umgebungErstellen, type Umgebung } from "./umgebung";
 
 // Papierkorb (Ticket 99, 02-datenmodell.md Regel "Papierkorb", GLOSSARY): Löschen legt in den Papierkorb. Dort liegt
 // der Eintrag 30 Tage, die Person kann ihn wiederherstellen oder den Papierkorb leeren.
@@ -177,7 +177,7 @@ describe("Nach 30 Tagen löscht das Aufräumen endgültig", () => {
     const id = await notizAnlegen(cookie, "Mit Bild");
     const url = await bildHochladen(cookie, id);
     const bildId = url.split("/").pop() ?? "";
-    const personId = (await u.auth.api.getSession({ headers: new Headers({ cookie }) }))?.user.id ?? "";
+    const personId = idAus(cookie);
     await u.anfrage(`/api/notizen/${id}`, { cookie, methode: "DELETE" });
     const fremd = await notizAnlegen(andere, "Veras");
     await u.anfrage(`/api/notizen/${fremd}`, { cookie: andere, methode: "DELETE" });
@@ -329,7 +329,7 @@ describe("Bilder aus dem Text einer Notiz", () => {
 describe("Turny sieht nichts aus dem Papierkorb", () => {
   test("eine Notiz nennt im Text für Turny weder eine gelöschte Skizze noch eine gelöschte verlinkte Notiz, wiederhergestellt wieder", async () => {
     const cookie = await personAnmelden(u, "xenia");
-    const personId = (await u.auth.api.getSession({ headers: new Headers({ cookie }) }))?.user.id ?? "";
+    const personId = idAus(cookie);
     const skizze = await skizzeAnlegen(cookie, "Nephron");
     const ziel = await notizAnlegen(cookie, "Niere");
     const id = await notizAnlegen(cookie, "Übersicht");
@@ -397,7 +397,7 @@ describe("Dokumente im Papierkorb", () => {
     const cookie = await personAnmelden(u, "zora");
     const alt = await dokumentHochladen(cookie);
     const neu = await dokumentHochladen(cookie);
-    const personId = (await u.auth.api.getSession({ headers: new Headers({ cookie }) }))?.user.id ?? "";
+    const personId = idAus(cookie);
     await u.anfrage(`/api/dokumente/${alt}`, { cookie, methode: "DELETE" });
 
     await papierkorbAufraeumen({ db: u.db, ablage: u.ablage, jetzt: new Date(Date.now() + 29 * TAG) });
@@ -417,7 +417,7 @@ describe("Dokumente im Papierkorb", () => {
     const cookie = await personAnmelden(u, "anke");
     const laeuft = await dokumentHochladen(cookie);
     const fertig = await dokumentHochladen(cookie);
-    const personId = (await u.auth.api.getSession({ headers: new Headers({ cookie }) }))?.user.id ?? "";
+    const personId = idAus(cookie);
     await u.alsVerwaltung(`UPDATE dokument SET status = 'wird_eingelesen' WHERE id = '${laeuft}'`);
 
     expect((await u.anfrage(`/api/dokumente/${laeuft}/abbrechen`, { cookie, body: {} })).status).toBe(204);

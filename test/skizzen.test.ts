@@ -3,8 +3,9 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { alsPerson } from "../src/server/db/client";
 import { skizze } from "../src/server/db/schema";
 import { fehlerSchema, gespraechSchema, notizSchema, papierkorbEintragSchema, sessionSchema, skizzeKurzSchema, skizzeSchema } from "../src/shared/schemas";
+import { MERKMAL_KOPF } from "../src/server/zugang";
 import { pngBauen } from "./png";
-import { personAnmelden, skizzeFormular, umgebungErstellen, URSPRUNG, type Umgebung } from "./umgebung";
+import { idAus, MERKMAL, personAnmelden, skizzeFormular, umgebungErstellen, URSPRUNG, type Umgebung } from "./umgebung";
 
 // Skizzen, Ticket 24. Eine Skizze ist eine Zeichnung aus Excalidraw: die Szene als Vektordaten, damit die Person sie
 // wieder bearbeiten kann, und ein PNG für das Modell. Sie liegt in der Tabelle `skizze`, unabhängig von Versuch und
@@ -133,7 +134,7 @@ describe("Inhalte, Skizzen", () => {
     const id = await anlegen(cookie, "Nephron", { unterSkizzen: true });
     const erstes = await u.anfrage(`/api/skizzen/${id}/bild`, { cookie });
     const marke = erstes.headers.get("etag") ?? "";
-    const nachfragen = () => u.app.request(`${URSPRUNG}/api/skizzen/${id}/bild`, { headers: { cookie, "if-none-match": marke } });
+    const nachfragen = () => u.app.request(`${URSPRUNG}/api/skizzen/${id}/bild`, { headers: { cookie, "if-none-match": marke, [MERKMAL_KOPF]: MERKMAL } });
 
     const unveraendert = await nachfragen();
     const neuesBild = pngBauen(8, 3);
@@ -152,7 +153,7 @@ describe("Inhalte, Skizzen", () => {
     const id = await anlegen(cookie, "Antwort", {});
 
     const geaendert = await u.anfrage(`/api/skizzen/${id}`, { cookie, methode: "PUT", body: skizzeFormular(SZENE, pngBauen(9, 9), "anders") });
-    const umgelegt = alsPerson(u.db, await personId(cookie), (tx) => tx.update(skizze).set({ unterSkizzen: true }).where(eq(skizze.id, id)));
+    const umgelegt = alsPerson(u.db, personId(cookie), (tx) => tx.update(skizze).set({ unterSkizzen: true }).where(eq(skizze.id, id)));
 
     expect(geaendert.status).toBe(404);
     await expect(umgelegt).rejects.toMatchObject({ cause: { code: "42501" } });
@@ -335,7 +336,6 @@ describe("Gespeicherte Skizze zurücknehmen", () => {
 });
 
 /** Die Person zu einem Cookie, für Schreiben direkt in der Datenbank als sie selbst. */
-async function personId(cookie: string) {
-  const sitzung = await u.auth.api.getSession({ headers: new Headers({ cookie }) });
-  return sitzung?.user.id ?? "";
+function personId(cookie: string) {
+  return idAus(cookie);
 }

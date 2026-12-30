@@ -102,6 +102,20 @@ export function waehlbareDokumente(tx: AppDb, themaId: string | null, ids: strin
 }
 
 /**
+ * Ticket 705: Dokument und Stelle je neuem Lernziel, in der Reihenfolge der Eingabe. Leer, wenn die Person das Dokument
+ * inzwischen entfernt hat oder es ihr hier nicht gehört: Das Lernziel zählt trotzdem.
+ */
+export async function herkunftPruefen(
+  tx: AppDb,
+  themaId: string | null,
+  neu: { dokumentId?: string | undefined; fundstelle?: string | undefined }[],
+): Promise<{ dokumentId?: string; fundstelle?: string | null }[]> {
+  const ids = [...new Set(neu.flatMap((l) => l.dokumentId ?? []))];
+  const da = new Set((await waehlbareDokumente(tx, themaId, ids)).map((d) => d.id));
+  return neu.map((l) => (l.dokumentId && da.has(l.dokumentId) ? { dokumentId: l.dokumentId, fundstelle: l.fundstelle || null } : {}));
+}
+
+/**
  * Vergibt der Session `anzahl` neue Nummern für Kürzel und gibt die höchste zurück (Ticket 275). Der Zähler steht in der
  * Session und geht nie zurück: So bekommt ein neues Dokument nie die Nummer eines endgültig gelöschten.
  */

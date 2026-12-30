@@ -1,15 +1,17 @@
 // Das Beispiel "Brotbacken" für die Bilder der Filme (Ticket 579): ein erfundenes Konto mit den drei Beispiel-PDFs, einer
 // laufenden Session, einer abgeschlossenen, Karten, einer Notiz und einem Termin. Kein Modell wird gerufen: Lernziele und
-// Plan liefert der Server zu den Beispiel-PDFs selbst, das Gespräch und die Treffer der Lernsuche stehen hier.
-import { randomBytes, randomUUID } from "node:crypto";
+// Plan liefert der Server zu den Beispiel-PDFs selbst, das Gespräch steht hier.
+import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { z } from "zod";
-import { authErstellen } from "../../src/server/auth";
+import { poolOeffnen } from "../../src/server/db/pool";
 import { verbindungenAbleiten } from "../../src/server/db/rollen";
 import { kontoAnlegen } from "../../src/server/konto";
+import { MERKMAL_KOPF } from "../../src/server/zugang";
 import { AUSZUEGE } from "../../src/shared/probe-pdfs";
-import { dokumentSchema, lernzielListeSchema, lernzielplanSchema, lernzielVorschlagListeSchema, sessionSchema, themenUebersichtSchema, type Gespraech, type LernzielVorschlag, type Lernsuche, type MeinFehler, type Session, type Sprache, type Stand, type WiederholKarte } from "../../src/shared/schemas";
+import { dokumentSchema, lernzielListeSchema, lernzielplanSchema, lernzielVorschlagListeSchema, sessionSchema, themenUebersichtSchema, type Gespraech, type LernzielVorschlag, type MeinFehler, type Session, type Sprache, type Stand, type WiederholKarte } from "../../src/shared/schemas";
 import { uebersetzen } from "../../src/shared/woerterbuch";
+import { PERSON_COOKIE, personCookie } from "../../browser/person";
 import type { BrowserUmgebung } from "../../browser/umgebung";
 
 const TAG = 86_400_000;
@@ -40,11 +42,11 @@ export const TEXTE = {
     karten: [
       [6, "Was bewirkt der Dampf am Anfang?", "Er verzögert die Kruste. So geht der Teig länger auf."],
       [4, "Was passiert mit der Kruste ab etwa 105 °C?", "Sie bräunt. Das ist die Maillard-Reaktion."],
-      [7, "Warum wird Brot an der Luft hart?", "Das Wasser verdunstet aus der Krume."],
+      [4, "Warum wird Brot an der Luft hart?", "Das Wasser verdunstet aus der Krume."],
       [0, "Welche Mikroben gewinnen im Sauerteig?", "Die, welche Glukose und Maltose am besten verwerten."],
       [2, "Woran siehst du, dass ein Sauerteig bereit ist?", "An Blasen, mehr Volumen und einem Geruch nach Essig oder Joghurt."],
     ],
-    wunsch: "etwas Kurzes zum Dampf im Ofen",
+    wunsch: "Dampf im Ofen",
     stichwort: "Kruste \"105 °C\"",
     // Ablauf "Turny liegt falsch" (Ticket 580): Der Bewertungspunkt verwechselt Bräunen und Karamellisieren, siehe S. 3.
     neue: "Lagern und backen",
@@ -83,11 +85,11 @@ export const TEXTE = {
     karten: [
       [6, "What does the steam do at the start?", "It delays the crust. So the dough rises for longer."],
       [4, "What happens to the crust from about 105 °C?", "It browns. This is the Maillard reaction."],
-      [7, "Why does bread go hard in the open?", "The water evaporates from the crumb."],
+      [4, "Why does bread go hard in the open?", "The water evaporates from the crumb."],
       [0, "Which microbes win in a starter?", "The ones that use glucose and maltose best."],
       [2, "How can you tell that a starter is ready?", "By bubbles, more volume and a smell of vinegar or yoghurt."],
     ],
-    wunsch: "something short about steam in the oven",
+    wunsch: "steam in the oven",
     stichwort: "crust \"105 °C\"",
     neue: "Storing and baking",
     hintergrund: "I bake now and then, so far with yeast.",
@@ -124,8 +126,6 @@ export interface Beispiel {
   zuruecksetzen: () => Promise<void>;
   /** Eine neue Session mit den Lernzielen der laufenden. Sie folgt dem jetzigen Plan des Themas. */
   neueSession: () => Promise<Session>;
-  /** Was die Lernsuche der Übersicht zum Wunsch findet, wie Jev es ordnet. */
-  lernsuche: Lernsuche;
   /** Die Lernziele, die Turny zum PDF "Brot backen" vorschlägt. */
   vorschlag: LernzielVorschlag[];
   /** Was unter "Meine Fehler" steht. */
@@ -138,27 +138,22 @@ export type Moment = "frage" | "hinweis" | "nebenfrage" | "nacherzaehlen" | "rue
 export async function beispielAnlegen(umgebung: BrowserUmgebung, sprache: Sprache): Promise<Beispiel> {
   const { adresse } = umgebung;
   const texte = TEXTE[sprache];
-  let cookie = "";
+  const { pool, schliessen } = poolOeffnen(verbindungenAbleiten(umgebung.datenbank, umgebung.geheimnis).auth);
+  const { personId } = await kontoAnlegen(pool, sprache === "de" ? "lea" : "mia");
+  await schliessen();
+  const cookie = personCookie(personId);
   const rufen = async (methode: string, pfad: string, inhalt?: unknown): Promise<unknown> => {
     const antwort = await fetch(adresse + pfad, {
       method: methode,
-      headers: { origin: adresse, "content-type": "application/json", cookie },
+      headers: { origin: adresse, "content-type": "application/json", cookie, [MERKMAL_KOPF]: umgebung.merkmal },
       ...(inhalt === undefined ? {} : { body: JSON.stringify(inhalt) }),
     });
-    const neu = antwort.headers.getSetCookie();
-    if (neu.length > 0) cookie = neu.map((c) => c.split(";")[0]).join("; ");
     const text = await antwort.text();
     if (!antwort.ok) throw new Error(`${methode} ${pfad} gab ${String(antwort.status)}: ${text.slice(0, 500)}`);
     return text === "" ? null : JSON.parse(text);
   };
 
-  const { auth, schliessen } = authErstellen(verbindungenAbleiten(umgebung.datenbank, umgebung.geheimnis).auth, { secret: umgebung.geheimnis, baseURL: adresse, vertrauteUrspruenge: [] });
-  const name = sprache === "de" ? "lea" : "mia";
-  const start = randomBytes(12).toString("base64url");
-  await kontoAnlegen(auth, { benutzername: name, startpasswort: start });
-  await schliessen();
-  await rufen("POST", "/api/auth/sign-in/username", { username: name, password: start });
-  await rufen("POST", "/api/erster-login", { neuesPasswort: randomBytes(12).toString("base64url"), sprache, zustimmungen: { nutzungsbedingungen: true, datenschutz: true } });
+  await rufen("POST", "/api/zustimmungen", { sprache, arten: ["nutzungsbedingungen", "datenschutz"] });
   await rufen("PATCH", "/api/ich", { begruessungGesehen: true });
 
   const themaName = uebersetzen(sprache, "probe.thema");
@@ -211,10 +206,11 @@ export async function beispielAnlegen(umgebung: BrowserUmgebung, sprache: Sprach
     await db.query("UPDATE session SET status = 'abgeschlossen', angelegt_am = now() - interval '4 days', abschliessen_am = now() - interval '4 days', nacherzaehlung_faellig = now() - interval '1 hour' WHERE id = $1", [fertig.id]);
     await db.query("UPDATE session SET angelegt_am = now() - interval '1 day' WHERE id = $1", [laufend.id]);
     await db.query("UPDATE schritt SET status = 'erledigt' WHERE session_id = $1", [fertig.id]);
+    // Alle Karten gehören zur laufenden Session und zu gelernten Lernzielen. So öffnet das Deck der Suche dieselben fünf.
     for (const [n, frage, antwort] of texte.karten) {
       const karte = mitId.parse(await rufen("POST", `${t}/karten/eigene`, { frage, antwort, lernziel: { id: ziel(n) } }));
       const fsrs = { stability: 4, difficulty: 5, scheduled_days: 4, learning_steps: 0, reps: 2, lapses: 0, state: 2, last_review: new Date(Date.now() - 4 * TAG).toISOString() };
-      await db.query("UPDATE karteikarte SET faellig = now() - interval '1 hour', fsrs = $1, gesperrt = false, angelegt_am = now() - interval '9 days', session_id = $2 WHERE id = $3", [fsrs, FERTIG.includes(n) ? fertig.id : laufend.id, karte.id]);
+      await db.query("UPDATE karteikarte SET faellig = now() - interval '1 hour', fsrs = $1, gesperrt = false, angelegt_am = now() - interval '9 days', session_id = $2 WHERE id = $3", [fsrs, laufend.id, karte.id]);
     }
   } finally {
     await db.end();
@@ -304,7 +300,7 @@ export async function beispielAnlegen(umgebung: BrowserUmgebung, sprache: Sprach
 
   return {
     sprache,
-    cookies: cookie.split("; ").map((c) => ({ name: c.slice(0, c.indexOf("=")), value: decodeURIComponent(c.slice(c.indexOf("=") + 1)), url: adresse })),
+    cookies: [{ name: PERSON_COOKIE, value: personId, url: adresse }],
     themaId, themaName, laufend, fertig, gespraech, zuruecksetzen, neueSession,
     fehlerkarte: {
       id: randomUUID(), lernzielId: ziel(6), themaId, thema: themaName, kurznummer: "L7", frage: texte.fehler[0][0], antwort: texte.fehler[0][4], stand: "hinted",
@@ -315,12 +311,5 @@ export async function beispielAnlegen(umgebung: BrowserUmgebung, sprache: Sprach
       id: randomUUID(), art: ursache === null ? ("luecke" as const) : ("fehlvorstellung" as const), status: "offen" as const, frage, antwort, sicherheit, ursache, punkte: [punkt],
       fundstelle: null, themaId, thema: themaName, session: laufend.name, sessionId: laufend.id, kurznummer: `L${String(7 - i)}`, datum: new Date(Date.now() - (i + 1) * TAG).toISOString(), versuche: 1, kannUeben: true, alsKarte: false,
     })),
-    lernsuche: {
-      geordnetVon: "jev",
-      treffer: [
-        { art: "deck", id: laufend.id, name: texte.laufend, thema: themaName, status: "laeuft", karten: 5 },
-        { art: "session", id: laufend.id, name: texte.laufend, thema: themaName, status: "laeuft", karten: 0 },
-      ],
-    },
   };
 }

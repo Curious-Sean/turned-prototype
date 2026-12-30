@@ -15,7 +15,7 @@ import {
   thema,
 } from "./db/schema";
 import { sessionHerausziehen, sessionInsThema, sessionUmziehen, umzugLesen } from "./session-umzug";
-import { insThemaUebergeben, materialGeben, waehlbareDokumente } from "./dokumente/besitz";
+import { insThemaUebergeben, materialGeben, herkunftPruefen, waehlbareDokumente } from "./dokumente/besitz";
 import { idAusPfad, type Angemeldet, eingabeLesen, idPflicht } from "./http";
 import { ordnerPasst } from "./ordner";
 import { sessionInPapierkorbLegen, sessionUmfang } from "./papierkorb";
@@ -266,6 +266,7 @@ export function sessionRouten({ db }: { db: Datenbank }) {
       if (!neu) throw new Error("Session nicht angelegt");
       // Ticket 294, ADR 0011: Ohne Thema gehören die neuen Lernziele der Session, L1 bis Ln, und sind ihre Ziele. Ticket
       // 401: Ihre Grundlagen werden Pfeile im Plan der Session (Ticket 377).
+      const herkunft = await herkunftPruefen(tx, null, e.neueLernziele);
       const angelegt =
         e.neueLernziele.length === 0
           ? []
@@ -281,6 +282,7 @@ export function sessionRouten({ db }: { db: Datenbank }) {
                   erkennbarAn: l.erkennbarAn,
                   ...(l.prioritaet ? { prioritaet: l.prioritaet } : {}),
                   ...(l.aufgabe === undefined ? {} : { aufgabe: l.aufgabe }),
+                  ...herkunft[stelle],
                 })),
               )
               .returning({ id: lernziel.id, nr: lernziel.nr });

@@ -1,25 +1,18 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
-import { MELDEKATEGORIEN, MELDEKONTEXT_FELDER, type Fehlergrund, type Meldekategorie, type Meldekontext, type MeldungEingabe } from "../shared/schemas";
+import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
+import { MELDEKATEGORIEN, type Fehlergrund, type Meldekategorie } from "../shared/schemas";
 import { URHEBER } from "../shared/betreiber";
-import { entwicklungMelden, frischerGrund, meldungLeserLaden, meldungSenden, meldungVorschau, type Ergebnis } from "./api";
-import { letzteAktion } from "./letzteAktion";
+import { entwicklungMelden, frischerGrund } from "./api";
 import { de } from "../shared/woerterbuch/de";
 import { useT } from "./sprache";
-import { SCHAUFENSTER } from "./Einrichten";
 import { Icon } from "./Icon";
 import { DialogHintergrund } from "./DialogHintergrund";
 
-/**
- * Ticket 72: Wo das Fenster aufgeht und worauf sich die Meldung bezieht. Den Wortlaut einer Nachricht oder eines Versuchs
- * kopiert der Server selbst, nur wenn das Häkchen gesetzt ist. Die ID speichert er nicht.
- */
+/** Ticket 72: wo das Fenster aufgeht. */
 export type Meldeanlass =
-  | { ort: "turny"; nachrichtId: string }
-  | { ort: "loesung"; versuchId: string }
-  | { ort: "feedback" }
+  | { ort: "turny" | "loesung" | "feedback" }
   | { ort: "fehler"; fehlertext: string; fehlercode?: string; grund?: Fehlergrund };
 
-// Ohne Anbieter null: Login, Erster Login, Zustimmung nachholen und die Administrator-Seite liegen ausserhalb.
+// Ohne Anbieter null: Login, Erster Login und Zustimmung nachholen liegen ausserhalb.
 const MeldenKontext = createContext<((anlass: Meldeanlass) => void) | null>(null);
 
 /** Öffnet das Feedback-Fenster über der aktuellen Ansicht. */
@@ -33,46 +26,14 @@ export function fehlercodeAus(ergebnis: { status: number; code: string | null })
 }
 
 /**
- * Ticket 333: Herkunft, Wortlaut und ID eines Fehlers für die Meldung. Die Herkunft als lesbarer Text, etwa "OpenRouter
- * meldet:", damit der Administrator sie ohne Wörterbuch versteht.
+ * Das Betriebssystem aus dem Browser. Chromium nennt die Plattform in `userAgentData`, die übrigen Browser nur im
+ * User-Agent. Ein iPad gibt sich als Mac aus und verrät sich nur durch den Touchscreen.
  */
-function grundFuerMeldung(grund: Fehlergrund, t: ReturnType<typeof useT>): Pick<MeldungEingabe, "fehlerherkunft" | "fehlerwortlaut" | "fehlerId" | "modell"> {
-  const details = [grund.modell && t("fehlergrund.modell", { modell: grund.modell }), grund.status !== undefined && t("fehlergrund.status", { status: String(grund.status) })]
-    .filter(Boolean)
-    .join(", ");
-  return {
-    fehlerherkunft: `${herkunftText(grund, t)}${details ? ` (${details})` : ""}`.slice(0, 100),
-    fehlerwortlaut: grund.wortlaut.slice(0, 2000),
-    fehlerId: grund.id.slice(0, 40),
-    // Ticket 357: Anbieter und Name des Modells der gescheiterten Anfrage.
-    ...(grund.modell ? { modell: (grund.quelle ? `${grund.quelle}/${grund.modell}` : grund.modell).slice(0, 200) } : {}),
-  };
-}
-
-/**
- * Ticket 357, entschieden am 22.12.2026 vom Gründer: Betriebssystem und Art des Geräts aus dem Browser, ohne Gerätemodell.
- * Chromium nennt die Plattform in `userAgentData`, die übrigen Browser nur im User-Agent. Ein iPad gibt sich als Mac aus
- * und verrät sich nur durch den Touchscreen.
- */
-export function geraetLesen(ua: string, plattform: string | undefined, beruehrungspunkte: number): { betriebssystem: string; geraet: "handy" | "tablet" | "computer" } {
-  const ipad = /iPad/.test(ua) || (/Macintosh/.test(ua) && beruehrungspunkte > 1);
-  const betriebssystem = ipad
-    ? "iPadOS"
-    : /iPhone|iPod/.test(ua)
-      ? "iOS"
-      : /Android/.test(ua)
-        ? "Android"
-        : /CrOS/.test(ua)
-          ? "ChromeOS"
-          : /Windows/.test(ua)
-            ? "Windows"
-            : /Macintosh|Mac OS X/.test(ua)
-              ? "macOS"
-              : /Linux/.test(ua)
-                ? "Linux"
-                : plattform || "unbekannt";
-  const geraet = ipad || (/Android/.test(ua) && !/Mobile/.test(ua)) || /Tablet/.test(ua) ? "tablet" : /Mobi|iPhone|iPod/.test(ua) ? "handy" : "computer";
-  return { betriebssystem, geraet };
+function betriebssystemLesen(): string {
+  const ua = navigator.userAgent;
+  if (/iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return "iPadOS";
+  const [, name] = ([[/iPhone|iPod/, "iOS"], [/Android/, "Android"], [/CrOS/, "ChromeOS"], [/Windows/, "Windows"], [/Mac OS X/, "macOS"], [/Linux/, "Linux"]] as const).find(([muster]) => muster.test(ua)) ?? [];
+  return name ?? (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform ?? "unbekannt";
 }
 
 /** "OpenRouter meldet:" mit Quelle, sonst der Satz der Herkunft, etwa "Fehler in Turned:". */
@@ -166,13 +127,9 @@ export function MeldenKnopf(props: { fehlertext: string; fehlercode?: string | u
 }
 
 /**
- * Hält das eine Feedback-Fenster für alle Orte. `ansicht`: Name der aktuellen Ansicht, geht beim Feedback und bei
- * Fehlermeldungen als Kontext mit. `bestaetigen` zeigt nach dem Absenden kurz "Danke, gemeldet.".
+ * Hält das eine Feedback-Fenster für alle Orte. `bestaetigen` zeigt nach dem Absenden kurz "Danke, gemeldet.".
  */
 export function MeldenAnbieter(props: {
-  ansicht: string;
-  /** Ticket 316: das offene Thema oder die offene Session, für den Kontext beim Feedback. */
-  bezug?: { themaId?: string; sessionId?: string };
   bestaetigen: (text: string) => void;
   children: ReactNode;
 }) {
@@ -189,8 +146,6 @@ export function MeldenAnbieter(props: {
           // Ein neuer Anlass beginnt mit leerem Fenster.
           key={JSON.stringify(anlass)}
           anlass={anlass}
-          ansicht={props.ansicht}
-          {...(props.bezug ? { bezug: props.bezug } : {})}
           schliessen={() => {
             setAnlass(null);
           }}
@@ -205,28 +160,32 @@ export function MeldenAnbieter(props: {
 }
 
 /**
- * Ticket 663, entschieden am 29.12.2026 vom Gründer: der Text an die Entwicklung von Turned. Nur Technisches und was die
- * Person selbst schreibt, keine Ansicht, kein Thema, keine Session und keine Lerninhalte. Immer Deutsch, wie die Meldungen.
+ * Tickets 663 und 693: der Text an die Entwicklung von Turned. Nur Technisches und was die Person selbst schreibt, keine
+ * Ansicht, kein Thema, keine Session und keine Lerninhalte. Immer Deutsch, wie die Meldungen.
  */
-export function entwicklungstext(e: MeldungEingabe, fassung: string): string {
-  const zeilen: [string, string | undefined][] = [
-    ["Fehler", e.fehlertext],
-    ["Code", e.fehlercode],
-    ["Herkunft", e.fehlerherkunft],
-    ["Wortlaut", e.fehlerwortlaut],
-    ["Fehler-ID", e.fehlerId],
-    ["Modell", e.modell],
-    ["Betriebssystem", e.betriebssystem],
+function entwicklungstext(anlass: Meldeanlass, kategorien: Meldekategorie[], freitext: string, kontext: boolean, t: ReturnType<typeof useT>): string {
+  const { fehlertext, fehlercode, grund } = anlass.ort === "fehler" ? anlass : {};
+  const zeilen: [string, string | false | undefined][] = [
+    ["Fehler", fehlertext],
+    ["Code", fehlercode],
+    ["Herkunft", grund && herkunftText(grund, t)],
+    ["Status", grund?.status !== undefined && String(grund.status)],
+    ["Wortlaut", grund?.wortlaut.slice(0, 2000)],
+    ["Fehler-ID", grund?.id],
+    ["Modell", grund?.modell && [grund.quelle, grund.modell].filter(Boolean).join("/")],
+    ["Betriebssystem", betriebssystemLesen()],
   ];
   return [
-    e.freitext?.trim(),
-    e.kategorien.length > 0 && `Kategorien: ${e.kategorien.map((k) => de[`melden.kategorie.${k}`]).join(", ")}`,
-    ...(e.kontextMitschicken ? zeilen.map(([name, wert]) => wert && `${name}: ${wert}`) : []),
-    `Fassung: ${fassung}`,
+    freitext.trim(),
+    kategorien.length > 0 && `Kategorien: ${kategorien.map((k) => de[`melden.kategorie.${k}`]).join(", ")}`,
+    ...(kontext ? zeilen.map(([name, wert]) => wert && `${name}: ${wert}`) : []),
+    `Fassung: ${APP_FASSUNG}`,
   ]
     .filter(Boolean)
     .join("\n");
 }
+
+const APP_FASSUNG = (import.meta.env.VITE_APP_FASSUNG as string | undefined) ?? "unbekannt";
 
 /** Die vorbereitete E-Mail. Mailprogramme schneiden lange Links ab, der ganze Text geht über "Text kopieren". */
 function mailLink(text: string): string {
@@ -234,95 +193,31 @@ function mailLink(text: string): string {
 }
 
 /**
- * Das Fenster wie im Screenshot des Tickets: Kategorien zum Anklicken, Mehrfachauswahl, Freitext freiwillig, Häkchen
- * "Kontext mitschicken" vorausgewählt mit einer Zeile, was mitgeht, und "Absenden". Absenden ist aktiv, sobald eine
- * Kategorie gewählt oder Text eingegeben ist. Die Seite dahinter bleibt, wie sie ist.
+ * Das Fenster wie im Screenshot des Tickets 72: Kategorien zum Anklicken, Mehrfachauswahl, Freitext freiwillig, Häkchen
+ * "Kontext mitschicken" vorausgewählt, darunter genau der Text, der an die Entwicklung von Turned geht (Ticket 693).
+ * Absenden ist aktiv, sobald eine Kategorie gewählt oder Text eingegeben ist. Die Seite dahinter bleibt, wie sie ist.
  */
-function Meldefenster(props: {
-  anlass: Meldeanlass;
-  ansicht: string;
-  bezug?: { themaId?: string; sessionId?: string };
-  schliessen: () => void;
-  gesendet: () => void;
-}) {
+function Meldefenster(props: { anlass: Meldeanlass; schliessen: () => void; gesendet: () => void }) {
   const t = useT();
   const { anlass } = props;
   const kategorien: readonly Meldekategorie[] = MELDEKATEGORIEN[anlass.ort];
   const [gewaehlt, setGewaehlt] = useState<Meldekategorie[]>([]);
   const [freitext, setFreitext] = useState("");
   const [kontext, setKontext] = useState(true);
-  // Ticket 357: zweites Häkchen, nicht vorausgewählt. Ohne Häkchen geht die gewählte Datei nicht mit.
-  const [anhaengen, setAnhaengen] = useState(false);
-  const [datei, setDatei] = useState<File | null>(null);
   const [laeuft, setLaeuft] = useState(false);
-  const [fehler, setFehler] = useState<string | null>(null);
-  // Ticket 663: nicht vorausgewählt. Die übrigen Orte handeln von Lerninhalten, das Schaufenster hat keinen Server.
-  const entwicklungMoeglich = !SCHAUFENSTER && (anlass.ort === "fehler" || anlass.ort === "feedback");
-  const [entwicklung, setEntwicklung] = useState(false);
-  /** Die Meldung liegt beim Administrator, aber turned.ch war nicht erreichbar. */
+  /** Der Text, der turned.ch nicht erreichte. */
   const [gescheitert, setGescheitert] = useState<string | null>(null);
   const [kopiert, setKopiert] = useState(false);
   const bereit = gewaehlt.length > 0 || freitext.trim() !== "";
-  // Ticket 316: Uhrzeit und letzte Aktion beim Öffnen, bevor Klicks im Fenster sie überschreiben.
-  const [erhoben] = useState(() => ({
-    zeit: new Date().toLocaleString(),
-    ...(letzteAktion() ? { letzteAktion: letzteAktion() } : {}),
-    appFassung: (import.meta.env.VITE_APP_FASSUNG as string | undefined) ?? "unbekannt",
-    browser: navigator.userAgent.slice(0, 300),
-    fensterbreite: `${String(window.innerWidth)} px`,
-  }));
-  // Ticket 357: an allen Orten.
-  const [geraet] = useState(() => {
-    const plattform = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform;
-    const g = geraetLesen(navigator.userAgent, plattform, navigator.maxTouchPoints);
-    return { betriebssystem: g.betriebssystem.slice(0, 40), geraet: t(`melden.geraet.${g.geraet}`) };
-  });
-  const [leser, setLeser] = useState<string[] | null>(null);
-  useEffect(() => {
-    void meldungLeserLaden().then((ergebnis) => {
-      setLeser(ergebnis.ok ? ergebnis.wert.administratoren : []);
-    });
-  }, []);
-
-  function eingabe(): MeldungEingabe {
-    return {
-      ort: anlass.ort,
-      kategorien: gewaehlt,
-      freitext,
-      kontextMitschicken: kontext,
-      ...geraet,
-      ...(anlass.ort === "turny" ? { nachrichtId: anlass.nachrichtId } : {}),
-      ...(anlass.ort === "loesung" ? { versuchId: anlass.versuchId } : {}),
-      ...(anlass.ort === "feedback" || anlass.ort === "fehler" ? { ansicht: props.ansicht } : {}),
-      ...(anlass.ort === "feedback" ? (props.bezug ?? {}) : {}),
-      ...(anlass.ort === "fehler"
-        ? {
-            fehlertext: anlass.fehlertext,
-            ...(anlass.fehlercode ? { fehlercode: anlass.fehlercode } : {}),
-            ...(anlass.grund ? grundFuerMeldung(anlass.grund, t) : {}),
-            ...erhoben,
-          }
-        : {}),
-    };
-  }
-
-  async function anEntwicklung(text: string) {
-    setLaeuft(true);
-    const code = anlass.ort === "fehler" ? (anlass.fehlercode ?? "") : "";
-    const ergebnis = await entwicklungMelden({ text, fassung: erhoben.appFassung.slice(0, 40), code: code.slice(0, 100) });
-    setLaeuft(false);
-    if (ergebnis.ok) props.gesendet();
-    else setGescheitert(text);
-  }
+  const text = entwicklungstext(anlass, gewaehlt, freitext, kontext, t);
 
   async function absenden() {
     setLaeuft(true);
-    setFehler(null);
-    const ergebnis: Ergebnis<null> = await meldungSenden(eingabe(), anhaengen ? datei : null);
+    const code = anlass.ort === "fehler" && kontext ? (anlass.fehlercode ?? "") : "";
+    const ergebnis = await entwicklungMelden({ text, fassung: APP_FASSUNG.slice(0, 40), code: code.slice(0, 100) });
     setLaeuft(false);
-    if (ergebnis.ok && entwicklung) await anEntwicklung(entwicklungstext(eingabe(), erhoben.appFassung));
-    else if (ergebnis.ok) props.gesendet();
-    else setFehler(ergebnis.code === "datei_zu_gross" || ergebnis.code === "format_unbekannt" ? t(`melden.anhang.${ergebnis.code}`) : t("fehler.allgemein"));
+    if (ergebnis.ok) props.gesendet();
+    else setGescheitert(text);
   }
 
   if (gescheitert !== null) {
@@ -338,7 +233,7 @@ function Meldefenster(props: {
           <p role="alert">{t("melden.entwicklung.gescheitert_hilfe", { adresse: URHEBER.kontakt })}</p>
           <pre className="meldefenster-text">{gescheitert}</pre>
           <div className="planung-knoepfe">
-            <button type="button" className="haupt" disabled={laeuft} onClick={() => void anEntwicklung(gescheitert)}>
+            <button type="button" className="haupt" disabled={laeuft} onClick={() => void absenden()}>
               {t("melden.entwicklung.nochmal")}
             </button>
             <button
@@ -368,6 +263,8 @@ function Meldefenster(props: {
             <Icon name="close" groesse={18} />
           </button>
         </div>
+        {/* Ticket 710, gewünscht am 30.12.2026 vom Gründer: zuerst, an wen die Meldung geht. */}
+        <p>{t(`melden.an.${anlass.ort}`)}</p>
         {kategorien.length > 0 && (
           <div className="meldefenster-frage">
             <strong>{t("melden.frage")}</strong>
@@ -411,103 +308,15 @@ function Meldefenster(props: {
           />
           <span>
             {t("melden.kontext")}
-            <span className="leise klein haken-hilfe">{t(`melden.kontext.${anlass.ort}`)}</span>
+            <span className="leise klein haken-hilfe">{t("melden.kontext.hilfe")}</span>
           </span>
         </label>
-        {kontext && <WasMitgeht eingabe={eingabe} />}
-        <label className="haken klein">
-          <input
-            type="checkbox"
-            checked={anhaengen}
-            onChange={(e) => {
-              setAnhaengen(e.target.checked);
-            }}
-          />
-          <span>
-            {t("melden.anhang")}
-            <span className="leise klein haken-hilfe">{t("melden.anhang.hilfe")}</span>
-          </span>
-        </label>
-        {anhaengen && (
-          <label className="dateiwahl">
-            {datei ? datei.name : t("melden.anhang.waehlen")}
-            <input
-              type="file"
-              accept=".pdf,.txt,.vtt,.srt,.md,.png,.jpg,.jpeg,.gif,.webp,.svg,image/*"
-              onChange={(e) => {
-                setDatei(e.target.files?.[0] ?? null);
-              }}
-            />
-          </label>
-        )}
-        {leser && (
-          <p className="leise klein">
-            {leser.length === 0
-              ? t("melden.leser_keiner")
-              : t(leser.length === 1 ? "melden.leser_eins" : "melden.leser_mehr", { namen: leser.join(", ") })}
-          </p>
-        )}
-        {entwicklungMoeglich && (
-          <label className="haken klein">
-            <input
-              type="checkbox"
-              checked={entwicklung}
-              onChange={(e) => {
-                setEntwicklung(e.target.checked);
-              }}
-            />
-            <span>
-              {t("melden.entwicklung")}
-              <span className="leise klein haken-hilfe">{t("melden.entwicklung.hilfe", { adresse: URHEBER.kontakt })}</span>
-            </span>
-          </label>
-        )}
-        {entwicklung && <pre className="meldefenster-text">{entwicklungstext(eingabe(), erhoben.appFassung)}</pre>}
-        {fehler && (
-          <p className="fehler" role="alert">
-            {fehler}
-          </p>
-        )}
-        <button type="button" className="haupt" disabled={!bereit || laeuft || (anhaengen && !datei)} onClick={() => void absenden()}>
+        <p className="leise klein">{t("melden.entwicklung", { adresse: URHEBER.kontakt })}</p>
+        <pre className="meldefenster-text">{text}</pre>
+        <button type="button" className="haupt" disabled={!bereit || laeuft} onClick={() => void absenden()}>
           {t("melden.absenden")}
         </button>
       </div>
     </DialogHintergrund>
-  );
-}
-
-/**
- * Ticket 316, entschieden am 21.12.2026 vom Gründer: "Ansehen, was mitgeht" klappt den echten Kontext auf, den der Server
- * mit dem Häkchen speichern würde. Er wird erst beim Aufklappen geladen und speichert nichts.
- */
-function WasMitgeht(props: { eingabe: () => MeldungEingabe }) {
-  const t = useT();
-  const [kontext, setKontext] = useState<Meldekontext | null | undefined>(undefined);
-  return (
-    <details
-      className="meldefenster-mitgeht klein"
-      onToggle={(e) => {
-        if (!e.currentTarget.open || kontext !== undefined) return;
-        void meldungVorschau({ ...props.eingabe(), kontextMitschicken: true }).then((ergebnis) => {
-          setKontext(ergebnis.ok ? ergebnis.wert.kontext : null);
-        });
-      }}
-    >
-      <summary>{t("melden.ansehen")}</summary>
-      {kontext === undefined ? (
-        <p className="leise">{t("melden.ansehen_laedt")}</p>
-      ) : !kontext || MELDEKONTEXT_FELDER.every((f) => kontext[f] === undefined) ? (
-        <p className="leise">{t("melden.ansehen_leer")}</p>
-      ) : (
-        <dl className="meldungen-kontext">
-          {MELDEKONTEXT_FELDER.filter((f) => kontext[f] !== undefined).map((f) => (
-            <div key={f}>
-              <dt>{t(`meldungen.feld.${f}`)}</dt>
-              <dd>{kontext[f]}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
-    </details>
   );
 }

@@ -447,7 +447,7 @@ async function frageVorAnzeige(pruefer: Pruefer, antwort: string, grundlage: Pru
   return { ...geprueft, maengel: [...maengel, ...fremde] };
 }
 
-/** Dasselbe für eine Aufgabe. Jev sieht je Etappe Information und Frage: Dort stehen die Zahlen, die der Fall vorgibt. */
+/** Dasselbe für eine Aufgabe. Der Entscheider sieht je Etappe Information und Frage: Dort stehen die Zahlen, die der Fall vorgibt. */
 async function aufgabeVorAnzeige(pruefer: Pruefer, antwort: string, grundlage: Pruefgrundlage, wer: Pruefort): Promise<AufgabePruefung> {
   const geprueft = aufgabePruefen(aufgabeLesen(antwort), { ...grundlage, antwort });
   const etappen = geprueft.etappen.map((e) => ({ frage: `${e.information}\n${e.frage}`, punkte: e.punkte.map((p) => p.wortlaut) }));
@@ -697,14 +697,14 @@ const OHNE_HINWEIS =
   'Prüfung: Deiner Antwort fehlte der Hinweis im Tag <hinweis>. Schreib sie neu, mit genau einem Hinweis in seinem Tag mit Kategorie, etwa <hinweis kategorie="eingrenzen">.';
 
 /**
- * Ticket 109: die Zeile in <sitzung> für den zweiten Anlauf, wenn Jev urteilte, dass Turnys Schleifenantwort die Lösung
+ * Ticket 109: die Zeile in <sitzung> für den zweiten Anlauf, wenn der Entscheider urteilte, dass Turnys Schleifenantwort die Lösung
  * verrät. Die Regel steht in Turnys Anweisung unter "Abschreibtest".
  */
 const VERRATEN =
   "Prüfung: Deine Antwort nannte den Inhalt eines offenen Bewertungspunkts. Schreib sie neu nach dem Abschreibtest: Jeder Satz sagt, wo etwas fehlt, und die Person findet selbst, was dort hingehört.";
 
 /**
- * Ticket 531, entschieden am 26.12.2026 vom Gründer: Jev prüft nach der Originalregel, auch wenn die Person den
+ * Ticket 531, entschieden am 26.12.2026 vom Gründer: Der Entscheider prüft nach der Originalregel, auch wenn die Person den
  * Abschreibtest oder die Eigenen Anweisungen geändert hat. Der zweite Anlauf bekommt dann das Original mit.
  */
 function verratenZeile({ abschreibtest, eigene }: Anweisungen): string {
@@ -792,7 +792,7 @@ function mitEtappe(sprache: Lage["sprache"], text: string, naechste: NaechsteEta
 /**
  * Ticket 85: Hält eine Etappe als Versuch der Art `aufgabe` fest. Bei Etappe 1 legt der Code die Aufgabe an: eine neue
  * ID und alle Etappen mit geprüften Punkten an diesem Versuch. Jede weitere Etappe nimmt ihre Punkte von dort. Der
- * Versuch hält die Information mit der Frage fest, so bewertet Jev die Antwort im Zusammenhang der Etappe.
+ * Versuch hält die Information mit der Frage fest, so bewertet das Lehrmodell die Antwort im Zusammenhang der Etappe.
  */
 async function etappeFesthalten(
   tx: AppDb,
@@ -1839,12 +1839,6 @@ export function schrittRouten({
     abbruch: AbortSignal,
   ) => {
     if (!zuBewerten) return null;
-    // Ticket 20: In der Schleife urteilt Jev parallel zur Bewertung, ob die Antwort Fortschritt brachte. Ohne sein
-    // Urteil leitet der Code den Fortschritt aus den Punkten ab.
-    const fortschritt =
-      zuBewerten.art === "schleife" && entscheider.fortschrittBeurteilen
-        ? entscheider.fortschrittBeurteilen({ personId, sessionId, frage: zuBewerten.frage, offen: zuBewerten.punkte, antwort: text })
-        : Promise.resolve(null);
     const bewertung = await antwortBewerten(gateway, {
       personId,
       sessionId,
@@ -1859,21 +1853,19 @@ export function schrittRouten({
       ...(zuBewerten.art === "schleife" ? { schleife: { vorherVorhanden: zuBewerten.vorherVorhanden } } : {}),
       ...(zuBewerten.mc ? { mc: zuBewerten.mc } : {}),
       abbruch,
-    }, entscheider).catch((fehler: unknown) => {
+    }).catch((fehler: unknown) => {
       if (!(fehler instanceof FormFehler)) throw fehler;
       console.warn("Antwort ohne Bewertung, das Urteil hatte zweimal nicht die verlangte Form:", fehler.message);
       return null;
     });
     if (!bewertung) return null;
-    // Ticket 121: Ob die Antwort ein eigener Versuch war, sagt Jevs Urteil über den Fortschritt, sonst die Einordnung.
-    const urteil = await fortschritt;
-    const eigenerVersuch = urteil?.eigenerVersuch ?? einordnung?.eigenerVersuch ?? null;
+    // Ticket 121: Ob die Antwort ein eigener Versuch war, sagt die Einordnung.
+    const eigenerVersuch = einordnung?.eigenerVersuch ?? null;
     const { festgehalten, versucheDanach, abfrageDanach } = await alsPerson(db, personId, async (tx) => ({
       festgehalten: await bewertungFesthalten(
         tx,
         { id: zuBewerten.id, lernzielId: zuBewerten.lernzielId, kette: zuBewerten.kette, sicherheit },
         bewertung,
-        urteil?.fortschritt ?? null,
         eigenerVersuch,
       ),
       versucheDanach: await versucheIn(tx, sessionId),
@@ -1945,7 +1937,7 @@ export function schrittRouten({
         if (modellwissen.length > 0) console.warn(MODELLWISSEN_GEZEIGT);
         // Ticket 89: Fehlt in der Schleife der Hinweis-Tag, fordert der Code die Antwort einmal neu an. Fehlt er wieder,
         // gilt der Text als Hinweis mit Ersatz-Kategorie. Ticket 109: Auf demselben Weg, im selben zweiten Anlauf, wenn
-        // Jev urteilt, dass die Antwort die Lösung verrät. Verrät auch der zweite Anlauf sie, erscheint er, und der Turn
+        // der Entscheider urteilt, dass die Antwort die Lösung verrät. Verrät auch der zweite Anlauf sie, erscheint er, und der Turn
         // zählt als "gesagt" statt als Hinweis.
         const verratPruefen = (a: string): Promise<Verratsurteil | null> =>
           art === "schleife" && zuBewerten && nach && entscheider.verratPruefen

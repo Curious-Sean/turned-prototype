@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "vitest";
 import { verbrauchLesen } from "../src/server/gateway";
-import { dienstschluesselSchema, fehlerSchema, profilSchema, umschriftSchema } from "../src/shared/schemas";
-import { personAnmelden, umgebungErstellen, type Umgebung } from "./umgebung";
+import { dienstschluesselSchema, fehlerSchema, umschriftSchema } from "../src/shared/schemas";
+import { idAus, personAnmelden, umgebungErstellen, type Umgebung } from "./umgebung";
 import { zipLesen } from "./zip";
 
 // Ticket 203: Die Umschrift des Mikrofons läuft über Deepgram, mit dem Schlüssel von turned oder einem eigenen der Person
@@ -58,12 +58,12 @@ function umschreiben(cookie: string): Promise<Response> {
   return u.anfrage("/api/umschrift", { cookie, body: formular });
 }
 
-async function personId(cookie: string): Promise<string> {
-  return (await u.auth.api.getSession({ headers: new Headers({ cookie }) }))?.user.id ?? "";
+function personId(cookie: string): string {
+  return idAus(cookie);
 }
 
-describe("Umschrift über den Schlüssel von turned", () => {
-  test("die Aufnahme geht an Deepgram, der Text kommt zurück, die Zeile in tokenverbrauch nennt Dauer, Kosten und Modus turned", async () => {
+describe("Umschrift", () => {
+  test("die Aufnahme geht an Deepgram, der Text kommt zurück, die Zeile in tokenverbrauch nennt Dauer, Kosten und Modus", async () => {
     const api = deepgramAttrappe({ sekunden: 90 });
     u = await umgebungErstellen([], undefined, { deepgram: api.fetch });
     const cookie = await personAnmelden(u, "mia");
@@ -74,24 +74,24 @@ describe("Umschrift über den Schlüssel von turned", () => {
     expect(umschriftSchema.parse(await antwort.json())).toEqual({ text: TEXT });
     expect(api.anfragen).toHaveLength(1);
     const [anfrage] = api.anfragen;
-    expect(anfrage?.schluessel).toBe("dg-turned");
+    expect(anfrage?.schluessel).toBe("dg-test");
     expect(anfrage?.typ).toBe("audio/wav");
     expect(anfrage?.laenge).toBe(WAV.byteLength);
     // Deepgram nutzt die Aufnahme nicht zum Trainieren (Model Improvement Program).
     expect(anfrage?.url.searchParams.get("mip_opt_out")).toBe("true");
     expect(u.api.anfragen).toHaveLength(0);
-    const zeilen = await verbrauchLesen(u.db, await personId(cookie));
+    const zeilen = await verbrauchLesen(u.db, personId(cookie));
     expect(zeilen).toHaveLength(1);
-    expect(zeilen[0]).toMatchObject({ anbieter: "deepgram", zweck: "umschrift", modus: "turned", tonSekunden: 90, eingabeTokens: null });
+    expect(zeilen[0]).toMatchObject({ anbieter: "deepgram", zweck: "umschrift", modus: "eigenerSchluessel", tonSekunden: 90, eingabeTokens: null });
     // 1.5 Minuten zu 0.0052 Dollar pro Minute, Nova-3 Multilingual laut deepgram.com/pricing.
     expect(zeilen[0]?.kostenDollar).toBeCloseTo(0.0078, 10);
   });
 });
 
-describe("ohne DEEPGRAM_API_KEY", () => {
+describe("ohne Schlüssel", () => {
   test("zeigt das Mikrofon einen Fehler und nimmt keinen anderen Anbieter", async () => {
     const api = deepgramAttrappe();
-    u = await umgebungErstellen([], undefined, { deepgram: api.fetch, ohneDeepgramSchluessel: true });
+    u = await umgebungErstellen([], undefined, { deepgram: api.fetch, ohneSchluessel: true });
     const cookie = await personAnmelden(u, "ohne");
 
     const antwort = await umschreiben(cookie);
@@ -131,8 +131,7 @@ describe("eigener Deepgram-Schlüssel", () => {
     expect(api.anfragen[0]?.url.searchParams.get("mip_opt_out")).toBe("true");
     // Eine halbe Sekunde Stille: 44 Bytes Kopf und 16 000 Bytes Abtastwerte.
     expect(api.anfragen[0]?.laenge).toBe(16_044);
-    expect(await verbrauchLesen(u.db, await personId(cookie))).toEqual([]);
-    expect((await stand(cookie)).typesafe).toBeNull();
+    expect(await verbrauchLesen(u.db, personId(cookie))).toEqual([]);
   });
 
   test("lehnt Deepgram den Schlüssel ab, bleibt der alte, und die Person sieht den Grund", async () => {
@@ -150,9 +149,9 @@ describe("eigener Deepgram-Schlüssel", () => {
     expect((await stand(cookie)).deepgram).toEqual({ endung: "1234" });
   });
 
-  test("mit eigenem Schlüssel läuft die Umschrift darüber, auch ohne Schlüssel von turned, und zählt nicht zum Kostenlimit", async () => {
+  test("mit eigenem Schlüssel läuft die Umschrift darüber", async () => {
     const api = deepgramAttrappe({ sekunden: 60 });
-    u = await umgebungErstellen([], undefined, { deepgram: api.fetch, ohneDeepgramSchluessel: true });
+    u = await umgebungErstellen([], undefined, { deepgram: api.fetch, ohneSchluessel: true });
     const cookie = await personAnmelden(u, "tom");
     expect((await speichern(cookie)).status).toBe(200);
 
@@ -161,16 +160,13 @@ describe("eigener Deepgram-Schlüssel", () => {
     expect(antwort.status).toBe(200);
     expect(umschriftSchema.parse(await antwort.json())).toEqual({ text: TEXT });
     expect(api.anfragen.at(-1)?.schluessel).toBe(SCHLUESSEL);
-    const zeilen = await verbrauchLesen(u.db, await personId(cookie));
+    const zeilen = await verbrauchLesen(u.db, personId(cookie));
     expect(zeilen.map((z) => [z.anbieter, z.modus, z.tonSekunden])).toEqual([["deepgram", "eigenerSchluessel", 60]]);
     expect(zeilen[0]?.kostenDollar).toBeCloseTo(0.0052, 10);
-    const v = profilSchema.parse(await (await u.anfrage("/api/profil", { cookie })).json()).verbrauch;
-    expect(v.restWoche).toBe(v.limitWoche);
   });
 
-  test("nach dem Löschen läuft die Umschrift wieder über turned", async () => {
-    const api = deepgramAttrappe();
-    u = await umgebungErstellen([], undefined, { deepgram: api.fetch });
+  test("nach dem Löschen steht kein Schlüssel mehr da", async () => {
+    u = await umgebungErstellen([], undefined, { deepgram: deepgramAttrappe().fetch });
     const cookie = await personAnmelden(u, "ana");
     await speichern(cookie);
 
@@ -178,8 +174,6 @@ describe("eigener Deepgram-Schlüssel", () => {
 
     expect(antwort.status).toBe(200);
     expect(dienstschluesselSchema.parse(await antwort.json()).deepgram).toBeNull();
-    await umschreiben(cookie);
-    expect(api.anfragen.at(-1)?.schluessel).toBe("dg-turned");
   });
 
   test("Daten herunterladen nennt Dienst und Endung, aber nicht den Schlüssel", async () => {
@@ -196,10 +190,10 @@ describe("eigener Deepgram-Schlüssel", () => {
   });
 });
 
-describe("Kostenlimit", () => {
-  test("ist es erreicht, geht über den Schlüssel von turned keine Aufnahme an Deepgram, über den eigenen schon", async () => {
+describe("Wochenlimit", () => {
+  test("ist es erreicht, geht keine Aufnahme an Deepgram", async () => {
     const api = deepgramAttrappe();
-    u = await umgebungErstellen([], undefined, { deepgram: api.fetch, startwert: 0 });
+    u = await umgebungErstellen([], undefined, { deepgram: api.fetch, wochenlimit: 0 });
     const cookie = await personAnmelden(u, "leo");
 
     const ohne = await umschreiben(cookie);
@@ -207,8 +201,6 @@ describe("Kostenlimit", () => {
     expect(ohne.status).toBe(429);
     expect(fehlerSchema.parse(await ohne.json()).code).toBe("kostenlimit_erreicht");
     expect(api.anfragen).toEqual([]);
-    await speichern(cookie);
-    expect((await umschreiben(cookie)).status).toBe(200);
   });
 });
 

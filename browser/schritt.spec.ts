@@ -8,9 +8,9 @@ import {
   type Fundstellenpruefung,
   type Gespraech,
   type PlanSchritt,
-  type Websuche,
+  type Evidenz,
 } from "../src/shared/schemas";
-import { de, expect, test } from "./fixtures";
+import { de, expect, leisteOeffnen, test } from "./fixtures";
 
 // Ticket 13: ein Schritt mit Erklärung. Turny ist im Browser-Test nicht erreichbar: Plan, Gespräch und Turnys Antwort
 // liefern abgefangene Antworten. Das Dokument und den Viewer liefert der echte Server.
@@ -122,6 +122,8 @@ async function sessionStarten(page: Page) {
   await page.getByRole("menuitem", { name: de["kopf.neu.session"] }).click();
   const dialog = page.getByRole("dialog", { name: de["neue_session.titel"] });
   await dialog.getByRole("combobox", { name: de["neue_session.thema"] }).selectOption({ label: "Herzinsuffizienz" });
+  // Ticket 707: Lernziele ohne Dokument wählen keines vor.
+  await dialog.getByRole("button", { name: /skript\.pdf/ }).click();
   await expect(dialog.getByText("1 Lernziele gewählt · 12 min")).toBeVisible();
   await dialog.getByRole("button", { name: de["neue_session.weiter"] }).click();
   await dialog.getByRole("button", { name: de["neue_session.plan_erstellen"] }).click();
@@ -615,7 +617,8 @@ test("die Bewertung steht als Karte unter der Antwort, nach einer richtigen Antw
   for (const k of ["bewertung", "musterantwort", "quelle"] as const) {
     await expect(fenster.getByRole("button", { name: de[`melden.kategorie.${k}`] })).toBeVisible();
   }
-  await expect(fenster.getByText(de["melden.kontext.loesung"])).toBeVisible();
+  await expect(fenster.getByText(de["melden.kontext.hilfe"])).toBeVisible();
+  await expect(fenster.getByText(de["melden.an.loesung"])).toBeVisible();
   await fenster.getByRole("button", { name: de["melden.schliessen"] }).click();
   await expect(fenster).toBeHidden();
   await expect(karte.getByRole("status")).toHaveText(de["bewertung.gemeldet"]);
@@ -882,7 +885,7 @@ test("S3 Nr. 3: die Quellenprüfung kennzeichnet andere Seite und nicht gestütz
 
 // Ticket 22: Modellwissen steht mit der Marke "Modellwissen, ohne Beleg" hinter der Aussage. Ein Widerspruch im Material
 // zeigt beide Fundstellen wie im Mockup, mit dem Vorschlag und dem Knopf "Externe Evidenz suchen".
-test("Modellwissen ist gekennzeichnet, ein Widerspruch zeigt beide Fundstellen, der Knopf öffnet die Websuche mit Vorschlag", async ({
+test("Modellwissen ist gekennzeichnet, ein Widerspruch zeigt beide Fundstellen, der Knopf öffnet die Suche im Web mit Vorschlag", async ({
   person: { page },
 }) => {
   const dokumentId = await themaMitSkript(page);
@@ -916,22 +919,20 @@ test("Modellwissen ist gekennzeichnet, ein Widerspruch zeigt beide Fundstellen, 
     };
     await route.fulfill({ json: gespraech });
   });
-  // Ticket 291: Die Websuche fragt den Suchdienst nur vom Server aus, darum antwortet hier der Browser. Zuerst wie ohne
-  // Schlüssel, dann mit zwei Quellen. Ticket 303: Den Vorschlag für "Was suchst du?" schreibt sonst Turnys Modell.
+  // Ticket 709: Die Suche spielt der Browser nach. Zuerst wie ohne Zugang, dann mit einer Quelle. Ticket 303: Die Frage
+  // zum Widerspruch schreibt sonst Turnys Modell.
   await page.route("**/api/websuche/vorschlag", (route) =>
     route.fulfill({ json: { frage: "Erste Wahl bei Herzinsuffizienz: ACE-Hemmer oder Diuretika?", quellen: ["leitlinien"] } }),
   );
+  let weg: "tavily" | null = null;
+  await page.route("**/api/evidenz", (route) => route.fulfill({ json: { weg } }));
   const gesucht: unknown[] = [];
-  await page.route("**/api/websuche", async (route) => {
+  await page.route("**/api/evidenz/suche", async (route) => {
     gesucht.push(route.request().postDataJSON());
     if (gesucht.length === 1) return route.fulfill({ status: 503, json: { code: "keine_websuche" } });
-    const antwort: Websuche = {
-      dienst: "tavily",
-      anfrage: "ACE inhibitor diuretic first-line heart failure guideline",
-      quellen: [
-        { titel: "ESC Guidelines Heart Failure", url: "https://example.org/esc", auszug: "ACE inhibitors are recommended …" },
-        { titel: "Diuretics in heart failure", url: "https://example.org/diuretics", auszug: "" },
-      ],
+    const antwort: Evidenz = {
+      quellen: [{ titel: "Leitlinie Herzinsuffizienz", url: "https://leitlinie.invalid/hf", auszug: "ACE-Hemmer zuerst.", art: "Leitlinie", jahr: 2023, umfang: "auszug", seiten: null }],
+      bericht: null,
     };
     return route.fulfill({ json: antwort });
   });
@@ -953,14 +954,21 @@ test("Modellwissen ist gekennzeichnet, ein Widerspruch zeigt beide Fundstellen, 
   await expect(page.getByText("skript.pdf · S. 2 / 3 · Fundstellen gelb")).toBeVisible({ timeout: 15_000 });
   await expect(karte.getByRole("button", { name: "skript · S. 3" })).toBeVisible();
 
-  // Ticket 303: Der Knopf öffnet "Externe Evidenz suchen" mit Turnys Vorschlag, gesucht wird erst mit "Suchen".
-  await karte.getByRole("button", { name: de["schritt.externe_evidenz"] }).click();
-  const fenster = page.getByRole("region", { name: de["schritt.externe_evidenz"] });
+  // Ticket 709: Ohne Zugang fehlt der Knopf. Turned fragt neu, wenn "Einstellungen" schliesst.
+  const suchen = karte.getByRole("button", { name: de["schritt.externe_evidenz"] });
+  await expect(suchen).toHaveCount(0);
+  weg = "tavily";
+  await (await leisteOeffnen(page)).getByRole("button", { name: de["einstellungen.titel"] }).click();
+  await page.getByRole("dialog", { name: de["einstellungen.titel"] }).getByRole("button", { name: de["einstellungen.schliessen"] }).click();
+  // Der Knopf öffnet den Reiter "Aus dem Web" mit der Frage zum Widerspruch, gesucht wird erst mit "Suchen".
+  await suchen.click();
+  const fenster = page.getByRole("dialog", { name: de["upload.titel"] });
   await expect(fenster.getByText("Schau in der aktuellen Leitlinie nach.", { exact: false })).toBeVisible();
-  await expect(fenster.getByLabel(de["evidenz.frage"])).toHaveValue("Erste Wahl bei Herzinsuffizienz: ACE-Hemmer oder Diuretika?");
+  await expect(fenster.getByRole("textbox", { name: de["evidenz.auftrag"] })).toHaveValue("Erste Wahl bei Herzinsuffizienz: ACE-Hemmer oder Diuretika?");
   await expect(fenster.getByRole("button", { name: de["evidenz.quelle.leitlinien"] })).toHaveAttribute("aria-pressed", "true");
   // Ticket 305: Ohne Websites für Leitlinien sagt das Fenster, dass diese Art nicht filtert, und führt zu den Einstellungen.
   await expect(fenster.getByText(de["evidenz.leitlinien_ohne"])).toBeVisible();
+  if (process.env.TURNED_BILDER) await page.screenshot({ path: `${process.env.TURNED_BILDER}/709-session-widerspruch.png` });
   await fenster.getByRole("button", { name: de["evidenz.leitlinien_eintragen"] }).click();
   const einstellungen = page.getByRole("dialog", { name: de["einstellungen.titel"] });
   await expect(einstellungen.getByRole("heading", { name: de["einstellungen.bereich_lernen"], exact: true })).toBeVisible();
@@ -971,19 +979,36 @@ test("Modellwissen ist gekennzeichnet, ein Widerspruch zeigt beide Fundstellen, 
   await expect(fenster.getByRole("alert")).toHaveText(de["websuche.keine"]);
   await fenster.getByRole("button", { name: de["evidenz.quelle.pubmed"] }).click();
   await fenster.getByRole("button", { name: de["evidenz.suchen"] }).click();
-  const funde = page.getByRole("region", { name: de["evidenz.gefunden"] });
-  const link = funde.getByRole("link", { name: "ESC Guidelines Heart Failure" });
-  await expect(link).toHaveAttribute("href", "https://example.org/esc");
-  await expect(link).toHaveAttribute("target", "_blank");
-  await expect(funde.getByRole("button", { name: new RegExp(de["evidenz.hinzufuegen"]) })).toHaveCount(2);
-  await expect(funde.getByText("Tavily", { exact: false })).toBeVisible();
+  await fenster.getByRole("button", { name: `${de["evidenz.hinzufuegen"]}: Leitlinie Herzinsuffizienz` }).click();
+  await expect(fenster.getByText(de["evidenz.alle_drin"])).toBeVisible();
   expect(gesucht[1]).toEqual({
-    frage: "Erste Wahl bei Herzinsuffizienz: ACE-Hemmer oder Diuretika?",
+    auftrag: "Erste Wahl bei Herzinsuffizienz: ACE-Hemmer oder Diuretika?",
     quellen: ["leitlinien", "pubmed"],
     andere: "",
     sessionId: expect.any(String),
   });
-  await page.screenshot({ path: test.info().outputPath("websuche-quellen.png") });
+  if (process.env.TURNED_BILDER) await page.screenshot({ path: `${process.env.TURNED_BILDER}/709-session-hinzugefuegt.png` });
+  await fenster.getByRole("button", { name: de["evidenz.fertig"] }).click();
+  // Zurück bei der Karte, der Fund ist im Kontext der Session.
+  await expect(karte).toBeVisible();
+  const sessionId = (gesucht[1] as { sessionId: string }).sessionId;
+  await expect.poll(async () => await (await page.request.get(`/api/sessions/${sessionId}/kontext`)).text()).toContain("Leitlinie Herzinsuffizienz");
+
+  // Schliesst das Fenster während der Suche, führt die Kopfleiste zurück in diese Session.
+  let weiter = () => {};
+  await page.route("**/api/evidenz/suche", async (route) => {
+    await new Promise<void>((los) => (weiter = los));
+    await route.fallback();
+  });
+  await suchen.click();
+  await fenster.getByRole("button", { name: de["evidenz.suchen"] }).click();
+  await expect(fenster.getByText(de["evidenz.sucht"])).toBeVisible();
+  await fenster.getByRole("button", { name: de["evidenz.fertig"] }).click();
+  await page.locator("button.hintergrundarbeit").click();
+  await page.getByRole("dialog", { name: de["hintergrund.arbeit.titel"] }).getByRole("button", { name: de["schritt.externe_evidenz"] }).click();
+  await expect(fenster.getByText(de["evidenz.sucht"])).toBeVisible();
+  weiter();
+  await expect(fenster.getByRole("link", { name: "Leitlinie Herzinsuffizienz" })).toBeVisible();
 });
 
 // Ticket 23: Die Person überspringt die offene Frage mit Gründen, Mehrfachauswahl wie im Mockup. Danach steht im
@@ -1715,7 +1740,7 @@ test("das Fähnchen an Turnys Nachricht öffnet das Feedback-Fenster, Absenden e
   const dokumentId = await themaMitSkript(page);
   await turnyAbfangen(page, dokumentId);
   const gesendet: unknown[] = [];
-  await page.route("**/api/meldungen", async (route) => {
+  await page.route("**/api/meldungen/entwicklung", async (route) => {
     gesendet.push(route.request().postDataJSON());
     await route.fulfill({ status: 204 });
   });
@@ -1727,13 +1752,14 @@ test("das Fähnchen an Turnys Nachricht öffnet das Feedback-Fenster, Absenden e
   const gespraech = page.getByRole("region", { name: de["schritt.gespraech"] });
   await expect(gespraech.getByText("ACE-Hemmer senken die Nachlast.", { exact: false }).first()).toBeVisible();
 
-  await gespraech.getByRole("button", { name: de["melden.fahne"], exact: true }).first().click();
+  await gespraech.getByRole("button", { name: de["melden.fahne_titel"], exact: true }).first().click();
 
   const fenster = page.getByRole("dialog", { name: de["melden.titel.turny"] });
   const absenden = fenster.getByRole("button", { name: de["melden.absenden"] });
   await expect(absenden).toBeDisabled();
   await expect(fenster.getByRole("checkbox", { name: de["melden.kontext"] })).toBeChecked();
-  await expect(fenster.getByText(de["melden.kontext.turny"])).toBeVisible();
+  await expect(fenster.getByText(de["melden.kontext.hilfe"])).toBeVisible();
+  await expect(fenster.getByText(de["melden.an.turny"])).toBeVisible();
   await fenster.getByRole("button", { name: de["melden.kategorie.frage_unklar"] }).click();
   await fenster.getByRole("button", { name: de["melden.kategorie.zu_schwer"] }).click();
   await expect(absenden).toBeEnabled();
@@ -1743,7 +1769,7 @@ test("das Fähnchen an Turnys Nachricht öffnet das Feedback-Fenster, Absenden e
   await expect(page.getByRole("status").filter({ hasText: de["melden.danke"] })).toBeVisible();
   await expect(gespraech).toBeVisible();
   expect(gesendet).toEqual([
-    expect.objectContaining({ ort: "turny", kategorien: ["frage_unklar", "zu_schwer"], kontextMitschicken: true }),
+    expect.objectContaining({ text: expect.stringContaining(`Kategorien: ${de["melden.kategorie.frage_unklar"]}, ${de["melden.kategorie.zu_schwer"]}`) }),
   ]);
 });
 

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { aenderungMelden } from "./aenderungen";
 import { vorgaengeLaden, vorgangsstandLesen, vorgangVergessen, type Ergebnis } from "./api";
 import type { Schluessel } from "../shared/woerterbuch";
 import type { z } from "zod";
@@ -29,7 +30,15 @@ const NACHFRAGE_MS = 1500;
 export interface Arbeit {
   weg: string;
   stand: "laeuft" | "fertig" | "fehler";
+  /** Nur beim Hochladen: wie viele Dateien schon oben sind. */
+  zahl?: Hochladezahl;
 }
+export interface Hochladezahl {
+  n: number;
+  von: number;
+}
+/** Ticket 704: Fortschritt je Upload, unter dem Weg "/hochladen/<nr>/<themaId>", ohne Thema mit leerem Ende. */
+const zahlen = new Map<string, Hochladezahl>();
 /** Was ohne Fenster zu Ende ging, bis die Person es öffnet oder ausblendet. */
 const beendet = new Map<string, "fertig" | "fehler">();
 /** Vorgänge von vor dem Neuladen, wie der Server sie nennt. */
@@ -44,8 +53,18 @@ const hoerer = new Set<() => void>();
 function neuZeigen() {
   const alle = new Map<string, Arbeit["stand"]>([...fern, ...beendet]);
   for (const weg of laufend.keys()) alle.set(weg, "laeuft");
-  sichtbar = [...alle].filter(([weg]) => !fenster.has(weg)).map(([weg, stand]) => ({ weg, stand }));
+  sichtbar = [...alle].filter(([weg]) => !fenster.has(weg)).map(([weg, stand]) => {
+    const zahl = zahlen.get(weg);
+    return zahl ? { weg, stand, zahl } : { weg, stand };
+  });
   for (const h of hoerer) h();
+  // Ticket 710, gewünscht am 30.12.2026 vom Gründer: Neuladen und Schliessen bräche das Hochladen ohne Hinweis ab.
+  if ([...laufend.keys()].some(istHochladen)) window.addEventListener("beforeunload", vorVerlassenFragen);
+  else window.removeEventListener("beforeunload", vorVerlassenFragen);
+}
+/** Der Browser fragt mit eigenem Wortlaut nach, die Desktop-App in `haupt.ts`. */
+function vorVerlassenFragen(ereignis: Event) {
+  ereignis.preventDefault();
 }
 function fensterAuf(weg: string): () => void {
   fenster.set(weg, (fenster.get(weg) ?? 0) + 1);
@@ -71,11 +90,42 @@ export function useHintergrundarbeit(): Arbeit[] {
   );
 }
 
-/** Nur Vorschläge für Lernziele lassen sich abbrechen. Karten und Plan speichert der Server selbst. */
 export const istVorschlag = (weg: string) => weg.endsWith("/lernziele/vorschlag");
 
-/** Bricht einen Vorschlag ab, hier und auf dem Server. */
+export const istHochladen = (weg: string) => weg.startsWith("/hochladen/");
+
+/** Ticket 709: die Suche nach externer Evidenz. Es läuft höchstens eine, darum hat sie einen festen Weg. */
+export const EVIDENZ_WEG = "/evidenz/suche";
+
+/** Abbrechen lassen sich Vorschläge für Lernziele, Hochladen und die Suche im Web. Karten und Plan speichert der Server selbst. */
+export const istAbbrechbar = (weg: string) => istVorschlag(weg) || istHochladen(weg) || weg === EVIDENZ_WEG;
+
+/** Läuft der Vorgang, oder wartet sein Ergebnis auf ein Fenster? */
+export const liegtOderLaeuft = (weg: string) => laufend.has(weg) || liegen.has(weg) || fern.has(weg);
+
+/** Wohin die Funde kommen: ins Thema, ohne Thema unter "Nicht zugeordnet". Mit `sessionId` danach auch in diese Session. */
+export interface Evidenzort {
+  themaId: string | null;
+  sessionId?: string;
+}
+let letzterAuftrag: { auftrag: string; ort: Evidenzort } | null = null;
+/** Der Auftrag der letzten Suche und wo die Person sie begann. null nach dem Neuladen der Seite. */
+export const evidenzauftrag = () => letzterAuftrag;
+export function evidenzauftragMerken(auftrag: NonNullable<typeof letzterAuftrag>): void {
+  letzterAuftrag = auftrag;
+}
+
+/** Bricht ab, was `istAbbrechbar`, hier und auf dem Server. */
 export function vorgangAbbrechen(weg: string): void {
+  if (istHochladen(weg)) {
+    // Der Browser lädt selbst hoch. Der Abbruch trifft auch die laufende Datei (Ticket 707).
+    const l = laufend.get(weg);
+    laufend.delete(weg);
+    zahlen.delete(weg);
+    l?.abbruch.abort();
+    neuZeigen();
+    return;
+  }
   const l = laufend.get(weg);
   laufend.delete(weg);
   fern.delete(weg);
@@ -89,10 +139,11 @@ export function vorgangAbbrechen(weg: string): void {
   neuZeigen();
 }
 
-/** Nimmt einen beendeten Vorgang aus der Anzeige. Fertige Vorschläge bleiben für das nächste Öffnen liegen. */
+/** Nimmt einen beendeten Vorgang aus der Anzeige. Fertige Vorschläge und Funde bleiben für das nächste Öffnen liegen. */
 export function arbeitAusblenden({ weg, stand }: Arbeit): void {
-  const behalten = istVorschlag(weg) && stand === "fertig";
+  const behalten = (istVorschlag(weg) || weg === EVIDENZ_WEG) && stand === "fertig";
   if (!behalten) liegen.delete(weg);
+  zahlen.delete(weg);
   if (fern.delete(weg) && !behalten) void vorgangVergessen(weg);
   beendet.delete(weg);
   neuZeigen();
@@ -131,6 +182,8 @@ export function hintergrundMelder(melden: Melder): () => void {
     liegen.clear();
     beendet.clear();
     fern.clear();
+    zahlen.clear();
+    letzterAuftrag = null;
     neuZeigen();
   };
 }
@@ -288,4 +341,80 @@ export function useImHintergrund<T>(weg: string | null, schema: z.ZodType<T>, an
   }, [weg]);
 
   return { laeuft, starten, abbrechen };
+}
+
+/** Ergebnis einer Datei, deren Hochladen die Person abgebrochen hat. */
+export const ABGEBROCHEN: Ergebnis<never> = { ok: false, status: 0, code: null };
+
+let uploadNr = 0;
+
+/**
+ * Ticket 704, gewünscht am 30.12.2026 vom Gründer: lädt Dateien nacheinander hoch und zeigt, wie weit es ist. Schliesst
+ * die Person das Fenster, läuft es weiter und steht in der Kopfleiste. `zahl` ist null, solange nichts läuft.
+ */
+export function useHochladen() {
+  const [lauf, setLauf] = useState<{ weg: string; zahl: Hochladezahl } | null>(null);
+  const fensterZu = useRef<(() => void) | null>(null);
+  const fensterSchliessen = useCallback(() => {
+    fensterZu.current?.();
+    fensterZu.current = null;
+  }, []);
+  useEffect(() => fensterSchliessen, [fensterSchliessen]);
+
+  /** `laden` lädt die Datei an der Stelle `i` hoch. Gibt je Datei ein Ergebnis zurück, nach einem Abbruch `ABGEBROCHEN`. */
+  async function starten<T>(themaId: string | null, von: number, laden: (i: number, signal: AbortSignal) => Promise<Ergebnis<T>>): Promise<Ergebnis<T>[]> {
+    const weg = `/hochladen/${String(++uploadNr)}/${themaId ?? ""}`;
+    const eintrag: Laufend = { zuschauer: null, abbruch: new AbortController() };
+    laufend.set(weg, eintrag);
+    fensterZu.current = fensterAuf(weg);
+    // Der Eintrag fehlt nach einem Abbruch und nach dem Abmelden. Der Rest ginge sonst ins nächste Konto.
+    const gilt = () => laufend.get(weg) === eintrag;
+    const ergebnisse: Ergebnis<T>[] = [];
+    const zeigen = () => {
+      const zahl = { n: ergebnisse.filter((e) => e.ok).length, von };
+      if (gilt()) zahlen.set(weg, zahl);
+      setLauf({ weg, zahl });
+      neuZeigen();
+    };
+    zeigen();
+    for (let i = 0; i < von; i++) {
+      if (!gilt()) {
+        ergebnisse.push(ABGEBROCHEN);
+        continue;
+      }
+      ergebnisse.push(await laden(i, eintrag.abbruch.signal).catch((): Ergebnis<T> => (gilt() ? { ok: false, status: 0, code: null } : ABGEBROCHEN)));
+      zeigen();
+      aenderungMelden("quellen");
+    }
+    if (gilt()) {
+      laufend.delete(weg);
+      if (fenster.has(weg)) zahlen.delete(weg);
+      else beendet.set(weg, ergebnisse.every((e) => e.ok) ? "fertig" : "fehler");
+    }
+    fensterSchliessen();
+    neuZeigen();
+    setLauf(null);
+    return ergebnisse;
+  }
+
+  return {
+    zahl: lauf?.zahl ?? null,
+    starten,
+    abbrechen: () => {
+      if (lauf) vorgangAbbrechen(lauf.weg);
+    },
+  };
+}
+
+/** Lädt gerade jemand Dateien in dieses Thema hoch, mit oder ohne offenes Fenster? */
+export function useLaedtHoch(themaId: string): boolean {
+  return useSyncExternalStore(
+    (h) => {
+      hoerer.add(h);
+      return () => {
+        hoerer.delete(h);
+      };
+    },
+    () => [...laufend.keys()].some((weg) => istHochladen(weg) && weg.endsWith(`/${themaId}`)),
+  );
 }

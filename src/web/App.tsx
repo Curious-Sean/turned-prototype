@@ -1,22 +1,21 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Ich } from "../shared/schemas";
 import { AblaufFenster } from "./Ablaeufe";
-import { abmelden, einstellungenAendern, ichLaden } from "./api";
+import { einstellungenAendern, ichLaden } from "./api";
 import { einstellungenAus } from "./Einstellungen";
 import { Einrichten } from "./Einrichten";
-import { Einladungsseite } from "./Einladung";
-import { ErsterLogin } from "./ErsterLogin";
+import { Linkseite } from "./Einladung";
 import { Ladebild } from "./Ladebild";
-import { Login } from "./Login";
-import { Modellseite } from "./Modellseite";
 import { SpracheAnbieter, useSprache, useT } from "./sprache";
 import { Start } from "./Start";
 import { ZustimmungNachholen } from "./ZustimmungNachholen";
+import { OhneLoginHinweis } from "./OhneLoginHinweis";
+import { browserZuruecksetzen } from "./zuruecksetzen";
 
-type Zustand = { art: "laedt" } | { art: "abgemeldet" } | { art: "angemeldet"; ich: Ich } | { art: "fehler" };
+type Zustand = { art: "laedt" } | { art: "ohneZugang" } | { art: "da"; ich: Ich } | { art: "fehler" };
 
 export function App() {
-  // Ticket 235: Turny tanzt, bis die Seite weiss, wer angemeldet ist.
+  // Ticket 235: Turny tanzt, bis die Seite das Konto kennt.
   const [geladen, setGeladen] = useState(false);
   const fertig = useCallback(() => {
     setGeladen(true);
@@ -33,22 +32,14 @@ function Ansicht(props: { geladen: () => void }) {
   const t = useT();
   const { aendern: spracheAendern } = useSprache();
   const [zustand, setZustand] = useState<Zustand>({ art: "laedt" });
-  /** Ticket 39: Nach dem Bestätigen einer Einladung öffnet die Übersicht gleich die Seite "Streak" mit den Freunden. */
-  const [zuFreunden, setZuFreunden] = useState(false);
-  // Ticket 42: ein angeklickter Link zu einem E-Learning. Wer abgemeldet ist, meldet sich erst an. Die Adresse geht danach
-  // zurück auf "/", der Link steht im Dialog "Link öffnen".
-  const [eLearningLink] = useState(() => (window.location.pathname.startsWith("/e/") ? window.location.href : null));
-
-  // Ticket 678: Die Desktop-App öffnet Turned so nach dem Anlegen des Kontos und nach "Passwort vergessen".
-  const [startpasswort, setStartpasswort] = useState(() => new URLSearchParams(window.location.search).has("startpasswort"));
 
   const neuLaden = useCallback(async () => {
     const ergebnis = await ichLaden();
     if (ergebnis.ok) {
       spracheAendern(ergebnis.wert.sprache);
-      setZustand({ art: "angemeldet", ich: ergebnis.wert });
+      setZustand({ art: "da", ich: ergebnis.wert });
     } else {
-      setZustand(ergebnis.status === 401 ? { art: "abgemeldet" } : { art: "fehler" });
+      setZustand(ergebnis.status === 401 ? { art: "ohneZugang" } : { art: "fehler" });
     }
   }, [spracheAendern]);
 
@@ -66,36 +57,20 @@ function Ansicht(props: { geladen: () => void }) {
       return <p className="mitte leise">{t("app.laedt")}</p>;
     case "fehler":
       return <p className="mitte fehler">{t("fehler.allgemein")}</p>;
-    case "abgemeldet":
-      return <Login startpasswort={startpasswort} angemeldet={() => void neuLaden()} />;
-    case "angemeldet":
-      if (zustand.ich.mussPasswortWechseln) {
-        return (
-          <ErsterLogin
-            offen={zustand.ich.offeneZustimmungen}
-            zurueckgesetztAm={zustand.ich.passwortZurueckgesetztAm}
-            erledigt={() => {
-              setStartpasswort(false);
-              if (startpasswort) window.history.replaceState(null, "", "/");
-              void neuLaden();
-            }}
-          />
-        );
-      }
-      // Neue Textfassung: nur zustimmen, das eigene Passwort bleibt.
+    // Ticket 696: Der Server kennt nur das Fenster der App.
+    case "ohneZugang":
+      return <p className="mitte">{t("app.nur_im_fenster")}</p>;
+    case "da":
+      // Beim ersten Start und nach einer neuen Textfassung.
       if (zustand.ich.offeneZustimmungen.length > 0) {
-        return <ZustimmungNachholen offen={zustand.ich.offeneZustimmungen} erledigt={() => void neuLaden()} />;
+        return <ZustimmungNachholen offen={zustand.ich.offeneZustimmungen} ersterStart={!zustand.ich.begruessungGesehen} erledigt={() => void neuLaden()} />;
       }
-      // Die Seite "Modelle" hat eine eigene Adresse, damit der Server sie allen ausser dem Administrator mit 403 verweigert.
-      if (window.location.pathname === "/admin") return <Modellseite />;
-      // Ticket 39: ein Einladungslink. Wer abgemeldet ist, meldet sich erst an und landet dann hier.
-      if (window.location.pathname.startsWith("/einladung/")) {
+      // Ticket 698: ein Einladungslink oder ein Link zu einem E-Learning.
+      if (/^\/(einladung|e)\//.test(window.location.pathname)) {
         return (
-          <Einladungsseite
-            token={decodeURIComponent(window.location.pathname.slice("/einladung/".length))}
-            fertig={(bestaetigt) => {
+          <Linkseite
+            fertig={() => {
               window.history.replaceState(null, "", "/");
-              setZuFreunden(bestaetigt);
               void neuLaden();
             }}
           />
@@ -104,33 +79,29 @@ function Ansicht(props: { geladen: () => void }) {
       return (
         <>
           <Start
-            benutzername={zustand.ich.benutzername}
             hintergrund={zustand.ich.hintergrund}
-            administrator={zustand.ich.administrator}
-            zuFreunden={zuFreunden}
-            {...(eLearningLink === null ? {} : { eLearningLink })}
             einstellungen={einstellungenAus(zustand.ich)}
             vorlagen={zustand.ich.vorlagen}
-            kontoGeloescht={() => {
-              setZustand({ art: "abgemeldet" });
-            }}
-            abmelden={() => {
-              void abmelden().then(() => {
-                setZustand({ art: "abgemeldet" });
-              });
+            kontoGeloescht={async () => {
+              await browserZuruecksetzen(true);
+              // Neu laden: Turned beginnt wieder mit dem ersten Start.
+              window.location.assign("/");
             }}
           />
           {/* Ticket 41: Turnys Begrüssung, ohne Modell zuerst das Verbinden (Ticket 610), bis die Person sie gesehen oder geschlossen hat. Gespeichert wird auf dem Server. */}
           {!zustand.ich.begruessungGesehen && (
             <Einrichten
-              administrator={zustand.ich.administrator}
-              verwaltungGewaehlt={(anzeigen) => {
-                setZustand({ art: "angemeldet", ich: { ...zustand.ich, verwaltungAnzeigen: anzeigen } });
-                void einstellungenAendern({ verwaltungAnzeigen: anzeigen });
-              }}
               gesehen={() => {
-                setZustand({ art: "angemeldet", ich: { ...zustand.ich, begruessungGesehen: true } });
+                setZustand({ art: "da", ich: { ...zustand.ich, begruessungGesehen: true } });
                 void einstellungenAendern({ begruessungGesehen: true });
+              }}
+            />
+          )}
+          {zustand.ich.umzugHinweis && (
+            <OhneLoginHinweis
+              verstanden={() => {
+                setZustand({ art: "da", ich: { ...zustand.ich, umzugHinweis: false } });
+                void einstellungenAendern({ umzugHinweis: false });
               }}
             />
           )}

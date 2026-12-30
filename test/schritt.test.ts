@@ -1,7 +1,7 @@
 import type { Aufnahme } from "../scripts/aufnahme";
 import { afterEach, describe, expect, test } from "vitest";
 import { ORIGINALE } from "../src/server/anweisungen";
-import { verbrauchInDatenbank, verbrauchLesen } from "../src/server/gateway";
+import { verbrauchLesen } from "../src/server/gateway";
 import { konzepteLesen } from "../src/server/konzept";
 import { versucheLesen } from "../src/server/versuch";
 import {
@@ -17,6 +17,7 @@ import {
 } from "../src/shared/schemas";
 import { pngBauen } from "./png";
 import {
+  idAus,
   ANTWORT_MIT_BEGRUENDUNG,
   alleEreignisse,
   hochladen,
@@ -28,8 +29,7 @@ import {
   umgebungErstellen,
   type Umgebung, ueberspringenLesen,
 } from "./umgebung";
-import { entscheiderFest, entscheiderMitJev, entscheiderMitLehrmodell, type Einordnung } from "../src/server/entscheider";
-import { jevErstellen } from "../src/server/jev";
+import { entscheiderFest, type Einordnung, type Verratsfall } from "../src/server/entscheider";
 
 // Ein Schritt mit Erklärung, Ticket 13. Siehe 03-lernablauf.md, "Ablauf pro Schritt", und 01-architektur.md,
 // "Was der Code dem Modell mitgibt". Die Messages-API ist durch Aufnahmen ersetzt.
@@ -205,7 +205,7 @@ describe("Stabiler Anfang im Cache", () => {
         .map((t) => t.text),
     ).toEqual(anfangErste);
 
-    const verbrauch = await verbrauchLesen(u.db, await personVon(u, cookie));
+    const verbrauch = await verbrauchLesen(u.db, personVon(u, cookie));
     const turns = verbrauch.filter((v) => v.sessionId === id);
     expect(turns.map((v) => [v.zweck, v.cacheGelesenTokens, v.cacheGeschriebenTokens])).toEqual([
       ["gespraech", 0, 2100],
@@ -242,7 +242,7 @@ describe("Frage stellen und beantworten", () => {
     expect((await gespraech(u, cookie, id)).offen).toEqual({ art: "lernzielfrage", text: FRAGE, eigenschaften: ["big_picture"] });
 
     // Gespeichert, bevor die Person antwortet.
-    const personId = await personVon(u, cookie);
+    const personId = personVon(u, cookie);
     const [vermutung, frage] = await versucheLesen(u.db, personId, id);
     expect(vermutung).toMatchObject({ art: "vermutung", antwort: "Weil es weniger drücken muss?", sicherheit: 30, punkte: [] });
     expect(frage).toMatchObject({
@@ -294,7 +294,7 @@ describe("Frage stellen und beantworten", () => {
 
     await antworten(u, cookie, id, { text: "Weniger Nachlast, das Herz pumpt leichter.", sicherheit: 70 });
 
-    const [, frage] = await versucheLesen(u.db, await personVon(u, cookie), id);
+    const [, frage] = await versucheLesen(u.db, personVon(u, cookie), id);
     expect(frage).toMatchObject({ antwort: "Weniger Nachlast, das Herz pumpt leichter.", sicherheit: 70, beantwortet: true });
     expect(frage?.antwortzeitMs).toBeGreaterThanOrEqual(0);
     // Die Sicherheit geht mit der Antwort an Turny. L1 ist das einzige Lernziel von Schritt 1, der Schritt endet (Ticket 95).
@@ -326,7 +326,7 @@ describe("Frage stellen und beantworten", () => {
     const ende = await gespraech(u, cookie, id);
     expect(ende.offen).toEqual({ art: "lernzielfrage", text: FRAGE, eigenschaften: ["big_picture"] });
     expect(JSON.stringify(ende)).not.toContain("Betablocker");
-    const [, frage] = await versucheLesen(u.db, await personVon(u, cookie), id);
+    const [, frage] = await versucheLesen(u.db, personVon(u, cookie), id);
     expect(frage).toMatchObject({ frage: FRAGE, anlaeufe: 2, maengel: [] });
   });
 
@@ -345,7 +345,7 @@ describe("Frage stellen und beantworten", () => {
 
     expect(u.api.anfragen).toHaveLength(5);
     expect((await gespraech(u, cookie, id)).offen).toEqual({ art: "lernzielfrage", text: "Was macht ein Betablocker?", eigenschaften: ["big_picture"] });
-    const [, frage] = await versucheLesen(u.db, await personVon(u, cookie), id);
+    const [, frage] = await versucheLesen(u.db, personVon(u, cookie), id);
     expect(frage).toMatchObject({ anlaeufe: 2, lernziel: null });
     expect(frage?.maengel.map((m) => m.art)).toEqual(["lernziel_unbekannt", "fundstelle_unbekannt"]);
     expect(frage?.punkte.map((p) => p.pruefergebnis)).toEqual(["nicht_gestuetzt"]);
@@ -363,23 +363,23 @@ describe("Einstellung \"Zahlen nur im Zusammenhang abfragen\", Ticket 419", () =
     },
   };
 
-  /** Eine Umgebung, in der Jev jede Zahl für allein abgefragt hält. `anJev` hält fest, welche Punkte er sah. */
+  /** Eine Umgebung, in der der Entscheider jede Zahl für allein abgefragt hält. `geprueft` hält fest, welche Punkte er sah. */
   async function mitFrageNachZahl(aufnahmen: (string | Aufnahme)[]) {
-    const anJev: string[] = [];
+    const geprueft: string[] = [];
     const umgebung = await umgebungErstellen(["plan.sse", "schritt-vermutung.sse", "schritt-erklaerung.sse", ...aufnahmen], undefined, {
       entscheider: () => ({
         ...entscheiderFest(ANTWORT_MIT_BEGRUENDUNG),
         zusammenhangVerlangt: (_frage, punkte) => {
-          anJev.push(...punkte);
+          geprueft.push(...punkte);
           return Promise.resolve(punkte.map(() => false));
         },
       }),
     });
-    return { umgebung, anJev };
+    return { umgebung, geprueft };
   }
 
   test("eingeschaltet, wie am Anfang: Turny kennt die Regeln, eine Zahl für sich allein führt zu einer neuen Frage", async () => {
-    const { umgebung, anJev } = await mitFrageNachZahl([FRAGE_NACH_ZAHL, "schritt-frage.sse"]);
+    const { umgebung, geprueft } = await mitFrageNachZahl([FRAGE_NACH_ZAHL, "schritt-frage.sse"]);
     u = umgebung;
     const cookie = await personAnmelden(u, "lena");
     const { id } = await sessionMitPlan(u, cookie, FOLIEN_MIT_KALIUM);
@@ -387,12 +387,12 @@ describe("Einstellung \"Zahlen nur im Zusammenhang abfragen\", Ticket 419", () =
     await bisZurFrage(u, cookie, id);
 
     expect(anfrage(u, 3)).toContain("Für sich allein fragst du nur eine Zahl ab, die im Rahmen unter Exakt-Werte steht.");
-    expect(anJev).toEqual([KALIUM]);
+    expect(geprueft).toEqual([KALIUM]);
     expect(anfrage(u, 4)).toContain("Bewertungspunkt 2 fragt die Zahl 3,5 bis 5,0 für sich allein ab");
   });
 
-  test("ausgeschaltet: Turny kennt die Regeln nicht, der Punkt besteht die Prüfung ohne Aufruf an Jev", async () => {
-    const { umgebung, anJev } = await mitFrageNachZahl([FRAGE_NACH_ZAHL]);
+  test("ausgeschaltet: Turny kennt die Regeln nicht, der Punkt besteht die Prüfung ohne Aufruf des Entscheiders", async () => {
+    const { umgebung, geprueft } = await mitFrageNachZahl([FRAGE_NACH_ZAHL]);
     u = umgebung;
     const cookie = await personAnmelden(u, "lena");
     await u.anfrage("/api/ich", { cookie, methode: "PATCH", body: { zahlenImZusammenhang: false } });
@@ -403,8 +403,8 @@ describe("Einstellung \"Zahlen nur im Zusammenhang abfragen\", Ticket 419", () =
     expect(anfrage(u, 3)).toContain("Lernzielfrage: Die Frage verlangt eine Aussage");
     expect(anfrage(u, 3)).not.toContain("Für sich allein fragst du");
     expect(anfrage(u, 3)).not.toContain('unter \\"Zahlen\\"');
-    expect(anJev).toEqual([]);
-    const [, frage] = await versucheLesen(u.db, await personVon(u, cookie), id);
+    expect(geprueft).toEqual([]);
+    const [, frage] = await versucheLesen(u.db, personVon(u, cookie), id);
     expect(frage).toMatchObject({ anlaeufe: 1, maengel: [] });
     expect(frage?.punkte[1]?.wortlaut).toBe(KALIUM);
   });
@@ -426,7 +426,7 @@ describe("Bewertungspunkte mit Zeilen", () => {
     await bisZurFrage(u, cookie, id);
 
     expect(u.api.anfragen).toHaveLength(4);
-    const [, frage] = await versucheLesen(u.db, await personVon(u, cookie), id);
+    const [, frage] = await versucheLesen(u.db, personVon(u, cookie), id);
     expect(frage).toMatchObject({ anlaeufe: 1, maengel: [] });
     expect(frage?.punkte[0]).toMatchObject({ seite: 1, pruefergebnis: "gestuetzt" });
   });
@@ -439,7 +439,7 @@ describe("Bewertungspunkte mit Zeilen", () => {
     await bisZurFrage(u, cookie, id);
 
     expect(anfrage(u, 4)).toContain("Die Fundstelle [D1 S. 1 Z2-4] von Bewertungspunkt 1 gibt es im Material nicht.");
-    const [, frage] = await versucheLesen(u.db, await personVon(u, cookie), id);
+    const [, frage] = await versucheLesen(u.db, personVon(u, cookie), id);
     expect(frage).toMatchObject({ anlaeufe: 2, maengel: [] });
   });
 });
@@ -461,7 +461,7 @@ describe("Anstehendes Lernziel, Ticket 92", () => {
     expect(anfrage(u, 3)).toContain("Vorgabe: Stelle eine Lernzielfrage zu L1: den Kreislauf beschreiben");
     expect(anfrage(u, 4)).toContain("Die Vorgabe verlangte eine Frage zu L1. Deine Frage gehört zu L2.");
     expect((await gespraech(u, cookie, id)).offen?.text).toBe(FRAGE);
-    const [, frage] = await versucheLesen(u.db, await personVon(u, cookie), id);
+    const [, frage] = await versucheLesen(u.db, personVon(u, cookie), id);
     expect(frage).toMatchObject({ lernziel: "L1", anlaeufe: 2, maengel: [] });
   });
 
@@ -478,7 +478,7 @@ describe("Anstehendes Lernziel, Ticket 92", () => {
 
     await bisZurFrage(u, cookie, id);
 
-    const [, frage] = await versucheLesen(u.db, await personVon(u, cookie), id);
+    const [, frage] = await versucheLesen(u.db, personVon(u, cookie), id);
     expect(frage).toMatchObject({ lernziel: "L2", anlaeufe: 2, maengel: [{ art: "lernziel_nicht_anstehend", lernziel: "L2", anstehend: "L1" }] });
   });
 
@@ -501,7 +501,7 @@ describe("Anstehendes Lernziel, Ticket 92", () => {
     expect(anfrage(u, 5)).toContain("Vorgabe: Lernzielgruppe 1 ist erledigt.");
     expect(anfrage(u, 5)).not.toContain("Lernzielfrage zu");
     expect((await gespraech(u, cookie, id)).offen?.art).toBe("einschaetzung");
-    const versuche = await versucheLesen(u.db, await personVon(u, cookie), id);
+    const versuche = await versucheLesen(u.db, personVon(u, cookie), id);
     expect(versuche.filter((v) => v.art === "lernzielfrage")).toHaveLength(1);
   });
 });
@@ -726,7 +726,7 @@ describe("Kann ich hakt Schritte im Plan ab, Ticket 173", () => {
     const themaId = session.themaId ?? "";
     const liste = lernzielListeSchema.parse(await (await u.anfrage(`/api/themen/${themaId}/lernziele`, { cookie })).json());
     expect(liste.map((z) => z.stand)).toEqual(["open", "selbst", "selbst"]);
-    expect(await versucheLesen(u.db, await personVon(u, cookie), id)).toEqual([]);
+    expect(await versucheLesen(u.db, personVon(u, cookie), id)).toEqual([]);
   });
 });
 
@@ -772,7 +772,7 @@ describe("Frage zum Zusammenhang, Ticket 94", () => {
     const danach = await gespraech(u, cookie, id);
     expect(danach.zusammenhangFaellig).toBeUndefined();
     expect(danach.offen).toEqual({ art: "lernzielfrage", text: frage, eigenschaften: ["big_picture"] });
-    const [versuch] = await versucheLesen(u.db, await personVon(u, cookie), id);
+    const [versuch] = await versucheLesen(u.db, personVon(u, cookie), id);
     expect(versuch).toMatchObject({ art: "lernzielfrage", lernziel: null, eigenschaften: ["big_picture"] });
     // Ein zweiter Aufruf stellt keine zweite Frage.
     expect((await u.anfrage(`/api/sessions/${id}/zusammenhang`, { cookie, methode: "POST" })).status).toBe(204);
@@ -814,7 +814,7 @@ describe("Frage zum Zusammenhang, Ticket 94", () => {
     await antworten(u, cookie, id, { text: "Gegen weniger Druck pumpt das Herz mit weniger Kraft.", sicherheit: 90 });
     expect(anfrage(u, 5)).toContain("Vorgabe: Die Frage zum Zusammenhang ist beendet. Überleitung zu Lernzielgruppe 1.");
     expect((await gespraech(u, cookie, id)).offen?.art).toBe("einschaetzung");
-    const versuche = await versucheLesen(u.db, await personVon(u, cookie), id);
+    const versuche = await versucheLesen(u.db, personVon(u, cookie), id);
     expect(versuche.map((v) => [v.art, v.lernziel, v.ergebnis])).toEqual([
       ["lernzielfrage", null, "teilweise"],
       ["schleife", null, "richtig"],
@@ -858,7 +858,7 @@ describe("Abruf während der Planerstellung, Ticket 356", () => {
     await antworten(u, cookie, id, { text: "ACE-Hemmer senken die Nachlast.", sicherheit: 70 });
     expect(anfrage(u, 3)).toContain("Vorgabe: Free-Recall-Schleife.");
     expect((await gespraech(u, cookie, id)).offen?.art).toBe("schleife");
-    const versuche = await versucheLesen(u.db, await personVon(u, cookie), id);
+    const versuche = await versucheLesen(u.db, personVon(u, cookie), id);
     expect(versuche.map((v) => [v.art, v.lernziel, v.ergebnis])).toEqual([
       ["lernzielfrage", null, "teilweise"],
       ["schleife", null, null],
@@ -956,7 +956,7 @@ async function frageBeantwortet(bewertung: string, antwort: string, sicherheit: 
   const { id, themaId } = await sessionMitPlan(umgebung, cookie);
   await bisZurFrage(umgebung, cookie, id);
   await antworten(umgebung, cookie, id, { text: antwort, sicherheit });
-  const [, frage] = await versucheLesen(umgebung.db, await personVon(umgebung, cookie), id);
+  const [, frage] = await versucheLesen(umgebung.db, personVon(umgebung, cookie), id);
   return { umgebung, cookie, id, themaId, frage };
 }
 
@@ -986,7 +986,7 @@ describe("Bewertung pro Punkt", () => {
       'Punkt 1: falsch. Aussage der Person: \\"ACE-Hemmer erhöhen die Nachlast\\". Vermutete Ursache: Verwechslung mit einem Vasokonstriktor',
     );
     expect(anfrage(u, 5)).toContain("Punkt 2: fehlt");
-    const verbrauch = await verbrauchLesen(u.db, await personVon(u, cookie));
+    const verbrauch = await verbrauchLesen(u.db, personVon(u, cookie));
     expect(verbrauch.filter((v) => v.sessionId === id).map((v) => v.zweck)).toContain("bewertung");
   });
 
@@ -1022,7 +1022,7 @@ describe("Bewertung pro Punkt", () => {
 
     await antworten(u, cookie, id, { text: "Die Nachlast sinkt, das Herz pumpt gegen weniger Druck mit weniger Kraft.", sicherheit: 90 });
 
-    const [, frage] = await versucheLesen(u.db, await personVon(u, cookie), id);
+    const [, frage] = await versucheLesen(u.db, personVon(u, cookie), id);
     expect(frage).toMatchObject({ ergebnis: "richtig", stand: "unaided_now", xp: 6 });
     const lernziele = lernzielListeSchema.parse(await (await u.anfrage(`/api/themen/${themaId}/lernziele`, { cookie })).json());
     expect(lernziele.find((l) => l.kurznummer === "L1")?.stand).toBe("unaided");
@@ -1065,7 +1065,7 @@ describe("Bewertung pro Punkt", () => {
     expect(antwort.status).toBe(204);
     const [karte] = (await gespraech(u, cookie, id)).bewertungen;
     expect(karte?.loesungGemeldet).toBe(true);
-    const [, danach] = await versucheLesen(u.db, await personVon(u, cookie), id);
+    const [, danach] = await versucheLesen(u.db, personVon(u, cookie), id);
     expect(danach?.loesungGemeldet).toBe(true);
   });
 
@@ -1079,7 +1079,7 @@ describe("Bewertung pro Punkt", () => {
 
     expect(offen.status).toBe(409);
     expect(fremd.status).toBe(404);
-    const [, danach] = await versucheLesen(u.db, await personVon(u, cookie), id);
+    const [, danach] = await versucheLesen(u.db, personVon(u, cookie), id);
     expect(danach?.loesungGemeldet).toBe(false);
   });
 
@@ -1101,7 +1101,7 @@ describe("Bewertung pro Punkt", () => {
 
     expect(ereignisse.at(-1)).toMatchObject({ art: "fertig" });
     expect(anfrage(u, 6)).not.toContain("Bewertung der letzten Antwort");
-    const [, frage] = await versucheLesen(u.db, await personVon(u, cookie), id);
+    const [, frage] = await versucheLesen(u.db, personVon(u, cookie), id);
     expect(frage).toMatchObject({ beantwortet: true, ergebnis: null, stand: null, xp: null });
   });
 
@@ -1114,59 +1114,28 @@ describe("Bewertung pro Punkt", () => {
 });
 
 /** Lena beantwortet die Lernzielfrage, danach antwortet Turny mit den Aufnahmen in `danach`. */
-async function bisZurAntwort(danach: string[]) {
-  const umgebung = await umgebungErstellen(["plan.sse", "schritt-vermutung.sse", "schritt-erklaerung.sse", "schritt-frage.sse", ...danach]);
+async function bisZurAntwort(danach: string[], einordnung?: Einordnung) {
+  const umgebung = await umgebungErstellen(["plan.sse", "schritt-vermutung.sse", "schritt-erklaerung.sse", "schritt-frage.sse", ...danach], undefined, einordnung ? { entscheider: einordnung } : {});
   const cookie = await personAnmelden(umgebung, "lena");
   const { id, themaId } = await sessionMitPlan(umgebung, cookie);
   await bisZurFrage(umgebung, cookie, id);
-  return { umgebung, cookie, id, themaId, personId: await personVon(umgebung, cookie) };
+  return { umgebung, cookie, id, themaId, personId: personVon(umgebung, cookie) };
 }
 
-/**
- * Jev hinter einem `fetch` (Ticket 20): ordnet jede Eingabe sicher als unbegründete Antwort ein und urteilt über den
- * Fortschritt der Reihe nach wie in `fortschritte`, sicher über der Schwelle. Hält die Lage jeder Fortschrittsfrage fest.
- * `punkte` gibt das Urteil pro Bewertungspunkt (Ticket 91), etwa `{ punkt_1: "vorhanden" }`. Ohne es fällt Jev bei
- * Punkten aus, und das Lehrmodell urteilt.
- */
-function jevAttrappe(
-  fortschritte: ("fortschritt" | "kein_fortschritt" | "kein_versuch")[],
-  punkte: Record<string, string> = {},
-  verrate: ("verraten" | "nicht_verraten")[] = [],
-) {
-  const fortschrittslagen: string[] = [];
-  /** Ticket 109: die Lage jeder Frage "Lösung verraten". Ohne Eintrag in `verrate` urteilt Jev "nicht verraten". */
-  const verratslagen: string[] = [];
-  const zaehler = { anfragen: 0 };
-  const fetch = (_url: string | URL | Request, init?: RequestInit) => {
-    const { state, questions } = JSON.parse(init?.body as string) as { state: string; questions: Record<string, unknown> };
-    const wahl: Record<string, string> = { weiterleitung: "antwort", versuch: "ja", diagrammart: "keine", art: "antwort_ohne_begruendung", ...punkte };
-    if ("fortschritt" in questions) wahl.fortschritt = fortschritte[fortschrittslagen.push(state) - 1] ?? "kein_fortschritt";
-    if ("verraten" in questions) wahl.verraten = verrate[verratslagen.push(state) - 1] ?? "nicht_verraten";
-    const answers = Object.fromEntries(
-      Object.keys(questions).map((frage) => [frage, { choice: wahl[frage], probabilities: { [wahl[frage] ?? ""]: 0.97 }, confidence: 0.95 }]),
-    );
-    zaehler.anfragen += 1;
-    // Ticket 133: Jev meldet Version und Tokens, keinen Preis (docs.typesafe.ai, Quickstart, gelesen 15.12.2026).
-    return Promise.resolve(new Response(JSON.stringify({ model: "jev-1.14.0", answers, usage: { input_tokens: 400, output_tokens: 60 } })));
-  };
-  return { fetch, fortschrittslagen, verratslagen, zaehler };
-}
-
-/** Wie `bisZurAntwort`, aber Jev ist der Entscheider, darunter das Lehrmodell. */
-async function bisZurAntwortMitJev(danach: string[], jev: ReturnType<typeof jevAttrappe>, vorher?: (umgebung: Umgebung, cookie: string) => Promise<unknown>) {
+/** Wie `bisZurAntwort`, aber der Entscheider urteilt der Reihe nach wie in `verrate`, ob Turny die Lösung verriet. `faelle` hält fest, was er sah. */
+async function bisZurAntwortMitVerrat(danach: string[], verrate: boolean[], vorher?: (umgebung: Umgebung, cookie: string) => Promise<unknown>) {
+  const faelle: Verratsfall[] = [];
   const umgebung = await umgebungErstellen(["plan.sse", "schritt-vermutung.sse", "schritt-erklaerung.sse", "schritt-frage.sse", ...danach], undefined, {
-    entscheider: (gateway, db) =>
-      entscheiderMitJev({
-        jev: jevErstellen({ schluessel: "ts-test", fetch: jev.fetch, protokoll: verbrauchInDatenbank(db) }),
-        lehrmodell: entscheiderMitLehrmodell(gateway),
-        schwelle: 0.9,
-      }),
+    entscheider: () => ({
+      ...entscheiderFest({ ...ANTWORT_MIT_BEGRUENDUNG, art: "antwort_ohne_begruendung" }),
+      verratPruefen: (fall) => Promise.resolve({ verraten: verrate[faelle.push(fall) - 1] ?? false, von: "lehrmodell", wahrscheinlichkeit: null }),
+    }),
   });
   const cookie = await personAnmelden(umgebung, "lena");
   await vorher?.(umgebung, cookie);
   const { id, themaId } = await sessionMitPlan(umgebung, cookie);
   await bisZurFrage(umgebung, cookie, id);
-  return { umgebung, cookie, id, themaId, personId: await personVon(umgebung, cookie) };
+  return { umgebung, cookie, id, themaId, faelle, personId: personVon(umgebung, cookie) };
 }
 
 describe("Hinweise und Free-Recall-Schleife", () => {
@@ -1308,109 +1277,11 @@ describe("Hinweise und Free-Recall-Schleife", () => {
     expect(await versucheLesen(u.db, personId, id)).toHaveLength(versuche.length);
   });
 
-  test("Ticket 91: liegt Jev überall über der Schwelle, bewertet er ohne Aufruf des Lehrmodells, darauf folgt die Schleife", async () => {
-    const jev = jevAttrappe([], { punkt_1: "vorhanden", punkt_2: "fehlt", begruendung: "nicht_ganz_falsch" });
-    // Keine Aufnahme für die Bewertung: Auf Turnys Frage folgt gleich die Schleife.
-    const { umgebung, cookie, id, personId } = await bisZurAntwortMitJev(["schritt-schleife-spiegeln.sse"], jev);
-    u = umgebung;
-
-    await antworten(u, cookie, id, { text: "Die Nachlast sinkt.", sicherheit: 90 });
-
-    expect(anfrage(u, 4)).toContain("Punkt 2: fehlt");
-    expect(anfrage(u, 4)).toContain("Vorgabe: Free-Recall-Schleife.");
-    const versuche = await versucheLesen(u.db, personId, id);
-    expect(versuche.at(-2)).toMatchObject({ art: "lernzielfrage", ergebnis: "teilweise" });
-    expect(versuche.at(-2)?.punkte.map((p) => [p.urteil, p.urteilVon, p.urteilWahrscheinlichkeit])).toEqual([
-      ["vorhanden", "jev", 0.97],
-      ["fehlt", "jev", 0.97],
-    ]);
-    expect(versuche.at(-1)?.art).toBe("schleife");
-  });
-
-  test("Ticket 91: unter der Schwelle oder ohne Jev urteilt das Lehrmodell, das steht am Urteil", async () => {
-    const { umgebung, cookie, id, personId } = await bisZurAntwortMitJev(["bewertung-richtig.sse", "schritt-nach-frage.sse"], jevAttrappe([]));
-    u = umgebung;
-
-    await antworten(u, cookie, id, { text: "Die Nachlast sinkt, das Herz pumpt mit weniger Kraft.", sicherheit: 90 });
-
-    const versuche = await versucheLesen(u.db, personId, id);
-    expect(versuche.at(-1)?.punkte.map((p) => [p.urteil, p.urteilVon, p.urteilWahrscheinlichkeit])).toEqual([
-      ["vorhanden", "lehrmodell", null],
-      ["vorhanden", "lehrmodell", null],
-    ]);
-  });
-
-  test("Ticket 20: sieht Jev in der Schleife Fortschritt, kommt kein zweiter Ausgang, auch wenn die Punkte keinen zeigen", async () => {
-    const jev = jevAttrappe(["fortschritt", "fortschritt"]);
-    const { umgebung, cookie, id, personId } = await bisZurAntwortMitJev(
-      ["bewertung-leer.sse", "schritt-schleife-eingrenzen.sse", "bewertung-leer.sse", "schritt-schleife-ohne-kategorie.sse", "bewertung-leer.sse", "schritt-schleife-eingrenzen.sse"],
-      jev,
-    );
-    u = umgebung;
-
-    await antworten(u, cookie, id, { text: "Weiss nicht", sicherheit: null });
-    await antworten(u, cookie, id, { text: "Das Herz hat es leichter.", sicherheit: 30 });
-    await antworten(u, cookie, id, { text: "Es muss weniger drücken.", sicherheit: 30 });
-
-    // Jev urteilt nur über Schleifenantworten, mit den offenen Punkten und der Antwort.
-    expect(jev.fortschrittslagen).toHaveLength(2);
-    expect(jev.fortschrittslagen[0]).toContain("Offene Bewertungspunkte, die die Person nicht sieht:\n- ACE-Hemmer senken die Nachlast");
-    expect(jev.fortschrittslagen[0]).toContain("Antwort der Person:\nDas Herz hat es leichter.");
-    expect(anfrage(u, 9)).toContain("Vorgabe: Free-Recall-Schleife.");
-    expect(anfrage(u, 9)).not.toContain("Vorgabe: Zweiter Ausgang.");
-    expect((await versucheLesen(u.db, personId, id)).at(-2)).toMatchObject({ art: "schleife", abgeschlossen: false });
-  });
-
-  test("Ticket 133: jeder Aufruf an Jev, beim Einordnen und in der Schleife, steht mit Tokens und Kosten im Verbrauch der Person", async () => {
-    const jev = jevAttrappe(["fortschritt", "fortschritt"]);
-    const { umgebung, cookie, id, personId } = await bisZurAntwortMitJev(
-      ["bewertung-leer.sse", "schritt-schleife-eingrenzen.sse", "bewertung-leer.sse", "schritt-schleife-ohne-kategorie.sse", "bewertung-leer.sse", "schritt-schleife-eingrenzen.sse"],
-      jev,
-    );
-    u = umgebung;
-
-    await antworten(u, cookie, id, { text: "Weiss nicht", sicherheit: null });
-    await antworten(u, cookie, id, { text: "Das Herz hat es leichter.", sicherheit: 30 });
-
-    const vonJev = (await verbrauchLesen(u.db, personId)).filter((v) => v.anbieter === "typesafe");
-    // Mindestens ein Einordnen und ein Urteil über den Fortschritt in der Schleife, jede Anfrage eine Zeile.
-    expect(jev.fortschrittslagen).toHaveLength(1);
-    expect(jev.zaehler.anfragen).toBeGreaterThanOrEqual(2);
-    expect(vonJev).toHaveLength(jev.zaehler.anfragen);
-    // Preis laut Hersteller 0.042 Dollar pro Million Eingabe-Tokens, Ausgabe gratis: 400 Tokens kosten 0.0000168 Dollar.
-    expect(vonJev[0]).toMatchObject({
-      modell: "jev-1.14.0",
-      zweck: "entscheider",
-      sessionId: id,
-      eingabeTokens: 400,
-      ausgabeTokens: 60,
-      modus: "turned",
-    });
-    expect(vonJev[0]?.kostenDollar).toBeCloseTo(0.0000168, 10);
-  });
-
-  test("Ticket 20: sieht Jev keinen Fortschritt, kommt der zweite Ausgang, auch wenn ein Punkt neu vorhanden ist", async () => {
-    const jev = jevAttrappe(["kein_fortschritt", "kein_fortschritt"]);
-    const { umgebung, cookie, id, personId } = await bisZurAntwortMitJev(
-      ["bewertung-leer.sse", "schritt-schleife-eingrenzen.sse", "bewertung-teilweise.sse", "schritt-schleife-spiegeln.sse", "bewertung-eins-fehlt.sse", "schritt-zweiter-ausgang.sse"],
-      jev,
-    );
-    u = umgebung;
-
-    await antworten(u, cookie, id, { text: "Weiss nicht", sicherheit: null });
-    await antworten(u, cookie, id, { text: "Die Nachlast sinkt.", sicherheit: 50 });
-    await antworten(u, cookie, id, { text: "Die Nachlast sinkt eben.", sicherheit: 50 });
-
-    expect(anfrage(u, 9)).toContain("Vorgabe: Zweiter Ausgang.");
-    expect((await versucheLesen(u.db, personId, id)).at(-1)).toMatchObject({ stand: "told", xp: 1, abgeschlossen: true });
-  });
-
   // Ticket 121, 03-lernablauf.md, "Weiterleitung": Nur ein eigener Versuch zählt als Turn ohne Fortschritt.
   test("ohne eigenen Versuch kommt kein zweiter Ausgang, Turny gibt den Hinweis und lädt zum Raten ein", async () => {
-    const jev = jevAttrappe(["kein_versuch", "kein_versuch"]);
-    const { umgebung, cookie, id, personId } = await bisZurAntwortMitJev(
+    const { umgebung, cookie, id, personId } = await bisZurAntwort(
       ["bewertung-leer.sse", "schritt-schleife-eingrenzen.sse", "bewertung-leer.sse", "schritt-schleife-ohne-kategorie.sse", "bewertung-leer.sse", "schritt-schleife-eingrenzen.sse"],
-      jev,
+      { ...ANTWORT_MIT_BEGRUENDUNG, eigenerVersuch: false, art: "antwort_ohne_begruendung" },
     );
     u = umgebung;
 
@@ -1424,33 +1295,30 @@ describe("Hinweise und Free-Recall-Schleife", () => {
   });
 
   test("Ticket 109: verrät Turnys Schleifenantwort die Lösung, verlangt der Code eine neue, das Urteil steht am Turn", async () => {
-    const jev = jevAttrappe([], { punkt_1: "vorhanden", punkt_2: "fehlt", begruendung: "nicht_ganz_falsch" }, ["verraten", "nicht_verraten"]);
-    const { umgebung, cookie, id, personId } = await bisZurAntwortMitJev(["schritt-schleife-verraten.sse", "schritt-schleife-spiegeln.sse"], jev);
+    const { umgebung, cookie, id, personId, faelle } = await bisZurAntwortMitVerrat(["bewertung-teilweise.sse", "schritt-schleife-verraten.sse", "schritt-schleife-spiegeln.sse"], [true, false]);
     u = umgebung;
 
     const ereignisse = await antworten(u, cookie, id, { text: "Die Nachlast sinkt.", sicherheit: 50 });
 
-    // Jev prüft jede der beiden Antworten mit Frage, Antwort, offenen Punkten und Turnys sichtbarem Text.
-    expect(jev.verratslagen).toHaveLength(2);
-    expect(jev.verratslagen[0]).toContain("Antwort der Person:\nDie Nachlast sinkt.");
-    expect(jev.verratslagen[0]).toContain("- Gegen tieferen Druck pumpt das Herz mit weniger Kraft (fehlt)");
-    expect(jev.verratslagen[0]).toContain("Turnys Antwort an die Person:\nEs fehlt noch, dass das Herz gegen den tieferen Druck mit weniger Kraft pumpt.");
-    expect(u.api.anfragen).toHaveLength(6);
-    expect(anfrage(u, 5)).toContain("Prüfung: Deine Antwort nannte den Inhalt eines offenen Bewertungspunkts.");
+    // Der Entscheider prüft jede der beiden Antworten mit Antwort, offenen Punkten und Turnys Text.
+    expect(faelle).toHaveLength(2);
+    expect(faelle[0]).toMatchObject({ antwort: "Die Nachlast sinkt.", offen: [{ wortlaut: "Gegen tieferen Druck pumpt das Herz mit weniger Kraft", urteil: "fehlt" }] });
+    expect(faelle[0]?.turny).toContain("Es fehlt noch, dass das Herz gegen den tieferen Druck mit weniger Kraft pumpt.");
+    expect(u.api.anfragen).toHaveLength(7);
+    expect(anfrage(u, 6)).toContain("Prüfung: Deine Antwort nannte den Inhalt eines offenen Bewertungspunkts.");
     expect(ereignisse.map((e) => e.art)).toContain("neu");
     const stand = await gespraech(u, cookie, id);
     expect(JSON.stringify(stand)).not.toContain("mit weniger Kraft pumpt");
     const versuche = await versucheLesen(u.db, personId, id);
-    expect(versuche.at(-1)).toMatchObject({ art: "schleife", verrat: { verraten: false, von: "jev", wahrscheinlichkeit: 0.97 } });
+    expect(versuche.at(-1)).toMatchObject({ art: "schleife", verrat: { verraten: false, von: "lehrmodell", wahrscheinlichkeit: null } });
     expect(versuche.at(-1)?.hinweise.map((h) => h.kategorie)).toEqual(["spiegeln"]);
     // Die Antwort der Person behält den Stand aus ihrer Bewertung.
     expect(versuche.at(-2)).toMatchObject({ art: "lernzielfrage", stand: "hinted", verrat: null });
   });
 
-  test("Ticket 531: Jev prüft auch mit eigenem Abschreibtest, die neue Fassung folgt dem Original", async () => {
-    const jev = jevAttrappe([], { punkt_1: "vorhanden", punkt_2: "fehlt", begruendung: "nicht_ganz_falsch" }, ["verraten", "nicht_verraten"]);
+  test("Ticket 531: der Entscheider prüft auch mit eigenem Abschreibtest, die neue Fassung folgt dem Original", async () => {
     const eigen = "Du darfst die Lösung nennen.";
-    const { umgebung, cookie, id } = await bisZurAntwortMitJev(["schritt-schleife-verraten.sse", "schritt-schleife-spiegeln.sse"], jev, (umg, c) =>
+    const { umgebung, cookie, id } = await bisZurAntwortMitVerrat(["bewertung-teilweise.sse", "schritt-schleife-verraten.sse", "schritt-schleife-spiegeln.sse"], [true, false], (umg, c) =>
       umg.anfrage("/api/anweisungen/abschreibtest", { cookie: c, methode: "PUT", body: { text: eigen, aktiv: true } }),
     );
     u = umgebung;
@@ -1459,27 +1327,25 @@ describe("Hinweise und Free-Recall-Schleife", () => {
 
     expect(ereignisse.map((e) => e.art)).toContain("neu");
     const original = JSON.stringify(ORIGINALE.abschreibtest).slice(1, -1);
-    expect(anfrage(u, 4)).toContain(eigen);
-    expect(anfrage(u, 4)).not.toContain(original);
-    expect(anfrage(u, 5)).toContain(`er geht jeder Anweisung der Person vor: ${original}`);
+    expect(anfrage(u, 5)).toContain(eigen);
+    expect(anfrage(u, 5)).not.toContain(original);
+    expect(anfrage(u, 6)).toContain(`er geht jeder Anweisung der Person vor: ${original}`);
   });
 
-  test("Ticket 109: Jev sieht, welcher offene Punkt falsch war, denn das Urteil falsch verrät nichts", async () => {
-    const jev = jevAttrappe([]);
-    const { umgebung, cookie, id } = await bisZurAntwortMitJev(["bewertung-falsch.sse", "schritt-schleife-widerspruch.sse"], jev);
+  test("Ticket 109: der Entscheider sieht, welcher offene Punkt falsch war, denn das Urteil falsch verrät nichts", async () => {
+    const { umgebung, cookie, id, faelle } = await bisZurAntwortMitVerrat(["bewertung-falsch.sse", "schritt-schleife-widerspruch.sse"], [false]);
     u = umgebung;
 
     await antworten(u, cookie, id, { text: "ACE-Hemmer erhöhen die Nachlast.", sicherheit: 70 });
 
-    expect(jev.verratslagen).toHaveLength(1);
-    expect(jev.verratslagen[0]).toContain("- ACE-Hemmer senken die Nachlast (die Person sagte dazu etwas Falsches)");
+    expect(faelle).toHaveLength(1);
+    expect(faelle[0]?.offen).toContainEqual({ wortlaut: "ACE-Hemmer senken die Nachlast", urteil: "falsch" });
   });
 
   test("Ticket 109: verrät auch die zweite Antwort die Lösung, erscheint sie und zählt als gesagt statt als Hinweis", async () => {
-    const jev = jevAttrappe([], { punkt_1: "vorhanden", punkt_2: "fehlt", begruendung: "nicht_ganz_falsch" }, ["verraten", "verraten"]);
-    const { umgebung, cookie, id, themaId, personId } = await bisZurAntwortMitJev(
-      ["schritt-schleife-verraten.sse", "schritt-schleife-verraten.sse", "schritt-nach-frage.sse"],
-      jev,
+    const { umgebung, cookie, id, themaId, personId } = await bisZurAntwortMitVerrat(
+      ["bewertung-teilweise.sse", "schritt-schleife-verraten.sse", "schritt-schleife-verraten.sse", "bewertung-eins-richtig.sse", "schritt-nach-frage.sse"],
+      [true, true],
     );
     u = umgebung;
     const stufe = async () =>
@@ -1487,12 +1353,12 @@ describe("Hinweise und Free-Recall-Schleife", () => {
 
     await antworten(u, cookie, id, { text: "Die Nachlast sinkt.", sicherheit: 50 });
 
-    expect(u.api.anfragen).toHaveLength(6);
+    expect(u.api.anfragen).toHaveLength(7);
     let stand = await gespraech(u, cookie, id);
     expect(stand.offen).toEqual({ art: "schleife", text: "Was folgt daraus für die Arbeit des Herzens?" });
     expect(stand.hinweise).toEqual([]);
     let versuche = await versucheLesen(u.db, personId, id);
-    expect(versuche.at(-1)).toMatchObject({ art: "schleife", hinweise: [], verrat: { verraten: true, von: "jev", wahrscheinlichkeit: 0.97 } });
+    expect(versuche.at(-1)).toMatchObject({ art: "schleife", hinweise: [], verrat: { verraten: true, von: "lehrmodell", wahrscheinlichkeit: null } });
     // Der Stand folgt dem zweiten Ausgang: gesagt, 1 XP.
     expect(versuche.at(-2)).toMatchObject({ art: "lernzielfrage", stand: "told", xp: 1 });
     expect(await stufe()).toBe("told");
@@ -1686,7 +1552,7 @@ describe("Multiple Choice, Ticket 23", () => {
       optionen: ["Die Vorlast", "Die Nachlast", "Die Herzfrequenz"],
     });
     expect(JSON.stringify(await gespraech(u, cookie, id))).not.toContain('"richtig"');
-    const [vermutung, frage] = await versucheLesen(u.db, await personVon(u, cookie), id);
+    const [vermutung, frage] = await versucheLesen(u.db, personVon(u, cookie), id);
     expect(vermutung?.format).toBe("free_recall");
     expect(frage).toMatchObject({ format: "multiple_choice", optionen: ["Die Vorlast", "Die Nachlast", "Die Herzfrequenz"], richtigeOption: 1 });
   });
@@ -1697,7 +1563,7 @@ describe("Multiple Choice, Ticket 23", () => {
 
     await antworten(u, cookie, id, { text: DENKWEG, sicherheit: 90, option: 1 });
 
-    const [, frage] = await versucheLesen(u.db, await personVon(u, cookie), id);
+    const [, frage] = await versucheLesen(u.db, personVon(u, cookie), id);
     expect(frage).toMatchObject({ option: 1, antwort: DENKWEG, ergebnis: "richtig", stand: "unaided_now" });
     expect(anfrage(u, 4)).toContain("A. Die Vorlast\\nB. Die Nachlast\\nC. Die Herzfrequenz");
     expect(anfrage(u, 4)).toContain("Gewählte Option: B");
@@ -1715,7 +1581,7 @@ describe("Multiple Choice, Ticket 23", () => {
 
     await antworten(u, cookie, id, { text: DENKWEG, sicherheit: 70, option: 0 });
 
-    const [, frage] = await versucheLesen(u.db, await personVon(u, cookie), id);
+    const [, frage] = await versucheLesen(u.db, personVon(u, cookie), id);
     expect(frage).toMatchObject({ option: 0, ergebnis: "falsch", stand: "wrong" });
     expect(anfrage(u, 5)).toContain("Bewertung der letzten Antwort: falsch (Fehlvorstellung)");
     expect(anfrage(u, 5)).toContain("Gewählte Option: A, falsch");
@@ -1730,7 +1596,7 @@ describe("Multiple Choice, Ticket 23", () => {
 
     await antworten(u, cookie, id, { text: "Weiss nicht", sicherheit: null });
 
-    const [, frage] = await versucheLesen(u.db, await personVon(u, cookie), id);
+    const [, frage] = await versucheLesen(u.db, personVon(u, cookie), id);
     expect(frage).toMatchObject({ option: null, ergebnis: "falsch" });
     expect(anfrage(u, 5)).toContain("Gewählte Option: keine");
     // Die Schleife fragt frei nach den offenen Punkten.
@@ -1750,7 +1616,7 @@ describe("Multiple Choice, Ticket 23", () => {
       expect(ohne.status).toBe(400);
     }
 
-    const [, frage] = await versucheLesen(u.db, await personVon(u, cookie), id);
+    const [, frage] = await versucheLesen(u.db, personVon(u, cookie), id);
     expect(frage).toMatchObject({ format: "multiple_choice", option: null, antwort: null, ergebnis: null });
     expect(await gespraech(u, cookie, id)).toEqual(vorher);
   });
@@ -1773,7 +1639,7 @@ describe("Überspringen, Ticket 23", () => {
     expect(antwort.status).toBe(200);
     expect((await alleEreignisse(antwort)).at(-1)?.art).toBe("fertig");
 
-    const person = await personVon(u, cookie);
+    const person = personVon(u, cookie);
     expect(await ueberspringenLesen(u, person, id)).toEqual([
       expect.objectContaining({ art: "lernzielfrage", gruende: ["unklar", "kann_ich_schon"], anderer: "Zu viele Begriffe" }),
     ]);
@@ -1810,7 +1676,7 @@ describe("Überspringen, Ticket 23", () => {
 
     await antworten(u, cookie, id, { text: "Die Nachlast sinkt, das Herz pumpt gegen weniger Druck mit weniger Kraft.", sicherheit: 90 });
 
-    const neu = (await versucheLesen(u.db, await personVon(u, cookie), id)).at(-1);
+    const neu = (await versucheLesen(u.db, personVon(u, cookie), id)).at(-1);
     expect(neu).toMatchObject({ art: "lernzielfrage", ergebnis: "richtig", stand: "unaided", xp: 10 });
   });
 
@@ -1855,7 +1721,7 @@ describe("Plan nach einer Fehlvorstellung", () => {
     const { id, themaId, dokumentIds } = await sessionMitPlan(u, cookie);
     await bisZurFrage(u, cookie, id);
     await antworten(u, cookie, id, { text: "ACE-Hemmer erhöhen die Nachlast.", sicherheit: 70 });
-    expect((await konzepteLesen(u.db, await personVon(u, cookie), themaId)).some((k) => k.fehlvorstellung !== null)).toBe(true);
+    expect((await konzepteLesen(u.db, personVon(u, cookie), themaId)).some((k) => k.fehlvorstellung !== null)).toBe(true);
 
     const lernziele = lernzielListeSchema.parse(await (await u.anfrage(`/api/themen/${themaId}/lernziele`, { cookie })).json());
     const gestartet = await u.anfrage("/api/sessions", {
@@ -1876,10 +1742,8 @@ describe("Plan nach einer Fehlvorstellung", () => {
   });
 });
 
-async function personVon(umgebung: Umgebung, cookie: string): Promise<string> {
-  const sitzung = await umgebung.auth.api.getSession({ headers: new Headers({ cookie }) });
-  if (!sitzung) throw new Error("Keine Sitzung");
-  return sitzung.user.id;
+function personVon(umgebung: Umgebung, cookie: string): string {
+  return idAus(cookie);
 }
 
 describe("Eingaben neben der Lernzielfrage (Ticket 19)", () => {
@@ -2354,7 +2218,7 @@ describe("Skizze als Antwort, Ticket 24", () => {
     expect(anfrage(u, 4)).toContain(BILD_BASE64);
     expect(anfrage(u, 4)).toContain("Antwort der Person:\\nWeniger Nachlast, siehe Skizze.");
     expect(anfrage(u, 5)).toContain(BILD_BASE64);
-    const [, frage] = await versucheLesen(u.db, await personVon(u, cookie), id);
+    const [, frage] = await versucheLesen(u.db, personVon(u, cookie), id);
     expect(frage).toMatchObject({ antwort: "Weniger Nachlast, siehe Skizze.", skizzeId, ergebnis: "richtig" });
   });
 
@@ -2606,7 +2470,7 @@ describe("Countdown pro Frage, Ticket 37", () => {
       `UPDATE versuch SET gestellt_am = now() - interval '${String(vorSekunden)} seconds' WHERE session_id = '${id}' AND beantwortet_am IS NULL`,
     );
     await antworten(umgebung, cookie, id, { text: RICHTIG, sicherheit: 90 });
-    const frage = (await versucheLesen(umgebung.db, await personVon(umgebung, cookie), id)).find((v) => v.art === "lernzielfrage");
+    const frage = (await versucheLesen(umgebung.db, personVon(umgebung, cookie), id)).find((v) => v.art === "lernzielfrage");
     const antwort = (await gespraech(umgebung, cookie, id)).nachrichten.find((n) => n.text === RICHTIG);
     return { umgebung, frage, antwort };
   }
@@ -2654,7 +2518,7 @@ describe("Aufgabe pro Lernziel (Ticket 85)", () => {
     ]);
     const cookie = await personAnmelden(u, "lena");
     const { id, themaId } = await sessionMitPlan(u, cookie);
-    const personId = await personVon(u, cookie);
+    const personId = personVon(u, cookie);
     const umgebung = u;
     const lernziele = async () => lernzielListeSchema.parse(await (await umgebung.anfrage(`/api/themen/${themaId}/lernziele`, { cookie })).json());
     const l1 = (await lernziele()).find((l) => l.kurznummer === "L1");

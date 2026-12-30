@@ -350,14 +350,13 @@ export const BILDER: Bild[] = [
   {
     name: "suche-uebersicht",
     zeigen: async (page, b) => {
-      await page.route("**/api/lernsuche?*", (route) => route.fulfill({ json: b.lernsuche }));
       await uebersicht(page);
       const name = wort(b, "lernsuche.feld");
       const feld = page.getByRole("textbox", { name }).or(page.getByRole("searchbox", { name }));
       await feld.fill(TEXTE[b.sprache].wunsch);
       await feld.press("Enter");
       const treffer = page.locator(".lernsuche");
-      return { feld: feldkasten(feld), treffer, erster: treffer.getByRole("button").first() };
+      return { feld: feldkasten(feld), treffer, deck: treffer.getByRole("button", { name: new RegExp(wort(b, "wiederholen.set_karten").replace("{anzahl}", "\\d+")) }) };
     },
   },
   {
@@ -400,6 +399,9 @@ export const BILDER: Bild[] = [
     name: "nt-material",
     zeigen: async (page, b) => {
       const dialog = await neuesThema(page, b, 2);
+      // Mit den Vorschauen der Seiten ist der Dialog höher als das Bild. Der Film zeigt sein Ende mit Haken und "Weiter".
+      await page.waitForTimeout(3000);
+      await weiterKnopf(dialog, b).scrollIntoViewIfNeeded();
       return { dialog, haken: dialog.locator("label").filter({ has: page.getByRole("checkbox") }).last(), weiter: weiterKnopf(dialog, b) };
     },
   },
@@ -407,6 +409,7 @@ export const BILDER: Bild[] = [
     name: "nt-lernziele",
     zeigen: async (page, b) => {
       const dialog = await neuesThema(page, b, 3);
+      await dialog.getByText(wort(b, "lernziele.warnung_liest_ein").split("{n}")[0] ?? "").waitFor({ state: "hidden" });
       return { dialog, ziele: dialog.locator("ul.lernziele"), eigenes: dialog.locator(".eigenes-ziel"), anlegen: dialog.getByRole("button", { name: wort(b, "neues_thema.anlegen"), exact: true }) };
     },
   },

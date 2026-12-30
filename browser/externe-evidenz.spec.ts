@@ -1,0 +1,154 @@
+import type { Page } from "@playwright/test";
+import type { Evidenz } from "../src/shared/schemas";
+import { de, expect, test } from "./fixtures";
+
+// Ticket 709: "Dokument hinzufügen" mit dem Reiter "Aus dem Web". Die Suche beim Anbieter spielt der Browser nach. Das
+// Hinzufügen läuft über den echten Server, die Adresse gibt es nicht, also kommt nur der Auszug an.
+
+const AUFTRAG = "Schreib einen Überblick zu Vorhofflimmern";
+const FUNDE: Evidenz = {
+  quellen: [
+    { titel: "Leitlinie Vorhofflimmern", url: "https://leitlinie.invalid/vhf", auszug: "Antikoagulation nach Risiko.", art: "Leitlinie", jahr: 2024, umfang: "auszug", seiten: null },
+    { titel: "Rhythmuskontrolle im Vergleich", url: "https://www.studie.invalid/rhythmus", auszug: "Früh behandeln.", art: "Übersichtsarbeit", jahr: 2023, umfang: "ganz", seiten: 12 },
+  ],
+  bericht: {
+    titel: "Überblick zu Vorhofflimmern",
+    text: "# Überblick zu Vorhofflimmern\n\nVorhofflimmern ist die **häufigste** anhaltende Rhythmusstörung [1].\n\n## Quellen\n\n[1] Leitlinie Vorhofflimmern: https://leitlinie.invalid/vhf",
+  },
+};
+const PLUS = new RegExp(`^${de["evidenz.hinzufuegen"]}: `);
+
+/** Ein Zugang kann suchen. Jede Suche wartet, bis der Test sie durchlässt. */
+async function mitZugang(page: Page) {
+  const offen: (() => void)[] = [];
+  const abbrueche: string[] = [];
+  await page.route("**/api/evidenz", (route) => route.fulfill({ json: { weg: "claudeCode" } }));
+  await page.route("**/api/evidenz/suche", async (route) => {
+    await new Promise<void>((weiter) => offen.push(weiter));
+    await route.fulfill({ json: FUNDE }).catch(() => undefined);
+  });
+  await page.route("**/api/vorgaenge?weg=*", async (route) => {
+    if (route.request().method() === "DELETE") abbrueche.push(route.request().url());
+    await route.fallback();
+  });
+  await page.reload();
+  return { offen, abbrueche };
+}
+
+const bild = async (page: Page, name: string) => {
+  if (process.env.TURNED_BILDER) await page.screenshot({ path: `${process.env.TURNED_BILDER}/709-${name}.png` });
+};
+const dokumentHinzufuegen = async (page: Page, name: string) => {
+  await page.getByRole("button", { name: de["start.erstellen"], exact: true }).click();
+  await page.getByRole("menuitem", { name }).click();
+};
+const neu = async (page: Page, was: string) => {
+  await page.getByRole("button", { name: de["kopf.neu"] }).click();
+  await page.getByRole("menuitem", { name: was }).click();
+};
+
+test("Übersicht: ohne Zugang kein Reiter, mit Zugang suchen, schliessen, wieder öffnen, hinzufügen und abbrechen", async ({ person: { page } }) => {
+  const dialog = page.getByRole("dialog", { name: de["upload.titel"] });
+  await dokumentHinzufuegen(page, de["start.erstellen.dokument"]);
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("tab")).toHaveCount(0);
+  await bild(page, "ohne-zugang");
+
+  const { offen, abbrueche } = await mitZugang(page);
+  await dokumentHinzufuegen(page, de["upload.titel"]);
+  await bild(page, "uebersicht-geraet");
+  await dialog.getByRole("tab", { name: de["evidenz.reiter.web"] }).click();
+  const feld = dialog.getByRole("textbox", { name: de["evidenz.auftrag"] });
+  await feld.fill("www.awmf.org/leitlinien");
+  await expect(dialog.getByText(de["evidenz.website_erkannt"])).toBeVisible();
+  await feld.fill(AUFTRAG);
+  await bild(page, "uebersicht-web");
+  await feld.press("Enter");
+  await expect.poll(() => offen.length).toBe(1);
+  await expect(dialog.getByText(de["evidenz.sucht"])).toBeVisible();
+  await bild(page, "uebersicht-sucht");
+
+  // Schliessen bricht nichts ab. Ein neues Fenster zeigt die laufende Suche mit ihrem Auftrag.
+  await dialog.getByRole("button", { name: de["evidenz.fertig"] }).click();
+  await expect(dialog).toBeHidden();
+  const anzeige = page.locator("button.hintergrundarbeit");
+  await anzeige.click();
+  await page.getByRole("dialog", { name: de["hintergrund.arbeit.titel"] }).getByRole("button", { name: de["hintergrund.arbeit.evidenz"] }).click();
+  await expect(dialog.getByText(de["evidenz.sucht"])).toBeVisible();
+  await expect(feld).toHaveValue(AUFTRAG);
+  await dialog.getByRole("button", { name: de["evidenz.fertig"] }).click();
+  offen[0]?.();
+  await expect(page.getByText(de["hintergrund.evidenz_da"])).toBeVisible();
+  await dokumentHinzufuegen(page, de["upload.titel"]);
+
+  const liste = dialog.getByRole("list", { name: de["evidenz.gefunden"] });
+  await expect(liste.getByRole("listitem")).toHaveCount(3);
+  await expect(liste.getByText(de["evidenz.nur_auszug"])).toHaveCount(1);
+  await expect(liste.getByText(de["evidenz.ganzer_text_seiten"].replace("{n}", "12"))).toBeVisible();
+  await expect(liste.getByText(de["evidenz.bericht.von_turny"])).toBeVisible();
+  await expect(liste.getByRole("link", { name: "Leitlinie Vorhofflimmern" })).toHaveAttribute("href", "https://leitlinie.invalid/vhf");
+  await bild(page, "uebersicht-funde");
+  await liste.getByText(de["evidenz.bericht.lesen"]).click();
+  await expect(liste.getByRole("link", { name: "https://leitlinie.invalid/vhf" })).toBeVisible();
+  await bild(page, "uebersicht-bericht");
+  for (const rest of [2, 1, 0]) {
+    await liste.getByRole("button", { name: PLUS }).first().click();
+    await expect(liste.getByRole("listitem")).toHaveCount(rest);
+  }
+  await expect(dialog.getByText(de["evidenz.alle_drin"])).toBeVisible();
+  const abgelegt = (await (await page.request.get("/api/dokumente")).json()) as { dateiname: string }[];
+  expect(abgelegt.map((d) => d.dateiname).sort()).toEqual(["Leitlinie Vorhofflimmern", "Rhythmuskontrolle im Vergleich", "Überblick zu Vorhofflimmern.md"]);
+
+  await dialog.getByRole("button", { name: de["evidenz.suchen"] }).click();
+  await expect.poll(() => offen.length).toBe(2);
+  await dialog.getByRole("button", { name: de["hintergrund.abbrechen"], exact: true }).click();
+  await expect(dialog.getByText(de["evidenz.hilfe"])).toBeVisible();
+  await expect(feld).toHaveValue(AUFTRAG);
+  await expect.poll(() => abbrueche.length).toBe(1);
+  await expect(anzeige).toHaveCount(0);
+});
+
+test("Neues Thema und Neue Session: Funde kommen dorthin, wo ein Upload landet", async ({ person: { page } }) => {
+  const { offen } = await mitZugang(page);
+  await neu(page, de["kopf.neu.thema"]);
+  const thema = page.getByRole("dialog", { name: de["neues_thema.titel"] });
+  await thema.getByRole("textbox", { name: de["neues_thema.name"], exact: true }).fill("Rhythmus");
+  await thema.getByRole("button", { name: de["neues_thema.weiter"] }).click();
+  await thema.getByRole("button", { name: de["neues_thema.weiter"] }).click();
+  await thema.getByRole("tab", { name: de["evidenz.reiter.web"] }).click();
+  await thema.getByRole("textbox", { name: de["evidenz.auftrag"] }).fill(AUFTRAG);
+  await thema.getByRole("button", { name: de["evidenz.suchen"] }).click();
+  await expect.poll(() => offen.length).toBe(1);
+  offen[0]?.();
+  await thema.getByRole("button", { name: `${de["evidenz.hinzufuegen"]}: Leitlinie Vorhofflimmern` }).click();
+  await thema.getByRole("button", { name: `${de["evidenz.hinzufuegen"]}: Überblick zu Vorhofflimmern` }).click();
+  await expect(thema.getByRole("list", { name: de["evidenz.ausgewaehlt"] }).getByRole("listitem")).toHaveCount(2);
+  await bild(page, "neues-thema");
+  // Entfernt steht der Fund wieder in der Liste.
+  await thema.getByRole("button", { name: `${de["evidenz.entfernen"]}: Überblick zu Vorhofflimmern` }).click();
+  await expect(thema.getByRole("button", { name: `${de["evidenz.hinzufuegen"]}: Überblick zu Vorhofflimmern` })).toBeVisible();
+  await thema.getByRole("button", { name: de["neues_thema.weiter"] }).click();
+  await expect(thema.getByRole("button", { name: de["neues_thema.anlegen"] })).toBeVisible();
+  const { themen } = (await (await page.request.get("/api/themen")).json()) as { themen: { id: string }[] };
+  const drin = async () => ((await (await page.request.get(`/api/themen/${themen[0]?.id ?? ""}/dokumente`)).json()) as { dateiname: string }[]).map((d) => d.dateiname);
+  expect(await drin()).toEqual(["Leitlinie Vorhofflimmern"]);
+
+  await page.reload();
+  await neu(page, de["kopf.neu.session"]);
+  const session = page.getByRole("dialog", { name: de["neue_session.titel"] });
+  await session.getByRole("combobox", { name: de["neue_session.thema"] }).selectOption({ label: "Rhythmus" });
+  await session.getByRole("button", { name: de["upload.titel"] }).click();
+  const dialog = page.getByRole("dialog", { name: de["upload.titel"] });
+  await dialog.getByRole("tab", { name: de["evidenz.reiter.web"] }).click();
+  await dialog.getByRole("textbox", { name: de["evidenz.auftrag"] }).fill(AUFTRAG);
+  await dialog.getByRole("button", { name: de["evidenz.suchen"] }).click();
+  await expect.poll(() => offen.length).toBe(2);
+  offen[1]?.();
+  await dialog.getByRole("button", { name: `${de["evidenz.hinzufuegen"]}: Rhythmuskontrolle im Vergleich` }).click();
+  await expect(dialog.getByRole("listitem")).toHaveCount(2);
+  await bild(page, "neue-session");
+  await dialog.getByRole("button", { name: de["evidenz.fertig"] }).click();
+  await expect(session.getByRole("button", { name: /Rhythmuskontrolle im Vergleich/ })).toBeVisible();
+  await bild(page, "neue-session-danach");
+  expect((await drin()).sort()).toEqual(["Leitlinie Vorhofflimmern", "Rhythmuskontrolle im Vergleich"]);
+});

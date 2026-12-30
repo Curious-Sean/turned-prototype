@@ -11,7 +11,7 @@
   <a href="https://github.com/Curious-Sean/turned-prototype/issues">Report a problem</a>
 </p>
 
-Turned is a personalised learning platform for Windows, Mac and the browser. You upload your documents and learn in conversation with Turny, the AI tutor. Turny explains little and asks a lot, so that you work out the material yourself. Every statement about your material links to the page it comes from.
+Turned is a personalised learning platform for Windows and Mac. You upload your documents and learn in conversation with Turny, the AI tutor. Turny explains little and asks a lot, so that you work out the material yourself. Every statement about your material links to the page it comes from.
 
 ![Session with an answer, its assessment and the cited source](docs/session.png)
 
@@ -35,19 +35,15 @@ Windows and macOS warn you when you open the file, because it has no paid certif
 
 The app takes about 2 GB of disk space. It asks you when there is a new version.
 
+Version 0.7.0 was the last one with Docker, a login and administration. Since 0.8.0, Turned is an app for one person on their own computer.
+
 ## What you need
 
 Turny needs a language model. You can use an API key from Anthropic, OpenAI, Google, Mistral or OpenRouter, a ChatGPT plan, or a Claude subscription through Claude Code. Turned guides you through this when you first open it. The provider charges you, Turned itself is free.
 
 Further services are optional, for example for search by meaning and the microphone. See [Connecting a language model and other services](docs/language-model.md).
 
-## Other ways to run Turned
-
-| You want to | Way |
-|---|---|
-| Use Linux, or run the code without Node.js | [Docker](docs/docker.md), with a start script |
-| Run Turned for a class or an institution | [Your own server](docs/server.md). Nobody has followed this guide on a real server yet. |
-| Change the code | [Development](docs/development.md) |
+To change the code or to run Turned on Linux, see [Development](docs/development.md).
 
 ## Guides
 
@@ -55,9 +51,6 @@ Further services are optional, for example for search by meaning and the microph
 |---|---|
 | [Windows](docs/windows.md), [Mac](docs/mac.md) | Installing, backing up, updating, uninstalling |
 | [Language model and other services](docs/language-model.md) | API keys, ChatGPT plan, Claude Code |
-| [Administration](docs/administration.md) | Accounts, cost limit, all settings |
-| [Docker](docs/docker.md) | Start script, commands, updating |
-| [Server](docs/server.md) | HTTPS, backing up, restoring |
 | [Development](docs/development.md) | Starting, checks, structure of the code |
 
 Questions about learning with Turned are answered in the app under "Settings", "Help".
@@ -66,7 +59,7 @@ Questions about learning with Turned are answered in the app under "Settings", "
 
 Your documents and your learning progress stay on the computer that runs Turned. To answer, Turned sends content from your documents and your answers to the provider of the language model you connect. Optional services receive the content they process.
 
-In the default setup, only your own computer can reach Turned. Do not put it on the internet without HTTPS, follow the [server guide](docs/server.md).
+Only your own computer can reach Turned. There is one exception: when you use "Photo from phone", a small upload page is reachable through Cloudflare until you quit Turned. It does not give access to your learning data, and the phone encrypts each photo before sending it. Do not put Turned itself on the internet.
 
 A document from a stranger can contain text that tries to steer Turny, so check surprising answers against the source.
 

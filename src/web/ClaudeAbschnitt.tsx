@@ -17,7 +17,6 @@ export function ClaudeAbschnitt() {
       <h3>{t("claude_abschnitt.nutzungsbedingungen")}</h3>
       <ul>
         <li>{t("claude_abschnitt.nb.api")}</li>
-        <li>{t("claude_abschnitt.nb.limit")}</li>
         <li>
           <MitLink schluessel="claude_abschnitt.nb.policy" text="Usage Policy" href="https://www.anthropic.com/legal/aup" />
         </li>

@@ -3,9 +3,8 @@ import { SICHERUNG_PASSWORT_MIN, type SicherungAblehnung, type Sicherungsstand, 
 import { Icon } from "./Icon";
 import { useSprache, useT } from "./sprache";
 
-// Ticket 660: Die verschlüsselte Sicherung, nur in der Desktop-App und nur für Administratoren. Den Zugang gibt
-// desktop/fenster/preload-turned.cjs, im Browser und im Schaufenster fehlt er. Für andere Konten antwortet er mit null,
-// und nichts davon erscheint. Wiederherstellen geht im Menü "Hilfe" der App und vor dem ersten Konto.
+// Ticket 660: Die verschlüsselte Sicherung, nur in der Desktop-App. Den Zugang gibt
+// desktop/fenster/preload-turned.cjs, im Browser und im Schaufenster fehlt er, und nichts davon erscheint. Wiederherstellen geht im Menü "Hilfe" der App und vor dem ersten Konto.
 
 declare global {
   interface Window {

@@ -1,114 +1,38 @@
-import { randomBytes } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
-import { benutzernameSchema, passwortSchema, type TurnedZuruecksetzen } from "../shared/schemas";
+import type pg from "pg";
+import type { TurnedZuruecksetzen } from "../shared/schemas";
 import { alsPerson, type Datenbank } from "./db/client";
 import type { Ablage } from "./dokumente/ablage";
 import { dateienLoeschen } from "./dokumente/dateisperre";
 import type { Warteschlange } from "./dokumente/warteschlange";
-import type { Auth } from "./auth";
 
-/**
- * Better Auth verlangt eine eindeutige E-Mail-Adresse und einen Namen.
- * turned setzt beide aus dem Benutzernamen. Die Domain `.invalid` ist nach RFC 2606
- * reserviert und kann nie Post erhalten.
- */
-export function ersatzEmail(benutzername: string): string {
-  return `${benutzername}@benutzername.turned.invalid`;
+// Ticket 696, ADR 0016: Turned hat ein unsichtbares Konto, ohne Login. Die Trennung der Daten nach Person bleibt, darum
+// gibt es weiter eine Zeile in `person`. `pool` meldet sich als turned_auth an, nur diese Rolle legt Personen an und löscht sie.
+
+/** Legt eine Person an. Den Namen vergeben nur Tests und Skripte. Gibt es ihn schon, geschieht nichts. */
+export async function kontoAnlegen(pool: pg.Pool, benutzername = ""): Promise<{ personId: string }> {
+  const personId = randomUUID();
+  await pool.query("INSERT INTO person (id, username) VALUES ($1, $2) ON CONFLICT (username) DO NOTHING", [personId, benutzername]);
+  return { personId };
 }
 
-/** Ein zufälliges Startpasswort mit 16 Zeichen. Es gilt nur bis zum nächsten Login (Ticket 525). */
-export function startpasswortErzeugen(): string {
-  return randomBytes(12).toString("base64url");
-}
+/** Welches Konto zuerst kommt, wenn es mehrere gibt. Auch der Umzug (umzug.ts) richtet sich danach. */
+export const KONTO_ZUERST = "ORDER BY administrator DESC, created_at, id LIMIT 1";
 
 /**
- * Legt ein Konto an, für das Skript `konto:anlegen` und die Verwaltung (Ticket 540). Mit `administrator` hat das Konto die Rolle
- * Administrator (ADR 0007, Ticket 50).
+ * Das Konto, das Turned öffnet: das des Administrators, sonst das älteste. Gibt es keines, legt Turned eines an. Weitere
+ * Konten bleiben unverändert in der Datenbank.
  */
-export async function kontoAnlegen(
-  auth: Auth,
-  eingabe: { benutzername: string; startpasswort: string; administrator?: boolean },
-): Promise<{ personId: string }> {
-  // Wie das Username-Plugin: Benutzernamen gelten ohne Rücksicht auf Gross- und Kleinschreibung.
-  const benutzername = benutzernameSchema.parse(eingabe.benutzername.trim().toLowerCase());
-  const startpasswort = passwortSchema.parse(eingabe.startpasswort);
-  const ctx = await auth.$context;
-  const person = await ctx.internalAdapter.createUser(
-    {
-      username: benutzername,
-      name: benutzername,
-      email: ersatzEmail(benutzername),
-      emailVerified: false,
-      administrator: eingabe.administrator ?? false,
-    },
-    { method: "admin" },
-  );
-  await ctx.internalAdapter.linkAccount({
-    userId: person.id,
-    providerId: "credential",
-    accountId: person.id,
-    password: await ctx.password.hash(startpasswort),
-  });
-  return { personId: person.id };
-}
-
-/**
- * Setzt das Kostenlimit einer Person in Dollar pro Woche. `null` heisst: wieder der Startwert aus der Konfiguration.
- * Nur für den Gründer, über das Skript `kostenlimit:setzen`. Wirft, wenn es den Benutzernamen nicht gibt.
- */
-export async function kostenlimitSetzen(auth: Auth, benutzername: string, dollar: number | null): Promise<void> {
-  if (dollar !== null && !(Number.isFinite(dollar) && dollar >= 0)) {
-    throw new Error(`Kostenlimit muss eine Zahl ab 0 sein, nicht ${String(dollar)}`);
-  }
-  const name = benutzernameSchema.parse(benutzername.trim().toLowerCase());
-  const ctx = await auth.$context;
-  const geaendert = await ctx.adapter.update({
-    model: "user",
-    where: [{ field: "username", value: name }],
-    update: { kostenlimitDollar: dollar, updatedAt: new Date() },
-  });
-  if (!geaendert) throw new Error(`Kein Konto mit Benutzername ${name}`);
-}
-
-/**
- * Gibt einem bestehenden Konto die Rolle Administrator (ADR 0007, Ticket 50). Nur für den Gründer, über das Skript
- * `konto:anlegen`. Wirft, wenn es den Benutzernamen nicht gibt.
- */
-export async function administratorMachen(auth: Auth, benutzername: string): Promise<void> {
-  const name = benutzernameSchema.parse(benutzername.trim().toLowerCase());
-  const ctx = await auth.$context;
-  const geaendert = await ctx.adapter.update({
-    model: "user",
-    where: [{ field: "username", value: name }],
-    update: { administrator: true, updatedAt: new Date() },
-  });
-  if (!geaendert) throw new Error(`Kein Konto mit Benutzername ${name}`);
-}
-
-/**
- * Setzt das Passwort zurück, wenn die Person es vergessen hat (Ticket 538). Das neue Startpasswort gibt es nur in dieser
- * Antwort. Die Person ist danach überall abgemeldet und wählt beim nächsten Login ein eigenes Passwort. Zuerst kommt die
- * Pflicht dazu: Bricht der Ablauf danach ab, gilt höchstens das alte Passwort, aber nur noch zum Wechseln.
- * `durchAdministrator`: wann ein Administrator es in der Verwaltung tat (Ticket 540), die Person sieht den Zeitpunkt.
- * Wirft, wenn es den Benutzernamen nicht gibt.
- */
-export async function passwortZuruecksetzen(
-  auth: Auth,
-  benutzername: string,
-  durchAdministrator: Date | null = null,
-): Promise<{ name: string; startpasswort: string }> {
-  const name = benutzernameSchema.parse(benutzername.trim().toLowerCase());
-  const ctx = await auth.$context;
-  const person = await ctx.adapter.update<{ id: string }>({
-    model: "user",
-    where: [{ field: "username", value: name }],
-    update: { mussPasswortWechseln: true, passwortZurueckgesetztAm: durchAdministrator, updatedAt: new Date() },
-  });
-  if (!person) throw new Error(`Kein Konto mit Benutzername ${name}`);
-  const startpasswort = startpasswortErzeugen();
-  await ctx.internalAdapter.updatePassword(person.id, await ctx.password.hash(startpasswort));
-  await ctx.internalAdapter.deleteUserSessions(person.id);
-  return { name, startpasswort };
+export async function kontoOeffnen(pool: pg.Pool): Promise<string> {
+  const suchen = async () => (await pool.query<{ id: string }>(`SELECT id FROM person ${KONTO_ZUERST}`)).rows[0]?.id;
+  const da = await suchen();
+  if (da !== undefined) return da;
+  // Zwei Anfragen zugleich legen nur eines an: Der leere Name ist eindeutig.
+  await kontoAnlegen(pool);
+  const neu = await suchen();
+  if (neu === undefined) throw new Error("Konto nicht angelegt");
+  return neu;
 }
 
 /** Was "Konto löschen" und "Turned zurücksetzen" ausser der Datenbank brauchen. */
@@ -119,23 +43,10 @@ interface Loeschdienste {
 
 /**
  * Der gemeinsame Ablauf von "Konto löschen" (Ticket 40) und "Turned zurücksetzen" (Ticket 623): sofort und endgültig, ohne
- * Papierkorb (02-datenmodell.md, "Papierkorb"). Nur mit dem richtigen Passwort der Person (Ticket 165, 04-oberflaeche.md,
- * "Einstellungen"); Better Auth prüft es gegen den gespeicherten Hash, wie beim Anmelden. `zeilenLoeschen` leert die
- * Datenbank. Erst danach fallen die Dateien: Bricht das ab, bleiben Dateien ohne Zeile zurück, aber keine Zeile ohne ihre
+ * Papierkorb (02-datenmodell.md, "Papierkorb"). Die Warnung zeigt die Oberfläche vorher. `zeilenLoeschen` leert die Datenbank. Erst danach fallen die Dateien: Bricht das ab, bleiben Dateien ohne Zeile zurück, aber keine Zeile ohne ihre
  * Datei.
  */
-async function mitPasswortLoeschen(
-  auth: Auth,
-  { ablage, warteschlange }: Loeschdienste,
-  personId: string,
-  passwort: string,
-  zeilenLoeschen: () => Promise<void>,
-): Promise<"geloescht" | "falsches_passwort"> {
-  const ctx = await auth.$context;
-  const zugang = await ctx.internalAdapter.findCredentialAccount(personId);
-  if (!zugang?.password || !(await ctx.password.verify({ hash: zugang.password, password: passwort }))) {
-    return "falsches_passwort";
-  }
+async function allesLoeschen({ ablage, warteschlange }: Loeschdienste, personId: string, zeilenLoeschen: () => Promise<unknown>): Promise<void> {
   // Erst die Aufträge der Warteschlange (Ticket 166): Ein wartender startet so nicht mehr. Ein laufender rechnet zu Ende,
   // aber jede Zeile, die er danach schreibt, scheitert am Fremdschlüssel auf Person oder Dokument. Ein Upload in einem
   // zweiten Tab ist entweder vorher samt Datei und Auftrag fertig oder beginnt erst danach (Ticket 636, dateisperre.ts).
@@ -146,31 +57,21 @@ async function mitPasswortLoeschen(
     await warteschlange.personEntfernen(personId);
     await ablage.allesLoeschen(personId);
   });
-  return "geloescht";
 }
 
 /**
- * "Konto löschen" (Ticket 40, 05-transparenz-datenschutz.md, "Löschung"). Better Auth löscht die Zeile in `person` als
- * turned_auth; jede Tabelle mit Daten der Person hängt mit "on delete cascade" daran, auch Sitzungen und Zugang, so ist die
- * Person überall abgemeldet.
+ * "Alles löschen" (Ticket 40, 05-transparenz-datenschutz.md, "Löschung"). Jede Tabelle mit Daten der Person hängt mit
+ * "on delete cascade" an der Zeile in `person`. Die nächste Anfrage öffnet ein neues, leeres Konto.
  */
-export async function kontoLoeschen(auth: Auth, dienste: Loeschdienste, personId: string, passwort: string): Promise<"geloescht" | "falsches_passwort"> {
-  const ctx = await auth.$context;
-  return mitPasswortLoeschen(auth, dienste, personId, passwort, () => ctx.internalAdapter.deleteUser(personId));
+export async function kontoLoeschen(pool: pg.Pool, dienste: Loeschdienste, personId: string): Promise<void> {
+  await allesLoeschen(dienste, personId, () => pool.query("DELETE FROM person WHERE id = $1", [personId]));
 }
 
 /**
  * "Turned zurücksetzen" (Ticket 623, entschieden am 28.12.2026 vom Gründer): Die Inhalte gehen immer, die Einstellungen samt
- * eigenen Schlüsseln und Verbindungen nur mit `einstellungen`. Benutzername, Passwort und Rolle bleiben. Was bleibt, legt
- * die Funktion `person_zuruecksetzen` in der Migration dieses Tickets fest.
+ * eigenen Schlüsseln und Verbindungen nur mit `einstellungen`. Was bleibt, legt die Funktion `person_zuruecksetzen` in den
+ * Migrationen fest.
  */
-export async function turnedZuruecksetzen(
-  auth: Auth,
-  dienste: Loeschdienste & { db: Datenbank },
-  personId: string,
-  { passwort, einstellungen }: TurnedZuruecksetzen,
-): Promise<"geloescht" | "falsches_passwort"> {
-  return mitPasswortLoeschen(auth, dienste, personId, passwort, async () => {
-    await alsPerson(dienste.db, personId, (tx) => tx.execute(sql`SELECT person_zuruecksetzen(${einstellungen})`));
-  });
+export async function turnedZuruecksetzen(dienste: Loeschdienste & { db: Datenbank }, personId: string, { einstellungen }: TurnedZuruecksetzen): Promise<void> {
+  await allesLoeschen(dienste, personId, () => alsPerson(dienste.db, personId, (tx) => tx.execute(sql`SELECT person_zuruecksetzen(${einstellungen})`)));
 }

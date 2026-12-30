@@ -46,7 +46,7 @@ describe("Schlüssel speichern", () => {
     await u.schliessen();
   });
 
-  test("ohne Schlüssel gilt Modell von turned", async () => {
+  test("ohne Schlüssel ist nichts verbunden", async () => {
     const cookie = await personAnmelden(u, "ohne");
 
     expect((await stand(u, cookie)).stand).toEqual({ modus: "turned" });
@@ -145,12 +145,11 @@ describe("Prüfaufruf beim Speichern", () => {
 describe("Gateway nach Modus", () => {
   let u: Umgebung;
   beforeAll(async () => {
-    // Kostenlimit 0: Im Modus "Modell von turned" ist es sofort erreicht.
     u = await umgebungErstellen(
       // Je Person mit eigenem Schlüssel ein Prüfaufruf und eine Antwort.
       Array.from({ length: 6 }, () => "openrouter/hallo.sse"),
       undefined,
-      { startwert: 0, katalog: { preis: (_anbieter, modell) => (modell === "openrouter/auto" ? undefined : TESTPREIS) } },
+      { katalog: { preis: (_anbieter, modell) => (modell === "openrouter/auto" ? undefined : TESTPREIS) } },
     );
   });
   afterAll(async () => {
@@ -168,7 +167,7 @@ describe("Gateway nach Modus", () => {
     return cookie;
   }
 
-  test("mit eigenem Schlüssel antwortet Turny über Schlüssel und Modell der Person, ohne Kostenlimit", async () => {
+  test("mit eigenem Schlüssel antwortet Turny über Schlüssel und Modell der Person", async () => {
     const cookie = await personMitSchluessel("eva", "anthropic/claude-sonnet-5.5");
 
     const ereignisse = await alleEreignisse(await turnyFragen(u, cookie, "Hallo"));
@@ -194,13 +193,6 @@ describe("Gateway nach Modus", () => {
     expect((await verbrauchLesen(u.db, await personIdVon(u, "ole"))).map((v) => v.kostenDollar)).toEqual([null]);
   });
 
-  test("im Modus Modell von turned gilt das Kostenlimit weiter", async () => {
-    const cookie = await personAnmelden(u, "tim");
-
-    const ereignisse = await alleEreignisse(await turnyFragen(u, cookie, "Hallo"));
-
-    expect(ereignisse.at(-1)?.art).toBe("pausiert");
-  });
 });
 
 describe("Auswahllisten", () => {
@@ -215,7 +207,7 @@ describe("Auswahllisten", () => {
     await u.schliessen();
   });
 
-  test("zeigen alle fünf Anbieter, auch ohne Schlüssel von turned, und Modelle ohne Preis", async () => {
+  test("zeigen alle fünf Anbieter und Modelle ohne Preis", async () => {
     const { auswahl } = await stand(u, cookie);
 
     expect(auswahl.gut.map((a) => a.anbieter)).toEqual(["anthropic", "openai", "mistral", "google", "openrouter"]);
@@ -303,14 +295,15 @@ describe("Kosten im Profil", () => {
     expect((await profil(cookie)).dollarMonat).toBeNull();
   });
 
-  test("Kosten mit eigenem Schlüssel zählen im Monat, aber nicht im Kostenlimit der Woche", async () => {
+  test("Kosten mit eigenem Schlüssel zählen im Monat und im Wochenlimit", async () => {
     const cookie = await personAnmelden(u, "vera");
+    await u.anfrage("/api/ich", { cookie, methode: "PATCH", body: { kostenlimitDollar: 5 } });
 
     await mitSchluesselAntworten(cookie, "anthropic/claude-sonnet-5.5");
 
     const v = await profil(cookie);
     expect(v.dollarMonat).toBeGreaterThan(0);
-    expect(v.restWoche).toBe(v.limitWoche);
+    expect(v.restWoche).toBeCloseTo(5 - (v.dollarMonat ?? 0));
   });
 });
 
@@ -323,7 +316,7 @@ describe("Schlüssel löschen", () => {
     await u.schliessen();
   });
 
-  test("Löschen entfernt den Schlüssel und schaltet zurück auf Modell von turned", async () => {
+  test("Löschen entfernt den Schlüssel, danach ist nichts verbunden", async () => {
     const cookie = await personAnmelden(u, "rea");
     await u.anfrage("/api/modellzugang", {
       cookie,
@@ -336,9 +329,6 @@ describe("Schlüssel löschen", () => {
     expect(antwort.status).toBe(200);
     expect(modellzugangSchema.parse(await antwort.json()).stand).toEqual({ modus: "turned" });
     expect(await zeilenRoh(u)).toEqual([]);
-    const ereignisse = await alleEreignisse(await turnyFragen(u, cookie, "Hallo"));
-    expect(ereignisse.at(-1)?.art).toBe("fertig");
-    expect(u.api.kopfzeilen.at(-1)?.get("x-api-key")).toBe("nur-fuer-tests");
   });
 
   test("Löschen ohne gespeicherten Schlüssel geht ebenfalls", async () => {

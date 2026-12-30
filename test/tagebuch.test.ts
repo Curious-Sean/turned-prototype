@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { papierkorbAufraeumen } from "../src/server/papierkorb";
 import { einladungSchema, inhaltEintragSchema, lernzielListeSchema, papierkorbEintragSchema, sessionSchema, tagebuchBlattSchema } from "../src/shared/schemas";
 import { cohereAttrappe, type CohereAttrappe } from "./cohere-attrappe";
-import { alleEreignisse, hochladen, personAnmelden, personMitPasswort, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
+import { alleEreignisse, hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
 import { zipLesen } from "./zip";
 
 // Ticket 582, Tagebuch (04-oberflaeche.md, "Tagebuch"; 05-transparenz-datenschutz.md): Rückblick auf Tag und Woche, ohne
@@ -165,7 +165,7 @@ describe("Datenschutz", () => {
       .sort();
     expect(kennen).toEqual(["app.ts", "db/schema.ts", "inhalte.ts", "papierkorb.ts", "tagebuch.ts"]);
     for (const datei of ["inhalte.ts", "papierkorb.ts", "tagebuch.ts"]) {
-      expect(readFileSync(new URL(datei, ordner), "utf8")).not.toMatch(/from "\.\/(gateway|bedeutung|jev|turny)"/);
+      expect(readFileSync(new URL(datei, ordner), "utf8")).not.toMatch(/from "\.\/(gateway|bedeutung|turny)"/);
     }
   });
 
@@ -183,8 +183,8 @@ describe("Datenschutz", () => {
     expect(await eintraege(jon)).toEqual([]);
   });
 
-  test("der Datenexport enthält die Einträge, auch die im Papierkorb, und Konto löschen löscht sie", async () => {
-    const { cookie, passwort } = await personMitPasswort(u, "kim");
+  test('der Datenexport enthält die Einträge, auch die im Papierkorb, und "Alles löschen" löscht sie', async () => {
+    const cookie = await personAnmelden(u, "kim");
     await schreiben(cookie, `tag/${TAG}`, { satz: "Bleibt" });
     await schreiben(cookie, `woche/${WOCHE}`, { gelungen: "Gelöscht" });
     const woche = (await blatt(cookie, `woche/${WOCHE}`)).eintrag?.id ?? "";
@@ -195,7 +195,7 @@ describe("Datenschutz", () => {
     expect(lesen("Tabellen/tagebuch.json")).toContain("Bleibt");
     expect(lesen("Papierkorb/Tabellen/tagebuch.json")).toContain("Gelöscht");
 
-    expect((await u.anfrage("/api/konto", { cookie, methode: "DELETE", body: { passwort } })).status).toBeLessThan(300);
+    expect((await u.anfrage("/api/konto", { cookie, methode: "DELETE" })).status).toBeLessThan(300);
     // Scheitert, falls noch eine Zeile da ist: 1 / 0.
     await u.alsVerwaltung("SELECT 1 / (CASE WHEN count(*) = 0 THEN 1 ELSE 0 END) FROM tagebuch WHERE satz = 'Bleibt' OR gelungen = 'Gelöscht'");
   });

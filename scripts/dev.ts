@@ -3,6 +3,7 @@
 // Angaben nach `--` gehen an die Oberfläche: `npm run dev -- --host` macht sie von ausserhalb des Containers erreichbar.
 // Läuft die Datenbank schon, etwa durch `npm run dev:db`, nutzt das Skript sie und lässt sie am Ende laufen.
 import { spawn, type ChildProcess } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { beiAbbruch, devDatenbankStarten, devOrt, erreichbar } from "./db/dev-datenbank";
 
 /** So lange darf ein Prozess nach SIGTERM aufräumen, danach beendet ihn SIGKILL. */
@@ -11,9 +12,11 @@ const GEDULD_MS = 5000;
 const eigeneDatenbank = (await erreichbar(devOrt().port)) ? null : await devDatenbankStarten();
 console.log(eigeneDatenbank ? "Datenbank gestartet." : "Datenbank läuft schon, sie bleibt am Ende offen.");
 
+// Ticket 696: Der Server nimmt nur Anfragen mit diesem Merkmal an. Vite setzt es beim Weiterleiten (vite.config.ts).
+const env = { ...process.env, APP_MERKMAL: randomBytes(32).toString("hex") };
 const kinder: ChildProcess[] = [
-  spawn("tsx", ["watch", "src/server/index.ts"], { stdio: "inherit" }),
-  spawn("vite", process.argv.slice(2), { stdio: "inherit" }),
+  spawn("tsx", ["watch", "src/server/index.ts"], { stdio: "inherit", env }),
+  spawn("vite", process.argv.slice(2), { stdio: "inherit", env }),
 ];
 
 function beendet(kind: ChildProcess): Promise<void> {

@@ -39,7 +39,8 @@ const aufnahme = auspacken((sprache === "de" ? aufnahmeDe : aufnahmeEn) as unkno
 
 function lageLesen(): Lage {
   const roh = abfrage.has("neu") ? null : versuchen(() => window.sessionStorage.getItem(SPEICHER));
-  if (roh) return JSON.parse(roh) as Lage;
+  // Ein Stand aus einer älteren Fassung kennt noch nicht alle Felder.
+  if (roh) return { ...LAGE_AM_ANFANG(Date.now()), ...(JSON.parse(roh) as Partial<Lage>) };
   // Ein neuer Besuch beginnt mit Turnys Begrüssung, auch wenn die Person früher schon hier war.
   versuchen(() => {
     for (const s of Object.keys(window.localStorage)) if (s.startsWith("turned")) window.localStorage.removeItem(s);

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import type { Aufnahme } from "../scripts/aufnahme";
 import { versucheLesen } from "../src/server/versuch";
 import { gespraechSchema, lernzielListeSchema, sessionSchema, type Session } from "../src/shared/schemas";
-import { alleEreignisse, hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
+import { idAus, alleEreignisse, hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
 
 // Tickets 553 und 593: "Als Nächstes lernen" an einem Lernziel im Plan der Session. Turny wechselt sofort, die laufende
 // Frage geht verloren. Das unterbrochene Lernziel bleibt offen und folgt nach dem gewählten.
@@ -21,10 +21,8 @@ const PLAN: Aufnahme = {
 
 const FEHLER: Aufnahme = { datei: "anbieter-fehler.json", status: 400 };
 
-async function personVon(umgebung: Umgebung, cookie: string): Promise<string> {
-  const sitzung = await umgebung.auth.api.getSession({ headers: new Headers({ cookie }) });
-  if (!sitzung) throw new Error("Keine Sitzung");
-  return sitzung.user.id;
+function personVon(umgebung: Umgebung, cookie: string): string {
+  return idAus(cookie);
 }
 
 /** Session mit den Stücken "Der Kreislauf" (L1, läuft) und "Wie ACE-Hemmer wirken" (L2, L3). */
@@ -66,7 +64,7 @@ async function sessionStarten(aufnahmen: (string | Aufnahme)[]) {
       return antwort.status === 200 ? alleEreignisse(antwort) : antwort.status;
     },
     alsAufgabe: (lernziel: string) => umgebung.anfrage(`/api/lernziele/${lernziel}`, { methode: "PATCH", cookie, body: { aufgabe: true } }),
-    versuche: async () => (await versucheLesen(umgebung.db, await personVon(umgebung, cookie), id)).map((v) => [v.art, v.lernziel, v.beantwortet, v.ergebnis]),
+    versuche: async () => (await versucheLesen(umgebung.db, personVon(umgebung, cookie), id)).map((v) => [v.art, v.lernziel, v.beantwortet, v.ergebnis]),
     pfadSetzen: async (folge: string[], stand: number) =>
       (await umgebung.anfrage(`/api/sessions/${id}/pfad`, { methode: "PUT", cookie, body: { folge, stand } })).status,
     antworten: async (text: string, sicherheit: number | null) => {

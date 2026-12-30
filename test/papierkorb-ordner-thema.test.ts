@@ -13,7 +13,7 @@ import {
 } from "../src/shared/schemas";
 import { papierkorbAufraeumen } from "../src/server/papierkorb";
 import { pdfBauen } from "./pdf";
-import { hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
+import { idAus, hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
 
 // Ticket 190 (02-datenmodell.md, Regel "Papierkorb"): Ordner und Themen kommen in den Papierkorb, ein Ordner samt
 // Inhalt, ein Thema mit dem, was die Person in der Warnung wählt. Im Papierkorb steht nur der Ordner oder das Thema.
@@ -182,7 +182,7 @@ describe("Wiederherstellen und Aufräumen", () => {
 
   test("nach 30 Tagen löscht das Aufräumen Ordner und Thema samt allem, was mitging, auch die Datei des Dokuments", async () => {
     const cookie = await personAnmelden(u, "rosa");
-    const personId = (await u.auth.api.getSession({ headers: new Headers({ cookie }) }))?.user.id ?? "";
+    const personId = idAus(cookie);
     const ordner = await ordnerAnlegen(cookie, "Kardio");
     const thema = await themaMitInhalt(cookie);
     await u.anfrage(`/api/themen/${thema.id}`, { cookie, methode: "PATCH", body: { ordnerId: ordner } });

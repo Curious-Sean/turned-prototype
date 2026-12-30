@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "vitest";
 import { verbrauchLesen, type Preis } from "../src/server/gateway";
-import { kontoAnlegen, kostenlimitSetzen } from "../src/server/konto";
-import { alleEreignisse, personAnmelden, umgebungErstellen, type Umgebung, freierVerlauf, turnyFragen } from "./umgebung";
+import { kontoAnlegen } from "../src/server/konto";
+import { alleEreignisse, idAus, personAnmelden, umgebungErstellen, type Umgebung, freierVerlauf, turnyFragen } from "./umgebung";
 
 // Kostenlimit pro Woche, siehe 01-architektur.md, "Modell-Gateway", und S11 in 06-offene-punkte.md.
 // Die Umgebung rechnet mit dem Preis von Claude Opus 5.5: 4 Dollar Eingabe, 5 Cache-Schreiben, 0.20 Cache-Lesen,
@@ -15,7 +15,7 @@ afterEach(async () => {
 
 describe("Kostenlimit pro Woche", () => {
   test("S11: Session, Neustart, weiter bis zum Limit. Danach geht kein Auftrag mehr an die API, und die Person sieht eine Meldung", async () => {
-    const vorher = await umgebungErstellen(["hallo.sse"], undefined, { startwert: 0.008 });
+    const vorher = await umgebungErstellen(["hallo.sse"], undefined, { wochenlimit: 0.008 });
     const cookie = await personAnmelden(vorher, "sina");
     await alleEreignisse(await turnyFragen(vorher, cookie, "Hallo"));
 
@@ -31,7 +31,7 @@ describe("Kostenlimit pro Woche", () => {
 
   test("Turny pausiert bis Montag 00:00 in der Zeitzone der Konfiguration", async () => {
     // Mittwoch, 9. Dezember 2026, 12:00 in Zürich. Die nächste Woche beginnt Montag, 14. Dezember, 00:00 in Zürich.
-    u = await umgebungErstellen([], undefined, { startwert: 0, jetzt: () => new Date("2026-12-09T11:00:00Z") });
+    u = await umgebungErstellen([], undefined, { wochenlimit: 0, jetzt: () => new Date("2026-12-09T11:00:00Z") });
     const cookie = await personAnmelden(u, "timo");
 
     const ereignisse = await alleEreignisse(await turnyFragen(u, cookie, "Hallo"));
@@ -41,7 +41,7 @@ describe("Kostenlimit pro Woche", () => {
 
   test("mit Beginn der neuen Woche antwortet Turny wieder", async () => {
     let jetzt = new Date("2026-12-13T22:30:00Z"); // Sonntag, 23:30 in Zürich
-    u = await umgebungErstellen(["hallo.sse", "weiter.sse"], undefined, { startwert: 0.005, jetzt: () => jetzt });
+    u = await umgebungErstellen(["hallo.sse", "weiter.sse"], undefined, { wochenlimit: 0.005, jetzt: () => jetzt });
     const cookie = await personAnmelden(u, "uwe");
     await alleEreignisse(await turnyFragen(u, cookie, "Hallo"));
 
@@ -55,7 +55,7 @@ describe("Kostenlimit pro Woche", () => {
   });
 
   test("das Limit gilt pro Person: Erreicht eine es, antwortet Turny der anderen weiter", async () => {
-    u = await umgebungErstellen(["hallo.sse", "hallo.sse"], undefined, { startwert: 0.005 });
+    u = await umgebungErstellen(["hallo.sse", "hallo.sse"], undefined, { wochenlimit: 0.005 });
     const anna = await personAnmelden(u, "anna");
     const beat = await personAnmelden(u, "beat");
     await alleEreignisse(await turnyFragen(u, anna, "Hallo"));
@@ -67,22 +67,25 @@ describe("Kostenlimit pro Woche", () => {
     expect(beatZuerst.at(-1)).toMatchObject({ art: "fertig" });
   });
 
-  test("ein eigenes Limit der Person ersetzt den Startwert, ohne eigenes gilt wieder der Startwert", async () => {
-    u = await umgebungErstellen(["hallo.sse", "weiter.sse"], undefined, { startwert: 0.005 });
+  test("das Limit ist freiwillig: Zu Beginn gilt keines, die Person setzt es in den Einstellungen und nimmt es zurück", async () => {
+    u = await umgebungErstellen(["hallo.sse", "weiter.sse"]);
     const cookie = await personAnmelden(u, "carla");
+    expect(await (await u.anfrage("/api/ich", { cookie })).json()).toMatchObject({ kostenlimitDollar: null });
     await alleEreignisse(await turnyFragen(u, cookie, "Hallo"));
 
-    await kostenlimitSetzen(u.auth, "carla", 0.01);
-    const hoeher = await alleEreignisse(await turnyFragen(u, cookie, "Ich lerne Herzinsuffizienz"));
-    await kostenlimitSetzen(u.auth, "carla", null);
-    const zurueck = await alleEreignisse(await turnyFragen(u, cookie, "Und weiter?"));
+    const setzen = async (kostenlimitDollar: number | null): Promise<unknown> =>
+      (await u.anfrage("/api/ich", { cookie, methode: "PATCH", body: { kostenlimitDollar } })).json();
+    expect(await setzen(0.005)).toMatchObject({ kostenlimitDollar: 0.005 });
+    const mitLimit = await alleEreignisse(await turnyFragen(u, cookie, "Ich lerne Herzinsuffizienz"));
+    await setzen(null);
+    const ohneLimit = await alleEreignisse(await turnyFragen(u, cookie, "Und weiter?"));
 
-    expect(hoeher.at(-1)).toMatchObject({ art: "fertig" });
-    expect(zurueck).toEqual([{ art: "pausiert", bis: expect.any(String) as unknown }]);
+    expect(mitLimit).toEqual([{ art: "pausiert", bis: expect.any(String) as unknown }]);
+    expect(ohneLimit.at(-1)).toMatchObject({ art: "fertig" });
   });
 
   test("die Nachricht der Person bleibt gespeichert, auch wenn Turny pausiert", async () => {
-    u = await umgebungErstellen([], undefined, { startwert: 0 });
+    u = await umgebungErstellen([], undefined, { wochenlimit: 0 });
     const cookie = await personAnmelden(u, "dora");
 
     await alleEreignisse(await turnyFragen(u, cookie, "Hallo"));
@@ -100,7 +103,7 @@ describe("Preis aus dem Modellkatalog", () => {
   test("ein neuer Preis im Katalog gilt ab dem nächsten Aufruf, ohne Neustart", async () => {
     let preis = OPUS;
     u = await umgebungErstellen(["hallo.sse", "hallo.sse"], undefined, { katalog: { preis: () => preis } });
-    const { personId } = await kontoAnlegen(u.auth, { benutzername: "emil", startpasswort: "start-passwort-k" });
+    const { personId } = await kontoAnlegen(u.personen, "emil");
     const auftrag = { personId, zweck: "gespraech", regeln: "Regeln", rahmen: "", verlauf: [{ rolle: "person", text: "Hallo" }] } as const;
 
     await u.gateway.antworten({ ...auftrag, verlauf: [...auftrag.verlauf] }, () => Promise.resolve());
@@ -113,13 +116,13 @@ describe("Preis aus dem Modellkatalog", () => {
     expect(kosten[1]).toBeCloseTo(0.015956, 10);
   });
 
-  test("nennt der Katalog keinen Preis mehr, geht kein Aufruf an den Anbieter", async () => {
-    u = await umgebungErstellen(["hallo.sse"], undefined, { katalog: { preis: () => undefined } });
+  test("ohne Preis im Katalog antwortet Turny, die Kosten bleiben offen und zählen nicht zum Limit", async () => {
+    u = await umgebungErstellen(["hallo.sse"], undefined, { wochenlimit: 1, katalog: { preis: () => undefined } });
     const cookie = await personAnmelden(u, "fritz");
 
     const ereignisse = await alleEreignisse(await turnyFragen(u, cookie, "Hallo"));
 
-    expect(ereignisse.at(-1)).toMatchObject({ art: "fehler" });
-    expect(u.api.anfragen).toHaveLength(0);
+    expect(ereignisse.at(-1)).toMatchObject({ art: "fertig" });
+    expect((await verbrauchLesen(u.db, idAus(cookie))).map((v) => v.kostenDollar)).toEqual([null]);
   });
 });

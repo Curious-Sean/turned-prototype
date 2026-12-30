@@ -1,6 +1,5 @@
-import { readFileSync } from "node:fs";
 import { startregler } from "../src/shared/schemas";
-import { de, expect, imThemaGross, kartenEinfuegen, leisteOeffnen, test } from "./fixtures";
+import { de, expect, herunterladen, imThemaGross, kartenEinfuegen, leisteOeffnen, test } from "./fixtures";
 
 // Ticket 25: Karten auf der Themenseite. Turny ist im Browser-Test nicht erreichbar: "Karten erstellen" fängt der Test
 // ab und legt die Karten selbst in der Datenbank an. Alles danach, Ändern und Export, läuft über den echten Server.
@@ -85,13 +84,10 @@ test("Karten erstellen, bearbeiten, markieren, entsperren und nach Anki exportie
   await expect(karte.getByRole("button", { name: de["karten.unklar"] })).toHaveAttribute("aria-pressed", "true");
   await expect(karte.getByRole("button", { name: de["karten.sperren"] })).toHaveAttribute("aria-pressed", "false");
 
-  const [download] = await Promise.all([
-    page.waitForEvent("download"),
-    bereich.getByRole("link", { name: de["karten.anki"] }).click(),
-  ]);
-  expect(download.suggestedFilename()).toBe("Herz - Karteikarten.txt");
+  const datei = await herunterladen(page, bereich.getByRole("link", { name: de["karten.anki"] }));
+  expect(datei.name).toBe("Herz - Karteikarten.txt");
   const [gespeichert] = (await (await page.request.get(`/api/themen/${thema.id}/karten`)).json()) as { id: string }[];
-  expect(readFileSync(await download.path(), "utf8")).toBe(
+  expect(datei.inhalt).toBe(
     `#separator:tab\n#html:false\n#guid column:1\n#columns:ID\tVorderseite\tRückseite\n${gespeichert?.id ?? ""}\t` +
       'Warum entlastet ein ACE-Hemmer das Herz?\t"Er senkt die Nachlast,\n""Afterload""."\n',
   );
@@ -143,8 +139,8 @@ test("eine Karte nach Rückfrage löschen, Abbrechen lässt sie stehen", async (
 });
 
 // Ticket 72: Eine Fehlermeldung nach der Anmeldung hat den Knopf "Melden". Er öffnet das Feedback-Fenster ohne Kategorien,
-// Freitext allein reicht zum Absenden. Das Laden der Karten scheitert im Test absichtlich, die Meldung geht an den echten
-// Server.
+// Freitext allein reicht zum Absenden. Das Laden der Karten scheitert im Test absichtlich, die Meldung an turned.ch
+// fängt der Test ab.
 test("Fehlermeldung mit Knopf Melden: Fenster ohne Kategorien, Absenden mit Text, dann die Bestätigung", async ({
   person: { page },
 }) => {
@@ -154,9 +150,10 @@ test("Fehlermeldung mit Knopf Melden: Fenster ohne Kategorien, Absenden mit Text
     // Ticket 333: mit Grund, wie der Server ihn jeder Fehlerantwort anhängt.
     return route.fulfill({ status: 404, json: { code: "nicht_gefunden", grund: { herkunft: "eingabe", wortlaut: "nicht_gefunden", id: "ab12cd34" } } });
   });
-  let gesendet: unknown = null;
-  page.on("request", (r) => {
-    if (r.url().endsWith("/api/meldungen") && r.method() === "POST") gesendet = r.postDataJSON();
+  let gesendet: { text: string; code: string } | null = null;
+  await page.route("**/api/meldungen/entwicklung", async (route) => {
+    gesendet = route.request().postDataJSON() as { text: string; code: string };
+    await route.fulfill({ status: 204 });
   });
   await page.reload();
   await (await leisteOeffnen(page)).getByRole("button", { name: "Lunge", exact: true }).click();
@@ -172,7 +169,7 @@ test("Fehlermeldung mit Knopf Melden: Fenster ohne Kategorien, Absenden mit Text
   const fenster = page.getByRole("dialog", { name: de["melden.titel.fehler"] });
   await expect(fenster.getByText(de["melden.frage"])).toHaveCount(0);
   await expect(fenster.getByRole("checkbox", { name: de["melden.kontext"] })).toBeChecked();
-  await expect(fenster.getByText(de["melden.kontext.fehler"])).toBeVisible();
+  await expect(fenster.getByText(de["melden.kontext.hilfe"])).toBeVisible();
   const absenden = fenster.getByRole("button", { name: de["melden.absenden"] });
   await expect(absenden).toBeDisabled();
   await fenster.getByRole("textbox", { name: de["melden.freitext"] }).fill("Die Karten laden nicht.");
@@ -181,14 +178,7 @@ test("Fehlermeldung mit Knopf Melden: Fenster ohne Kategorien, Absenden mit Text
 
   await expect(fenster).toBeHidden();
   await expect(page.getByRole("status").filter({ hasText: de["melden.danke"] })).toBeVisible();
-  expect(gesendet).toMatchObject({
-    ort: "fehler",
-    fehlertext: de["fehler.allgemein"],
-    fehlercode: "404 nicht_gefunden",
-    fehlerherkunft: de["fehlergrund.von.eingabe"],
-    fehlerwortlaut: "nicht_gefunden",
-    fehlerId: "ab12cd34",
-  });
+  expect(gesendet).toMatchObject({ code: "404 nicht_gefunden", text: expect.stringContaining("Fehler-ID: ab12cd34") });
 });
 
 test("Karte selbst schreiben und dabei ein neues Lernziel anlegen (Ticket 490)", async ({ person: { page } }) => {

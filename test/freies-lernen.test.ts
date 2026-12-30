@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "vitest";
 import { versucheLesen } from "../src/server/versuch";
 import { gespraechSchema, kontextSchema, lernzielListeSchema, sessionSchema, type Gespraech } from "../src/shared/schemas";
-import { alleEreignisse, hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
+import { idAus, alleEreignisse, hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
 
 // Freies Lernen, Ticket 180. Siehe 03-lernablauf.md, "Kontext abwählen": Mit "Diese Session" schaltet die Person Plan und
 // Lernziele zusammen ab. Turny beantwortet dann ihre Fragen, der Code legt keinen Versuch an und bewertet nichts, also
@@ -40,10 +40,8 @@ async function sessionMitPlan(umgebung: Umgebung, cookie: string): Promise<strin
   return id;
 }
 
-async function personVon(umgebung: Umgebung, cookie: string): Promise<string> {
-  const sitzung = await umgebung.auth.api.getSession({ headers: new Headers({ cookie }) });
-  if (!sitzung) throw new Error("Keine Sitzung");
-  return sitzung.user.id;
+function personVon(umgebung: Umgebung, cookie: string): string {
+  return idAus(cookie);
 }
 
 async function planSchalten(umgebung: Umgebung, cookie: string, id: string, zustand: "an" | "aus"): Promise<boolean> {
@@ -78,7 +76,7 @@ describe("Freies Lernen", () => {
     expect(frei.nachrichten.at(-1)?.text).toContain("Die Nachlast ist der Druck, gegen den das Herz pumpt.");
     expect(frei.offen).toBeNull();
     expect(frei.bewertungen).toEqual([]);
-    expect(await versucheLesen(u.db, await personVon(u, cookie), id)).toEqual([]);
+    expect(await versucheLesen(u.db, personVon(u, cookie), id)).toEqual([]);
 
     // Wieder an: Die Frage des laufenden Schritts steht da wie vorher, die freie Eingabe gilt nicht als ihre Antwort.
     expect(await planSchalten(u, cookie, id, "an")).toBe(true);

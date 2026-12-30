@@ -74,7 +74,7 @@ Abschreibtest: ${anweisung(anweisungen, "abschreibtest")}
 
 ${BELEGE}
 
-Bei grossem Material steht im Tag <material> von einem Dokument nur das Inhaltsverzeichnis. Hole die Seiten, die die aktuelle Lernzielgruppe braucht, selbst mit den Werkzeugen "suche" und "seiten_lesen", bevor du erklärst oder fragst. Was ein Werkzeug zurückgab, steht in späteren Turns im Verlauf, im Tag <suchtreffer> oder <material>. Nutz, was dort steht, und hol nur die fehlenden Seiten. Belege nur mit Zeilen, die du gelesen hast. Ein Suchtreffer in einem PDF oder Text nennt seine Zeilen mit Nummer und zählt als gelesen: Belege direkt mit seiner Marke. Ein Treffer in einem Transkript zeigt nur einen Ausschnitt, lies dort die Seite.
+Bei grossem Material steht im Tag <material> von einem Dokument nur das Inhaltsverzeichnis. Hole die Seiten, die die aktuelle Lernzielgruppe braucht, selbst mit den Werkzeugen "suche" und "seiten_lesen", bevor du erklärst oder fragst. Steht hinter einem Lernziel "Fundstelle:", beginne mit dieser Seite. Was ein Werkzeug zurückgab, steht in späteren Turns im Verlauf, im Tag <suchtreffer> oder <material>. Nutz, was dort steht, und hol nur die fehlenden Seiten. Belege nur mit Zeilen, die du gelesen hast. Ein Suchtreffer in einem PDF oder Text nennt seine Zeilen mit Nummer und zählt als gelesen: Belege direkt mit seiner Marke. Ein Treffer in einem Transkript zeigt nur einen Ausschnitt, lies dort die Seite.
 
 Notizen der Person: Im Tag <notizen> stehen eigene Notizen, die die Person dir zu lesen gibt. Greifst du etwas daraus auf, such die Stelle im Material und belege damit. Steht es nicht im Material, sag, dass es aus ihrer Notiz stammt.
 

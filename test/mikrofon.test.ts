@@ -6,7 +6,7 @@ import { verbrauchLesen } from "../src/server/gateway";
 import { lokaleUmschriftErstellen, UmschriftFehler, wavLesen, type LokaleUmschrift } from "../src/server/umschrift-lokal";
 import { fehlerSchema, mikrofonSchema, umschriftSchema, type MikrofonAendern } from "../src/shared/schemas";
 import { testordnerAnlegen } from "../scripts/testablage";
-import { personAnmelden, TESTPREIS, umgebungErstellen, type Umgebung } from "./umgebung";
+import { idAus, personAnmelden, TESTPREIS, umgebungErstellen, type Umgebung } from "./umgebung";
 
 // Ticket 662: Die Person wählt, worüber das Mikrofon umschreibt. Das Modell auf diesem Computer ist hier ein
 // nachgestelltes Programm, Hugging Face eine Attrappe.
@@ -160,7 +160,7 @@ describe("die Wahl der Person", () => {
 
     expect(umschriftSchema.parse(await antwort.json())).toEqual({ text: "Die Vorlast dehnt die Kammer, dann steigt das Schlagvolumen." });
     expect(JSON.stringify(u.api.anfragen[0])).toContain('"mimeType":"audio/wav"');
-    const personId = (await u.auth.api.getSession({ headers: new Headers({ cookie }) }))?.user.id ?? "";
+    const personId = idAus(cookie);
     expect((await verbrauchLesen(u.db, personId))[0]).toMatchObject({ zweck: "umschrift" });
   });
 

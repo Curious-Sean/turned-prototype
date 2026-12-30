@@ -17,10 +17,7 @@ import { pathToFileURL } from "node:url";
 import { chromium, type Browser, type Page } from "@playwright/test";
 import pg from "pg";
 import { z } from "zod";
-import { authErstellen } from "../../src/server/auth";
-import { verbindungenAbleiten } from "../../src/server/db/rollen";
-import { STANDARD_MODELL } from "../../src/server/gateway/anbieter";
-import { kontoAnlegen } from "../../src/server/konto";
+import { MERKMAL_KOPF } from "../../src/server/zugang";
 import { gespraechSchema, turnyEreignisSchema } from "../../src/shared/schemas";
 import { sseLesen } from "../../src/shared/sse";
 import { en } from "../../src/shared/woerterbuch/en";
@@ -35,7 +32,6 @@ mkdirSync(ordner, { recursive: true, mode: 0o700 });
 /** Was zwischen zwei Läufen bleibt. `fertig` nennt die erledigten Schritte. */
 interface Lauf {
   geheimnis: string;
-  cookie: string;
   themen: Record<string, string>;
   sessionId: string;
   fertig: string[];
@@ -43,7 +39,7 @@ interface Lauf {
 const laufDatei = join(ordner, "lauf.json");
 const lauf: Lauf = existsSync(laufDatei)
   ? (JSON.parse(readFileSync(laufDatei, "utf8")) as Lauf)
-  : { geheimnis: randomBytes(32).toString("hex"), cookie: "", themen: {}, sessionId: "", fertig: [] };
+  : { geheimnis: randomBytes(32).toString("hex"), themen: {}, sessionId: "", fertig: [] };
 
 const mitId = z.object({ id: z.string() });
 const TAG = 86_400_000;
@@ -63,9 +59,7 @@ const server = spawn(process.execPath, ["--import", "tsx", "src/server/index.ts"
     BASE_URL: adresse,
     VERTRAUTE_URSPRUENGE: adresse,
     PORT: String(port),
-    TURNY_ANBIETER: "anthropic",
-    TURNY_MODELL: STANDARD_MODELL.anthropic,
-    ANTHROPIC_API_KEY: "platzhalter-die-cli-braucht-keinen",
+    APP_MERKMAL: lauf.geheimnis,
     ABLAGE_ORDNER: join(ordner, "ablage"),
   },
   stdio: ["ignore", "pipe", "pipe"],
@@ -122,11 +116,9 @@ async function rufen(methode: string, pfad: string, inhalt?: unknown): Promise<R
   const formular = inhalt instanceof FormData;
   const antwort = await fetch(adresse + pfad, {
     method: methode,
-    headers: { origin: adresse, cookie: lauf.cookie, ...(formular ? {} : { "content-type": "application/json" }) },
+    headers: { origin: adresse, [MERKMAL_KOPF]: lauf.geheimnis, ...(formular ? {} : { "content-type": "application/json" }) },
     ...(inhalt === undefined ? {} : { body: formular ? inhalt : JSON.stringify(inhalt) }),
   });
-  const neu = antwort.headers.getSetCookie();
-  if (neu.length > 0) lauf.cookie = neu.map((c) => c.split(";")[0]).join("; ");
   if (!antwort.ok) throw new Error(`${methode} ${pfad} gab ${String(antwort.status)}: ${(await antwort.text()).slice(0, 500)}`);
   return antwort;
 }
@@ -136,14 +128,7 @@ async function json<T>(schema: z.ZodType<T>, methode: string, pfad: string, inha
 }
 
 async function konto(): Promise<void> {
-  const verbindungen = verbindungenAbleiten(datenbank.url, lauf.geheimnis);
-  const { auth, schliessen } = authErstellen(verbindungen.auth, { secret: lauf.geheimnis, baseURL: adresse, vertrauteUrspruenge: [] });
-  const start = randomBytes(12).toString("base64url");
-  // Nur ein Administrator darf Claude Code einschalten.
-  await kontoAnlegen(auth, { benutzername: "lea", startpasswort: start, administrator: true });
-  await schliessen();
-  await rufen("POST", "/api/auth/sign-in/username", { username: "lea", password: start });
-  await rufen("POST", "/api/erster-login", { neuesPasswort: randomBytes(12).toString("base64url"), sprache: "en", zustimmungen: { nutzungsbedingungen: true, datenschutz: true } });
+  await rufen("POST", "/api/zustimmungen", { sprache: "en", arten: ["nutzungsbedingungen", "datenschutz"] });
   await rufen("PATCH", "/api/ich", { begruessungGesehen: true });
   await rufen("PUT", "/api/modellzugang/claude-code", { gut: "sonnet", guenstig: "sonnet" });
   // Gelernte Minuten der letzten Tage, für den Streak.
@@ -295,8 +280,7 @@ async function antwortNachOben(page: Page): Promise<void> {
 
 /** Fotografiert die fünf Ansichten, 1440 Pixel breit. Jede beginnt auf der Übersicht. */
 async function bilder(b: Browser): Promise<void> {
-  const kontext = await b.newContext({ viewport: { width: 1440, height: 900 }, locale: "en-GB", timezoneId: "Europe/Zurich", reducedMotion: "reduce" });
-  await kontext.addCookies(lauf.cookie.split("; ").map((c) => ({ name: c.slice(0, c.indexOf("=")), value: decodeURIComponent(c.slice(c.indexOf("=") + 1)), url: adresse })));
+  const kontext = await b.newContext({ viewport: { width: 1440, height: 900 }, locale: "en-GB", timezoneId: "Europe/Zurich", reducedMotion: "reduce", extraHTTPHeaders: { [MERKMAL_KOPF]: lauf.geheimnis } });
   await kontext.addInitScript(() => {
     localStorage.setItem("turned-hinweise-aus", "1");
     localStorage.setItem("turned-hinweise-zaehler-aus", "1");

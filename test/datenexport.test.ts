@@ -99,10 +99,6 @@ describe("Daten herunterladen", () => {
     expect(json("thema").map((z) => z.name)).toEqual(["Kardiologie"]);
     expect(json("person")).toEqual([expect.objectContaining({ username: "mara", hintergrund: "" })]);
     expect(json("einwilligung").length).toBeGreaterThan(0);
-    const zugang = json("zugang");
-    expect(zugang).toHaveLength(1);
-    expect(Object.keys(zugang[0] ?? {})).not.toContain("password");
-    expect(dateien.has("Tabellen/sitzung.json")).toBe(false);
     expect(text(dateien.get("Tabellen/thema.json"))).not.toContain("Pharmakologie");
   });
 

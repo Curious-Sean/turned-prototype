@@ -97,7 +97,7 @@ export function profilRouten({ db, zeitzone, wochenkosten }: { db: Datenbank; ze
         ORDER BY anzahl DESC, thema.name LIMIT 1`);
       return {
         // Ticket 51: Ein Aufruf mit eigenem Schlüssel an ein Modell ohne Preis macht die Summe des Monats unbekannt.
-        verbrauch: { dollarMonat: m.unbekannt ? null : m.dollar, kwhMonat: (m.tokens / 1e6) * KWH_PRO_MILLION_TOKENS, limitWoche: woche.limit, restWoche: Math.max(0, woche.limit - woche.verbraucht), bisWoche: woche.bis.toISOString() },
+        verbrauch: { dollarMonat: m.unbekannt ? null : m.dollar, kwhMonat: (m.tokens / 1e6) * KWH_PRO_MILLION_TOKENS, dollarWoche: woche.verbraucht, limitWoche: woche.limit, restWoche: woche.limit === null ? null : Math.max(0, woche.limit - woche.verbraucht), bisWoche: woche.bis.toISOString() },
         ziel: { art: p.art, minuten: p.minuten },
         zielWahl: p.zielWahl,
         plan: await planHeuteLesen(tx, personId, heute, zeitzone),

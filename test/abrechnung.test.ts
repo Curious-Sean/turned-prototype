@@ -3,9 +3,8 @@ import { abrechnungErstellen, type Posten } from "../src/server/abrechnung";
 import { KostenlimitErreicht, type Verbrauch } from "../src/server/gateway";
 import type { Kostenlimit } from "../src/server/gateway/kostenlimit";
 
-// Ticket 426: Die Dienste ausserhalb des Gateways rechnen über ein Modul ab. Über den Schlüssel von turned prüft es das
-// Kostenlimit und schreibt Modus "turned", über den eigenen Schlüssel der Person prüft es nicht und schreibt
-// "eigenerSchluessel" (01-architektur.md, "Eigener Schlüssel").
+// Ticket 426: Die Dienste ausserhalb des Gateways rechnen über ein Modul ab. Es prüft das
+// Wochenlimit der Person und schreibt Modus "eigenerSchluessel" (01-architektur.md, "Eigener Schlüssel").
 
 const JETZT = new Date("2026-12-23T10:00:00Z");
 const BIS = new Date("2026-12-28T00:00:00Z");
@@ -13,12 +12,8 @@ const POSTEN: Posten = { anbieter: "deepgram", modell: "nova-3", zweck: "umschri
 
 function aufbau(erreicht: boolean) {
   const geschrieben: { personId: string; verbrauch: Verbrauch }[] = [];
-  const geprueft: string[] = [];
   const kostenlimit: Kostenlimit = {
-    pruefen: (personId) => {
-      geprueft.push(personId);
-      return Promise.resolve(erreicht ? { erreicht: true, bis: BIS } : { erreicht: false });
-    },
+    pruefen: () => Promise.resolve(erreicht ? { erreicht: true, bis: BIS } : { erreicht: false }),
   };
   const abrechnung = abrechnungErstellen({
     kostenlimit,
@@ -28,18 +23,18 @@ function aufbau(erreicht: boolean) {
       return Promise.resolve();
     },
   });
-  return { abrechnung, geschrieben, geprueft };
+  return { abrechnung, geschrieben };
 }
 
 describe("Abrechnung der Dienste", () => {
-  test("über turned: Aufruf läuft und steht mit Modus turned im Verbrauch", async () => {
+  test("der Aufruf läuft und steht mit Modus eigenerSchluessel im Verbrauch", async () => {
     const { abrechnung, geschrieben } = aufbau(false);
-    const antwort = await abrechnung.aufrufen({ personId: "p1", eigen: false }, () => Promise.resolve("text"), () => POSTEN);
+    const antwort = await abrechnung.aufrufen("p1", () => Promise.resolve("text"), () => POSTEN);
     expect(antwort).toBe("text");
     expect(geschrieben).toEqual([
       {
         personId: "p1",
-        verbrauch: { ...POSTEN, eingabeTokens: null, cacheGelesenTokens: null, cacheGeschriebenTokens: null, ausgabeTokens: null, modus: "turned", zeitpunkt: JETZT },
+        verbrauch: { ...POSTEN, eingabeTokens: null, cacheGelesenTokens: null, cacheGeschriebenTokens: null, ausgabeTokens: null, modus: "eigenerSchluessel", zeitpunkt: JETZT },
       },
     ]);
   });
@@ -48,7 +43,7 @@ describe("Abrechnung der Dienste", () => {
     const { abrechnung, geschrieben } = aufbau(true);
     let gerufen = false;
     const lauf = abrechnung.aufrufen(
-      { personId: "p1", eigen: false },
+      "p1",
       () => {
         gerufen = true;
         return Promise.resolve("text");
@@ -61,28 +56,21 @@ describe("Abrechnung der Dienste", () => {
     expect(geschrieben).toEqual([]);
   });
 
-  test("eigener Schlüssel: kein Limit, Modus eigenerSchluessel", async () => {
-    const { abrechnung, geschrieben, geprueft } = aufbau(true);
-    await abrechnung.aufrufen({ personId: "p1", eigen: true }, () => Promise.resolve("text"), () => POSTEN);
-    expect(geprueft).toEqual([]);
-    expect(geschrieben.map((g) => g.verbrauch.modus)).toEqual(["eigenerSchluessel"]);
-  });
-
   test("scheitert der Dienst, steht nichts im Verbrauch", async () => {
     const { abrechnung, geschrieben } = aufbau(false);
-    await expect(abrechnung.aufrufen({ personId: "p1", eigen: false }, () => Promise.reject(new Error("aus")), () => POSTEN)).rejects.toThrow("aus");
+    await expect(abrechnung.aufrufen("p1", () => Promise.reject(new Error("aus")), () => POSTEN)).rejects.toThrow("aus");
     expect(geschrieben).toEqual([]);
   });
 
   test("mehrere Posten eines Aufrufs stehen einzeln im Verbrauch", async () => {
     const { abrechnung, geschrieben } = aufbau(false);
-    await abrechnung.aufrufen({ personId: "p1", eigen: false }, () => Promise.resolve(null), () => [POSTEN, POSTEN, POSTEN]);
+    await abrechnung.aufrufen("p1", () => Promise.resolve(null), () => [POSTEN, POSTEN, POSTEN]);
     expect(geschrieben).toHaveLength(3);
   });
 
   test("pruefen und festhalten getrennt, für einen Dienst mit mehreren Aufrufen", async () => {
     const { abrechnung, geschrieben } = aufbau(false);
-    const wer = { personId: "p1", eigen: false };
+    const wer = "p1";
     await abrechnung.pruefen(wer);
     await abrechnung.festhalten(wer, POSTEN);
     await abrechnung.festhalten(wer, POSTEN);

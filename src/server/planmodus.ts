@@ -11,11 +11,11 @@ import type { PlanSchritt } from "../shared/schemas";
 
 // Planmodus, Ticket 83. Siehe 03-lernablauf.md, "Einstellungen der Session": Im Planmodus bespricht die Person den Plan
 // mit Turny. Turny schreibt den geänderten Plan in den Tag <plan>, der Code prüft und speichert ihn. Nur im Planmodus und
-// auf einen Wunsch, den Jev im Hauptchat erkannt hat (Ticket 554), nimmt der Code eine Planänderung an, das setzt
+// auf einen Wunsch, den der Entscheider im Hauptchat erkannt hat (Ticket 554), nimmt der Code eine Planänderung an, das setzt
 // `planAendern` durch, nicht der Prompt (ADR 0002). Erledigte und
 // ausgelassene Schritte bleiben, wie sie sind. Vorbild ist der Modus "Outline" im Mastery Path von DeepTutor.
 
-/** Woher eine Planänderung kommt: aus dem Planmodus oder aus einem Wunsch, den Jev im Hauptchat erkannt hat (Ticket 554). */
+/** Woher eine Planänderung kommt: aus dem Planmodus oder aus einem Wunsch, den der Entscheider im Hauptchat erkannt hat (Ticket 554). */
 export type PlanAnlass = "planmodus" | "planwunsch";
 
 /** Der Tag <plan>, gleich für jeden Anlass. */

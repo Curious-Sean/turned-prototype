@@ -11,7 +11,7 @@ import {
   type Quellenurteil,
 } from "../src/shared/schemas";
 import { pdfBauen } from "./pdf";
-import { alleEreignisse, hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
+import { idAus, alleEreignisse, hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
 
 // Quellenprüfung, Ticket 21. Siehe 01-architektur.md, "Code und Hooks": Nennt Turny einen Fakt mit Fundstelle,
 // prüft der Code die Stelle im Seitentext. Eval S3 in 06-offene-punkte.md.
@@ -397,9 +397,7 @@ describe("Eval S3 im Gespräch", () => {
 /** Ein Ort mit echter Person, damit das Gateway den Verbrauch des Entscheiders festhalten kann. */
 async function ortVon(umgebung: Umgebung): Promise<{ personId: string; sessionId: string }> {
   const cookie = await personAnmelden(umgebung, "lena");
-  const sitzung = await umgebung.auth.api.getSession({ headers: new Headers({ cookie }) });
-  if (!sitzung) throw new Error("Keine Sitzung");
-  return { personId: sitzung.user.id, sessionId: crypto.randomUUID() };
+  return { personId: idAus(cookie), sessionId: crypto.randomUUID() };
 }
 
 // Ticket 123: Bei unklarem Treffer urteilt das Lehrmodell als Entscheider (01-architektur.md, "Entscheidungen und

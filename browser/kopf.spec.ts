@@ -1,5 +1,4 @@
 import type { Locator } from "@playwright/test";
-import { administratorMachen } from "../src/server/konto";
 import { de, expect, leiste, leisteOeffnen, test, themaVorbereiten } from "./fixtures";
 
 test("Kopf-+ öffnet Neue Session und Neues Thema", async ({ person: { page } }) => {
@@ -64,17 +63,13 @@ test("der Browser-Tab zeigt das Logo, schon auf der Anmeldeseite (Ticket 296)", 
   expect(antwort.headers()["content-type"]).toContain("image/png");
 });
 
-test("am Handy stehen alle Symbole der Kopfleiste ganz im Bild, auch für den Administrator mit offenem Thema und laufendem Pomodoro (Ticket 465)", async ({
-  auth,
-  person: { page, benutzername },
+test("am Handy stehen alle Symbole der Kopfleiste ganz im Bild mit offenem Thema und laufendem Pomodoro (Ticket 465)", async ({
+  person: { page },
 }) => {
-  await administratorMachen(auth, benutzername);
-  await page.reload();
   await themaVorbereiten(page, "Kardiologie");
   await (await leisteOeffnen(page)).getByRole("button", { name: "Kardiologie", exact: true }).click();
   const kopf = page.locator("header.kopf");
   await expect(kopf.locator(".rad-knopf")).toHaveCount(0);
-  await expect(kopf.getByRole("link", { name: de["modelle.link"] })).toBeVisible();
   await kopf.locator(".pomodoro-knopf").click();
   await expect(kopf.getByRole("timer")).toBeVisible();
   for (const breite of [390, 360]) {

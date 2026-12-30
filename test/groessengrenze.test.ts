@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { GROESSTE_ANFRAGE_BYTES, GROESSTE_ANMELDUNG_BYTES } from "../src/server/groessengrenze";
+import { GROESSTE_ANFRAGE_BYTES } from "../src/server/groessengrenze";
 import { umgebungErstellen, URSPRUNG, type Umgebung } from "./umgebung";
 
 let u: Umgebung;
@@ -12,7 +12,7 @@ afterAll(async () => {
 
 /** Schickt `bytes` Bytes in Stücken und ohne Angabe der Grösse. Meldet, wie viele der Server abgeholt hat. */
 async function strom(pfad: string, bytes: number): Promise<{ status: number; gelesen: number }> {
-  const stueck = new Uint8Array(1024).fill(32);
+  const stueck = new Uint8Array(64 * 1024).fill(32);
   let gelesen = 0;
   const body = new ReadableStream<Uint8Array>({
     pull: (s) => {
@@ -30,10 +30,10 @@ async function strom(pfad: string, bytes: number): Promise<{ status: number; gel
 }
 
 describe("Grössengrenze für Anfragen (Ticket 524)", () => {
-  test("der Login liest eine riesige Anfrage ohne Angabe der Grösse nicht zu Ende", async () => {
-    const { status, gelesen } = await strom("/api/auth/sign-in/username", 5 * 1024 * 1024);
+  test("eine riesige Anfrage ohne Angabe der Grösse liest der Server nicht zu Ende", async () => {
+    const { status, gelesen } = await strom("/api/notizen", 2 * GROESSTE_ANFRAGE_BYTES);
     expect(status).toBe(413);
-    expect(gelesen).toBeLessThan(GROESSTE_ANMELDUNG_BYTES * 3);
+    expect(gelesen).toBeLessThan(GROESSTE_ANFRAGE_BYTES * 1.1);
   });
 
   test("über der Grenze kommt 413, ein Upload hat seine eigene höhere Grenze", async () => {
@@ -44,7 +44,7 @@ describe("Grössengrenze für Anfragen (Ticket 524)", () => {
         body: "x",
       });
     expect((await senden("/api/notizen")).status).toBe(413);
-    // Ohne Anmeldung endet der Upload mit 401: Die allgemeine Grenze hat ihn also durchgelassen.
+    // Ohne das Merkmal der App endet der Upload mit 401: Die allgemeine Grenze hat ihn also durchgelassen.
     expect((await senden("/api/dokumente")).status).toBe(401);
   });
 });

@@ -17,6 +17,7 @@ import {
   type ToolChoice,
   type ToolSet,
 } from "ai";
+import { openai } from "@ai-sdk/openai";
 import { asc } from "drizzle-orm";
 import { z } from "zod";
 import { alsPerson, type Datenbank } from "../db/client";
@@ -25,7 +26,7 @@ import { svgBloeckeKuerzen } from "../../shared/svg-diagramm";
 import type { Arbeitsschritt, Modellquelle, Modus, ZweckDesAufrufs, Rolle, VerbrauchAnbieter } from "../../shared/schemas";
 import { sprachmodell, type ModellZugang } from "./anbieter";
 import { chatgptKatalog } from "./chatgpt";
-import { CLAUDE_CODE_KATALOG } from "./claude-code";
+import { CLAUDE_CODE_KATALOG, WEB_SUCHE } from "./claude-code";
 import { lokalerKatalog } from "./lokal";
 import type { Kostenlimit } from "./kostenlimit";
 import { kostenBerechnen, type Grenzen, type Modellkatalog, type Preis } from "./katalog";
@@ -145,6 +146,12 @@ export interface Auftrag {
    * entstehen. `antworten` gibt den Text bis dahin zurück, `geformt` wirft `Abgebrochen`.
    */
   abbruch?: AbortSignal;
+  /**
+   * Ticket 708, ADR 0017: Das Modell sucht und liest selbst im Web, über die Werkzeuge seines Anbieters. Nur die Suche nach
+   * externer Evidenz setzt es, und nur, wenn `suchtImWeb` ja sagt. Sucht das Modell öfter als `hoechstens`, beendet das
+   * Gateway den Aufruf mit `ZuVieleSuchen`. Die Werkzeuge für das Material fehlen dann in der Anfrage.
+   */
+  websuche?: { hoechstens: number };
 }
 
 export interface Gateway {
@@ -173,6 +180,16 @@ export interface Gateway {
   liestBilder: (personId: string) => Promise<boolean>;
   /** Das Modell, das jetzt für die Person gilt, wenn es laut Modellkatalog Ton versteht (Ticket 662). Sonst null. */
   tonModell: (personId: string) => Promise<string | null>;
+  /** Der Modellzugang der Person, wenn er selbst im Web suchen kann (Ticket 708, ADR 0017). Sonst null. */
+  suchtImWeb: (personId: string) => Promise<Webzugang | null>;
+}
+
+/** Die Modellzugänge, über die ein Modell selbst im Web sucht. */
+export type Webzugang = Extract<Modus, "claudeCode" | "chatgpt">;
+
+/** Ticket 708: Das Modell wollte öfter im Web suchen, als der Auftrag erlaubt. */
+export class ZuVieleSuchen extends Error {
+  override name = "ZuVieleSuchen";
 }
 
 /** Ticket 379: Die Person hat den Aufruf abgebrochen. Kein Fehler, nur das Ende ohne Ergebnis. */
@@ -234,7 +251,7 @@ const OHNE_BILD = "[Hier steht ein Bild der Person. Du kannst es nicht sehen.]";
  * `null` heisst: Der Anbieter meldet den Wert nicht. `kostenDollar` rechnet das Gateway aus den Tokens und dem Preis.
  */
 export interface Verbrauch {
-  /** Ticket 133: auch "typesafe" für Jev, der nicht über das Gateway läuft, Ticket 203 "deepgram" für die Umschrift. */
+  /** Bei alten Zeilen auch "typesafe" für Jev, bis Ticket 693. Ticket 203 "deepgram" für die Umschrift. */
   anbieter: VerbrauchAnbieter;
   modell: string;
   zweck: ZweckDesAufrufs;
@@ -246,9 +263,9 @@ export interface Verbrauch {
   ausgabeTokens: number | null;
   /** Dauer der Tonaufnahme in Sekunden, nur bei Deepgram (Ticket 203). Fehlt oder null bei allen übrigen Aufrufen. */
   tonSekunden?: number | null;
-  /** null: Der Modellkatalog nennt keinen Preis, nur im Modus "eigenerSchluessel" (Ticket 51), der Aufruf lief über Claude Code (Ticket 466) oder ChatGPT (Ticket 584) oder eine eigene Adresse (Ticket 634), oder Jev meldet keine Tokens (Ticket 133). */
+  /** null: Der Modellkatalog nennt keinen Preis, der Aufruf lief über Claude Code (Ticket 466) oder ChatGPT (Ticket 584) oder eine eigene Adresse (Ticket 634), oder Jev meldet keine Tokens (Ticket 133). */
   kostenDollar: number | null;
-  /** Wer den Aufruf bezahlt, ADR 0007. Das Kostenlimit zählt nur "turned". */
+  /** Wer den Aufruf bezahlt, ADR 0007. "turned" steht nur in Zeilen bis 0.7.0 (Ticket 696). */
   modus: Modus;
   zeitpunkt: Date;
 }
@@ -263,8 +280,8 @@ export type Verbrauchsprotokoll = (
 
 export type GatewayEinstellungen = ModellZugang & {
   /**
-   * Wer zahlt, ADR 0007, Ticket 51. Ohne Angabe "turned": Das Gateway prüft das Kostenlimit und braucht den Preis.
-   * "eigenerSchluessel": kein Kostenlimit, und ein Modell ohne Preis im Katalog antwortet mit leeren Kosten.
+   * Wer zahlt, ADR 0007, Ticket 51. Ohne Angabe "eigenerSchluessel": Das Gateway prüft das Wochenlimit der Person, und ein
+   * Modell ohne Preis im Katalog antwortet mit leeren Kosten.
    * "claudeCode" (Ticket 466): kein Kostenlimit, Kosten immer leer, Fähigkeiten aus `CLAUDE_CODE_KATALOG`.
    * "chatgpt" (Ticket 584) und "lokal" (Ticket 634): ebenso, Fähigkeiten aus dem Selbsttest.
    */
@@ -481,7 +498,7 @@ export function gatewayErstellen({
   protokoll,
   katalog: modellkatalog,
   kostenlimit,
-  modus = "turned",
+  modus = "eigenerSchluessel",
   jetzt = () => new Date(),
   melden = (text) => {
     console.warn(text);
@@ -501,10 +518,9 @@ export function gatewayErstellen({
    * anderen Werkzeugs beantwortet das AI SDK mit einem Fehler, ohne etwas auszuführen, und das Modell antwortet in
    * der nächsten Runde ohne Werkzeug. Gibt den Text aller Runden zurück, mit Abbruchgrund und Ausgabe-Tokens.
    *
-   * Im Modus "turned" prüft es vorher das Kostenlimit der Person. Ist es erreicht, wirft es `KostenlimitErreicht`, ohne
+   * Im Modus "eigenerSchluessel" prüft es vorher das Wochenlimit der Person. Ist es erreicht, wirft es `KostenlimitErreicht`, ohne
    * den Anbieter zu rufen. Die Runden eines Aufrufs prüft es nicht einzeln: Ein Aufruf darf das Limit überschreiten.
-   * Nennt der Modellkatalog keinen Preis mehr für das Modell, wirft es ebenfalls ohne Aufruf: Ohne Preis kein Limit.
-   * Im Modus "eigenerSchluessel" zahlt die Person selbst: kein Limit, und ohne Preis bleiben die Kosten leer (Ticket 51).
+   * Ohne Preis im Modellkatalog bleiben die Kosten leer (Ticket 51).
    *
    * Mit `form` verlangt es JSON nach dem Schema über die API: im Modus für strukturierte Ausgabe des Anbieters oder
    * über das Werkzeug `FORM_WERKZEUG`, dann ohne `werkzeuge` in einer einzigen Runde. Mit `werkzeuge` darf das Modell
@@ -519,7 +535,7 @@ export function gatewayErstellen({
     form?: { weg: Formweg; schema: z.ZodType },
     beiSchritt: (schritt: Arbeitsschritt) => Promise<void> = () => Promise.resolve(),
   ): Promise<Runde> {
-    if (modus === "turned") {
+    if (modus === "eigenerSchluessel") {
       const stand = await kostenlimit.pruefen(auftrag.personId, jetzt());
       if (stand.erreicht) throw new KostenlimitErreicht(stand.bis);
     }
@@ -530,8 +546,10 @@ export function gatewayErstellen({
       throw new KeineBilder(`${zugang.modell} von ${anbieter} liest laut Modellkatalog keine Bilder`);
     }
     const preis = katalog.preis(zugang.anbieter, zugang.modell);
-    if (preis === undefined && modus === "turned") throw new Error(`Der Modellkatalog nennt keinen Preis für ${zugang.modell} von ${anbieter}`);
     const instructions = systemNachrichten(auftrag);
+    // Beendet den Aufruf beim Anbieter, sobald das Modell zu oft sucht.
+    const halt = auftrag.websuche ? new AbortController() : null;
+    const signale = [auftrag.abbruch, halt?.signal].filter((s) => s !== undefined);
     const eingabe = eingabeSchaetzen(instructions, messages, form && form.weg !== "text" ? form.schema : undefined);
     const ergebnis = streamText({
       model: modell,
@@ -542,9 +560,11 @@ export function gatewayErstellen({
       stopWhen: isStepCount(form?.weg === "werkzeug" && !auftrag.werkzeuge ? 1 : MAX_RUNDEN + 1),
       prepareStep: ({ stepNumber }) => (stepNumber === MAX_RUNDEN ? letzteRunde(form) : undefined),
       ...(form?.weg === "strukturiert" ? { output: Output.object({ schema: form.schema }) } : {}),
-      ...(auftrag.abbruch ? { abortSignal: auftrag.abbruch } : {}),
-      ...(auftrag.denktiefe ? { providerOptions: { "claude-code": { denktiefe: auftrag.denktiefe } } } : {}),
-      ...werkzeugeDerAnfrage(auftrag.werkzeuge, form, beiSchritt),
+      ...(signale.length > 0 ? { abortSignal: AbortSignal.any(signale) } : {}),
+      ...(auftrag.denktiefe || auftrag.websuche
+        ? { providerOptions: { "claude-code": { ...(auftrag.denktiefe ? { denktiefe: auftrag.denktiefe } : {}), ...(auftrag.websuche ? { imWeb: true } : {}) } } }
+        : {}),
+      ...(auftrag.websuche ? werkzeugeFuersWeb(modus, form) : werkzeugeDerAnfrage(auftrag.werkzeuge, form, beiSchritt)),
     });
     let text = "";
     let formAufruf: Runde["formAufruf"];
@@ -553,9 +573,14 @@ export function gatewayErstellen({
     let grundOhneWerkzeug: string | undefined;
     let ausgabeTokens: number | null = null;
     let reasoningTokens: number | null = null;
+    let suchen = 0;
     try {
     for await (const teil of ergebnis.stream) {
       if (teil.type === "abort") break;
+      if (auftrag.websuche && istWebsuche(teil) && ++suchen > auftrag.websuche.hoechstens) {
+        halt?.abort();
+        throw new ZuVieleSuchen(`${zugang.modell} von ${anbieter} suchte öfter als ${String(auftrag.websuche.hoechstens)} Mal im Web`);
+      }
       if (teil.type === "text-delta") {
         text += teil.text;
         await beiText(teil.text);
@@ -721,6 +746,7 @@ export function gatewayErstellen({
 
     liestBilder: () => Promise.resolve(bilder()),
     tonModell: () => Promise.resolve(katalog.ton(zugang.anbieter, zugang.modell) ? zugang.modell : null),
+    suchtImWeb: () => Promise.resolve(modus === "claudeCode" || modus === "chatgpt" ? modus : null),
   };
 
   async function geformtOhneKompaktierung<T>(auftrag: Auftrag, schema: z.ZodType<T>): Promise<T> {
@@ -737,9 +763,12 @@ export function gatewayErstellen({
             ? "werkzeug"
             : "text";
     const mitForm = weg === "text" && auftrag.form !== undefined ? { ...auftrag, regeln: `${auftrag.regeln}\n\n${FORM_ANWEISUNG}\n${auftrag.form}` } : auftrag;
+    // Der zweite Versuch berichtigt nur die Form, er sucht nicht noch einmal im Web.
+    const ohneWeb = { ...mitForm };
+    delete ohneWeb.websuche;
     let fehler = "";
     for (let versuch = 1; versuch <= 2; versuch++) {
-      const runde = await aufrufen(mitForm, messages, () => Promise.resolve(), { weg, schema });
+      const runde = await aufrufen(versuch === 1 ? mitForm : ohneWeb, messages, () => Promise.resolve(), { weg, schema });
       if (runde.abgebrochen) throw new Abgebrochen(runde.text);
       const { formAufruf } = runde;
       // Die Argumente des Werkzeugs gehen durch dieselbe Prüfung wie Text. Kam kein Aufruf, zählt der Text.
@@ -799,7 +828,7 @@ function ohneBild({ rolle, text, wortlaut }: VerlaufsEintrag): VerlaufsEintrag {
 export type GatewayMitWahlEinstellungen = Omit<GatewayEinstellungen, keyof ModellZugang> & {
   /**
    * Anbieter, Modell, Schlüssel und Modus, die jetzt für die Person gelten. Das Gateway fragt vor jedem Aufruf, so gilt
-   * eine neue Wahl des Administrators oder ein eigener Schlüssel der Person sofort (Tickets 50 und 51).
+   * eine neue Wahl oder ein eigener Schlüssel der Person sofort (Tickets 50 und 51).
    */
   zugang: (personId: string) => Promise<Omit<ModellZugang, "fetch"> & { modus?: Modus }>;
   /** Ersetzt `fetch` für die API des Anbieters. Tests spielen damit Aufnahmen ab. */
@@ -807,7 +836,7 @@ export type GatewayMitWahlEinstellungen = Omit<GatewayEinstellungen, keyof Model
 };
 
 /**
- * Ein Gateway, dessen Anbieter und Modell vor jedem Aufruf aus `zugang` kommen, etwa aus der Wahl des Administrators
+ * Ein Gateway, dessen Anbieter und Modell vor jedem Aufruf aus `zugang` kommen
  * (ADR 0007, Ticket 50). So gilt eine neue Wahl beim nächsten Aufruf, ohne Neustart. Sonst wie `gatewayErstellen`.
  */
 export function gatewayMitWahl({ zugang, fetch, ...rest }: GatewayMitWahlEinstellungen): Gateway {
@@ -831,7 +860,35 @@ export function gatewayMitWahl({ zugang, fetch, ...rest }: GatewayMitWahlEinstel
         return null;
       }
     },
+    suchtImWeb: async (personId) => {
+      try {
+        return await (await jetzt(personId)).suchtImWeb(personId);
+      } catch {
+        return null;
+      }
+    },
   };
+}
+
+/** Name des Werkzeugs, mit dem ein Modell von OpenAI im Web sucht und Seiten öffnet. Die API gibt ihn vor. */
+const OPENAI_WEBSUCHE = "web_search";
+
+/** Ticket 708: die Werkzeuge der Suche nach externer Evidenz. Die von Claude Code setzt claude-code.ts. */
+function werkzeugeFuersWeb(modus: Modus, form: { weg: Formweg; schema: z.ZodType } | undefined): { tools: ToolSet; toolChoice: ToolChoice<ToolSet> } {
+  const formwerkzeug: ToolSet = form?.weg === "werkzeug" ? { [FORM_WERKZEUG]: formWerkzeug(form.schema) } : {};
+  if (modus === "chatgpt") return { tools: { [OPENAI_WEBSUCHE]: openai.tools.webSearch(), ...formwerkzeug }, toolChoice: "auto" };
+  return { tools: formwerkzeug, toolChoice: form?.weg === "werkzeug" ? { type: "tool", toolName: FORM_WERKZEUG } : "auto" };
+}
+
+/** Ob dieses Teil des Streams eine Suche im Web ist. OpenAI meldet erst am Ergebnis, ob es suchte oder eine Seite öffnete. */
+function istWebsuche(teil: { type: string; toolName?: string; output?: unknown }): boolean {
+  if (teil.type === "tool-call") return teil.toolName === WEB_SUCHE;
+  return teil.type === "tool-result" && teil.toolName === OPENAI_WEBSUCHE && z.object({ action: z.object({ type: z.literal("search") }) }).safeParse(teil.output).success;
+}
+
+/** Das Werkzeug, dessen Argumente die Antwort in der verlangten Form sind. */
+function formWerkzeug(schema: z.ZodType) {
+  return tool({ description: FORM_WERKZEUG_BESCHREIBUNG, inputSchema: jsonSchema(() => asSchema(schema).jsonSchema) });
 }
 
 /**
@@ -854,10 +911,7 @@ function werkzeugeDerAnfrage(
   return {
     tools: {
       ...material,
-      [FORM_WERKZEUG]: tool({
-        description: FORM_WERKZEUG_BESCHREIBUNG,
-        inputSchema: jsonSchema(() => asSchema(form.schema).jsonSchema),
-      }),
+      [FORM_WERKZEUG]: formWerkzeug(form.schema),
     },
     toolChoice: werkzeuge ? "required" : { type: "tool", toolName: FORM_WERKZEUG },
   };

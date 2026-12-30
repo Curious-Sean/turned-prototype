@@ -39,18 +39,15 @@ import {
   type ChatGptErgebnis,
   type ChatGptModell,
   claudeCodeModellSchema,
-  dienstVonTurnedSchema,
   dienstSchema,
   verbrauchAnbieterSchema,
   zweckDesAufrufsSchema,
   bildartSchema,
-  leserSchema,
   denkstufeSchema,
   mikrofonWegSchema,
   modusSchema,
   meldeortSchema,
   type Meldekategorie,
-  type Meldekontext,
   dokumentartSchema,
   einlesestatusSchema,
   fokusSchema,
@@ -117,8 +114,7 @@ import {
 } from "../../shared/schemas";
 
 // Tabellen in TypeScript, siehe 02-datenmodell.md.
-// Die Schlüssel der Objekte (etwa `emailVerified`) folgen den Feldnamen von Better Auth,
-// die Spaltennamen in der Datenbank sind snake_case.
+// Die Schlüssel der Objekte sind camelCase, die Spaltennamen in der Datenbank snake_case.
 // Feste Wertelisten kommen aus den zod-Schemas in shared/schemas.ts, siehe 01-architektur.md, "Ein Schema für alle".
 
 /** Drizzle verlangt für `enum` eine Liste mit mindestens einem Wert. */
@@ -134,19 +130,13 @@ function snakeCase(feld: string): string {
 }
 
 /**
- * Eine Person. Better Auth nutzt diese Tabelle als seine Tabelle "user".
- * `email` und `name` verlangt Better Auth als Pflichtfelder. turned füllt sie nur mit
- * Ersatzwerten aus dem Benutzernamen, siehe 05-transparenz-datenschutz.md, Abschnitt Login.
+ * Eine Person. Turned hat genau ein Konto, ohne Login (ADR 0016, Ticket 696): `kontoOeffnen` findet es oder legt es an. Die
+ * Trennung der Daten nach Person bleibt. `username` stammt aus der Zeit mit Login, im neuen Konto ist er leer.
  */
 export const person = pgTable("person", {
   id: text("id").primaryKey(),
   username: text("username").notNull().unique(),
-  name: text("name").notNull(),
-  email: text("email").notNull().unique(),
-  emailVerified: boolean("email_verified").notNull().default(false),
-  image: text("image"),
   sprache: text("sprache", { enum: werteliste(spracheSchema.options) }).notNull().default("de"),
-  mussPasswortWechseln: boolean("muss_passwort_wechseln").notNull().default(true),
   /** "Dein Hintergrund", gilt für alle Themen der Person, etwa "Medizinstudent, 5. Semester". Leer heisst nicht gesetzt. */
   hintergrund: text("hintergrund").notNull().default(""),
   /** Ablenkungs-Hinweis vor jeder Session, siehe 03-lernablauf.md, "Session starten". Abschaltbar. */
@@ -225,14 +215,14 @@ export const person = pgTable("person", {
   leitlinienWebsites: text("leitlinien_websites").array().notNull().default(sql`'{}'::text[]`),
   /**
    * Ticket 345: der Satz der Person, welche Bilder für sie Lerninhalt sind. Gilt für alle ihre Dokumente, die danach
-   * eingelesen werden. Jev bekommt ihn an die Beschreibung der Option "bildmodell" angehängt. Leer: kein Satz.
+   * eingelesen werden. Seit Ticket 693 ungenutzt, der Wortlaut der Person bleibt stehen. Leer: kein Satz.
    */
   bildkriterium: text("bildkriterium").notNull().default(""),
   /**
-   * Ticket 562, entschieden am 27.12.2026 vom Gründer: "Mistral OCR verwenden". Aus: Keine Seite geht an Mistral, weder über
-   * den Schlüssel der Person noch über den von turned. Ein gespeicherter Schlüssel bleibt stehen.
+   * Tickets 562 und 693: "Mistral liest Bildseiten". An: Mistral liest über den Schlüssel der Person alle Seiten, die sonst
+   * das Bildmodell läse. Aus: Keine Seite geht an Mistral, ein gespeicherter Schlüssel bleibt stehen.
    */
-  mistralOcr: boolean("mistral_ocr").notNull().default(true),
+  mistralOcr: boolean("mistral_ocr").notNull().default(false),
   /**
    * Ticket 662: worüber das Mikrofon umschreibt. Sprache und Modell gelten nur für "rechner". Leer: die Sprache der
    * Oberfläche und das empfohlene Modell.
@@ -258,85 +248,26 @@ export const person = pgTable("person", {
   feiern: text("feiern").array().notNull().default(sql`'{}'::text[]`),
   /** Ticket 41: Die Person hat Turnys Begrüssung mit "Demo ansehen" gesehen oder geschlossen. Danach erscheint sie nicht mehr. */
   begruessungGesehen: boolean("begruessung_gesehen").notNull().default(false),
-  /**
-   * Ticket 649, entschieden am 29.12.2026 vom Gründer: In der Desktop-App wählt die Person beim Einrichten Benutzer oder
-   * Administrator. Die Wahl blendet nur das Symbol "Verwaltung" aus, die Rolle bleibt (ADR 0012).
-   */
-  verwaltungAnzeigen: boolean("verwaltung_anzeigen").notNull().default(true),
   /** Ticket 38: Lernzeitziel in Minuten pro Tag oder pro Woche. Startwert 20 Minuten pro Tag wie im Mockup. */
   lernzeitzielArt: text("lernzeitziel_art", { enum: ["tag", "woche"] }).notNull().default("tag"),
   lernzeitzielMinuten: integer("lernzeitziel_minuten").notNull().default(15),
   /** Ticket 661: gilt das Routineziel oder nur der Plan? Leer: noch nicht gefragt, es gilt das Routineziel. */
   zielWahl: text("ziel_wahl", { enum: werteliste(zielWahlSchema.options) }),
   /**
-   * Kostenlimit in Dollar pro Woche, siehe 01-architektur.md, "Modell-Gateway". Leer heisst: Startwert aus der
-   * Konfiguration (KOSTENLIMIT_DOLLAR_WOCHE). Nur der Gründer setzt es, über `kostenlimit:setzen`. turned_app darf es
-   * lesen, nicht ändern.
+   * Ticket 696: das freiwillige Limit in Dollar pro Woche, siehe 01-architektur.md, "Modell-Gateway". Leer: kein Limit. Die
+   * Person setzt es in den Einstellungen.
    */
   kostenlimitDollar: numeric("kostenlimit_dollar", { mode: "number" }),
   /**
-   * Rolle Administrator, ADR 0007, Ticket 50: wählt die Modelle für den Modus "Modell von turned" und verwaltet die Konten
-   * (Ticket 540). Gesetzt über `konto:anlegen` oder in der Verwaltung. turned_app darf sie lesen, nicht ändern.
+   * Rolle Administrator aus der Zeit mit Verwaltung. Nur `kontoOeffnen` liest sie noch: Turned öffnet das Konto, das sie hat
+   * (ADR 0016, Ticket 696).
    */
   administrator: boolean("administrator").notNull().default(false),
-  /** Ticket 540: Ein Administrator hat das Konto gesperrt. Kein Login, die Daten bleiben. turned_app ändert es nicht. */
-  gesperrt: boolean("gesperrt").notNull().default(false),
   /**
-   * Ticket 540: wann ein Administrator das Passwort in der Verwaltung zuletzt zurückgesetzt hat. Die Person sieht es, bis sie
-   * ein eigenes wählt. Leer nach dem Befehl `passwort:zuruecksetzen`. turned_app ändert es nicht.
+   * Ticket 696: das Update auf die App ohne Login. "offen": Die Schlüssel aus der Verwaltung ziehen beim nächsten Start um
+   * (src/server/umzug.ts). "hinweis": Turned zeigt einmal, was sich geändert hat. Leer: nichts zu tun.
    */
-  passwortZurueckgesetztAm: timestamp("passwort_zurueckgesetzt_am", { withTimezone: true }),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-});
-
-/** Eine Anmeldesitzung von Better Auth. Better Auth speichert IP-Adresse und Browser mit. */
-export const sitzung = pgTable(
-  "sitzung",
-  {
-    id: text("id").primaryKey(),
-    personId: text("person_id")
-      .notNull()
-      .references(() => person.id, { onDelete: "cascade" }),
-    token: text("token").notNull().unique(),
-    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
-    ipAddress: text("ip_address"),
-    userAgent: text("user_agent"),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [index("sitzung_person_id_idx").on(t.personId)],
-);
-
-/** Zugangsdaten von Better Auth. Hier liegt das Passwort als Hash. */
-export const zugang = pgTable(
-  "zugang",
-  {
-    id: text("id").primaryKey(),
-    personId: text("person_id")
-      .notNull()
-      .references(() => person.id, { onDelete: "cascade" }),
-    accountId: text("account_id").notNull(),
-    providerId: text("provider_id").notNull(),
-    password: text("password"),
-    accessToken: text("access_token"),
-    refreshToken: text("refresh_token"),
-    idToken: text("id_token"),
-    accessTokenExpiresAt: timestamp("access_token_expires_at", { withTimezone: true }),
-    refreshTokenExpiresAt: timestamp("refresh_token_expires_at", { withTimezone: true }),
-    scope: text("scope"),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [index("zugang_person_id_idx").on(t.personId)],
-);
-
-/** Kurzlebige Werte von Better Auth. Enthält keine Daten einer Person. */
-export const verifikation = pgTable("verifikation", {
-  id: text("id").primaryKey(),
-  identifier: text("identifier").notNull(),
-  value: text("value").notNull(),
-  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  umzug: text("umzug", { enum: ["offen", "hinweis"] }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -546,9 +477,9 @@ export const tokenverbrauch = pgTable(
      */
     kostenDollar: numeric("kosten_dollar", { mode: "number" }),
     /**
-     * Wer den Aufruf bezahlt hat, ADR 0007, Ticket 51. Das Kostenlimit zählt nur Aufrufe im Modus "turned".
+     * Wer den Aufruf bezahlt hat, ADR 0007, Ticket 51. "turned" tragen nur Aufrufe von vor Ticket 696.
      * Leere `kosten_dollar` gibt es im Modus "eigenerSchluessel", wenn der Modellkatalog für das Modell keinen Preis
-     * nennt, bei Jev (Anbieter "typesafe"), wenn seine Antwort keine Tokens meldet (Ticket 133), und in den Modi
+     * nennt, bei alten Zeilen von Jev (Anbieter "typesafe", bis Ticket 693) und in den Modi
      * "claudeCode" (Ticket 466) "chatgpt" (Ticket 584) und "lokal" (Ticket 634) immer: Niemand rechnet dort nach Tokens ab.
      */
     modus: text("modus", { enum: werteliste(modusSchema.options) }).notNull().default("turned"),
@@ -1212,8 +1143,8 @@ export const dokument = pgTable(
     zeitstempelPosition: text("zeitstempel_position", { enum: werteliste(zeitstempelPositionSchema.options) }),
     dateiname: text("dateiname").notNull(),
     /**
-     * Ticket 303: die Adresse eines Funds aus "Externe Evidenz suchen". Gesetzt nur bei einem Text-Dokument, das der
-     * Server aus dem Fund anlegt, sonst leer.
+     * Ticket 303: die Adresse eines Funds aus dem Web. Gesetzt nur bei einem Dokument, das der
+     * Server aus dem Fund anlegt, als Text oder seit Ticket 708 als PDF, sonst leer.
      */
     webadresse: text("webadresse"),
     /**
@@ -1340,6 +1271,12 @@ export const lernziel = pgTable(
      */
     challengeLernzielId: uuid("challenge_lernziel_id").references((): AnyPgColumn => challengeLernziel.id, { onDelete: "set null" }),
     angelegtAm: timestamp("angelegt_am", { withTimezone: true }).notNull().defaultNow(),
+    /**
+     * Ticket 705: das Dokument, aus dem Turny das Lernziel vorschlug, und die Stelle darin, etwa "S. 3". Leer bei eigenen
+     * Lernzielen und bei denen von früher. Die Stelle gilt nur mit Dokument.
+     */
+    dokumentId: uuid("dokument_id").references(() => dokument.id, { onDelete: "set null" }),
+    fundstelle: text("fundstelle"),
     /** Ticket 304: "Ganz löschen" legt das Lernziel in den Papierkorb, seine Karten und Plätze in Sessions verschwinden mit ihm. */
     geloeschtAm: timestamp("geloescht_am", { withTimezone: true }),
   },
@@ -1354,6 +1291,7 @@ export const lernziel = pgTable(
     unique("lernziel_id_person_id_eindeutig").on(t.id, t.personId),
     check("lernziel_thema_oder_session", sql`(${t.themaId} IS NULL) <> (${t.sessionId} IS NULL)`),
     index("lernziel_session_id_idx").on(t.sessionId),
+    index("lernziel_dokument_id_idx").on(t.dokumentId),
     foreignKey({
       name: "lernziel_thema_fk",
       columns: [t.themaId, t.personId],
@@ -1442,40 +1380,6 @@ export const bildbeschreibung = pgTable(
     // Mit person_id: nur zu einem Dokument derselben Person, wie bei seite.
     foreignKey({
       name: "bildbeschreibung_dokument_fk",
-      columns: [t.dokumentId, t.personId],
-      foreignColumns: [dokument.id, dokument.personId],
-    }).onDelete("cascade"),
-  ],
-);
-
-/**
- * Welchen Leser Jev für eine gemeldete Seite wählte (Ticket 343, Schritt 2 der Pipeline zum Einlesen), mit der
- * Wahrscheinlichkeit jeder Option. `wahrscheinlichkeiten` null: Jev wurde nicht gefragt oder fiel aus, es gilt
- * "bildmodell". Eigene Tabelle wie `bildbeschreibung`: Die Rolle der App ändert Seiten nicht, und die Wahl entsteht
- * erst, nachdem die Seiten gespeichert sind. Verschwindet mit der Seite.
- */
-export const leserwahl = pgTable(
-  "leserwahl",
-  {
-    personId: text("person_id")
-      .notNull()
-      .references(() => person.id, { onDelete: "cascade" }),
-    dokumentId: uuid("dokument_id").notNull(),
-    nr: integer("nr").notNull(),
-    leser: text("leser", { enum: werteliste(leserSchema.options) }).notNull(),
-    wahrscheinlichkeiten: jsonb("wahrscheinlichkeiten").$type<Record<string, number>>(),
-    erstelltAm: timestamp("erstellt_am", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [
-    primaryKey({ name: "leserwahl_pk", columns: [t.dokumentId, t.nr] }),
-    index("leserwahl_person_id_idx").on(t.personId),
-    foreignKey({
-      name: "leserwahl_seite_fk",
-      columns: [t.dokumentId, t.nr],
-      foreignColumns: [seite.dokumentId, seite.nr],
-    }).onDelete("cascade"),
-    foreignKey({
-      name: "leserwahl_dokument_fk",
       columns: [t.dokumentId, t.personId],
       foreignColumns: [dokument.id, dokument.personId],
     }).onDelete("cascade"),
@@ -1883,10 +1787,10 @@ export const modellkatalog = pgTable("modellkatalog", {
 });
 
 /**
- * Die Wahl des Administrators für den Modus "Modell von turned", siehe 02-datenmodell.md, Tabelle modellwahl, ADR 0007
+ * Die gespeicherte Modellwahl für den Modus "Modell von turned", siehe 02-datenmodell.md, Tabelle modellwahl, ADR 0007
  * und Ticket 50. Eine Zeile pro Modellart, "gut" oder "guenstig". Ohne Zeile gelten `TURNY_*` aus `.env`.
- * Keine Daten über Personen, darum ohne `person_id`. Row-Level Security (0038): turned_app liest jede Zeile, schreibt
- * aber nur, wenn die aktuelle Person die Rolle Administrator hat.
+ * Keine Daten über Personen, darum ohne `person_id`. Row-Level Security (0038): turned_app liest jede Zeile.
+ * Seit Ticket 696 liest sie nur noch der Umzug nach dem Update (src/server/umzug.ts).
  */
 export const modellwahl = pgTable("modellwahl", {
   art: text("art", { enum: ["gut", "guenstig"] }).primaryKey(),
@@ -1896,14 +1800,15 @@ export const modellwahl = pgTable("modellwahl", {
 });
 
 /**
- * Die API-Schlüssel von turned, die der Administrator auf der Seite "Modelle" einträgt (Ticket 70). Höchstens eine Zeile
+ * Die gespeicherten API-Schlüssel aus der Verwaltung (Ticket 70). Seit Ticket 696 gibt es nur eigene Schlüssel: Der Umzug nach
+ * dem Update (src/server/umzug.ts) macht diese zu Schlüsseln der Person. Was dort keinen Platz hat, bleibt hier. Höchstens eine Zeile
  * pro Anbieter. `schluessel` ist mit AES-256-GCM verschlüsselt, abgeleitet aus BETTER_AUTH_SECRET, das nur in `.env` oder
  * in der Umgebung liegt. Ein Schlüssel in der Umgebung gilt vor diesem. Keine Daten über Personen, darum ohne
- * `person_id`. Row-Level Security: turned_app liest jede Zeile, schreibt und löscht nur als Administrator.
+ * `person_id`. Row-Level Security: turned_app liest jede Zeile.
  */
 export const anbieterschluessel = pgTable("anbieterschluessel", {
-  // Ticket 261: auch die Schlüssel für Cohere, Jev und Deepgram, unter dem Namen des Dienstes.
-  anbieter: text("anbieter", { enum: werteliste([...anbieterSchema.options, ...dienstVonTurnedSchema.options]) }).primaryKey(),
+  // Ticket 261: auch die Schlüssel für Cohere, Deepgram und Tavily, unter dem Namen des Dienstes.
+  anbieter: text("anbieter", { enum: werteliste([...anbieterSchema.options, "cohere", "deepgram", "tavily"]) }).primaryKey(),
   schluessel: text("schluessel").notNull(),
   geaendertAm: timestamp("geaendert_am", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -1980,7 +1885,7 @@ export const lokalerZugang = pgTable("lokaler_zugang", {
 });
 
 /**
- * Der eigene Schlüssel einer Person für einen Dienst neben den Sprachmodellen, Ticket 202, heute nur Jev von TypeSafe.
+ * Der eigene Schlüssel einer Person für einen Dienst neben den Sprachmodellen, Ticket 202.
  * Höchstens eine Zeile pro Person und Dienst, unabhängig vom Modus in `eigener_schluessel` (entschieden am 16.12.2026 vom
  * Gründer). Verschlüsselt wie dort, mit eigenem Zweck der Ableitung. Mit dem Konto verschwindet die Zeile.
  */
@@ -1992,7 +1897,7 @@ export const dienstschluessel = pgTable(
       .references(() => person.id, { onDelete: "cascade" }),
     dienst: text("dienst", { enum: werteliste(dienstSchema.options) }).notNull(),
     schluessel: text("schluessel").notNull(),
-    /** Ticket 683: nur beim Dienst "typesafe", dem Entscheider. Ein Modell bei OpenRouter, dann gilt `schluessel` dort. null: Jev. */
+    /** Ticket 683: Entscheidungsmodell bei OpenRouter. Seit Ticket 693 ungenutzt. */
     modell: text("modell"),
     geaendertAm: timestamp("geaendert_am", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -2069,8 +1974,8 @@ export const versuch = pgTable(
     /** Nur bei Multiple Choice: die Option, die die Person wählte, ab 0. Leer bei "Weiss nicht". Der Denkweg steht in `antwort`. */
     option: integer("option"),
     /**
-     * Jevs Urteil, ob diese Schleifenantwort Fortschritt brachte (Ticket 20). Leer, wenn Jev nicht urteilte, etwa unter
-     * der Schwelle oder ausserhalb der Schleife: Dann folgt der Fortschritt aus den Urteilen pro Punkt.
+     * Jevs Urteil, ob diese Schleifenantwort Fortschritt brachte (Ticket 20). Seit Ticket 693 schreibt es niemand mehr.
+     * Leer: Der Fortschritt folgt aus den Urteilen pro Punkt.
      */
     fortschritt: boolean("fortschritt"),
     /**
@@ -2081,8 +1986,8 @@ export const versuch = pgTable(
     /**
      * Ticket 109, nur bei einer Schleife: ob Turnys gezeigte Antwort, die diese Frage stellt, die Lösung verriet
      * (Abschreibtest, 03-lernablauf.md). Leer, wenn niemand prüfte. Verriet sie sie, zählt der Turn als "gesagt" statt
-     * als Hinweis. `verratVon`: Jev über der Schwelle, sonst der Code mit "nicht verraten". `verratWahrscheinlichkeit`:
-     * die Wahrscheinlichkeit von Jevs Wahl, leer bei seinem Ausfall.
+     * als Hinweis. `verratVon`: das Lehrmodell, bei alten Zeilen auch Jev oder der Code mit "nicht verraten". `verratWahrscheinlichkeit`: die
+     * Wahrscheinlichkeit von Jevs Wahl, sonst leer.
      */
     verraten: boolean("verraten"),
     verratVon: text("verrat_von", { enum: werteliste(verratsquelleSchema.options) }),
@@ -2180,7 +2085,7 @@ export const bewertungspunkt = pgTable(
     aussage: text("aussage"),
     /** Bei Urteil falsch: Turnys Vermutung, woher der Fehler kommt. */
     ursache: text("ursache"),
-    /** Wer das Urteil fällte (Ticket 91): Jev über der Schwelle, sonst das Lehrmodell. Leer ohne Urteil. */
+    /** Wer das Urteil fällte (Ticket 91): das Lehrmodell, bei alten Zeilen auch Jev. Leer ohne Urteil. */
     urteilVon: text("urteil_von", { enum: werteliste(urteilsquelleSchema.options) }),
     /** Bei einem Urteil von Jev die Wahrscheinlichkeit seiner Wahl, sonst leer. */
     urteilWahrscheinlichkeit: real("urteil_wahrscheinlichkeit"),
@@ -3024,14 +2929,15 @@ export const challengeLernziel = pgTable(
  * keine Session, keine Nachricht, keine IP und kein Browser, darum ohne Fremdschlüssel. Der Kontext ist eine Kopie, leer
  * ohne Häkchen. Ob er mitging und die Fassung des Häkchen-Wortlauts stehen hier, nicht in `einwilligung`, wo die Person
  * verknüpft ist. Der Zeitpunkt nur auf den Tag, damit er sich nicht mit Protokollen der Person abgleichen lässt.
- * Row-Level Security (Migration): jede angemeldete Person schreibt, nur der Administrator liest.
+ * Row-Level Security (Migration): jede angemeldete Person schreibt. Seit Ticket 693 schreibt
+ * und liest die App sie nicht mehr, Meldungen gehen an die Entwicklung von Turned. Die gespeicherten bleiben stehen.
  */
 export const meldung = pgTable("meldung", {
   id: uuid("id").primaryKey().defaultRandom(),
   ort: text("ort", { enum: werteliste(meldeortSchema.options) }).notNull(),
   kategorien: text("kategorien").array().$type<Meldekategorie[]>().notNull().default(sql`'{}'::text[]`),
   freitext: text("freitext").notNull().default(""),
-  kontext: jsonb("kontext").$type<Meldekontext>(),
+  kontext: jsonb("kontext").$type<Record<string, string>>(),
   haekchenFassung: text("haekchen_fassung").notNull(),
   tag: date("tag").notNull().default(sql`current_date`),
 });

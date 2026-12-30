@@ -1,9 +1,8 @@
-import type { Entscheider } from "./entscheider";
+import type { Aufrufer, Entscheider } from "./entscheider";
 import type { Mangel } from "./fragepruefung";
-import type { Aufrufer } from "./jev";
 
 // Ticket 437, entschieden am 23.12.2026 vom Gründer: Für sich allein fragt Turny nur einen Exakt-Wert ab, jede andere Zahl
-// nur im Zusammenhang eines Konzepts. Der Code meldet die Zahl (`fragePruefen`), Jev entscheidet über den Zusammenhang.
+// nur im Zusammenhang eines Konzepts. Der Code meldet die Zahl (`fragePruefen`), der Entscheider urteilt über den Zusammenhang.
 
 /** Eine Frage mit dem Wortlaut ihrer Bewertungspunkte. Bei einer Aufgabe je Etappe eine, mit deren Information. */
 export interface FrageMitPunkten {

@@ -35,6 +35,8 @@ export function bildDerSzene(elements: readonly unknown[], files: unknown, appSt
   });
 }
 
+const STIFT = { type: "freedraw", customType: null, lastActiveTool: null, locked: false, fromSelection: false } as const;
+
 /** Was "Als Bild senden" aus der Zeichenfläche holt. null: Die Fläche ist leer. */
 export type Zeichnung = { szene: SkizzeSzene; bild: Blob } | null;
 
@@ -72,7 +74,8 @@ export default function Zeichenflaeche(props: {
     <Excalidraw
       excalidrawAPI={verbinden}
       // Ohne scrollToContent liegt der Anfang der Zeichnung unter der Werkzeugleiste (Ticket 556).
-      initialData={anfang && { ...anfang, scrollToContent: true }}
+      // Ticket 710, gewünscht am 30.12.2026 vom Gründer: Beim Öffnen ist der Stift gewählt.
+      initialData={{ ...anfang, appState: { ...anfang?.appState, activeTool: STIFT }, scrollToContent: anfang !== null }}
       langCode={props.sprache === "de" ? "de-DE" : "en"}
       UIOptions={{
         canvasActions: { loadScene: false, saveToActiveFile: false, export: false, saveAsImage: false, toggleTheme: false },

@@ -302,4 +302,6 @@ test("die Übersicht bietet offene Planzeit an, der Vorschlag kommt zu den Lernt
   await page.getByRole("button", { name: de["planung.in_kalender"] }).click();
   await expect(page.getByText(/^Im Kalender stehen [2-9] künftige Lerntermine/)).toBeVisible();
   await expect(page.getByRole("dialog", { name: de["profil.ziel_setzen"] })).toBeHidden();
+  // Anfragen, die noch durch die Attrappen laufen, brächen sonst am Ende des Tests ab.
+  await page.unrouteAll({ behavior: "wait" });
 });

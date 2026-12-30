@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { einlesestand } from "../shared/einlesestand";
+import { NACHSCHAUEN_MS, useThemaDokumente } from "./Dokumente";
 import { lernzielVorschlagListeSchema, type Lernziel, type LernzielVorschlag } from "../shared/schemas";
 import { useImHintergrund } from "./hintergrund";
 import type { Ergebnis } from "./api";
@@ -6,7 +8,9 @@ import type { Schluessel } from "../shared/woerterbuch";
 import { Wartehinweis } from "./Atemuebung";
 import { lernzieleSpeichern, lernzielVorschlagHolen } from "./api";
 import {
+  DokumentAuswahl,
   EigenesZielFeld,
+  gewaehlteDokumente,
   eigenesZiel,
   ZielListe,
   zumSpeichern,
@@ -16,6 +20,15 @@ import { Icon } from "./Icon";
 import { Fehlermeldung } from "./Meldefenster";
 import { useT } from "./sprache";
 import { DialogHintergrund } from "./DialogHintergrund";
+
+/** Ticket 704: Wird ein Dokument noch eingelesen, wartet der Vorschlag darauf, bis die Person abbricht. */
+export async function vorschlagNachEinlesen(themaId: string, dokumentIds: string[], signal: AbortSignal): Promise<Ergebnis<LernzielVorschlag[]>> {
+  for (;;) {
+    const e = await lernzielVorschlagHolen(themaId, dokumentIds.length > 0 ? { dokumentIds } : {}, signal);
+    if (e.ok || e.code !== "material_wird_eingelesen" || signal.aborted) return e;
+    await new Promise((weiter) => setTimeout(weiter, NACHSCHAUEN_MS));
+  }
+}
 
 type Vorschlag =
   | { art: "ruht" }
@@ -42,6 +55,10 @@ export function LernzieleErgaenzen(props: {
   const [speichert, setSpeichert] = useState(false);
   const [fehler, setFehler] = useState(false);
   const neue = zumSpeichern(ziele, eigenes);
+  const dokumente = useThemaDokumente(props.themaId).liste ?? [];
+  const [abgewaehlt, setAbgewaehlt] = useState<ReadonlySet<string>>(new Set());
+  const gewaehlt = gewaehlteDokumente(dokumente, abgewaehlt);
+  const wartet = gewaehlt.some((d) => einlesestand(d.status) === "wartet");
 
   // Ticket 650: Ein Vorschlag, der nach dem Schliessen ankommt, steht beim nächsten Öffnen da.
   const hintergrund = useImHintergrund(`/themen/${props.themaId}/lernziele/vorschlag`, lernzielVorschlagListeSchema, (e) => {
@@ -58,7 +75,7 @@ export function LernzieleErgaenzen(props: {
   /** Ein neuer Vorschlag ersetzt den alten, eigene Lernziele bleiben darunter stehen. */
   async function vorschlagen() {
     setVorschlag({ art: "laedt" });
-    const ergebnis = await hintergrund.starten((signal) => lernzielVorschlagHolen(props.themaId, {}, signal), {
+    const ergebnis = await hintergrund.starten((signal) => vorschlagNachEinlesen(props.themaId, gewaehlt.map((d) => d.id), signal), {
       fertig: "hintergrund.lernziele_da",
       fehler: "lernziele.weitere_fehler",
       aufheben: true,
@@ -78,8 +95,8 @@ export function LernzieleErgaenzen(props: {
         ? "lernziele.kostenlimit"
         : ergebnis.code === "kein_schluessel"
           ? "lernziele.kein_schluessel"
-          : ergebnis.code === "material_wird_eingelesen"
-            ? "lernziele.weitere_wird_eingelesen"
+          : ergebnis.code === "datei_unlesbar"
+            ? "lernziele.auswahl_ohne_text"
             : "lernziele.weitere_fehler";
     setVorschlag({ art: "fehler", text });
   }
@@ -124,11 +141,14 @@ export function LernzieleErgaenzen(props: {
           setWert={setEigenes}
           anfuegen={eigenesAnfuegen}
         />
+        {!laedt && (
+          <DokumentAuswahl themaId={props.themaId} dokumente={dokumente} abgewaehlt={abgewaehlt} setAbgewaehlt={setAbgewaehlt} />
+        )}
         <div>
           <button
             type="button"
             className="neben klein-knopf"
-            disabled={laedt}
+            disabled={laedt || (gewaehlt.length === 0 && abgewaehlt.size > 0)}
             onClick={() => void vorschlagen()}
           >
             {t("lernziele.weitere_vorschlagen")}
@@ -136,7 +156,7 @@ export function LernzieleErgaenzen(props: {
         </div>
         {laedt && (
           <Wartehinweis
-            satz={t("lernziele.weitere_laedt")}
+            satz={t(wartet ? "lernziele.wartet_auf_einlesen" : "lernziele.weitere_laedt")}
             abbrechen={() => {
               hintergrund.abbrechen();
               setVorschlag({ art: "ruht" });

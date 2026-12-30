@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import { neueKarte } from "../src/server/fsrs";
 import { versucheLesen } from "../src/server/versuch";
 import { lernzielListeSchema, sessionSchema, type SchrittEingabe } from "../src/shared/schemas";
-import { alleEreignisse, hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
+import { idAus, alleEreignisse, hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
 
 // Ticket 293, ADR 0011: Eine Session ohne Thema, die eigene Lernziele hat, lernt mit ihnen wie eine Session mit Thema.
 // Noch legt kein Weg der Oberfläche solche Lernziele an, darum zieht der Test Session und Lernziele in der Datenbank aus
@@ -67,10 +67,8 @@ async function antworten(umgebung: Umgebung, cookie: string, id: string, eingabe
   return alleEreignisse(antwort);
 }
 
-async function personVon(umgebung: Umgebung, cookie: string): Promise<string> {
-  const sitzung = await umgebung.auth.api.getSession({ headers: new Headers({ cookie }) });
-  if (!sitzung) throw new Error("Keine Sitzung");
-  return sitzung.user.id;
+function personVon(umgebung: Umgebung, cookie: string): string {
+  return idAus(cookie);
 }
 
 describe("Session ohne Thema lernt mit eigenen Lernzielen", () => {
@@ -106,7 +104,7 @@ describe("Session ohne Thema lernt mit eigenen Lernzielen", () => {
     await antworten(u, cookie, id, { text: "Das Herz pumpt gegen weniger Druck.", sicherheit: 70 });
     await antworten(u, cookie, id, { text: "Die Nachlast sinkt, das Herz pumpt gegen weniger Druck mit weniger Kraft.", sicherheit: 90 });
 
-    const [, frage] = await versucheLesen(u.db, await personVon(u, cookie), id);
+    const [, frage] = await versucheLesen(u.db, personVon(u, cookie), id);
     expect(frage).toMatchObject({ ergebnis: "richtig", stand: "unaided_now" });
     expect(await sql(u, "SELECT stand FROM lernziel WHERE id = $1", [lernzielIds[0]])).toEqual([{ stand: "unaided_now" }]);
   });

@@ -78,14 +78,15 @@ Danach prüfen:
 
 - Die Person schickt genau zwei Antworten ab (Ticket 527): zuerst "Weiss nicht", danach die vorbereitete, halb richtige Antwort. Ihr Text steht fest im Eingabefeld, den Regler stellt die Person. Statt der zweiten Antwort geht auch noch einmal "Weiss nicht". Danach ist die Aufnahme zu Ende. Nach "Abschliessen" geht es gleich zur Übersicht.
 - Während der Demo reagiert nur, was die Karte nennt. Danach bewegt sich die Person frei.
+- Ordner, Themen und Termine legt die Person selbst an (Ticket 688). Sie bleiben im Browser-Tab, gelöscht ist gelöscht: Der Papierkorb bleibt leer. Lernziele schlägt Turny nur zu den Beispiel-PDFs vor. Jede neue Session ist die aufgezeichnete zu "Brot lagern" und beginnt von vorne.
 - Das Thema liegt in einem Beispielordner, den nicht der Server, sondern `nachbau.ts` liefert.
 - Hochladen, Mikrofon und Skizzen sind abgeschaltet. Was der Ersatz für den Server nicht kennt, meldet "In der Demo nicht verfügbar". Besucher sehen das Wort "Schaufenster" nie, für sie heisst es "Demo".
 - Die letzte Frage beim Abschliessen und die Nacherzählung lassen sich nur überspringen.
 
 ## Quellen
 
-- PDF "Brot lagern": Auszug aus "The Sourdough Framework" von Hendrik Kleinwächter, CC BY-SA 4.0.
-- Musik der Landingpage: "Meditation Impromptu 02" von Kevin MacLeod, CC BY 4.0.
+- PDF "Brot lagern": Auszug aus "The Sourdough Framework" von Hendrik Kleinwächter, CC BY-SA 4.0. Der Nachweis steht am Ende der offenen Schachteln Windows und Mac.
+- Musik der Landingpage: "Meditation Impromptu 02" von Kevin MacLeod, CC BY 4.0. Der Nachweis steht im Keller.
 
 ## Fahrt durch die Tür
 

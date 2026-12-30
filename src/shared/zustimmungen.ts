@@ -3,24 +3,19 @@ import { uebersetzen } from "./woerterbuch";
 
 /**
  * Aktuelle Fassung jedes Zustimmungstexts. Ändert sich ein Text im Wörterbuch,
- * bekommt er ein neues Datum. Dann fragt turned beim nächsten Login erneut.
+ * bekommt er ein neues Datum. Dann fragt turned beim nächsten Start erneut.
  * `nicht_vertraulich` fragt turned ohnehin vor jedem Upload.
  */
 export const ZUSTIMMUNGSFASSUNG: Record<Zustimmungsart, string> = {
   // Ticket 644: Seither lassen sich beide Dokumente vor dem Zustimmen öffnen, der Wortlaut der Bedingungen ist neu.
   nutzungsbedingungen: "2026-12-29",
-  datenschutz: "2026-12-29",
+  // Ticket 696: kein Login mehr, darum neuer Text.
+  datenschutz: "2026-12-30",
   // "b": Am 22.12.2026 gab es zwei Wortlaute, der zweite ohne den Satz zu Jev und Mistral (Ticket 370).
   nicht_vertraulich: "2026-12-22b",
   // Ticket 42: Häkchen beim Erstellen eines E-Learnings mit Dokumenten.
   material_weitergeben: "2026-12-25",
 };
-
-/**
- * Ticket 72: Fassung des Wortlauts beim Häkchen "Kontext mitschicken" im Feedback-Fenster. Steht in jeder Meldung, nicht
- * in `einwilligung`, weil dort die Person verknüpft ist. Ändert sich der Wortlaut im Wörterbuch, bekommt er ein neues Datum.
- */
-export const KONTEXT_HAEKCHEN_FASSUNG = "kontext/2026-12-22";
 
 export const LOGIN_ZUSTIMMUNGEN: readonly LoginZustimmung[] = loginZustimmungSchema.options;
 
@@ -30,7 +25,7 @@ export function textfassung(art: Zustimmungsart, sprache: Sprache): string {
 }
 
 /**
- * Welche Zustimmungen des Logins noch fehlen, gegeben die Textfassungen, denen die Person zugestimmt und die sie nicht
+ * Welche Zustimmungen zum Start noch fehlen, gegeben die Textfassungen, denen die Person zugestimmt und die sie nicht
  * widerrufen hat. Eine Zustimmung gilt, wenn die aktuelle Fassung in einer der Sprachen vorliegt.
  */
 export function offeneZustimmungen(gegebeneFassungen: Iterable<string>): LoginZustimmung[] {

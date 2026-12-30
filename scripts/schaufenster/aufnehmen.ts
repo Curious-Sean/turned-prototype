@@ -16,10 +16,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import pg from "pg";
 import { z } from "zod";
-import { authErstellen } from "../../src/server/auth";
-import { verbindungenAbleiten } from "../../src/server/db/rollen";
-import { STANDARD_MODELL } from "../../src/server/gateway/anbieter";
-import { kontoAnlegen } from "../../src/server/konto";
+import { MERKMAL_KOPF } from "../../src/server/zugang";
 import { sseLesen } from "../../src/shared/sse";
 import { AUSZUEGE } from "../../src/shared/probe-pdfs";
 import {
@@ -46,7 +43,6 @@ mkdirSync(ordner, { recursive: true, mode: 0o700 });
 /** Was zwischen zwei Läufen bleibt: Zugang zum erfundenen Konto und das bisher Aufgenommene. Liegt nie im Repo. */
 interface Lauf {
   geheimnis: string;
-  cookie: string;
   personId: string;
   themaId: string;
   sessionId: string;
@@ -57,7 +53,7 @@ interface Lauf {
 const laufDatei = join(ordner, "lauf.json");
 const lauf: Lauf = existsSync(laufDatei)
   ? (JSON.parse(readFileSync(laufDatei, "utf8")) as Lauf)
-  : { geheimnis: randomBytes(32).toString("hex"), cookie: "", personId: "", themaId: "", sessionId: "", aufnahme: { zeit: "", staende: {}, schritte: {} }, texte: {} };
+  : { geheimnis: randomBytes(32).toString("hex"), personId: "", themaId: "", sessionId: "", aufnahme: { zeit: "", staende: {}, schritte: {} }, texte: {} };
 const merken = () => {
   writeFileSync(laufDatei, JSON.stringify(lauf), { mode: 0o600 });
 };
@@ -79,9 +75,7 @@ const server = spawn(process.execPath, ["--import", "tsx", "src/server/index.ts"
     BASE_URL: adresse,
     VERTRAUTE_URSPRUENGE: adresse,
     PORT: String(port),
-    TURNY_ANBIETER: "anthropic",
-    TURNY_MODELL: STANDARD_MODELL.anthropic,
-    ANTHROPIC_API_KEY: "platzhalter-die-cli-braucht-keinen",
+    APP_MERKMAL: lauf.geheimnis,
     ABLAGE_ORDNER: join(ordner, "ablage"),
   },
   stdio: ["ignore", "pipe", "pipe"],
@@ -122,11 +116,9 @@ async function bereit(): Promise<void> {
 async function rufen(methode: string, pfad: string, inhalt?: unknown): Promise<Response> {
   const antwort = await fetch(adresse + pfad, {
     method: methode,
-    headers: { origin: adresse, "content-type": "application/json", cookie: lauf.cookie },
+    headers: { origin: adresse, "content-type": "application/json", [MERKMAL_KOPF]: lauf.geheimnis },
     ...(inhalt === undefined ? {} : { body: JSON.stringify(inhalt) }),
   });
-  const neu = antwort.headers.getSetCookie();
-  if (neu.length > 0) lauf.cookie = neu.map((c) => c.split(";")[0]).join("; ");
   if (!antwort.ok) throw new Error(`${methode} ${pfad} gab ${String(antwort.status)}: ${(await antwort.text()).slice(0, 500)}`);
   return antwort;
 }
@@ -140,7 +132,7 @@ async function aufnehmen(): Promise<void> {
   verwerfen((name) => !erreichbar(name));
   await weg("");
   const text = JSON.stringify(packen(lauf.aufnahme), null, 1);
-  for (const geheim of [lauf.personId, lauf.geheimnis, lauf.cookie, homedir()]) if (text.includes(geheim)) throw new Error("Die Aufnahme enthält Angaben zum Konto");
+  for (const geheim of [lauf.personId, lauf.geheimnis, homedir()]) if (text.includes(geheim)) throw new Error("Die Aufnahme enthält Angaben zum Konto");
   if (/[\w.]+@[\w-]+\.\w+|sk-[\w-]{10}/.test(text)) throw new Error("Die Aufnahme enthält eine E-Mail-Adresse oder einen Schlüssel");
   writeFileSync(`src/schaufenster/aufnahme.${sprache}.json`, `${text}\n`);
   console.log(`Aufnahme fertig: src/schaufenster/aufnahme.${sprache}.json, ${String(Math.round(text.length / 1024))} KB`);
@@ -148,17 +140,7 @@ async function aufnehmen(): Promise<void> {
 
 /** Konto, Thema mit den Probe-PDFs und Session, mit denselben Anfragen wie die Oberfläche in der Demo. */
 async function vorbereiten(): Promise<void> {
-  const verbindungen = verbindungenAbleiten(datenbank.url, lauf.geheimnis);
-  const { auth, schliessen } = authErstellen(verbindungen.auth, { secret: lauf.geheimnis, baseURL: adresse, vertrauteUrspruenge: [] });
-  const start = randomBytes(12).toString("base64url");
-  await kontoAnlegen(auth, { benutzername: "gast", startpasswort: start, administrator: true });
-  await schliessen();
-  await rufen("POST", "/api/auth/sign-in/username", { username: "gast", password: start });
-  await rufen("POST", "/api/erster-login", {
-    neuesPasswort: randomBytes(12).toString("base64url"),
-    sprache,
-    zustimmungen: { nutzungsbedingungen: true, datenschutz: true },
-  });
+  await rufen("POST", "/api/zustimmungen", { sprache, arten: ["nutzungsbedingungen", "datenschutz"] });
   const person = await verbindung.query<{ id: string }>('select id from person limit 1');
   lauf.personId = person.rows[0]?.id ?? "";
   lauf.aufnahme.zeit = new Date().toISOString();
@@ -291,7 +273,7 @@ function lesepfade(): string[] {
   return [
     ...["ich", "probe-pdfs", "themen", "themenkarten", "weitermachen", "profil", "tages-todos", "termine", "kalender-extern", "sessions", "notizen"],
     ...["skizzen", "ordner/dokumente", "leiste/reihenfolge", "papierkorb", "links/ziele", "e-learnings", "vorbilder", "freunde", "freunde/einladungen"],
-    ...["blockiert", "challenges", "fehler", "wiederholen/themen", "wiederholen/karten", "wiederholen/sessions", "bildkriterium/dokumente", "dokumente"],
+    ...["blockiert", "challenges", "fehler", "wiederholen/themen", "wiederholen/karten", "wiederholen/sessions", "dokumente"],
     ...inhaltArtSchema.options.map((a) => `inhalte/${a}`),
     ...themen.flatMap((id) => ["", "/sessions", "/verlinkt-von", "/e-learning-fassung", "/lernziele", "/dokumente", "/sicherheit", "/lernzielplan", "/karten", "/umfang", "/e-learning-auswahl"].map((p) => `themen/${id}${p}`)),
     ...sessions.flatMap((id) => ["", "/abruf", "/gespraech", "/kontext", "/mitschrift", "/mitschrift/verlinkt-von", "/skizzen", "/lernzielplan", "/zwischenfrage", "/umfang"].map((p) => `sessions/${id}${p}`)),
@@ -301,7 +283,7 @@ function lesepfade(): string[] {
 async function lesen(): Promise<Stand> {
   const stand: Stand = {};
   const holen = async (pfad: string) => {
-    const antwort = await fetch(adresse + pfad, { headers: { cookie: lauf.cookie } });
+    const antwort = await fetch(adresse + pfad, { headers: { [MERKMAL_KOPF]: lauf.geheimnis } });
     if (antwort.status === 204) stand[pfad] = null;
     else if (antwort.ok) stand[pfad] = await antwort.json();
   };

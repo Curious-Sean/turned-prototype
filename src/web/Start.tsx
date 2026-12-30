@@ -30,6 +30,8 @@ import {
   sessionUnterbrechen,
   wiederholenLaden,
   themenLaden,
+  dienstschluesselLaden,
+  evidenzStandLaden,
 } from "./api";
 import { useGeoeffnet } from "./TagesTodos";
 import { KaestenWahl } from "./Uebersicht";
@@ -84,6 +86,7 @@ import { MeineFehler } from "./Fehler";
 import { Transparenzseite } from "./Transparenz";
 import { Impressum } from "./Impressum";
 import { hintergrundMelder } from "./hintergrund";
+import { EvidenzZugangKontext } from "./ExterneEvidenz";
 import { Hintergrundarbeit } from "./Hintergrundarbeit";
 import { useT } from "./sprache";
 import { TermineAnbieter } from "./Termine";
@@ -108,7 +111,7 @@ interface Startbereit {
 type Ansicht =
   | { art: "heute" }
   | { art: "thema"; id: string; lernzielId?: string }
-  | { art: "session"; id: string; nachrichtId?: string; mitschrift?: true }
+  | { art: "session"; id: string; nachrichtId?: string; mitschrift?: true; evidenzNr?: number }
   /** Ticket 198: eine Mitschrift, deren Session im Papierkorb liegt. */
   | { art: "mitschrift"; sessionId: string; titel: string }
   | {
@@ -131,8 +134,8 @@ type Ansicht =
   | { art: "streak" }
   /** Ticket 626. */
   | { art: "schach" }
-  /** Ticket 39: "Gemeinsam lernen" mit der Challenge. Ticket 42: `link`, ein angeklickter Link zu einem E-Learning. */
-  | { art: "gemeinsam"; link?: string }
+  /** Ticket 39: "Gemeinsam lernen" mit der Challenge. */
+  | { art: "gemeinsam" }
   /** Ticket 42: der Assistent "Neues E-Learning". */
   /** Ticket 155: mit `id` ändert der Assistent dieses E-Learning und speichert eine neue Fassung. */
   | { art: "e_learning_neu"; id?: string }
@@ -168,34 +171,20 @@ function nachDurchgang(plan: Durchgangsplan, beginn: Ansicht): Ansicht {
  * Eine eigene Notiz öffnet sie zum Schreiben, wie die Ansicht "Notiz" im Mockup; "Turned" führt zurück (Ticket 96).
  */
 export function Start(props: {
-  benutzername: string;
   hintergrund: string;
-  /** Nur der Administrator sieht im Kopf den Weg zur Seite "Modelle" (Ticket 50). */
-  administrator: boolean;
-  /** Ticket 39: gleich die Seite "Streak" öffnen, etwa nach dem Bestätigen einer Einladung. */
-  zuFreunden?: boolean;
-  /** Ticket 42: ein angeklickter Link zu einem E-Learning. "Gemeinsam lernen" öffnet ihn im Dialog "Link öffnen". */
-  eLearningLink?: string;
   /** Die Einstellungen der Person beim Laden (Ticket 40). */
   einstellungen: Einstellungen;
   /** Ticket 484: beim Laden, danach hält `Start` sie. */
   vorlagen: GespeicherteVorlage[];
   /** "Konto löschen" ist durch, die Person ist abgemeldet (Ticket 40). */
-  kontoGeloescht: () => void;
-  abmelden: () => void;
+  kontoGeloescht: () => void | Promise<void>;
 }) {
   const t = useT();
   const [uebersicht, setUebersicht] = useState<ThemenUebersicht>({
     ordner: [],
     themen: [],
   });
-  const [ansicht, setAnsicht] = useState<Ansicht>(
-    props.eLearningLink ? { art: "gemeinsam", link: props.eLearningLink } : props.zuFreunden ? { art: "streak" } : { art: "heute" },
-  );
-  // Ticket 42: Der Link steht jetzt im Dialog "Link öffnen", die Adresse geht zurück auf "/".
-  useEffect(() => {
-    if (props.eLearningLink) window.history.replaceState(null, "", "/");
-  }, [props.eLearningLink]);
+  const [ansicht, setAnsicht] = useState<Ansicht>({ art: "heute" });
   /** Ticket 27: Die offene Session ist unterbrochen oder fertig, der Pomodoro steht still wie im Mockup. */
   const [sessionRuht, setSessionRuht] = useState(false);
   /** Ticket 172: Der Pomodoro steht in der Pause. Dann fragt Turny bei Stille nicht nach, und die Minuten zählen nicht. */
@@ -271,8 +260,14 @@ export function Start(props: {
   const [karteOhneThema, setKarteOhneThema] = useState(false);
   /** Ticket 498: Der Reiter bleibt beim Wechsel zwischen Übersicht und grosser Ansicht. */
   const [listenreiter, setListenreiter] = useState<Reiter>("alles");
-  /** Ticket 350: "Dokument hochladen" aus dem Plus an "Quellen" in der Seitenleiste. */
-  const [hochladenOffen, setHochladenOffen] = useState(false);
+  /**
+   * Ticket 350: "Dokument hinzufügen" aus dem Plus an "Quellen" in der Seitenleiste, ohne Thema. Ticket 709: oder aus der
+   * Kopfleiste zurück zur Suche im Web, mit dem Thema, in dem sie begann.
+   */
+  const [hochladenOffen, setHochladenOffen] = useState<{ themaId: string | null } | null>(null);
+  /** Ticket 709: Ob ein Zugang im Web suchen kann. Neu gefragt, wenn "Einstellungen" schliesst. */
+  const [evidenzZugang, setEvidenzZugang] = useState(false);
+  const evidenzNr = useRef(0);
   // Ticket 309: Die Vorwahl aus der Seitenleiste gilt nur für dieses eine Öffnen der Dialoge.
   useEffect(() => {
     if (!sessionOffen) setSessionVorwahl(null);
@@ -287,11 +282,6 @@ export function Start(props: {
   const [kalenderOffen, setKalenderOffen] = useState(false);
   const [hintergrund, setHintergrund] = useState(props.hintergrund);
   const [einstellungen, setEinstellungen] = useState(props.einstellungen);
-  // Ticket 649: Die Wahl beim Einrichten kommt nach dem ersten Zeichnen an.
-  const verwaltungBeimEinrichten = props.einstellungen.verwaltungAnzeigen;
-  useEffect(() => {
-    setEinstellungen((e) => ({ ...e, verwaltungAnzeigen: verwaltungBeimEinrichten }));
-  }, [verwaltungBeimEinrichten]);
   /** Ticket 484: die eigenen und geänderten Vorlagen der Übersicht. */
   const [vorlagen, setVorlagen] = useState(props.vorlagen);
   const vorlagenKontext = useMemo(() => ({ gespeichert: vorlagen, setGespeichert: setVorlagen }), [vorlagen]);
@@ -342,6 +332,17 @@ export function Start(props: {
     )
       void profilNeuLaden();
   }, [ansicht.art, einstellungenOffen, profilNeuLaden]);
+  /** Ticket 697: ob Cohere eingerichtet ist. Neu gefragt, wenn "Einstellungen" schliesst: Dort trägt die Person den Schlüssel ein. */
+  const [nachBedeutung, setNachBedeutung] = useState(false);
+  useEffect(() => {
+    if (einstellungenOffen) return;
+    void dienstschluesselLaden().then((antwort) => {
+      if (antwort.ok) setNachBedeutung(antwort.wert.cohere !== null);
+    });
+    void evidenzStandLaden().then((antwort) => {
+      if (antwort.ok) setEvidenzZugang(antwort.wert.weg !== null);
+    });
+  }, [einstellungenOffen]);
 
   const leisteSuchen = useCallback((anfrage: string, zurSession?: ZurSession) => {
     setLeisteAnfrage(anfrage);
@@ -529,7 +530,7 @@ export function Start(props: {
         });
         return;
       case "quellen":
-        setHochladenOffen(true);
+        setHochladenOffen({ themaId: null });
         return;
       case "sessions":
         setSessionOffen(true);
@@ -736,12 +737,9 @@ export function Start(props: {
         <EinstellungenAendernKontext.Provider value={einstellungenSpeichern}>
         <VorlagenKontext.Provider value={vorlagenKontext}>
         <LeistensucheKontext.Provider value={leisteSuchen}>
+        <EvidenzZugangKontext value={evidenzZugang}>
           <VerlinktKontext value={verlinkt}>
-            <MeldenAnbieter
-              ansicht={ansicht.art}
-              bezug={ansicht.art === "thema" ? { themaId: ansicht.id } : ansicht.art === "session" ? { sessionId: ansicht.id } : {}}
-              bestaetigen={melden}
-            >
+            <MeldenAnbieter bestaetigen={melden}>
               {/* Ticket 285: das Logo am linken Rand wie im Mockup, auf breitem Bildschirm und ausserhalb der Session. */}
               {ansicht.art !== "session" && <img className="logo-rand" src="/logo.png" alt="" />}
               <header className="kopf">
@@ -844,6 +842,10 @@ export function Start(props: {
                   sessionOeffnen={(id) => {
                     setAnsicht({ art: "session", id });
                   }}
+                  evidenzOeffnen={({ themaId, sessionId }) => {
+                    if (sessionId !== undefined) setAnsicht({ art: "session", id: sessionId, evidenzNr: ++evidenzNr.current });
+                    else setHochladenOffen({ themaId });
+                  }}
                 />
                 <Pomodoro
                   lernt={(ansicht.art === "session" && !sessionRuht) || kartenLaufen}
@@ -885,16 +887,6 @@ export function Start(props: {
                 >
                   <Icon name="calendar_month" groesse={20} />
                 </button>
-                {props.administrator && einstellungen.verwaltungAnzeigen ? (
-                  <a
-                    href="/admin"
-                    className="symbol hell"
-                    title={t("modelle.link")}
-                    aria-label={t("modelle.link")}
-                  >
-                    <Icon name="admin_panel_settings" groesse={20} />
-                  </a>
-                ) : null}
               </header>
 
               {ansicht.art === "inhalte" ? (
@@ -997,6 +989,7 @@ export function Start(props: {
                     ? { nachrichtId: ansicht.nachrichtId }
                     : {})}
                   {...(ansicht.mitschrift ? { mitschriftZeigen: true } : {})}
+                  {...(ansicht.evidenzNr === undefined ? {} : { evidenzNr: ansicht.evidenzNr })}
                   themen={uebersicht.themen}
                   neuesThema={(angelegt) => {
                     themaFuerSession.current = angelegt;
@@ -1139,7 +1132,6 @@ export function Start(props: {
                   }}
                   melden={melden}
                   themenGeaendert={() => void neuLaden()}
-                  {...(ansicht.link === undefined ? {} : { link: ansicht.link })}
                   eLearningErstellen={() => {
                     setAnsicht({ art: "e_learning_neu" });
                   }}
@@ -1158,13 +1150,17 @@ export function Start(props: {
                   }}
                   melden={melden}
                   ausDerSuche={eLearningMaterialSuchen}
+                  geoeffnet={(id) => {
+                    void neuLaden();
+                    oeffnen(id);
+                  }}
                   {...(ansicht.id === undefined ? {} : { aendern: ansicht.id })}
                 />
               ) : ansicht.art === "heute" ? (
                 <main className="start">
                   {/* Ticket 456: zuoberst die Suche, so breit wie der Startkasten darunter, rechts daneben Streak, XP und die Symbole. */}
                   {/* Die Begrüssung entfällt sichtbar wie im Mockup, Vorleseprogramme lesen sie als Überschrift der Seite. */}
-                  <h1 className="nur-vorlesen">{t("start.hallo", { benutzername: props.benutzername })}</h1>
+                  <h1 className="nur-vorlesen">{t("start.hallo")}</h1>
                   {/* Ticket 661: nur am Sonntag und nur, wenn nicht gelernte Planzeit offen ist. Über der Suche, im Raster darunter risse der Kasten eine Lücke. */}
                   {profil?.nachholen && (
                     <div className="planung-nachholen">
@@ -1182,6 +1178,7 @@ export function Start(props: {
                   )}
                   <div className="start-spalten">
                     <Lernsuche
+                      nachBedeutung={nachBedeutung}
                       neuesThema={() => {
                         setNeuOffen(true);
                       }}
@@ -1296,6 +1293,7 @@ export function Start(props: {
                   setReiter={setListenreiter}
                   suche={
                     <Lernsuche
+                      nachBedeutung={nachBedeutung}
                       themaId={ansicht.id}
                       oeffnen={(treffer) => void trefferOeffnen(treffer, { art: "thema", id: ansicht.id })}
                       inAllemSuchen={allesDurchsuchen}
@@ -1538,16 +1536,15 @@ export function Start(props: {
               )}
               {hochladenOffen && (
                 <HochladenDialog
-                  themaId={null}
-                  ordnerstruktur
+                  themaId={hochladenOffen.themaId}
+                  ordnerstruktur={hochladenOffen.themaId === null}
                   schliessen={() => {
-                    setHochladenOffen(false);
+                    setHochladenOffen(null);
                   }}
                   fertig={(ergebnisse) => {
                     const meldung = hochladenMeldungen(ergebnisse, t);
                     melden(meldung.text, meldung.stoerung);
                     if (hochgeladen(ergebnisse).length === 0) return;
-                    setHochladenOffen(false);
                     aenderungMelden("quellen");
                     void neuLaden();
                   }}
@@ -1579,13 +1576,11 @@ export function Start(props: {
                 <Einstellungsfenster
                   {...(einstellungenZiel ? { ziel: einstellungenZiel } : {})}
                   profil={profil}
-                  benutzername={props.benutzername}
-                  administrator={props.administrator}
+                  profilNeuLaden={profilNeuLaden}
                   hintergrund={hintergrund}
                   hintergrundSpeichern={hintergrundSpeichern}
                   einstellungen={einstellungen}
                   aendern={einstellungenSpeichern}
-                  abmelden={props.abmelden}
                   kontoGeloescht={props.kontoGeloescht}
                   datenschutzOeffnen={() => {
                     setEinstellungenOffen(false);
@@ -1653,6 +1648,7 @@ export function Start(props: {
               )}
             </MeldenAnbieter>
           </VerlinktKontext>
+        </EvidenzZugangKontext>
         </LeistensucheKontext.Provider>
         </VorlagenKontext.Provider>
         </EinstellungenAendernKontext.Provider>

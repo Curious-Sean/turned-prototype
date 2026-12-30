@@ -13,7 +13,7 @@ export const VOLL = "openid profile email offline_access resource.invoke chatgpt
 const anfrageSchema = z.looseObject({
   model: z.string(),
   input: z.array(z.looseObject({ type: z.string().optional(), role: z.string().optional() })),
-  tools: z.array(z.looseObject({ type: z.string(), name: z.string(), tools: z.array(z.looseObject({ name: z.string() })) })).optional(),
+  tools: z.array(z.looseObject({ type: z.string(), name: z.string().optional(), tools: z.array(z.looseObject({ name: z.string() })).optional() })).optional(),
   tool_choice: z.unknown().optional(),
   text: z.looseObject({ format: z.looseObject({ type: z.string() }).optional() }).optional(),
 });
@@ -44,6 +44,18 @@ export function werkzeugAntwort(model: string, name: string, eingabe: object): R
     { type: "response.output_item.done", output_index: 0, item: { ...item, status: "completed" } },
     ende(model),
   ]);
+}
+
+/** Das Modell sucht so oft im Web, wie `mal` sagt (Ticket 708). */
+export function websuchen(model: string, mal: number): Response {
+  const suchen = Array.from({ length: mal }, (_, i) => {
+    const item = { type: "web_search_call", id: `ws${String(i)}`, status: "completed" };
+    return [
+      { type: "response.output_item.added", output_index: i, item: { ...item, status: "in_progress" } },
+      { type: "response.output_item.done", output_index: i, item: { ...item, action: { type: "search", query: "digoxin" } } },
+    ];
+  });
+  return sse([anfang(model), ...suchen.flat(), ende(model)]);
 }
 
 export const ablehnung = (status: number, code: string, message: string) => Response.json({ error: { message, type: "invalid_request_error", param: null, code } }, { status });

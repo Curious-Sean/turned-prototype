@@ -6,17 +6,20 @@ import { alsPerson, type Datenbank } from "./db/client";
 import { session } from "./db/schema";
 import { eingabeLesen, idPflicht, type Angemeldet } from "./http";
 import { fotoEntschluesseln } from "../shared/fotoschluessel";
-import { handyfotoAbholenSchema, type Fehler, type Handyfoto, type Handykanal } from "../shared/schemas";
+import { HANDYFOTOS_JE_CODE, handyfotoAbholenSchema, type Fehler, type Handyfoto, type Handykanal } from "../shared/schemas";
 
 // Ticket 505, entschieden am 25.12.2026 vom Gründer: ein Foto vom Handy per QR-Code ins Eingabefeld am Computer. Der
 // Computer öffnet einen Kanal und zeigt dessen Token im QR-Code. Das Handy lädt damit ohne Anmeldung hoch, der Computer
 // holt ab. Kanäle und Fotos liegen nur im Arbeitsspeicher dieses Prozesses, nie in der Datenbank oder auf der Platte:
 // Ein Neustart verwirft sie, und die Person öffnet einen neuen QR-Code.
 
+/**
+ * Ticket 702: So lange gilt ein QR-Code weiter, wenn der Computer nicht mehr nach Fotos fragt, etwa im Schlafzustand. Sonst
+ * gilt er, bis die Session pausiert oder die Person sie verlässt, entschieden am 30.12.2026 vom Gründer.
+ */
 export const GILT_MINUTEN = 10;
-export const HOECHSTENS_FOTOS = 10;
 /** Auch abgelehnte Fotos zählen als Versuch. Startwert ohne Evidenz. */
-export const HOECHSTENS_VERSUCHE = 30;
+export const HOECHSTENS_VERSUCHE = 70;
 /** Die Handyseite verkleinert vor dem Hochladen auf 1568 Pixel, solche Fotos bleiben unter 2 MB. */
 export const GROESSTES_FOTO_BYTES = 5 * 1024 * 1024;
 /** Zwei Tabs stören sich so nicht, und eine Person belegt nur begrenzt Speicher. Der älteste Kanal weicht. */
@@ -29,6 +32,7 @@ interface Kanal {
   /** Ticket 508: Damit verschlüsselt das Handy. Er steht im QR-Code und geht nie über das Netz des Handys. */
   schluessel: Buffer;
   laeuftAb: number;
+  uhr?: NodeJS.Timeout;
   versuche: number;
   angenommen: number;
   wartend: Handyfoto[];
@@ -38,8 +42,13 @@ export type Handyfotos = ReturnType<typeof handyfotosErstellen>;
 
 const hashen = (token: string) => createHash("sha256").update(token).digest("hex");
 
-/** Wie das Handy den Server erreicht. `adresse` null: nicht eingestellt. Das Ganze null: Der Tunnel ist nicht bereit. */
-export type Handyweg = () => Promise<{ adresse: string | null; ueberCloudflare: boolean } | null>;
+/** Wie das Handy den Server erreicht. `adresse` null: nicht eingestellt. */
+export interface Handyadresse {
+  adresse: string | null;
+  ueberCloudflare: boolean;
+}
+/** null: Der Tunnel kam nicht zustande. "verbindet": Er entsteht noch, der Dialog fragt gleich noch einmal. */
+export type Handyweg = () => Promise<Handyadresse | "verbindet" | null>;
 
 /** Die offenen Kanäle. Das Token steht nur in der Antwort von `oeffnen`, der Speicher kennt nur seinen Hash. */
 export function handyfotosErstellen(jetzt: () => Date = () => new Date()) {
@@ -54,18 +63,25 @@ export function handyfotosErstellen(jetzt: () => Date = () => new Date()) {
     return kanal?.personId === personId ? kanal : null;
   }
 
+  function fristSetzen(kanal: Kanal) {
+    const dauer = GILT_MINUTEN * 60_000;
+    kanal.laeuftAb = jetzt().getTime() + dauer;
+    // Löscht Fotos auch dann bei Ablauf, wenn niemand mehr anfragt.
+    clearTimeout(kanal.uhr);
+    kanal.uhr = setTimeout(() => kanaele.delete(kanal.id), dauer).unref();
+  }
+
   return {
     oeffnen(personId: string): { id: string; token: string; schluessel: string } {
       abgelaufeneEntfernen();
       const eigene = [...kanaele.values()].filter((k) => k.personId === personId);
-      for (const k of eigene.slice(0, Math.max(0, eigene.length - KANAELE_JE_PERSON + 1))) kanaele.delete(k.id);
       const id = randomUUID();
       const token = randomBytes(32).toString("base64url");
       const schluessel = randomBytes(32);
-      const dauer = GILT_MINUTEN * 60_000;
-      kanaele.set(id, { id, personId, tokenHash: hashen(token), schluessel, laeuftAb: jetzt().getTime() + dauer, versuche: 0, angenommen: 0, wartend: [] });
-      // Löscht Fotos auch dann bei Ablauf, wenn niemand mehr anfragt.
-      setTimeout(() => kanaele.delete(id), dauer).unref();
+      const kanal: Kanal = { id, personId, tokenHash: hashen(token), schluessel, laeuftAb: 0, versuche: 0, angenommen: 0, wartend: [] };
+      for (const k of eigene.slice(0, Math.max(0, eigene.length - KANAELE_JE_PERSON + 1))) kanaele.delete(k.id);
+      kanaele.set(id, kanal);
+      fristSetzen(kanal);
       return { id, token, schluessel: schluessel.toString("base64url") };
     },
     /** Der Kanal zu einem Token, solange es gilt. */
@@ -78,11 +94,16 @@ export function handyfotosErstellen(jetzt: () => Date = () => new Date()) {
     abholen(personId: string, id: string, erhalten: string[]): Handyfoto[] | null {
       const kanal = eigener(personId, id);
       if (!kanal) return null;
+      fristSetzen(kanal);
       kanal.wartend = kanal.wartend.filter((f) => !erhalten.includes(f.id));
       return kanal.wartend;
     },
     schliessen(personId: string, id: string) {
       if (eigener(personId, id)) kanaele.delete(id);
+    },
+    /** Ticket 694: Der Weg zum Handy ist weg. */
+    alleVerwerfen() {
+      kanaele.clear();
     },
     /** Beim Abmelden und beim Löschen des Kontos. */
     alleSchliessen(personId: string) {
@@ -141,9 +162,11 @@ export function handykanalRouten({ db, fotos, weg }: { db: Datenbank; fotos: Han
     const [gefunden] = await alsPerson(db, personId, (tx) => tx.select({ id: session.id }).from(session).where(eq(session.id, sessionId)));
     if (!gefunden) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
     const erreichbar = await weg();
-    if (!erreichbar) return c.json<Fehler>({ code: "tunnel_nicht_bereit" }, 503);
+    if (erreichbar === null) return c.json<Fehler>({ code: "tunnel_nicht_bereit" }, 503);
+    if (erreichbar === "verbindet") return c.json<Fehler>({ code: "tunnel_verbindet" }, 503);
+    const kanal = fotos.oeffnen(personId);
     c.header("cache-control", "no-store");
-    return c.json<Handykanal>({ ...fotos.oeffnen(personId), ...erreichbar }, 201);
+    return c.json<Handykanal>({ ...kanal, ...erreichbar }, 201);
   });
 
   routen.post("/handykanal/:id/abholen", async (c) => {
@@ -177,7 +200,7 @@ export function handyfotoRouten(fotos: Handyfotos) {
       const kanal = kanalAus(c);
       if (!kanal) return abgelaufen(c);
       kanal.versuche += 1;
-      if (kanal.versuche > HOECHSTENS_VERSUCHE || kanal.angenommen >= HOECHSTENS_FOTOS) return c.json<Fehler>({ code: "zu_viele_fotos" }, 429);
+      if (kanal.versuche > HOECHSTENS_VERSUCHE || kanal.angenommen >= HANDYFOTOS_JE_CODE) return c.json<Fehler>({ code: "zu_viele_fotos" }, 429);
       return next();
     },
     bodyLimit({ maxSize: GROESSTES_FOTO_BYTES, onError: (c) => c.json<Fehler>({ code: "datei_zu_gross" }, 413) }),
@@ -189,7 +212,7 @@ export function handyfotoRouten(fotos: Handyfotos) {
       const foto = fotoEntschluesseln(kanal.schluessel, paket);
       const jpeg = foto && jpegOhneAngaben(foto);
       if (!jpeg) return c.json<Fehler>({ code: "format_unbekannt" }, 400);
-      if (kanal.angenommen >= HOECHSTENS_FOTOS) return c.json<Fehler>({ code: "zu_viele_fotos" }, 429);
+      if (kanal.angenommen >= HANDYFOTOS_JE_CODE) return c.json<Fehler>({ code: "zu_viele_fotos" }, 429);
       kanal.angenommen += 1;
       kanal.wartend.push({ id: randomUUID(), jpeg: Buffer.from(jpeg).toString("base64") });
       return c.body(null, 204);
