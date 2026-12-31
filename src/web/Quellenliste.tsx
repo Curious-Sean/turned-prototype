@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import {
   FUER_THEMA_ALLE,
   type Kontext,
@@ -14,7 +14,7 @@ import { MaterialtreueFeld, type Sessionwerte } from "./Sessionwerte";
 import { Zeile, type ViewerEintrag } from "./Viewer";
 import { useT } from "./sprache";
 import { Icon } from "./Icon";
-import { useSchliessenDaneben } from "./escape";
+import { useEscape, useSchliessenDaneben } from "./escape";
 
 /**
  * Ticket 256: wie viele Einträge Turny in der Session liest. Gezählt wird, was an ist: Dokumente, Notizen, geholte
@@ -36,7 +36,7 @@ export interface MaterialtreueStand {
 
 /**
  * Ticket 256, entschieden am 20.12.2026 vom Gründer: Der Knopf im Antwortbereich zeigt mit einer Zahl, wie viele Einträge
- * im Kontext der Session sind. Ein Klick öffnet darüber die Liste mit Mitschrift, Quellen und Notizen wie im Viewer: Ein
+ * im Kontext der Session sind. Ein Klick öffnet die Liste mit Mitschrift, Quellen und Notizen wie im Viewer: Ein
  * Klick auf einen Namen öffnet den Eintrag im Viewer, das Kreuz nimmt ihn nach der Warnung aus der Session. Dokumente
  * tragen die Farbe ihrer Fundstellen. Darunter das Plus zum Hinzufügen und Hochladen (Ticket 200), abgetrennt die
  * Materialtreue. Ohne Dokument fehlt sie, dann gilt flexibel.
@@ -53,8 +53,6 @@ export function Quellenknopf(props: {
 }) {
   const t = useT();
   const [offen, setOffen] = useState(false);
-  /** Höhe bis zum unteren Rand des Fensters: Die Liste klappt immer nach unten auf (Ticket 362). */
-  const [hoehe, setHoehe] = useState(400);
   const anker = useRef<HTMLSpanElement>(null);
   const zahl = zahlImKontext(props.kontext);
   const name = t("quellen.knopf", { n: String(zahl) });
@@ -68,8 +66,6 @@ export function Quellenknopf(props: {
         aria-expanded={offen}
         disabled={!props.kontext}
         onClick={() => {
-          const r = anker.current?.getBoundingClientRect();
-          if (r) setHoehe(Math.max(160, window.innerHeight - r.bottom - 16));
           setOffen(!offen);
         }}
       >
@@ -82,7 +78,6 @@ export function Quellenknopf(props: {
         <Quellenliste
           {...props}
           kontext={props.kontext}
-          hoehe={hoehe}
           oeffnen={(e) => {
             setOffen(false);
             props.oeffnen(e);
@@ -103,7 +98,6 @@ function Quellenliste(props: {
   oeffnen: (e: ViewerEintrag) => void;
   mitschriftSetzen: (an: boolean) => void;
   materialtreue: MaterialtreueStand | null;
-  hoehe: number;
   schliessen: () => void;
 }) {
   const t = useT();
@@ -113,8 +107,21 @@ function Quellenliste(props: {
   const { schliessen } = props;
   const k = props.kontext;
 
-  // Escape und ein Klick daneben schliessen die Liste.
-  useSchliessenDaneben(true, () => rahmen.current?.parentElement, schliessen);
+  /**
+   * Ticket 735, entschieden am 31.12.2026 vom Gründer: Die Liste klappt unter dem Knopf auf. Müsste sie dort scrollen,
+   * steht sie als Leiste am rechten Rand, und die Seite rückt nach links. Einmal Leiste bleibt sie es bis zum Schliessen,
+   * damit sie beim Herausnehmen eines Eintrags nicht springt.
+   */
+  const [leiste, setLeiste] = useState(false);
+  useLayoutEffect(() => {
+    const unten = rahmen.current?.getBoundingClientRect().bottom ?? 0;
+    if (!leiste && unten > window.innerHeight - 16) setLeiste(true);
+  });
+
+  // Die Leiste verdeckt nichts und bleibt beim Lesen und Schreiben offen: Kreuz, Knopf oder Escape schliessen sie. Die
+  // Liste unter dem Knopf schliesst auch ein Klick daneben.
+  useSchliessenDaneben(!leiste, () => rahmen.current?.parentElement, schliessen);
+  useEscape(leiste, schliessen);
 
   const aendern = (aenderung: KontextAendern) => {
     void kontextAendern(props.sessionId, aenderung).then((e) => {
@@ -145,11 +152,24 @@ function Quellenliste(props: {
   return (
     <div
       ref={rahmen}
-      className="quellen-liste"
-      style={{ maxHeight: props.hoehe }}
+      className={`quellen-liste${leiste ? " als-leiste" : ""}`}
       role="dialog"
       aria-label={t("quellen.titel")}
     >
+      {leiste && (
+        <div className="quellen-kopf">
+          <span>{t("quellen.titel")}</span>
+          <button
+            type="button"
+            className="symbol"
+            title={t("leiste.schliessen")}
+            aria-label={t("leiste.schliessen")}
+            onClick={schliessen}
+          >
+            <Icon name="close" groesse={18} />
+          </button>
+        </div>
+      )}
       <div className="quellen-eintraege">
         <div className="dokumente-gruppe">{t("viewer.mitschrift")}</div>
         <div className={`dokumente-zeile${k.mitschriftAn ? "" : " aus"}`}>

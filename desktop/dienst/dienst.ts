@@ -97,6 +97,26 @@ function geheimnisseLaden(): string {
   return passwort;
 }
 
+/** Ticket 723: Anfragen an das Fenster, die auf ihre Seite warten. */
+const offeneSeiten = new Map<number, (gelesen: { html: string; pdf: Uint8Array } | null) => void>();
+let naechsteSeite = 0;
+/** Etwas länger als das Fenster für eine Seite braucht (desktop/fenster/seite-als-pdf.ts). */
+const SEITE_MS = 45_000;
+
+function seiteImFenster(adresse: string): Promise<{ html: string; pdf: Uint8Array } | null> {
+  const nr = naechsteSeite++;
+  return new Promise((fertig) => {
+    const uhr = setTimeout(() => { ende(null); }, SEITE_MS);
+    const ende = (gelesen: { html: string; pdf: Uint8Array } | null) => {
+      clearTimeout(uhr);
+      offeneSeiten.delete(nr);
+      fertig(gelesen);
+    };
+    offeneSeiten.set(nr, ende);
+    void senden({ art: "seite", nr, adresse });
+  });
+}
+
 /** Steht, sobald Turned läuft. */
 let lernstand: () => Promise<{ sessionOffen: boolean } | null> = () => Promise.resolve(null);
 
@@ -140,11 +160,16 @@ async function starten(): Promise<void> {
   // Bei jedem Start neu. Nur das Fenster erfährt es, über die Verbindung zwischen den beiden Prozessen (Ticket 696).
   const merkmal = randomBytes(32).toString("base64url");
   desktopApp.merkmal = merkmal;
+  desktopApp.seiteImFenster = seiteImFenster;
   await import("../../src/server/index");
   while (!(await fetch(adresse).then((r) => r.ok, () => false))) await new Promise((weiter) => setTimeout(weiter, 100));
 
   process.on("message", (nachricht: AnDienst) => {
     // Ohne Antwort erinnert Turned nicht.
+    if (nachricht.art === "seite") {
+      const { gelesen } = nachricht;
+      offeneSeiten.get(nachricht.nr)?.(gelesen && { html: gelesen.html, pdf: new Uint8Array(Buffer.from(gelesen.pdf, "base64")) });
+    }
     if (nachricht.art === "lernstand") void lernstand().then((stand) => (stand ? senden({ art: "lernstand", ...stand }) : undefined));
   });
   lernstand = () => lernstandHinterlegen(url, ort.daten).catch((fehler: unknown) => {

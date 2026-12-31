@@ -90,7 +90,7 @@ export function hochgeladen(ergebnisse: readonly Ergebnis<DokumentHochgeladen>[]
 export function artAusName(name: string): Dokumentart {
   const klein = name.toLowerCase();
   if (klein.endsWith(".pdf")) return "pdf";
-  return klein.endsWith(".txt") || klein.endsWith(".md") ? "text" : "transkript";
+  return /\.(txt|md|docx|pptx|html?)$/.test(klein) ? "text" : "transkript";
 }
 
 /**
@@ -159,7 +159,7 @@ export function DateiWahl(props: { auswahl: Auswahl | null; waehlen: (auswahl: A
           {props.text ?? t("upload.datei_waehlen")}
           <input
             type="file"
-            accept=".pdf,.txt,.vtt,.srt,.md"
+            accept=".pdf,.txt,.vtt,.srt,.md,.docx,.pptx,.html,.htm"
             onChange={(e) => {
               const datei = e.target.files?.[0];
               waehlen(datei ? einzelneDatei(datei) : null);
@@ -378,7 +378,7 @@ export function HochladenDialog(props: {
   /** Warum der Dialog den Upload vor dem Senden abgelehnt hat, etwa eine Seite, die es im PDF nicht gibt. */
   const [abgelehnt, setAbgelehnt] = useState<string | null>(null);
   /** Nur .txt und .md lassen sich als Transkript angeben. */
-  const textdatei = datei !== null && artAusName(datei.name) === "text";
+  const textdatei = datei !== null && /\.(txt|md)$/i.test(datei.name);
   const pdf = datei !== null && artAusName(datei.name) === "pdf";
   const [probe, setProbe] = useState(false);
   const eigene = (auswahl?.dateien.length ?? 0) > 0;

@@ -441,6 +441,12 @@ export function Pomodoro(props: {
   const blase = blasentext();
   const wortId = "pomodoro-energie-wort";
   const jetzt = Date.now();
+  const pausenzeit = stand.naechstePause && (
+    <>
+      <TassenSymbol />
+      {uhrzeit(jetzt + (stand.naechstePause.start - uhr.vergangen) * 1000)}
+    </>
+  );
   const dauer =
     lernzeit >= 60
       ? lernzeit % 60
@@ -634,21 +640,18 @@ export function Pomodoro(props: {
                 {stand.naechstePause && (
                   <span
                     className="pomodoro-zeitmarke"
-                    style={{ left: `${String((stand.naechstePause.start / (lernzeit * 60)) * 100)}%` }}
+                    style={{ left: `${String((stand.naechstePause.start / stand.ende) * 100)}%` }}
                     title={t("pomodoro.naechste_pause")}
                   >
                     <span className="strich" />
-                    <span className="zeit">
-                      <TassenSymbol />
-                      {uhrzeit(jetzt + (stand.naechstePause.start - uhr.vergangen) * 1000)}
-                    </span>
+                    <span className="zeit">{pausenzeit}</span>
                   </span>
                 )}
                 <span className="pomodoro-zeitmarke ende" title={t("pomodoro.ende")}>
                   <span className="strich" />
                   <span className="zeit">
                     <FlaggenSymbol />
-                    {uhrzeit(jetzt + (lernzeit * 60 - uhr.vergangen) * 1000)}
+                    {uhrzeit(jetzt + (stand.ende - uhr.vergangen) * 1000)}
                   </span>
                 </span>
               </div>

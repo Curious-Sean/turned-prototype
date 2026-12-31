@@ -40,10 +40,10 @@ afterEach(async () => {
   await datenbankLoeschen(adminUrl);
 });
 
-/** Startet den Katalog ohne echten Takt und ohne Meldungen. Gibt den Katalog und die Arbeit des täglichen Takts zurück. */
+/** Startet den Katalog ohne echten Takt und ohne Meldungen und wartet auf den ersten Abruf. Gibt den Katalog und die Arbeit des täglichen Takts zurück. */
 async function starten(holen: Holen) {
   const takt: { arbeit?: () => Promise<void>; ms?: number } = {};
-  const katalog = await katalogStarten({
+  const { katalog, ersterAbruf } = await katalogStarten({
     db,
     holen,
     kopie: KOPIE,
@@ -53,6 +53,7 @@ async function starten(holen: Holen) {
     },
     melden: () => undefined,
   });
+  await ersterAbruf;
   return { katalog, takt };
 }
 
@@ -63,6 +64,16 @@ describe("Modellkatalog laden", () => {
     const { katalog } = await starten(nichtErreichbar);
 
     expect(opusEingabe(katalog)).toBe(1);
+  });
+
+  // Ticket 743
+  test("der Start wartet nicht auf models.dev, bis dahin gilt die Fassung von vorher", async () => {
+    const katalog = await Promise.race([
+      katalogStarten({ db, holen: () => new Promise(() => undefined), kopie: KOPIE, wiederholen: () => undefined }).then((k) => k.katalog),
+      new Promise<null>((fertig) => setTimeout(() => { fertig(null); }, 2_000)),
+    ]);
+
+    expect(katalog?.preis("anthropic", "claude-opus-5-5")?.eingabe).toBe(1);
   });
 
   test("der Server lädt den Katalog beim Start", async () => {

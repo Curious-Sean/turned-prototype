@@ -42,6 +42,7 @@ import { vorschreiberErstellen, type Vorschreiber } from "../src/server/schritt"
 import { dienstschluesselErstellen, type Dienstschluessel } from "../src/server/dienstschluessel";
 import { deepgramErstellen } from "../src/server/deepgram";
 import type { Webabruf } from "../src/server/webseite";
+import { jinaLeser } from "../src/server/jina";
 import { websucheErstellen } from "../src/server/websuche";
 import { gespraechSchema, lernzielListeSchema, sessionSchema, themaSchema, turnyEreignisSchema, type Dienst, type TurnyEreignis } from "../src/shared/schemas";
 import { sseLesen } from "../src/shared/sse";
@@ -218,6 +219,11 @@ export interface LimitWahl {
    * gespeicherten der Person, und für den Prüfaufruf eines Schlüssels. Ohne Angabe scheitert jeder Aufruf.
    */
   tavily?: typeof globalThis.fetch;
+  /**
+   * Ticket 724: Attrappe von Jina Reader, mit dem Schlüssel "jina-test" oder dem gespeicherten der Person, und für den
+   * Prüfaufruf eines Schlüssels. Ohne Angabe scheitert jeder Aufruf.
+   */
+  jina?: typeof globalThis.fetch;
   /** Ticket 708: nachgestelltes Web für den Abruf ganzer Seiten. Ohne Angabe lehnt jede Seite den Abruf ab. */
   webabruf?: Webabruf;
   /**
@@ -288,7 +294,8 @@ function umgebungAuf(
   const tavilyFetch = limit.tavily ?? (() => Promise.reject(new Error("Keine Attrappe für Tavily in dieser Umgebung")));
   const mistralFetch = limit.mistral ?? (() => Promise.reject(new Error("Keine Attrappe für Mistral in dieser Umgebung")));
   const cohereFetch = limit.cohere?.fetch ?? (() => Promise.reject(new Error("Keine Attrappe für Cohere in dieser Umgebung")));
-  const netz: Record<Dienst, typeof fetch> = { deepgram: deepgramFetch, tavily: tavilyFetch, mistral: mistralFetch, cohere: cohereFetch };
+  const jinaFetch = limit.jina ?? (() => Promise.reject(new Error("Keine Attrappe für Jina in dieser Umgebung")));
+  const netz: Record<Dienst, typeof fetch> = { deepgram: deepgramFetch, tavily: tavilyFetch, mistral: mistralFetch, cohere: cohereFetch, jina: jinaFetch };
   const pruefen = (dienst: Dienst, schluessel: string) => schluesselPruefen(dienst, schluessel, netz[dienst]);
   const dienstschluessel = dienstschluesselErstellen({
     db,
@@ -296,7 +303,7 @@ function umgebungAuf(
     pruefaufruf: pruefen,
   });
   // Die meisten Tests handeln nicht von Schlüsseln: Hat die Person keinen gespeichert, gilt einer aus dem Test.
-  const ersatz: Partial<Record<Dienst, string>> = limit.ohneSchluessel ? {} : { deepgram: "dg-test", ...(limit.cohere ? { cohere: "co-test" } : {}), ...(limit.tavily ? { tavily: "tvly-test" } : {}) };
+  const ersatz: Partial<Record<Dienst, string>> = limit.ohneSchluessel ? {} : { deepgram: "dg-test", ...(limit.cohere ? { cohere: "co-test" } : {}), ...(limit.tavily ? { tavily: "tvly-test" } : {}), ...(limit.jina ? { jina: "jina-test" } : {}) };
   const dienstSchluesselVon = async (personId: string, dienst: Dienst) => (await dienstschluessel.schluessel(personId, dienst)) ?? ersatz[dienst] ?? null;
   const modellSchluesselVon: Pick<EigenerSchluessel, "zugang"> = {
     zugang: async (personId, art) => (await eigenerSchluessel.zugang(personId, art)) ?? (limit.ohneSchluessel ? null : { ...wahl, schluessel: "nur-fuer-tests" }),
@@ -323,7 +330,7 @@ function umgebungAuf(
     fetch: limit.lokal?.fetch ?? (() => Promise.reject(new Error("Tests rufen keinen Modellserver auf"))),
   });
   const gateway = gatewayMitWahl({
-    zugang: zugangNachModus(modellSchluesselVon, "gut", claudeCode, chatgpt, lokal),
+    zugang: zugangNachModus(modellSchluesselVon, "gut", { claudeCode, chatgpt, lokal }),
     fetch: api.fetch,
     katalog: {
       preis: () => TESTPREIS,
@@ -410,6 +417,10 @@ function umgebungAuf(
     lokaleUmschrift: limit.lokaleUmschrift ?? null,
     websuche,
     webabruf: limit.webabruf ?? (() => Promise.reject(new KalenderAbrufFehler("nicht_erreichbar"))),
+    jina: async (personId) => {
+      const schluessel = await dienstSchluesselVon(personId, "jina");
+      return schluessel === null ? null : jinaLeser(schluessel, jinaFetch);
+    },
     entscheider: entscheiderWaehlen(limit.entscheider, gateway, db),
     bedeutung,
     wochenkosten: kostenlimit.woche,

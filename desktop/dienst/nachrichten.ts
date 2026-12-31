@@ -3,7 +3,9 @@
 export type AnDienst =
   | { art: "beenden" }
   /** Turned möchte ans Lernen erinnern und fragt, ob gerade jemand lernt (Ticket 611). */
-  | { art: "lernstand" };
+  | { art: "lernstand" }
+  /** Ticket 723: die Seite aus dem Fenster, das PDF in Base64. null: nicht geladen. */
+  | { art: "seite"; nr: number; gelesen: { html: string; pdf: string } | null };
 
 export type Schritt = "datenbank" | "sicherung" | "server";
 
@@ -24,6 +26,8 @@ export type VomDienst =
   | { art: "bereit"; adresse: string; merkmal: string }
   /** Der Stand in lernstand.json ist neu. */
   | { art: "lernstand"; sessionOffen: boolean }
+  /** Ticket 723: Turned kann die Seite ohne Fenster nicht lesen. */
+  | { art: "seite"; nr: number; adresse: string }
   /** Der Start ist gescheitert, der Dienst endet. `einzelheit`: ein Pfad oder die Meldung des Programms. */
   | { art: "fehler"; grund: Startfehlergrund; einzelheit: string };
 

@@ -9,8 +9,8 @@ import { uebersetzen } from "./woerterbuch";
 export const ZUSTIMMUNGSFASSUNG: Record<Zustimmungsart, string> = {
   // Ticket 644: Seither lassen sich beide Dokumente vor dem Zustimmen öffnen, der Wortlaut der Bedingungen ist neu.
   nutzungsbedingungen: "2026-12-29",
-  // "b": Ticket 716, das Dokument hinter dem Link ist neu geschrieben.
-  datenschutz: "2026-12-30b",
+  // "c": Ticket 724, die Websuche nennt Jina Reader.
+  datenschutz: "2026-12-30c",
   // "b": Am 22.12.2026 gab es zwei Wortlaute, der zweite ohne den Satz zu Jev und Mistral (Ticket 370).
   nicht_vertraulich: "2026-12-22b",
   // Ticket 42: Häkchen beim Erstellen eines E-Learnings mit Dokumenten.

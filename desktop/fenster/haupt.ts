@@ -17,6 +17,7 @@ import { aktualisierer, QUELLE } from "./aktualisierung";
 import { macAufgabe } from "./aufgabe-mac";
 import { windowsAufgabe } from "./aufgabe-windows";
 import { ERINNERN, ERINNERUNGSTEXTE, istFaellig, lernstandLesen, merkzettelLesen, merkzettelSchreiben, sollErinnern, textWaehlen } from "./erinnerung";
+import { seiteAlsPdf } from "./seite-als-pdf";
 import { auftragAusfuehren, ENDUNG, sicherungFaellig, sicherungszettelLesen, sicherungszettelSchreiben, sicherungsziel, type Sicherungszettel } from "./sicherung";
 import { texteFuer } from "./texte";
 
@@ -322,6 +323,9 @@ function dienstStarten(): void {
     } else if (nachricht.art === "fehler") {
       gemeldet = true;
       void fehlerZeigen(texte.fehlerTitel, `${texte.startfehler[nachricht.grund]}\n${nachricht.einzelheit}`.trim());
+    } else if (nachricht.art === "seite") {
+      const { nr } = nachricht;
+      void seiteAlsPdf(nachricht.adresse).then((gelesen) => { anDienst({ art: "seite", nr, gelesen }); });
     } else erinnern(nachricht.sessionOffen);
   });
   prozess.once("exit", (code) => {

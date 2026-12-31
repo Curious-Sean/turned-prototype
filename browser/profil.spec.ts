@@ -25,6 +25,7 @@ const PROFIL: Profil = {
   xpGesamt: 1480,
   strickstuecke: 0,
   sockenImBesitz: 0,
+  themes: [],
   xpTage: [40, 85, 0, 120, 64, 90, 30, 0, 110, 75, 140, 60, 95, 164],
   ziel: { art: "tag", minuten: 20 },
   zielStand: 12,

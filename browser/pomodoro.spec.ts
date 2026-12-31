@@ -9,6 +9,9 @@ import { de, expect, kartenEinfuegen, leisteOeffnen, listeVergroessern, menuePun
 
 /** Stellt die Uhr der Seite, lädt neu und hält sie an. Danach laufen Timer nur mit `page.clock.runFor`. */
 async function uhrStellen(page: Page) {
+  // Ticket 736: Lernblöcke dauern mindestens 5 Minuten, nach 4 Minuten Stille fragte Turny sonst dazwischen nach.
+  const aus = await page.request.patch("/api/ich", { headers: { origin: process.env.TURNED_BROWSER_URL ?? "" }, data: { nachfrageBeiStille: false } });
+  expect(aus.ok()).toBe(true);
   await page.clock.install();
   await page.reload();
   await expect(page.getByRole("heading", { name: /^Hallo/ })).toBeVisible();
@@ -129,11 +132,11 @@ test("die Pause läuft nach dem Verlassen der Session weiter und klappt das Fens
   person: { page },
 }) => {
   await uhrStellen(page);
-  await lernblockSetzen(page, "1");
+  await lernblockSetzen(page, "5");
   await sessionStarten(page);
   const eingabe = page.getByRole("textbox", { name: de["schritt.eingabe"] });
   await eingabe.fill("Der Sinusknoten");
-  await page.clock.runFor(60_000);
+  await page.clock.runFor(300_000);
   await expect(fenster(page)).toBeVisible();
   await expect(eingabe).toBeFocused();
 
@@ -143,7 +146,7 @@ test("die Pause läuft nach dem Verlassen der Session weiter und klappt das Fens
   await expect(timer(page)).toHaveText("04:00");
   await page.clock.runFor(240_000);
   await expect(fenster(page)).toBeVisible();
-  await expect(minutenFeld(page)).toHaveValue("01:00");
+  await expect(minutenFeld(page)).toHaveValue("05:00");
 
   // Zurücksetzen stellt den Standard her.
   await fenster(page).getByRole("button", { name: de["pomodoro.pause_mehr"] }).click();
@@ -177,10 +180,10 @@ test("Pausenlänge: gespeichert, nach dem Lernblock läuft die Pause so lange", 
   await page.reload();
   await expect((await fensterOeffnen(page)).getByText("6 Min", { exact: true })).toBeVisible();
 
-  await minutenFeld(page).fill("1");
+  await minutenFeld(page).fill("5");
   await minutenFeld(page).press("Enter");
   await page.getByRole("button", { name: de["pomodoro.starten"] }).first().click();
-  await page.clock.runFor(60_000);
+  await page.clock.runFor(300_000);
   await expect(timer(page)).toHaveText("06:00");
   await expect(page.getByRole("banner").getByText(de["pomodoro.pause"], { exact: true })).toBeVisible();
   await expect(page.getByRole("status").filter({ hasText: "Zeit für 6 Min Pause" })).toBeVisible();
@@ -207,7 +210,7 @@ test("Lernzeit-Batterie: die Person tippt an, wie sie sich fühlt, sie sinkt bei
   person: { page },
 }) => {
   await uhrStellen(page);
-  await minutenFeld(page).fill("1");
+  await minutenFeld(page).fill("5");
   await minutenFeld(page).press("Enter");
   const f = await fensterOeffnen(page);
   const energie = f.getByRole("group", { name: de["pomodoro.energie"] });
@@ -217,9 +220,9 @@ test("Lernzeit-Batterie: die Person tippt an, wie sie sich fühlt, sie sinkt bei
   await expect(energie).toHaveAccessibleDescription(de["pomodoro.energie.gut"]);
 
   await f.getByRole("button", { name: de["pomodoro.starten"] }).click();
-  await page.clock.runFor(60_000);
+  await page.clock.runFor(300_000);
   await expect(energie).toHaveAccessibleDescription(de["pomodoro.energie.mittel"]);
-  await page.clock.runFor(60_000);
+  await page.clock.runFor(300_000);
   await expect(energie).toHaveAccessibleDescription(de["pomodoro.energie.gut"]);
 });
 
@@ -251,7 +254,7 @@ test("Lernzeit: Gesamtzeit mit 15 Minuten weniger und mehr, nächste Pause und E
   const lernzeit = f.getByRole("group", { name: de["pomodoro.lernzeit"] });
   await expect(lernzeit.getByText("1 h 30", { exact: true })).toBeVisible();
   await expect(lernzeit.getByTitle(de["pomodoro.naechste_pause"])).toHaveText(await uhrzeitIn(page, 25));
-  await expect(lernzeit.getByTitle(de["pomodoro.ende"])).toHaveText(await uhrzeitIn(page, 90));
+  await expect(lernzeit.getByTitle(de["pomodoro.ende"])).toHaveText(await uhrzeitIn(page, 85));
 
   await lernzeit.getByRole("button", { name: de["pomodoro.lernzeit_mehr"] }).click();
   await expect(lernzeit.getByText("1 h 45", { exact: true })).toBeVisible();
@@ -272,7 +275,7 @@ test("Lernzeit: am Ende hält der Timer an, Turny meldet es, Neu starten beginnt
   await expect(lernzeit.getByText("15 Min", { exact: true })).toBeVisible();
 
   await f.getByRole("button", { name: de["pomodoro.starten"] }).click();
-  await page.clock.runFor(15 * 60_000);
+  await page.clock.runFor(10 * 60_000);
   await expect(f.getByText(de["pomodoro.lernzeit_um"])).toBeVisible();
   await expect(page.getByRole("status").filter({ hasText: de["pomodoro.lernzeit_um_meldung"] })).toBeVisible();
   await expect(minutenFeld(page)).toHaveValue("00:00");
@@ -297,16 +300,16 @@ async function strickstuecke(page: Page): Promise<number> {
 
 test("Turny strickt, das Stück folgt der Zeit und ist mit dem Ablauf fertig, das Profil zählt es", async ({ person: { page } }) => {
   await uhrStellen(page);
-  await lernblockSetzen(page, "2");
+  await lernblockSetzen(page, "10");
   await sessionStarten(page);
-  await page.clock.runFor(60_000);
+  await page.clock.runFor(300_000);
   await fensterOeffnen(page);
   await expect(strickstueck(page)).toHaveAttribute("aria-valuenow", "50");
   await expect(strickstueck(page)).toHaveAttribute("aria-valuetext", "zu 50 % gestrickt");
   await expect(fenster(page).locator(".pomodoro-blase")).toHaveText(de["pomodoro.strickt"]);
   await expect(fenster(page).locator(".pomodoro-strick, [role=progressbar]:not(svg)")).toHaveCount(0);
 
-  await page.clock.runFor(60_000);
+  await page.clock.runFor(300_000);
   await expect(fenster(page).locator(".pomodoro-blase")).toContainText(de["pomodoro.blase.fertig"]);
   await expect(page.getByRole("status").filter({ hasText: de["pomodoro.stueck_fertig"] })).toBeVisible();
   await expect.poll(() => strickstuecke(page)).toBe(1);
@@ -351,9 +354,9 @@ test("\"Turny strickt Socken\" aus: unter Streak fehlen Socken und Umschalter", 
 // Ticket 231: Anhalten mit dem Pausezeichen vor Ablauf des Lernblocks ist ein Abbruch, im Kopf wie im Fenster.
 test("Pausezeichen im Kopf vor Ablauf: Turny ist traurig, das angefangene Stück ist weg", async ({ person: { page } }) => {
   await uhrStellen(page);
-  await lernblockSetzen(page, "2");
+  await lernblockSetzen(page, "10");
   await sessionStarten(page);
-  await page.clock.runFor(60_000);
+  await page.clock.runFor(300_000);
 
   await page.getByRole("banner").getByRole("button", { name: de["pomodoro.anhalten"] }).click();
   await expect(page.getByText(de["pomodoro.blase.weg"])).toBeVisible();
@@ -372,9 +375,9 @@ test("Pausezeichen im Kopf vor Ablauf: Turny ist traurig, das angefangene Stück
 
 test("Pausezeichen im Fenster vor Ablauf: Turny ist traurig, das angefangene Stück ist weg", async ({ person: { page } }) => {
   await uhrStellen(page);
-  await lernblockSetzen(page, "2");
+  await lernblockSetzen(page, "10");
   await sessionStarten(page);
-  await page.clock.runFor(60_000);
+  await page.clock.runFor(300_000);
   const f = await fensterOeffnen(page);
   await expect(strickstueck(page)).toHaveAttribute("aria-valuenow", "50");
 
@@ -387,11 +390,11 @@ test("Pausezeichen im Fenster vor Ablauf: Turny ist traurig, das angefangene St�
 
 test("bei tiefer Batterie nimmt das Pausezeichen Turny die Arbeit nicht", async ({ person: { page } }) => {
   await uhrStellen(page);
-  await lernblockSetzen(page, "2");
+  await lernblockSetzen(page, "10");
   await (await fensterOeffnen(page)).getByRole("group", { name: de["pomodoro.energie"] }).getByRole("button", { name: "20 %" }).click();
   await fenster(page).getByRole("button", { name: de["pomodoro.schliessen"], exact: true }).click();
   await sessionStarten(page);
-  await page.clock.runFor(60_000);
+  await page.clock.runFor(300_000);
 
   await page.getByRole("banner").getByRole("button", { name: de["pomodoro.anhalten"] }).click();
   await expect(weitermachen(page).getByRole("button", { name: de["start.fortsetzen"] })).toBeVisible();
@@ -402,9 +405,9 @@ test("bei tiefer Batterie nimmt das Pausezeichen Turny die Arbeit nicht", async 
 
 test("nach dem Pausezeichen beginnt Turny beim Weiterlernen ein neues Stück", async ({ person: { page } }) => {
   await uhrStellen(page);
-  await lernblockSetzen(page, "3");
+  await lernblockSetzen(page, "15");
   await sessionStarten(page);
-  await page.clock.runFor(60_000);
+  await page.clock.runFor(300_000);
   const f = await fensterOeffnen(page);
   await f.getByRole("button", { name: de["pomodoro.anhalten"] }).click();
   await f.getByRole("button", { name: de["pomodoro.schliessen"], exact: true }).click();
@@ -413,11 +416,11 @@ test("nach dem Pausezeichen beginnt Turny beim Weiterlernen ein neues Stück", a
   await weitermachen(page).getByRole("button", { name: de["start.fortsetzen"] }).click();
   await expect(page.getByRole("banner").getByRole("button", { name: de["pomodoro.anhalten"] })).toBeVisible();
   await fensterOeffnen(page);
-  await page.clock.runFor(60_000);
+  await page.clock.runFor(300_000);
   await expect(f.locator(".pomodoro-blase")).toHaveText(de["pomodoro.strickt"]);
   await expect(strickstueck(page)).toHaveAttribute("aria-valuenow", "50");
 
-  await page.clock.runFor(60_000);
+  await page.clock.runFor(300_000);
   await expect(f.locator(".pomodoro-blase")).toContainText(de["pomodoro.blase.fertig"]);
   await expect.poll(() => strickstuecke(page)).toBe(1);
 });
@@ -610,7 +613,7 @@ test("Karten lernen startet den Timer, Pause führt hinaus, „Weiter“ nach de
 
 test("in den ersten 10 Sekunden eines Lernblocks kostet Anhalten Turny nichts, das Fenster zeigt die Frist", async ({ person: { page } }) => {
   await uhrStellen(page);
-  await lernblockSetzen(page, "2");
+  await lernblockSetzen(page, "10");
   await sessionStarten(page);
   await page.clock.runFor(5_000);
   const f = await fensterOeffnen(page);
@@ -621,12 +624,12 @@ test("in den ersten 10 Sekunden eines Lernblocks kostet Anhalten Turny nichts, d
   await expect(page.getByRole("heading", { name: /^Hallo/ })).toBeVisible();
   await expect(page.getByText(de["pomodoro.blase.weg"])).toHaveCount(0);
 
-  // Fortgesetzt strickt Turny am selben Stück weiter: nach 60 von 120 Sekunden ist es halb fertig.
+  // Fortgesetzt strickt Turny am selben Stück weiter: nach 5 von 10 Minuten ist es halb fertig.
   await weitermachen(page).getByRole("button", { name: de["start.fortsetzen"] }).click();
   await expect(page.getByRole("banner").getByRole("button", { name: de["pomodoro.anhalten"] })).toBeVisible();
   // Ticket 308: Das Fenster blieb nach dem Anhalten offen.
   await expect(f).toBeVisible();
-  await page.clock.runFor(55_000);
+  await page.clock.runFor(295_000);
   await expect(strickstueck(page)).toHaveAttribute("aria-valuenow", "50");
   await expect(f.getByRole("note")).toHaveCount(0);
 });
@@ -662,11 +665,11 @@ for (const an of [true, false])
     const hoehen = () => page.evaluate(() => (window as unknown as { hoehen: number[] }).hoehen);
     if (!an) expect((await page.request.patch("/api/ich", { headers: { origin: process.env.TURNED_BROWSER_URL ?? "" }, data: { pausenton: false } })).ok()).toBe(true);
     await uhrStellen(page);
-    await lernblockSetzen(page, "2");
+    await lernblockSetzen(page, "10");
     await page.getByRole("button", { name: de["pomodoro.starten"] }).click();
-    await page.clock.runFor(60_000);
+    await page.clock.runFor(300_000);
     expect(await hoehen()).toEqual([]);
-    await page.clock.runFor(61_000);
+    await page.clock.runFor(301_000);
     await expect(page.getByRole("status").filter({ hasText: "Pause" }).first()).toBeVisible();
     await expect.poll(hoehen).toEqual(an ? [659, 523] : []);
     await page.clock.runFor(300_000);
@@ -676,12 +679,12 @@ for (const an of [true, false])
 test("In der Pause zeigt Turnys Fenster die eigenen Einträge und die Atemübung (Ticket 205)", async ({ person: { page } }) => {
   await page.request.patch("/api/ich", { headers: { origin: process.env.TURNED_BROWSER_URL ?? "" }, data: { ressourcen: ["Ein Spaziergang"] } });
   await uhrStellen(page);
-  await lernblockSetzen(page, "2");
+  await lernblockSetzen(page, "10");
   await page.getByRole("button", { name: de["pomodoro.starten"] }).click();
   await fensterOeffnen(page);
   const ideen = page.getByRole("group", { name: de["guttun.pause"] });
   await expect(ideen).toHaveCount(0);
-  await page.clock.runFor(121_000);
+  await page.clock.runFor(601_000);
   await expect(ideen.getByRole("listitem")).toHaveText(["Ein Spaziergang"]);
   await ideen.getByRole("button", { name: de["warten.atmen"] }).click();
   const uebung = page.getByRole("dialog", { name: de["atem.titel"] });

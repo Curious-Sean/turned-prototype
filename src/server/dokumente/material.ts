@@ -5,6 +5,7 @@ import { seitentext } from "../../shared/seitentext";
 import { seitenAufteilen } from "../../shared/seitenumbruch";
 import { BILDREGELN, bildBefehle, bilderDerSeite, eigeneBilder, type BildAufSeite, type Bildregeln } from "../../shared/pdf-bilder";
 import { liteparseGruende } from "./liteparse";
+import { dateitext, folien, NUR_TEXT, TextUnlesbar } from "../../shared/dateitext";
 
 // Liest hochgeladenes Material: PDFs mit PDF.js, Text und Transkripte als Text. Kennt weder Datenbank noch Warteschlange.
 // `vorpruefen` läuft beim Upload, bestimmt die Lesart und zählt Seiten und Zeitmarken. `einlesen` läuft im Worker
@@ -21,6 +22,11 @@ const ENDUNGEN: Record<string, Dokumentart> = {
   vtt: "transkript",
   srt: "transkript",
   md: "text",
+  // Ticket 721: nur der Text, ohne Bilder und Gestaltung.
+  docx: "text",
+  pptx: "text",
+  html: "text",
+  htm: "text",
 };
 
 /**
@@ -94,7 +100,7 @@ function artAusName(dateiname: string): Dokumentart | null {
 function lesartBestimmen(dateiname: string, angabe: Angabe): Lesart | null {
   const art = artAusName(dateiname);
   if (!art) return null;
-  if (art !== "text" || !angabe.transkript) return { art, zeitstempelformat: null, zeitstempelBeispiel: null, zeitstempelPosition: null };
+  if (art !== "text" || !angabe.transkript || NUR_TEXT.test(dateiname)) return { art, zeitstempelformat: null, zeitstempelBeispiel: null, zeitstempelPosition: null };
   const eigen = angabe.zeitstempelformat === "eigen";
   return {
     art: "transkript",
@@ -123,7 +129,7 @@ export async function vorpruefen(dateiname: string, daten: Uint8Array, angabe = 
         await pdf.destroy();
       }
     }
-    const gelesen = transkriptLesen(dateiname, daten, lesart);
+    const gelesen = await transkriptLesen(dateiname, daten, lesart);
     const { woerter, zeitmarken } = gelesen;
     return {
       ok: true,
@@ -163,7 +169,7 @@ export async function einlesen(
   bildregeln: Bildregeln = BILDREGELN,
   ausschnitt: Ausschnitt = GANZ,
 ): Promise<Einlesung> {
-  if (lesart.art !== "pdf") return transkriptEinlesen(dateiname, daten, lesart);
+  if (lesart.art !== "pdf") return await transkriptEinlesen(dateiname, daten, lesart);
   const [ergebnis, liteparse] = await Promise.all([pdfEinlesen(daten, bildregeln), liteparseGruende(daten)]);
   const { bildseiten } = ausschnitt;
   return {
@@ -609,9 +615,10 @@ const MD_UEBERSCHRIFT = /^#{1,6}\s/;
 
 /**
  * Wo die Seiten im Fliesstext beginnen, wie Word beim Drucken auf A4 (seitenumbruch.ts). Überschriften sind die
- * Kapitel aus YouTube und bei Text aus .md die Zeilen mit `#`.
+ * Kapitel aus YouTube und bei Text aus .md die Zeilen mit `#`. Bei PowerPoint ist jede Folie eine Seite (Ticket 732).
  */
 function seitenAnfaenge(gelesen: Gelesen): number[] {
+  if (gelesen.folien) return gelesen.folien;
   const stellen = new Set(gelesen.ueberschriften.map((u) => u.stelle));
   const md = gelesen.art === "text" && /\.md$/i.test(gelesen.dateiname);
   return seitenAufteilen(gelesen.text, (stelle, zeile) => stellen.has(stelle) || (md && MD_UEBERSCHRIFT.test(zeile)));
@@ -625,6 +632,8 @@ interface Gelesen {
   woerter: Wort[];
   zeitmarken: Marke[];
   ueberschriften: { titel: string; stelle: number }[];
+  /** Bei PowerPoint, wo jede Folie im Fliesstext beginnt, sonst null. */
+  folien: number[] | null;
 }
 
 /**
@@ -632,15 +641,23 @@ interface Gelesen {
  * als Wörter, ebenso Kopf und Nummern von .vtt und .srt. Die Zeitmarke eines Worts ist der Beginn seines Abschnitts.
  * Text liest sie ganz als Fliesstext, ohne Zeitmarken.
  */
-function transkriptLesen(dateiname: string, daten: Uint8Array, lesart: Lesart): Gelesen {
-  let roh: string;
-  try {
-    roh = new TextDecoder("utf-8", { fatal: true }).decode(daten); // Entfernt ein BOM am Anfang selbst.
-  } catch {
-    throw new DateiUnlesbar("Kein Text in UTF-8");
-  }
+async function transkriptLesen(dateiname: string, daten: Uint8Array, lesart: Lesart): Promise<Gelesen> {
   // Zeilenenden wie unter Windows zählen wie "\n", sonst stünde das "\r" im Seitentext.
-  roh = roh.replace(/\r\n?/g, "\n");
+  const zeilenenden = (t: string) => t.replace(/\r\n?/g, "\n");
+  let roh: string;
+  let folienAnfaenge: number[] | null = null;
+  try {
+    if (/\.pptx$/i.test(dateiname)) {
+      const texte = (await folien(daten)).map(zeilenenden);
+      folienAnfaenge = texte.map((_, i) => texte.slice(0, i).reduce((n, t) => n + t.length + 2, 0));
+      roh = texte.join("\n\n");
+    } else {
+      roh = zeilenenden(await dateitext(dateiname, daten));
+    }
+  } catch (fehler) {
+    if (fehler instanceof TextUnlesbar) throw new DateiUnlesbar(fehler.message);
+    throw fehler;
+  }
   let abschnitte: Abschnitt[];
   if (lesart.art === "text") abschnitte = [{ text: roh, zeitmarke: null, stempel: false, ueberschrift: false }];
   else if (lesart.zeitstempelformat === null) abschnitte = untertitelAbschnitte(roh);
@@ -673,11 +690,11 @@ function transkriptLesen(dateiname: string, daten: Uint8Array, lesart: Lesart): 
     }
   }
   for (const z of offen) zeitmarken.push({ zeitmarke: z, stelle: text.length });
-  return { dateiname, art: lesart.art, text, woerter, zeitmarken, ueberschriften };
+  return { dateiname, art: lesart.art, text, woerter, zeitmarken, ueberschriften, folien: folienAnfaenge };
 }
 
-function transkriptEinlesen(dateiname: string, daten: Uint8Array, lesart: Lesart): Einlesung {
-  const gelesen = transkriptLesen(dateiname, daten, lesart);
+async function transkriptEinlesen(dateiname: string, daten: Uint8Array, lesart: Lesart): Promise<Einlesung> {
+  const gelesen = await transkriptLesen(dateiname, daten, lesart);
   const { text, woerter, zeitmarken, ueberschriften } = gelesen;
   /** Wo jede Seite im Fliesstext beginnt. */
   const anfaenge = seitenAnfaenge(gelesen);

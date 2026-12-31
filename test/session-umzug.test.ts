@@ -205,7 +205,7 @@ test("eine Session ohne Thema bringt ihre Lernziele und Konzepte ins Thema mit",
   const [x] = await zieleAnlegen(cookie, neu, [ziel("X")]);
   const antwort = await u.anfrage("/api/sessions", {
     cookie,
-    body: { themaId: null, schwerpunkt: "frei", neueLernziele: [ziel("A"), ziel("B")] },
+    body: { themaId: null, schwerpunkt: "frei", neueLernziele: [ziel("A"), ziel("B", [0])] },
   });
   const gezogen = sessionSchema.parse(await antwort.json()).id;
   await u.alsVerwaltung(
@@ -233,6 +233,9 @@ test("eine Session ohne Thema bringt ihre Lernziele und Konzepte ins Thema mit",
     ["L2", "B"],
     ["L3", "A"],
   ]);
+  // Ticket 737: Der Pfeil von A zu B geht mit, A steht darum vor B.
+  const [, b, a] = await lernziele(cookie, neu);
+  expect(b?.grundlagen).toEqual([a?.id]);
   expect(await lesen(`SELECT count(*)::int AS n FROM lernziel WHERE session_id = '${gezogen}'`)).toEqual([{ n: 0 }]);
   expect(
     await lesen(

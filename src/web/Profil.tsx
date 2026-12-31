@@ -113,6 +113,8 @@ export function Profilseite(props: {
   zurueck: () => void;
   melden: (text: string, stoerung?: boolean) => void;
   schachOeffnen: () => void;
+  /** Ticket 748: Turnys Laden. */
+  ladenOeffnen: () => void;
 }) {
   const t = useT();
   /** Ticket 601: der Rückblick, der unter der Heatmap offen steht. */
@@ -149,13 +151,13 @@ export function Profilseite(props: {
           </>
         )}
         {stricken && (
-          <span className="streak-socken" title={t("profil.socken_gesamt", { n: String(profil.sockenImBesitz) })}>
+          <button type="button" className="streak-socken" title={`${t("profil.socken_gesamt", { n: String(profil.sockenImBesitz) })}. ${t("laden.oeffnen")}`} onClick={props.ladenOeffnen}>
             <SockenSymbol hoehe={30} />
             <span className="streak-tage" aria-hidden="true">
               {String(profil.sockenImBesitz)}
             </span>
-            <span className="nur-vorlesen">{t("profil.socken_gesamt", { n: String(profil.sockenImBesitz) })}</span>
-          </span>
+            <span className="nur-vorlesen">{`${t("profil.socken_gesamt", { n: String(profil.sockenImBesitz) })}. ${t("laden.oeffnen")}`}</span>
+          </button>
         )}
         <span className="luecke" />
         {/* Ticket 348: Turny und Blase stehen oben bündig, so sitzt der Zipfel auf Höhe von Turnys Mund. */}
@@ -226,7 +228,7 @@ function farbe(minuten: number | null): string {
   if (minuten === null) return "transparent";
   if (minuten === 0) return "var(--linie)";
   if (minuten < 20) return "var(--gruen-rand)";
-  if (minuten < 40) return "#6CC9A3";
+  if (minuten < 40) return "color-mix(in srgb, var(--gruen-hell) 56%, var(--flaeche))";
   return "var(--gruen-hell)";
 }
 
@@ -235,7 +237,7 @@ function sockenFarbe(n: number | null): string {
   if (n === null) return "transparent";
   if (n === 0) return "var(--linie)";
   if (n === 1) return "var(--gruen-rand)";
-  if (n === 2) return "#6CC9A3";
+  if (n === 2) return "color-mix(in srgb, var(--gruen-hell) 56%, var(--flaeche))";
   return "var(--gruen-hell)";
 }
 

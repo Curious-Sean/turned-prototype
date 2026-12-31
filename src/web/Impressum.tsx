@@ -42,6 +42,7 @@ export function Impressum() {
       <section aria-label={t("impressum.software.titel")}>
         <p>{t("impressum.software.text", { liste })}</p>
         <p>{t("impressum.schaltplaene")}</p>
+        <p>{t("impressum.themes")}</p>
       </section>
       <section aria-label={t("impressum.probe.titel")}>
         <p>

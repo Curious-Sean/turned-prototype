@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { html } from "hono/html";
 import { uebersetzen } from "../shared/woerterbuch";
 import { chatgptAnmeldenSchema, chatgptModelleSchema, claudeCodeAnmeldenSchema, claudeCodeSpeichernSchema, lokaleModelleSuchenSchema, lokalSpeichernSchema, modellzugangSpeichernSchema, type ClaudeCodeVorgang, type Fehler, type LokaleModelle, type Modellzugang } from "../shared/schemas";
-import { SchluesselAbgelehnt, type EigenerSchluessel, type NurSchluessel } from "./eigener-schluessel";
+import { RANGFOLGE, SchluesselAbgelehnt, type EigenerSchluessel, type NurSchluessel } from "./eigener-schluessel";
 import { RUECKKEHR_PFAD, type ChatGptZugang } from "./chatgpt-zugang";
 import type { LokalerZugang } from "./lokaler-zugang";
 import type { ClaudeCodeZugang } from "./claude-code-zugang";
@@ -31,7 +31,9 @@ export function modellzugangRouten(eigenerSchluessel: EigenerSchluessel, claudeC
     const { cli, stand } = (await claudeCode?.lesen(personId)) ?? { cli: null, stand: null };
     const abo = (await chatgpt?.lesen(personId)) ?? { chatgpt: null, stand: null };
     const server = (await lokal?.lesen(personId)) ?? { lokal: null, stand: null };
-    return { ...zugang, stand: stand ?? abo.stand ?? server.stand ?? zugang.stand, chatgpt: abo.chatgpt, lokal: server.lokal, claudeCode: cli };
+    const staende = { claudeCode: stand, chatgpt: abo.stand, lokal: server.stand };
+    const gilt = RANGFOLGE.find((modus) => staende[modus] !== null);
+    return { ...zugang, stand: (gilt && staende[gilt]) ?? zugang.stand, chatgpt: abo.chatgpt, lokal: server.lokal, claudeCode: cli };
   };
 
   routen.get("/modellzugang", async (c) => c.json<Modellzugang>(await ergaenzt(c.var.personId, await eigenerSchluessel.lesen(c.var.personId))));
@@ -52,7 +54,8 @@ export function modellzugangRouten(eigenerSchluessel: EigenerSchluessel, claudeC
     routen.put("/modellzugang/claude-code", async (c) => {
       const { personId } = c.var;
       const eingabe = await eingabeLesen(c, claudeCodeSpeichernSchema);
-      if ((await claudeCode.lesen(personId)).cli === null) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+      const { cli } = await claudeCode.lesen(personId);
+      if (cli === null || cli.stand === "nicht_lokal") return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
       try {
         await claudeCode.speichern(personId, eingabe);
       } catch (fehler) {

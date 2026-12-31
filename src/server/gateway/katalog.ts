@@ -214,8 +214,8 @@ export const KATALOG_URL = "https://models.dev/api.json";
 export const KOPIE_PFAD = new URL("katalog-kopie.json", import.meta.url);
 
 const EIN_TAG = 24 * 60 * 60 * 1000;
-/** So lange wartet der Start höchstens auf models.dev. Danach gilt die Fassung aus Datenbank oder Kopie. */
-const WARTEZEIT = 10_000;
+/** So lange darf ein Abruf dauern. Scheitert er, bleibt die geltende Fassung. */
+const WARTEZEIT = 60_000;
 
 /**
  * Text der Kopie im Repo aus einer Antwort von models.dev: nur die fünf Anbieter von turned, mit allen Feldern von
@@ -289,7 +289,8 @@ async function fassungSpeichern(db: Datenbank, daten: Katalogdaten): Promise<voi
 
 /**
  * Der Katalog, wie der Server ihn nutzt. Beim Start gilt die Fassung aus der Datenbank, ohne sie die Kopie im Repo.
- * Dann lädt der Server models.dev, wartet darauf höchstens `WARTEZEIT`, und lädt danach einmal am Tag neu.
+ * models.dev lädt der Server im Hintergrund, ohne dass der Start darauf wartet (Ticket 743), und danach einmal am Tag neu.
+ * `ersterAbruf` endet mit dem ersten Abruf, auch wenn er scheitert.
  * Nur eine Antwort, die das Schema besteht, ersetzt die geltende Fassung, im Speicher und in der Datenbank.
  */
 export async function katalogStarten({
@@ -302,7 +303,7 @@ export async function katalogStarten({
   melden = (text) => {
     console.warn(text);
   },
-}: KatalogEinstellungen): Promise<Modellkatalog> {
+}: KatalogEinstellungen): Promise<{ katalog: Modellkatalog; ersterAbruf: Promise<void> }> {
   let aktuell = katalogAus((await gespeicherteFassung(db)) ?? kopie ?? kopieLesen());
   const aktualisieren = async () => {
     const neu = await katalogHolen(holen, melden);
@@ -314,9 +315,9 @@ export async function katalogStarten({
       melden(`Modellkatalog geladen, aber nicht gespeichert: ${fehler instanceof Error ? fehler.message : String(fehler)}`);
     }
   };
-  await aktualisieren();
+  const ersterAbruf = aktualisieren();
   wiederholen(aktualisieren, EIN_TAG);
-  return {
+  const katalog: Modellkatalog = {
     preis: (anbieter, modell) => aktuell.preis(anbieter, modell),
     waehlbar: (anbieter, art) => aktuell.waehlbar(anbieter, art),
     strukturiert: (anbieter, modell) => aktuell.strukturiert(anbieter, modell),
@@ -325,4 +326,5 @@ export async function katalogStarten({
     ton: (anbieter, modell) => aktuell.ton(anbieter, modell),
     bilder: (anbieter, modell) => aktuell.bilder(anbieter, modell),
   };
+  return { katalog, ersterAbruf };
 }

@@ -10,6 +10,10 @@ const FUNDE: Evidenz = {
   quellen: [
     { titel: "Leitlinie Vorhofflimmern", url: "https://leitlinie.invalid/vhf", auszug: "Antikoagulation nach Risiko.", art: "Leitlinie", jahr: 2024, umfang: "auszug", seiten: null },
     { titel: "Rhythmuskontrolle im Vergleich", url: "https://www.studie.invalid/rhythmus", auszug: "Früh behandeln.", art: "Übersichtsarbeit", jahr: 2023, umfang: "ganz", seiten: 12 },
+    // Ticket 722: weder ganzer Text noch Auszug, also nur ein Link ohne Knopf.
+    { titel: "Amway Schweiz", url: "https://www.amway.invalid/", auszug: "", art: "Website", jahr: null, umfang: "auszug", seiten: null },
+    // Ticket 725: Turned kann die Seite nicht lesen, das Modell hat sie wiedergegeben.
+    { titel: "Kardiologie-Blog", url: "https://blog.invalid/vhf", auszug: "Laut dem Blog hilft Frühbehandlung.", art: "Website", jahr: null, umfang: "ki", seiten: null },
   ],
   bericht: {
     titel: "Überblick zu Vorhofflimmern",
@@ -19,13 +23,13 @@ const FUNDE: Evidenz = {
 const PLUS = new RegExp(`^${de["evidenz.hinzufuegen"]}: `);
 
 /** Ein Zugang kann suchen. Jede Suche wartet, bis der Test sie durchlässt. */
-async function mitZugang(page: Page) {
+async function mitZugang(page: Page, funde: Evidenz = FUNDE) {
   const offen: (() => void)[] = [];
   const abbrueche: string[] = [];
   await page.route("**/api/evidenz", (route) => route.fulfill({ json: { weg: "claudeCode" } }));
   await page.route("**/api/evidenz/suche", async (route) => {
     await new Promise<void>((weiter) => offen.push(weiter));
-    await route.fulfill({ json: FUNDE }).catch(() => undefined);
+    await route.fulfill({ json: funde }).catch(() => undefined);
   });
   await page.route("**/api/vorgaenge?weg=*", async (route) => {
     if (route.request().method() === "DELETE") abbrueche.push(route.request().url());
@@ -82,7 +86,9 @@ test("Übersicht: ohne Zugang kein Reiter, mit Zugang suchen, schliessen, wieder
   await dokumentHinzufuegen(page, de["upload.titel"]);
 
   const liste = dialog.getByRole("list", { name: de["evidenz.gefunden"] });
-  await expect(liste.getByRole("listitem")).toHaveCount(3);
+  await expect(liste.getByRole("listitem")).toHaveCount(5);
+  await expect(liste.getByText(de["evidenz.ki_erzeugt"])).toBeVisible();
+  await expect(liste.getByText(de["evidenz.nicht_lesbar"])).toBeVisible();
   await expect(liste.getByText(de["evidenz.nur_auszug"])).toHaveCount(1);
   await expect(liste.getByText(de["evidenz.ganzer_text_seiten"].replace("{n}", "12"))).toBeVisible();
   await expect(liste.getByText(de["evidenz.bericht.von_turny"])).toBeVisible();
@@ -91,13 +97,16 @@ test("Übersicht: ohne Zugang kein Reiter, mit Zugang suchen, schliessen, wieder
   await liste.getByText(de["evidenz.bericht.lesen"]).click();
   await expect(liste.getByRole("link", { name: "https://leitlinie.invalid/vhf" })).toBeVisible();
   await bild(page, "uebersicht-bericht");
-  for (const rest of [2, 1, 0]) {
+  for (const rest of [4, 3, 2, 1]) {
     await liste.getByRole("button", { name: PLUS }).first().click();
     await expect(liste.getByRole("listitem")).toHaveCount(rest);
   }
-  await expect(dialog.getByText(de["evidenz.alle_drin"])).toBeVisible();
-  const abgelegt = (await (await page.request.get("/api/dokumente")).json()) as { dateiname: string }[];
-  expect(abgelegt.map((d) => d.dateiname).sort()).toEqual(["Leitlinie Vorhofflimmern", "Rhythmuskontrolle im Vergleich", "Überblick zu Vorhofflimmern.md"]);
+  await expect(liste.getByRole("link", { name: "Amway Schweiz" })).toBeVisible();
+  await expect(liste.getByRole("button", { name: PLUS })).toHaveCount(0);
+  const abgelegt = (await (await page.request.get("/api/dokumente")).json()) as { id: string; dateiname: string }[];
+  expect(abgelegt.map((d) => d.dateiname).sort()).toEqual(["Kardiologie-Blog", "Leitlinie Vorhofflimmern", "Rhythmuskontrolle im Vergleich", "Überblick zu Vorhofflimmern.md"]);
+  const blog = abgelegt.find((d) => d.dateiname === "Kardiologie-Blog");
+  expect(await (await page.request.get(`/api/dokumente/${blog?.id ?? ""}/datei`)).text()).toContain("nicht der Wortlaut der Seite");
 
   await dialog.getByRole("button", { name: de["evidenz.suchen"] }).click();
   await expect.poll(() => offen.length).toBe(2);
@@ -145,10 +154,47 @@ test("Neues Thema und Neue Session: Funde kommen dorthin, wo ein Upload landet",
   await expect.poll(() => offen.length).toBe(2);
   offen[1]?.();
   await dialog.getByRole("button", { name: `${de["evidenz.hinzufuegen"]}: Rhythmuskontrolle im Vergleich` }).click();
-  await expect(dialog.getByRole("listitem")).toHaveCount(2);
+  await expect(dialog.getByRole("listitem")).toHaveCount(4);
   await bild(page, "neue-session");
   await dialog.getByRole("button", { name: de["evidenz.fertig"] }).click();
   await expect(session.getByRole("button", { name: /Rhythmuskontrolle im Vergleich/ })).toBeVisible();
   await bild(page, "neue-session-danach");
   expect((await drin()).sort()).toEqual(["Leitlinie Vorhofflimmern", "Rhythmuskontrolle im Vergleich"]);
+});
+
+// Ticket 734: Jede Quelle lässt sich wegklicken. Eine weggeklickte Quelle geht nicht in den Recherchebericht, ein
+// KI-erzeugtes Dokument geht als solches hinein.
+test("eine weggeklickte Quelle fehlt in der Liste und im Auftrag für die Zusammenfassung", async ({ person: { page } }) => {
+  const { offen } = await mitZugang(page, { ...FUNDE, bericht: null });
+  const anfragen: unknown[] = [];
+  await page.route("**/api/evidenz/bericht", async (route) => {
+    anfragen.push(route.request().postDataJSON());
+    await route.fulfill({ json: { titel: "Zusammenfassung", text: "Früh behandeln (https://www.studie.invalid/rhythmus)." } });
+  });
+  await dokumentHinzufuegen(page, de["upload.titel"]);
+  const dialog = page.getByRole("dialog", { name: de["upload.titel"] });
+  await dialog.getByRole("tab", { name: de["evidenz.reiter.web"] }).click();
+  await dialog.getByRole("textbox", { name: de["evidenz.auftrag"] }).fill("Vorhofflimmern");
+  await dialog.getByRole("button", { name: de["evidenz.suchen"] }).click();
+  await expect.poll(() => offen.length).toBe(1);
+  offen[0]?.();
+  const liste = dialog.getByRole("list", { name: de["evidenz.gefunden"] });
+  await expect(liste.getByRole("listitem")).toHaveCount(4);
+
+  await liste.getByRole("button", { name: `${de["evidenz.wegklicken"]}: Leitlinie Vorhofflimmern` }).click();
+  await liste.getByRole("button", { name: `${de["evidenz.wegklicken"]}: Amway Schweiz` }).click();
+  await expect(liste.getByRole("listitem")).toHaveCount(2);
+  await bild(page, "weggeklickt");
+  await dialog.getByRole("button", { name: de["evidenz.bericht.schreiben"] }).click();
+
+  await expect(liste.getByText("Zusammenfassung", { exact: true })).toBeVisible();
+  expect(anfragen).toEqual([
+    {
+      auftrag: "Vorhofflimmern",
+      quellen: [
+        { titel: "Rhythmuskontrolle im Vergleich", url: "https://www.studie.invalid/rhythmus", auszug: "Früh behandeln." },
+        { titel: "Kardiologie-Blog", url: "https://blog.invalid/vhf", auszug: "Laut dem Blog hilft Frühbehandlung.", ki: true },
+      ],
+    },
+  ]);
 });

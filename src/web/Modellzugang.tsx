@@ -18,7 +18,7 @@ export type Verbindungsweg = Exclude<Modellzugang["stand"]["modus"], "turned">;
 /** Ticket 610: die Wege, die für diese Person gehen. Claude Code, ChatGPT und eine eigene Adresse nur lokal (ADR 0012, ADR 0014, Ticket 634). */
 export function verbindungswege(zugang: Modellzugang): Verbindungsweg[] {
   return [
-    ...(zugang.claudeCode ? (["claudeCode"] as const) : []),
+    ...(zugang.claudeCode && zugang.claudeCode.stand !== "nicht_lokal" ? (["claudeCode"] as const) : []),
     ...(zugang.chatgpt?.nutzbar ? (["chatgpt"] as const) : []),
     ...(zugang.verfuegbar ? (["eigenerSchluessel"] as const) : []),
     ...(zugang.lokal?.nutzbar ? (["lokal"] as const) : []),
@@ -143,6 +143,8 @@ export function Modellbereich(props: {
             {station === "deepgram" && mikrofon && <Mikrofonweg stand={mikrofon} geaendert={setMikrofon} />}
             {/* Ein gespeicherter Deepgram-Schlüssel bleibt sichtbar, damit die Person ihn löschen kann. */}
             {(station !== "deepgram" || ueberDeepgram || dienste.deepgram) && <Dienstschluesselbereich key={station} dienst={station} stand={dienste} geaendert={props.diensteGeaendert} inTafel />}
+            {/* Ticket 724: Jina Reader liest Seiten, die Turned nicht lesen kann. */}
+            {station === "tavily" && <Dienstschluesselbereich dienst="jina" stand={dienste} geaendert={props.diensteGeaendert} />}
           </>
         )}
       </section>
@@ -230,11 +232,13 @@ function ClaudeCode(props: { cli: ClaudeCodeCli; zugang: Modellzugang; geaendert
           {stand && `${t("claudecode.an")} `}
           {t(cli.stand === "bereit" && !bereit ? "claudecode.stand.nicht_angemeldet" : `claudecode.stand.${cli.stand}`, { version: cli.version ?? "", mindestens: cli.mindestens })}
         </span>
-        <button type="button" className="einstellungen-abbrechen" disabled={beschaeftigt} onClick={() => void ausfuehren("anderes", modellzugangLaden)}>
-          {t("claudecode.erneut")}
-        </button>
+        {cli.stand !== "nicht_lokal" && (
+          <button type="button" className="einstellungen-abbrechen" disabled={beschaeftigt} onClick={() => void ausfuehren("anderes", modellzugangLaden)}>
+            {t("claudecode.erneut")}
+          </button>
+        )}
       </div>
-      {cli.stand !== "bereit" && !desktop && <span className="klein leise">{t("claudecode.anleitung")}</span>}
+      {cli.stand !== "bereit" && cli.stand !== "nicht_lokal" && !desktop && <span className="klein leise">{t("claudecode.anleitung")}</span>}
       {bereit && (
         <div className="admin-zwei">
           {wahl("gut", gut, setGut)}
@@ -585,6 +589,7 @@ const TEXTE = {
   tavily: "websucheschluessel",
   mistral: "mistralschluessel",
   cohere: "cohereschluessel",
+  jina: "jinaschluessel",
 } as const;
 
 /**

@@ -685,6 +685,10 @@ async function testdatenAnlegen(verbindungen: Verbindungen): Promise<[string, st
         body: JSON.stringify({ ansicht: "heute", felder: ["Feld A", "Feld B"] }),
       });
       if (dreh.status !== 200) throw new Error(`Testdaten: Dreh gab ${String(dreh.status)}`);
+      // Ticket 748: Fünf weitere Socken bezahlen das Theme "Nacht".
+      for (let i = 0; i < 5; i++) await app.request(`${ursprung}/api/strickstueck`, { method: "POST", headers: { origin: ursprung, cookie, [MERKMAL_KOPF]: merkmal } });
+      const kauf = await app.request(`${ursprung}/api/laden/kauf`, { method: "POST", headers: { ...kopf, cookie }, body: JSON.stringify({ theme: "nacht" }) });
+      if (kauf.status !== 200) throw new Error(`Testdaten: Kauf gab ${String(kauf.status)}`);
       // Ticket 393: ein externer Kalender mit einem übernommenen Termin.
       const kalender = await app.request(`${ursprung}/api/kalender-extern`, {
         method: "POST",

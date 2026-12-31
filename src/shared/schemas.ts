@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { partieEndeSchema, partiewahlSchema, schachzugSchema } from "./schach-formen";
 import { istSvgDiagramm } from "./svg-diagramm";
+import { THEME_IDS } from "./themes";
 import { SCHALTPLAN_LAENGE_MAX, THEMA_FACHZEICHEN } from "./fachzeichen";
 
 // Ein Schema für alle: Browser und Server prüfen mit denselben Schemas, siehe 01-architektur.md.
@@ -118,6 +119,8 @@ export const ichSchema = z.object({
   nachfrageBeiStille: z.boolean(),
   /** Ticket 469: "Turny strickt Socken". Gilt für das Stricken im Pomodoro, das Glücksrad und die Socken unter Streak. */
   stricken: z.boolean(),
+  /** Ticket 748: das eingeschaltete Theme. Ändern geht nur über /api/laden. */
+  theme: z.enum(THEME_IDS).default("turned"),
   /** Ticket 90: "Turnys Art". Beide Häkchen aus und kein eigener Text heisst sachlich. */
   turnyBegeistert: z.boolean(),
   turnyErmutigend: z.boolean(),
@@ -1067,8 +1070,8 @@ export const todoAendernSchema = z
 export type TodoAendern = z.infer<typeof todoAendernSchema>;
 
 /**
- * Art eines Dokuments, siehe 02-datenmodell.md, "Dokumentart". Text sind .txt und .md, etwa Notizen. Transkripte
- * sind .vtt und .srt, dazu .txt und .md, wenn die Person es beim Upload angibt.
+ * Art eines Dokuments, siehe 02-datenmodell.md, "Dokumentart". Text sind .txt und .md, etwa Notizen, dazu der Text aus
+ * .docx, .pptx und .html (Ticket 721). Transkripte sind .vtt und .srt, dazu .txt und .md, wenn die Person es beim Upload angibt.
  */
 export const dokumentartSchema = z.enum(["pdf", "text", "transkript"]);
 export type Dokumentart = z.infer<typeof dokumentartSchema>;
@@ -2591,8 +2594,10 @@ export const profilSchema = z.object({
   xpGesamt: z.number().int().min(0),
   /** Ticket 227: Socken, die Turny im Pomodoro fertig gestrickt hat (bis Ticket 307 "Strickstücke"). */
   strickstuecke: z.number().int().min(0),
-  /** Ticket 385: Socken im Besitz, die gestrickten minus die Drehs am Glücksrad. */
+  /** Ticket 385: Socken im Besitz, die gestrickten minus die Drehs am Glücksrad und die Preise gekaufter Themes. */
   sockenImBesitz: z.number().int().min(0),
+  /** Ticket 748: die gekauften Themes. "turned" gehört allen und steht nicht darin. */
+  themes: z.array(z.enum(THEME_IDS)).default([]),
   /** XP pro Tag der letzten 14 Tage, heute zuletzt. Ein Versuch zählt am Tag seiner Antwort. */
   xpTage: z.array(z.number().int().min(0)).length(14),
   /** Das Lernzeitziel der Person. */
@@ -2739,6 +2744,10 @@ export const fehlerSchema = z.object({
     "schon_beigetreten",
     // Ticket 385: Ein Dreh am Glücksrad braucht eine Socke im Besitz.
     "keine_socke",
+    // Ticket 748: Turnys Laden.
+    "zu_wenig_socken",
+    "theme_gehoert_dir",
+    "theme_nicht_gekauft",
     /** Ticket 626: Zur Auswahl für die Schachpartie gibt es keine Karteikarte. */
     "keine_karten",
     // Ticket 393: externer Kalender über einen iCal-Link.
@@ -2831,7 +2840,8 @@ export const claudeCodeAnmeldenSchema = z.object({ konsole: z.boolean() });
  * Version.
  */
 const claudeCodeCliSchema = z.object({
-  stand: z.enum(["fehlt", "unklar", "zu_alt", "bereit"]),
+  /** "nicht_lokal": eingeschaltet, aber Turned läuft nicht lokal (Ticket 741). Dann bleibt nur das Ausschalten. */
+  stand: z.enum(["fehlt", "unklar", "zu_alt", "bereit", "nicht_lokal"]),
   version: z.string().nullable(),
   mindestens: z.string(),
   /**
@@ -2983,10 +2993,11 @@ export type ModellzugangSpeichern = z.infer<typeof modellzugangSpeichernSchema>;
 /**
  * Dienste, für die eine Person neben den Sprachmodellen einen eigenen Schlüssel speichern kann:
  * Deepgram für die Umschrift des Mikrofons (Ticket 203), Tavily für die Websuche (Ticket 291), Mistral OCR
- * zum Einlesen (Ticket 344) und Cohere für die Suche im Material (Ticket 332). Der Wert gleicht `anbieter` in
+ * zum Einlesen (Ticket 344), Cohere für die Suche im Material (Ticket 332) und Jina Reader für Seiten, die Turned
+ * sonst nicht lesen kann (Ticket 724). Der Wert gleicht `anbieter` in
  * `tokenverbrauch`, ausser bei Mistral ("mistral-ocr").
  */
-export const dienstSchema = z.enum(["deepgram", "tavily", "mistral", "cohere"]);
+export const dienstSchema = z.enum(["deepgram", "tavily", "mistral", "cohere", "jina"]);
 export type Dienst = z.infer<typeof dienstSchema>;
 
 /**
@@ -3042,8 +3053,11 @@ export const evidenzAnfrageSchema = z.object({
 });
 export type EvidenzAnfrage = z.input<typeof evidenzAnfrageSchema>;
 
-/** "ganz": Der ganze Text der Seite ist frei zugänglich. "auszug": Marke "nur Auszug". */
-export const umfangSchema = z.enum(["ganz", "auszug"]);
+/**
+ * "ganz": Der ganze Text der Seite ist frei zugänglich. "auszug": Marke "nur Auszug". "ki" (Ticket 725): Turned kann die
+ * Seite nicht lesen, der Auszug ist die Wiedergabe des Modells, nicht der Wortlaut der Seite. Marke "KI-erzeugtes Dokument" (Ticket 734).
+ */
+export const umfangSchema = z.enum(["ganz", "auszug", "ki"]);
 export type Umfang = z.infer<typeof umfangSchema>;
 
 /** Eine gefundene Quelle. `art` in Worten, etwa "Leitlinie". `seiten` nur bei einem PDF. */
@@ -3064,6 +3078,18 @@ export const evidenzSchema = z.object({ quellen: z.array(evidenzQuelleSchema), b
 export type Evidenz = z.infer<typeof evidenzSchema>;
 
 /**
+ * Anfrage an POST /api/evidenz/bericht (Ticket 726): der Knopf "Zusammenfassung von Turny schreiben" unter den Quellen einer
+ * Suche ohne Bericht. Antwort ist ein `Recherchebericht`, gespeichert ist er noch nicht.
+ */
+export const evidenzBerichtAnfrageSchema = z.object({
+  auftrag: z.string().trim().min(1).max(2000),
+  // `ki` (Ticket 734): Die Quelle ist ein KI-erzeugtes Dokument, der Bericht kennzeichnet Aussagen, die nur darauf beruhen.
+  quellen: z.array(webquelleSchema.extend({ ki: z.boolean().default(false) })).min(1).max(12),
+  sessionId: z.uuid().optional(),
+});
+export type EvidenzBerichtAnfrage = z.input<typeof evidenzBerichtAnfrageSchema>;
+
+/**
  * Body von POST /api/evidenz/dokumente: eine Quelle oder der Bericht aus der Suche und wohin damit. Ein Fund für eine
  * Session gehört ihrem Thema, ohne Thema der Session selbst.
  */
@@ -3074,7 +3100,8 @@ export const evidenzHinzufuegenSchema = z.object({
     z.object({ art: z.literal("nichtZugeordnet") }),
   ]),
   fund: z.discriminatedUnion("art", [
-    z.object({ art: z.literal("quelle"), titel: z.string().trim().min(1).max(300), url: z.url({ protocol: /^https?$/ }), auszug: z.string().max(AUSZUG_HOECHSTENS) }),
+    // `ki` (Ticket 725): Der Auszug ist die Wiedergabe des Modells. Sie wird das Dokument, wenn Turned die Seite nicht lesen kann.
+    z.object({ art: z.literal("quelle"), titel: z.string().trim().min(1).max(300), url: z.url({ protocol: /^https?$/ }), auszug: z.string().max(AUSZUG_HOECHSTENS), ki: z.boolean().default(false) }),
     rechercheberichtSchema.extend({ art: z.literal("bericht") }),
   ]),
 });
@@ -3091,11 +3118,12 @@ export type EvidenzDokument = z.infer<typeof evidenzDokumentSchema>;
  * SCHLUESSEL_GEHEIMNIS.
  */
 export const dienstschluesselSchema = z.object({
-  verfuegbar: z.object({ deepgram: z.boolean(), tavily: z.boolean(), mistral: z.boolean(), cohere: z.boolean() }),
+  verfuegbar: z.object({ deepgram: z.boolean(), tavily: z.boolean(), mistral: z.boolean(), cohere: z.boolean(), jina: z.boolean() }),
   deepgram: z.object({ endung: z.string() }).nullable(),
   tavily: z.object({ endung: z.string() }).nullable(),
   mistral: z.object({ endung: z.string() }).nullable(),
   cohere: z.object({ endung: z.string() }).nullable(),
+  jina: z.object({ endung: z.string() }).nullable(),
 });
 export type DienstschluesselStand = z.infer<typeof dienstschluesselSchema>;
 
@@ -4042,6 +4070,16 @@ export const gluecksradErgebnisSchema = z.object({
   sockenImBesitz: z.number().int().min(0),
 });
 export type GluecksradErgebnis = z.infer<typeof gluecksradErgebnisSchema>;
+
+/** Ticket 748: ein Theme in Turnys Laden kaufen oder einschalten. Kaufen schaltet es auch ein. */
+export const themeWahlSchema = z.object({ theme: z.enum(THEME_IDS) });
+export type ThemeWahl = z.infer<typeof themeWahlSchema>;
+export const ladenStandSchema = z.object({
+  theme: z.enum(THEME_IDS),
+  themes: z.array(z.enum(THEME_IDS)),
+  sockenImBesitz: z.number().int().min(0),
+});
+export type LadenStand = z.infer<typeof ladenStandSchema>;
 
 /**
  * Ticket 42: die Teile einer Session, die ein E-Learning mitnimmt (03-lernablauf.md, "E-Learning erstellen"). Die drei

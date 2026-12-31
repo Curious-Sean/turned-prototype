@@ -11,6 +11,20 @@ export interface Neuerung {
 
 export const NEUERUNGEN: Neuerung[] = [
   {
+    version: "0.10.0",
+    datum: "2026-12-31",
+    punkte: [
+      { de: "In Turnys Laden kaufst du mit deinen Socken Themes, die Turned anders aussehen lassen, auch dunkle. Anprobieren ist gratis.", en: "In Turny's shop, you spend your socks on themes that give Turned a different look, also dark ones. Trying them on is free." },
+      { de: "Du lädst auch Word, PowerPoint und HTML hoch. Turned übernimmt daraus nur den Text. Bei PowerPoint nennt eine Fundstelle die Nummer der Folie.", en: "You can also upload Word, PowerPoint and HTML files. Turned takes only the text from them. For PowerPoint, a reference gives the number of the slide." },
+      { de: "Findet Turny Quellen im Web, schreibt es dir auf Klick eine Zusammenfassung daraus. Quellen, die du nicht willst, nimmst du vorher aus der Liste.", en: "When Turny finds sources on the web, one click gets you a summary of them. You can remove sources you do not want from the list first." },
+      { de: "Sperrt eine Website Turned aus, versucht Turned sie in einem eigenen Fenster zu lesen, danach mit deinem Schlüssel über Jina Reader. Gelingt beides nicht, kann Turny den Inhalt wiedergeben, gekennzeichnet als \"KI-erzeugtes Dokument\".", en: "If a website blocks Turned, Turned tries to read it in a window of its own, then through Jina Reader with your key. If neither works, Turny can describe the content, marked as \"AI-generated document\"." },
+      { de: "Das Planen einer Session scheitert mit Modellen von OpenAI nicht mehr an der Fehlermeldung \"Missing 'sessionName'\".", en: "Planning a session with OpenAI models no longer fails with the error \"Missing 'sessionName'\"." },
+      { de: "Turned startet schneller, weil es nicht mehr auf die Liste der Sprachmodelle wartet.", en: "Turned starts faster because it no longer waits for the list of language models." },
+      { de: "Der Pomodoro endet nie mit einer Pause, und ein Lernblock dauert mindestens 5 Minuten.", en: "The Pomodoro never ends with a break, and a study block lasts at least 5 minutes." },
+      { de: "Eine lange Quellenliste öffnet sich in der Session als Leiste rechts und verdeckt den Knopf nicht mehr.", en: "In a session, a long list of sources opens as a bar on the right and no longer covers the button." },
+    ],
+  },
+  {
     version: "0.9.0",
     datum: "2026-12-30",
     punkte: [

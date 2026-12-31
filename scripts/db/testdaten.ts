@@ -10,7 +10,10 @@ import { devOrt, meintDevDatenbank, type DevOrt } from "./dev-datenbank";
 const BLEIBT = [
   "person",
   "einwilligung",
+  "anweisung",
+  "uebersicht_vorlage",
   "eigener_schluessel",
+  "claude_code_zugang",
   "chatgpt_zugang",
   "lokaler_zugang",
   "dienstschluessel",

@@ -1,10 +1,13 @@
-import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { anweisung, type Anweisungen } from "./anweisungen";
 import type { AppDb } from "./db/client";
-import { schritt, schrittLernziel, session } from "./db/schema";
-import { grundlagenAnlegen, mitLernzielen, neueGrundlageSchema, pfeilKurzSchema, pfeileAusKurz, pfeilMaengel, reihenfolgeZeile, turnySetztSessionPfeile, type Lage } from "./plan";
-import { gruppenAusSchritten, turnyOrdnet, turnySetztPfeile } from "./themenplan";
+import { session } from "./db/schema";
+import { grundlagenAnlegen, mitLernzielen, neueGrundlageSchema, pfeilKurzSchema, pfeileAusKurz, pfeilMaengel, reihenfolgeZeile, type Lage } from "./plan";
+import { besitzerInSession } from "./lernziel-besitz";
+import { turnySetztPfeile } from "./pfeile";
+import { neuNummerieren, planSchreiben, type Planzeile } from "./plan-schreiben";
+import { gruppenAusSchritten, themenplanLesen, turnyOrdnet } from "./themenplan";
 import { anstehendesLernziel } from "./steuerung";
 import type { Versuch } from "./versuch";
 import type { PlanSchritt } from "../shared/schemas";
@@ -70,7 +73,7 @@ export function planmodusVorgabe(lage: Lage, anlass: PlanAnlass): string {
 /** Ticket 378: die Pfeile im Plan des Themas als Kurznummern, damit Turny sie setzen und entfernen kann. Ohne Thema die im Plan der Session (Ticket 381). */
 function pfeileZeile(lage: Lage): string {
   const kurznummerVon = new Map(lage.lernziele.filter((l) => !l.ausKontextEntfernt).map((l) => [l.id, l.kurznummer]));
-  const pfeile = (lage.themenplan?.pfeile ?? lage.sessionPfeile).flatMap((p) => {
+  const pfeile = lage.pfeile.flatMap((p) => {
     const [von, nach] = [kurznummerVon.get(p.von), kurznummerVon.get(p.nach)];
     return von !== undefined && nach !== undefined ? [`${von} zu ${nach}`] : [];
   });
@@ -195,94 +198,50 @@ export async function planAendern(
   const hinten = plan.filter((p) => statusVon(p) === "ausgelassen");
   const laeuftNoch = aenderung.schritte.some((x) => plan.find((p) => p.nr === x.schritt)?.status === "laeuft");
 
-  const zeilen = await tx
-    .select({ id: schritt.id, nr: schritt.nr })
-    .from(schritt)
-    .where(eq(schritt.sessionId, sessionId));
-  const idVonNr = new Map(zeilen.map((z) => [z.nr, z.id]));
-  const zuLoeschen = [...weg].filter(([, w]) => w === "loeschen").map(([nr]) => idVonNr.get(nr) ?? "");
-  if (zuLoeschen.length > 0) await tx.delete(schritt).where(inArray(schritt.id, zuLoeschen));
-  // Die Nummern sind pro Session eindeutig. Erst alle aus dem Weg, dann neu vergeben.
-  await tx.update(schritt).set({ nr: sql`-${schritt.nr}` }).where(eq(schritt.sessionId, sessionId));
-
-  const neuNr = new Map<number, number>();
-  vorn.forEach((p, i) => neuNr.set(p.nr, i + 1));
-  const ab = vorn.length + 1;
-  aenderung.schritte.forEach((x, i) => {
-    if (x.schritt !== undefined) neuNr.set(x.schritt, ab + i);
-  });
-  hinten.forEach((p, i) => neuNr.set(p.nr, ab + aenderung.schritte.length + i));
-  const umgerechnet = (p: PlanSchritt, nr: number) =>
-    p.voraussetzungen.flatMap((v) => {
-      const n = neuNr.get(v);
-      return n !== undefined && n < nr ? [n] : [];
-    });
-  for (const p of [...vorn, ...hinten]) {
-    const nr = neuNr.get(p.nr) ?? 0;
-    const status = statusVon(p) === "ausgelassen" ? ("ausgelassen" as const) : ("erledigt" as const);
-    await tx
-      .update(schritt)
-      .set({ nr, status, voraussetzungen: umgerechnet(p, nr) })
-      .where(eq(schritt.id, idVonNr.get(p.nr) ?? ""));
-  }
-
   const idVon = await grundlagenAnlegen(tx, personId, lage, aenderung.neueGrundlagen);
-  const ausDemKontext = lage.lernziele.filter((l) => l.ausKontextEntfernt).map((l) => l.id);
-  for (const [i, x] of aenderung.schritte.entries()) {
-    const nr = ab + i;
-    const bisher = plan.find((p) => p.nr === x.schritt);
-    const werte = {
-      nr,
-      name: x.name,
-      status: bisher?.status === "laeuft" || (!laeuftNoch && i === 0) ? ("laeuft" as const) : ("offen" as const),
-      voraussetzungen: [...new Set(x.voraussetzungen)].filter((v) => v >= 1 && v < nr).sort((a, b) => a - b),
-    };
-    let id = bisher ? (idVonNr.get(bisher.nr) ?? "") : "";
-    if (bisher) await tx.update(schritt).set(werte).where(eq(schritt.id, id));
-    else {
-      const [neu] = await tx.insert(schritt).values({ personId, sessionId, ...werte }).returning({ id: schritt.id });
-      if (!neu) throw new Error("Schritt nicht gespeichert");
-      id = neu.id;
-    }
-    // Lernziele, die die Person aus dem Kontext entfernt hat, sieht Turny nicht. Sie bleiben, wo sie waren.
-    await tx
-      .delete(schrittLernziel)
-      .where(
-        and(
-          eq(schrittLernziel.schrittId, id),
-          ausDemKontext.length > 0 ? notInArray(schrittLernziel.lernzielId, ausDemKontext) : undefined,
-        ),
-      );
-    const lernzielIds = x.lernziele.map((k) => idVon.get(k) ?? "").filter((l) => l !== "");
-    if (lernzielIds.length > 0) {
-      await tx.insert(schrittLernziel).values(lernzielIds.map((lernzielId, stelle) => ({ personId, schrittId: id, lernzielId, stelle })));
-    }
-  }
+  const idsVon = (x: { lernziele: string[] }) => x.lernziele.flatMap((k) => idVon.get(k) ?? []);
+  const verschoben = aenderung.schritte.flatMap(idsVon);
   // Ticket 218: Turnys neue Reihenfolge gilt auch im gemeinsamen Plan des Themas.
-  const reihenfolge = aenderung.schritte.flatMap((x) => x.lernziele.map((k) => idVon.get(k) ?? "")).filter((l) => l !== "");
   if (lage.thema) {
-    await turnyOrdnet(tx, personId, lage.thema.id, reihenfolge);
+    await turnyOrdnet(tx, personId, lage.thema.id, verschoben);
     await gruppenAusSchritten(tx, personId, lage.thema.id, aenderung.schritte, idVon);
-    // Ticket 378: Turnys Pfeile gelten im Plan des Themas, den auch das Netz der Session zeigt.
-    await turnySetztPfeile(
-      tx,
-      personId,
-      lage.thema.id,
-      pfeileAusKurz(aenderung.pfeileSetzen, idVon),
-      pfeileAusKurz(aenderung.pfeileEntfernen, idVon),
-    );
-  } else {
-    // Ticket 381: Ohne Thema gelten Turnys Pfeile im Plan der Session.
-    await turnySetztSessionPfeile(tx, sessionId, pfeileAusKurz(aenderung.pfeileSetzen, idVon), pfeileAusKurz(aenderung.pfeileEntfernen, idVon));
   }
+  await turnySetztPfeile(
+    tx,
+    personId,
+    besitzerInSession(sessionId, lage.thema?.id ?? null),
+    pfeileAusKurz(aenderung.pfeileSetzen, idVon),
+    pfeileAusKurz(aenderung.pfeileEntfernen, idVon),
+  );
+  // Erst jetzt haben auch neue Grundlagen eine Lernzielgruppe im Thema.
+  const gruppen = lage.thema ? (await themenplanLesen(tx, lage.thema.id)).plan.gruppen : [];
+
+  const neu = neuNummerieren(vorn, aenderung.schritte.map((x) => x.schritt ?? null), hinten);
   // Lernziele, die Turny in seine Liste nahm, gehören nur noch dorthin, auch wenn ein weggefallener Schritt sie trug.
-  const verschoben = [...imPlan].map((k) => idVon.get(k) ?? "").filter((l) => l !== "");
-  const behaltenIds = [...vorn, ...hinten].map((p) => idVonNr.get(p.nr) ?? "");
-  if (verschoben.length > 0 && behaltenIds.length > 0) {
-    await tx
-      .delete(schrittLernziel)
-      .where(and(inArray(schrittLernziel.schrittId, behaltenIds), inArray(schrittLernziel.lernzielId, verschoben)));
-  }
+  const bleibt = (alt: PlanSchritt[], neue: PlanSchritt[], status: "erledigt" | "ausgelassen"): Planzeile[] =>
+    neue.map((p, i) => ({
+      schritt: { ...p, status, lernziele: p.lernziele.filter((l) => !verschoben.includes(l.id)) },
+      alt: alt[i]?.nr ?? null,
+    }));
+  const ausDemKontext = new Set(lage.lernziele.filter((l) => l.ausKontextEntfernt).map((l) => l.id));
+  const mitte = aenderung.schritte.map((x, i): Planzeile => {
+    const nr = neu.ab + i;
+    const bisher = plan.find((p) => p.nr === x.schritt);
+    const ids = idsVon(x);
+    return {
+      schritt: {
+        nr,
+        name: x.name,
+        status: bisher?.status === "laeuft" || (!laeuftNoch && i === 0) ? "laeuft" : "offen",
+        voraussetzungen: [...new Set(x.voraussetzungen)].filter((v) => v >= 1 && v < nr).sort((a, b) => a - b),
+        gruppe: gruppen.find((g) => g.lernziele.includes(ids[0] ?? ""))?.id ?? null,
+        // Lernziele, die die Person aus dem Kontext entfernt hat, sieht Turny nicht. Sie bleiben in ihrem Schritt.
+        lernziele: [...ids.map((id) => ({ id })), ...(bisher?.lernziele ?? []).filter((l) => ausDemKontext.has(l.id))],
+      },
+      alt: bisher?.nr ?? null,
+    };
+  });
+  await planSchreiben(tx, { personId, sessionId }, plan, [...bleibt(vorn, neu.vorn, "erledigt"), ...mitte, ...bleibt(hinten, neu.hinten, "ausgelassen")]);
   await tx.update(session).set({ planStand: s.planStand + 1 }).where(eq(session.id, sessionId));
   return "geaendert";
 }

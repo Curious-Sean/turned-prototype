@@ -7,7 +7,8 @@ import type { AppDb } from "./db/client";
 import { schritt, session, versuch } from "./db/schema";
 import { abweichungBeenden } from "./lernhandlung";
 import { mitPapierkorb } from "./papierkorb";
-import { planAusStuecken, planSchreiben, zeileVon, type Planzeile } from "./pfad-von-hand";
+import { planAusStuecken, zeileVon } from "./pfad-von-hand";
+import { planSchreiben, type Planzeile } from "./plan-schreiben";
 import { lageLesen, stueckeAusReihe, type Lage } from "./plan";
 import { anstehendesLernziel } from "./steuerung";
 import { personOrdnet } from "./themenplan";
@@ -51,15 +52,15 @@ export function umbauen(lage: Lage, wahl: string, versuche: Versuch[]): Umbau | 
   const spaeter = offen.slice(1).flatMap((p) => p.lernziele.map((l) => l.id).filter((id) => id !== wahl));
   const folge = [...fertig, wahl, ...rest, ...spaeter];
 
-  const themenplan = lage.themenplan ?? { schritte: {}, pfeile: [], gruppen: [] };
+  const gruppen = lage.themenplan?.gruppen ?? [];
   const ersatzName = new Map(offen.flatMap((p) => p.lernziele.map((l) => [l.id, p.name] as const)));
-  const gruppeVon = (id: string) => themenplan.gruppen.find((g) => g.lernziele.includes(id))?.id ?? ersatzName.get(id);
+  const gruppeVon = (id: string) => gruppen.find((g) => g.lernziele.includes(id))?.id ?? ersatzName.get(id);
   const wechsel = !imLaufenden.some((id) => gruppeVon(id) === gruppeVon(wahl));
-  const stuecke = stueckeAusReihe(folge, themenplan, ersatzName);
+  const stuecke = stueckeAusReihe(folge, { gruppen, pfeile: lage.pfeile }, ersatzName);
   const k = stuecke.findIndex((s) => s.lernziele.includes(wahl));
   const vorn = plan.filter((p) => p.status === "erledigt");
   const hinten = plan.filter((p) => p.status === "ausgelassen");
-  const neu = planAusStuecken(lage, { vorn, hinten }, stuecke, themenplan.pfeile, (i) => (i < k ? "erledigt" : i === k ? "laeuft" : "offen"));
+  const neu = planAusStuecken(lage, { vorn, hinten }, stuecke, lage.pfeile, (i) => (i < k ? "erledigt" : i === k ? "laeuft" : "offen"));
   const ziel = neu.mitte[k];
   if (!ziel) return null;
 

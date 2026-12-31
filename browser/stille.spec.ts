@@ -70,6 +70,25 @@ test("\"Ja, ich bin noch dran\" beginnt die Zählung der Nachfragen neu und vers
   expect(nachfragen.anzahl).toBe(4);
 });
 
+test("Knopf und Escape brechen auch die Nachfrage ab, ohne Fehlermeldung (Ticket 740)", async ({ person: { page } }) => {
+  await page.clock.install();
+  await page.reload();
+  // Turny schweigt: Die Anfrage bleibt offen, bis die Seite sie abbricht.
+  await page.route("**/api/sessions/*/nachfrage", () => new Promise(() => undefined));
+  await sessionMitAntwort(page, "ACE-Hemmer senken die Nachlast.", OFFEN);
+  await expect(page.getByText("ACE-Hemmer senken die Nachlast.")).toBeVisible();
+  const abbrechen = page.getByRole("button", { name: de["schritt.abbrechen"] });
+
+  for (const abbruch of [() => abbrechen.click(), () => page.keyboard.press("Escape")]) {
+    await page.clock.runFor("04:00");
+    await expect(abbrechen).toBeVisible();
+    await abbruch();
+    await expect(abbrechen).toHaveCount(0);
+    await expect(page.getByRole("textbox", { name: de["schritt.eingabe"] })).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  }
+});
+
 test("Schläft der Computer, ist die Session nach dem Aufwachen pausiert, ohne Nachfrage (Ticket 703)", async ({ person: { page } }) => {
   await page.clock.install();
   await page.reload();

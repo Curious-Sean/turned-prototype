@@ -228,6 +228,20 @@ describe("Einstellungen", () => {
     }
   });
 
+  test("ist es noch eingeschaltet und Turned läuft nicht lokal, zeigen es die Einstellungen, und es lässt sich nur ausschalten (Ticket 741)", async () => {
+    const fern = await umgebungErstellen([], undefined, { claudeCode: () => cliSuchen([programm]), claudeCodeNutzbar: false });
+    try {
+      const cookie = await personAnmelden(fern, "umzug");
+      await fern.alsVerwaltung("INSERT INTO claude_code_zugang (person_id, modell_gut, modell_guenstig) SELECT id, 'opus', 'haiku' FROM person");
+      expect(await lesen(await fern.anfrage("/api/modellzugang", { cookie }))).toMatchObject({ stand: { modus: "claudeCode" }, claudeCode: { stand: "nicht_lokal" } });
+      expect((await fern.anfrage("/api/modellzugang/claude-code", { cookie, methode: "PUT", body: wahl })).status).toBe(404);
+      const aus = await lesen(await fern.anfrage("/api/modellzugang/claude-code", { cookie, methode: "DELETE" }));
+      expect(aus).toMatchObject({ stand: { modus: "turned" }, claudeCode: null });
+    } finally {
+      await fern.schliessen();
+    }
+  });
+
   test("beim Start aus, nach dem Einschalten läuft Turny darüber, nach dem Ausschalten nicht mehr", async () => {
     const cookie = await personAnmelden(u, "ada");
     const vorher = await lesen(await u.anfrage("/api/modellzugang", { cookie }));

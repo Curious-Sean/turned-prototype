@@ -1,7 +1,7 @@
 import { createContext, Fragment, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { evidenzSchema, quellenartSchema, type Evidenz, type EvidenzHinzufuegen, type Fehlergrund, type Quellenart } from "../shared/schemas";
 import type { Schluessel } from "../shared/woerterbuch";
-import { evidenzSuchen, websucheVorschlagen, type Ergebnis } from "./api";
+import { evidenzBerichten, evidenzSuchen, websucheVorschlagen, type Ergebnis } from "./api";
 import { EinstellungenOeffnenKontext, useEinstellungen } from "./Einstellungen";
 import { EVIDENZ_WEG, evidenzauftrag, evidenzauftragMerken, liegtOderLaeuft, useImHintergrund, type Evidenzort } from "./hintergrund";
 import { Icon } from "./Icon";
@@ -143,6 +143,26 @@ export function useEvidenzSuche({ aktiv, ort, vorgabe }: { aktiv: boolean; ort: 
     };
   }, [an, widerspruch, sessionId]);
 
+  /** Ticket 726: Turny schreibt den Bericht zu den Quellen einer Suche ohne Bericht. Er steht dann zuoberst in der Liste. */
+  const [berichtLaeuft, setBerichtLaeuft] = useState(false);
+  const [berichtFehler, setBerichtFehler] = useState<string | null>(null);
+  async function berichtSchreiben() {
+    const auftrag = evidenzauftrag()?.auftrag ?? text.trim();
+    if (!evidenz || berichtLaeuft || auftrag === "") return;
+    setBerichtFehler(null);
+    setBerichtLaeuft(true);
+    const quellen = evidenz.quellen.map(({ titel, url, auszug, umfang }) => ({ titel, url, auszug, ...(umfang === "ki" ? { ki: true } : {}) }));
+    const e = await evidenzBerichten({ auftrag, quellen, ...(sessionId === undefined ? {} : { sessionId }) });
+    setBerichtLaeuft(false);
+    if (e.ok) setEvidenz((alt) => alt && { ...alt, bericht: e.wert });
+    else setBerichtFehler(fehlertext(e, t));
+  }
+
+  /** Ticket 734: Eine weggeklickte Quelle fehlt in der Liste und im Bericht, den Turny danach schreibt. */
+  function wegklicken(url: string) {
+    setEvidenz((alt) => alt && { ...alt, quellen: alt.quellen.filter((q) => q.url !== url) });
+  }
+
   async function suchen() {
     const auftrag = text.trim();
     if (laeuft) return;
@@ -152,6 +172,7 @@ export function useEvidenzSuche({ aktiv, ort, vorgabe }: { aktiv: boolean; ort: 
       return;
     }
     setEvidenz(null);
+    setBerichtFehler(null);
     setFundstand({});
     evidenzauftragMerken({ auftrag, ort });
     const e = await starten(
@@ -188,6 +209,10 @@ export function useEvidenzSuche({ aktiv, ort, vorgabe }: { aktiv: boolean; ort: 
     widerspruch,
     suchen,
     abbrechen,
+    berichtSchreiben,
+    wegklicken,
+    berichtLaeuft,
+    berichtFehler,
   };
 }
 export type EvidenzSuche = ReturnType<typeof useEvidenzSuche>;
@@ -311,7 +336,23 @@ export function AusDemWeb(props: { suche: EvidenzSuche; hinzufuegen: (fund: Fund
           )}
         </>
       )}
-      {!laeuft && evidenz && <Fundliste evidenz={evidenz} stand={suche.fundstand} setStand={suche.setFundstand} hinzufuegen={props.hinzufuegen} drin={props.drin ?? []} />}
+      {!laeuft && evidenz && <Fundliste evidenz={evidenz} wegklicken={suche.wegklicken} stand={suche.fundstand} setStand={suche.setFundstand} hinzufuegen={props.hinzufuegen} drin={props.drin ?? []} />}
+      {!laeuft && evidenz && evidenz.bericht === null && evidenz.quellen.length > 0 && (
+        <>
+          {suche.berichtLaeuft ? (
+            <div className="evidenz-sucht">
+              <span className="evidenz-puls" />
+              <span role="status">{t("evidenz.bericht.schreibt")}</span>
+            </div>
+          ) : (
+            <button type="button" className="evidenz-bericht-knopf" onClick={() => void suche.berichtSchreiben()}>
+              <Icon name="edit_note" groesse={18} />
+              {t("evidenz.bericht.schreiben")}
+            </button>
+          )}
+          {suche.berichtFehler && <Fehlermeldung als="span" klasse="klein" text={suche.berichtFehler} meldbar={false} />}
+        </>
+      )}
     </>
   );
 }
@@ -319,6 +360,7 @@ export function AusDemWeb(props: { suche: EvidenzSuche; hinzufuegen: (fund: Fund
 /** Die Funde mit Marke für ganzen Text oder Auszug. Nichts ist vorgewählt, was hinzugefügt ist, fehlt. */
 function Fundliste(props: {
   evidenz: Evidenz;
+  wegklicken: (url: string) => void;
   stand: EvidenzSuche["fundstand"];
   setStand: EvidenzSuche["setFundstand"];
   hinzufuegen: (fund: Fund) => Promise<string | null>;
@@ -369,8 +411,10 @@ function Fundliste(props: {
     );
   }
   for (const q of quellen) {
-    const fund: Fund = { art: "quelle", titel: q.titel, url: q.url, auszug: q.auszug };
+    const fund: Fund = { art: "quelle", titel: q.titel, url: q.url, auszug: q.auszug, ...(q.umfang === "ki" ? { ki: true } : {}) };
     if (!offen(fund)) continue;
+    // Ticket 722: Ohne ganzen Text und ohne Auszug gäbe es nichts zu übernehmen, die Quelle bleibt ein Link.
+    const leer = q.umfang === "auszug" && q.auszug.trim() === "";
     zeilen.push(
       <li key={q.url} className="evidenz-fund">
         <div className="wachsen">
@@ -379,12 +423,23 @@ function Fundliste(props: {
           </a>
           <span className="evidenz-meta">
             {q.art !== "" && <span className="evidenz-marke">{q.art}</span>} {[new URL(q.url).hostname.replace(/^www\./, ""), ...(q.jahr === null ? [] : [String(q.jahr)])].join(" · ")} ·{" "}
-            <span className={`evidenz-marke ${q.umfang}`}>
-              {q.umfang === "auszug" ? t("evidenz.nur_auszug") : q.seiten === null ? t("evidenz.ganzer_text") : t("evidenz.ganzer_text_seiten", { n: String(q.seiten) })}
+            <span className={`evidenz-marke ${q.umfang}`} {...(q.umfang === "ki" ? { title: t("evidenz.ki_erzeugt.titel") } : {})}>
+              {leer ? t("evidenz.nicht_lesbar") : q.umfang === "ki" ? t("evidenz.ki_erzeugt") : q.umfang === "auszug" ? t("evidenz.nur_auszug") : q.seiten === null ? t("evidenz.ganzer_text") : t("evidenz.ganzer_text_seiten", { n: String(q.seiten) })}
             </span>
           </span>
         </div>
-        {knopf(fund)}
+        {!leer && knopf(fund)}
+        <button
+          type="button"
+          className="evidenz-weg"
+          title={t("evidenz.wegklicken")}
+          aria-label={`${t("evidenz.wegklicken")}: ${q.titel}`}
+          onClick={() => {
+            props.wegklicken(q.url);
+          }}
+        >
+          <Icon name="close" groesse={18} />
+        </button>
       </li>,
     );
   }

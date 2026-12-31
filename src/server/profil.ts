@@ -1,12 +1,13 @@
 import { Hono } from "hono";
 import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
-import { alsPerson, type Datenbank } from "./db/client";
-import { gluecksradDreh, person, socke } from "./db/schema";
+import { alsPerson, type AppDb, type Datenbank } from "./db/client";
+import { gluecksradDreh, person, socke, themeKauf } from "./db/schema";
 import { type Angemeldet, eingabeLesen } from "./http";
 import { nachholenLesen, planHeuteLesen } from "./planung";
 import type { Wochenkosten } from "./gateway";
-import { gluecksradDrehSchema, type Fehler, type GluecksradErgebnis, type Profil } from "../shared/schemas";
+import { THEMES } from "../shared/themes";
+import { gluecksradDrehSchema, themeWahlSchema, type Fehler, type GluecksradErgebnis, type LadenStand, type Profil } from "../shared/schemas";
 
 /**
  * Profil und Motivation, Ticket 38 (04-oberflaeche.md, "Motivation"). Rechnet alles aus den Zeilen der Person, unter
@@ -95,6 +96,7 @@ export function profilRouten({ db, zeitzone, wochenkosten }: { db: Datenbank; ze
         WHERE lernziel.stand IN ('retained', 'unaided', 'selbst')
         GROUP BY thema.id, thema.name HAVING count(*) >= 3
         ORDER BY anzahl DESC, thema.name LIMIT 1`);
+      const kaeufe = await kaeufeLesen(tx, personId);
       return {
         // Ticket 51: Ein Aufruf mit eigenem Schlüssel an ein Modell ohne Preis macht die Summe des Monats unbekannt.
         verbrauch: { dollarMonat: m.unbekannt ? null : m.dollar, kwhMonat: (m.tokens / 1e6) * KWH_PRO_MILLION_TOKENS, dollarWoche: woche.verbraucht, limitWoche: woche.limit, restWoche: woche.limit === null ? null : Math.max(0, woche.limit - woche.verbraucht), bisWoche: woche.bis.toISOString() },
@@ -105,7 +107,8 @@ export function profilRouten({ db, zeitzone, wochenkosten }: { db: Datenbank; ze
         zielStand: z.object({ n: z.number() }).parse(stand.rows[0]).n,
         streak: streakZaehlen(gelernt, heute),
         strickstuecke: p.strickstuecke,
-        sockenImBesitz: Math.max(0, p.strickstuecke - drehs),
+        sockenImBesitz: Math.max(0, p.strickstuecke - drehs - kaeufe.reduce((summe, k) => summe + k.preis, 0)),
+        themes: kaeufe.map((k) => k.theme),
         xpGesamt: z.object({ xp: z.number() }).parse(gesamt.rows[0]).xp,
         xpTage: z.array(z.object({ xp: z.number() })).parse(xp.rows).map((t) => t.xp),
         heatmap: tageZeilen.map(({ tag, minuten }) => ({ tag, minuten })),
@@ -138,15 +141,7 @@ export function profilRouten({ db, zeitzone, wochenkosten }: { db: Datenbank; ze
     const { personId } = c.var;
     const { ansicht, felder } = await eingabeLesen(c, gluecksradDrehSchema);
     const ergebnis = await alsPerson(db, personId, async (tx): Promise<GluecksradErgebnis | null> => {
-      const stand = z
-        .object({ gestrickt: z.number(), drehs: z.number() })
-        .parse(
-          (
-            await tx.execute(sql`SELECT strickstuecke AS gestrickt, (SELECT count(*)::int FROM gluecksrad_dreh WHERE person_id = ${personId}) AS drehs
-              FROM person WHERE id = ${personId} FOR UPDATE`)
-          ).rows[0],
-        );
-      const besitz = stand.gestrickt - stand.drehs;
+      const { besitz } = await besitzSperren(tx, personId);
       if (besitz < 1) return null;
       const feld = Math.floor(Math.random() * felder.length);
       await tx.insert(gluecksradDreh).values({ personId, ansicht, ergebnis: felder[feld] ?? "" });
@@ -155,7 +150,47 @@ export function profilRouten({ db, zeitzone, wochenkosten }: { db: Datenbank; ze
     if (!ergebnis) return c.json<Fehler>({ code: "keine_socke" }, 409);
     return c.json<GluecksradErgebnis>(ergebnis);
   });
+  // Ticket 748: ein Theme in Turnys Laden kaufen. Es ist danach eingeschaltet.
+  geschuetzt.post("/laden/kauf", async (c) => {
+    const { personId } = c.var;
+    const { theme } = await eingabeLesen(c, themeWahlSchema);
+    const ergebnis = await alsPerson(db, personId, async (tx): Promise<LadenStand | Fehler["code"]> => {
+      const { besitz, themes } = await besitzSperren(tx, personId);
+      if (theme === "turned" || themes.includes(theme)) return "theme_gehoert_dir";
+      const { preis } = THEMES[theme];
+      if (besitz < preis) return "zu_wenig_socken";
+      await tx.insert(themeKauf).values({ personId, theme, preis });
+      await tx.update(person).set({ theme }).where(eq(person.id, personId));
+      return { theme, themes: [...themes, theme], sockenImBesitz: besitz - preis };
+    });
+    if (typeof ergebnis === "string") return c.json<Fehler>({ code: ergebnis }, 409);
+    return c.json<LadenStand>(ergebnis);
+  });
+  geschuetzt.post("/laden/theme", async (c) => {
+    const { personId } = c.var;
+    const { theme } = await eingabeLesen(c, themeWahlSchema);
+    const ergebnis = await alsPerson(db, personId, async (tx): Promise<LadenStand | null> => {
+      const { besitz, themes } = await besitzSperren(tx, personId);
+      if (theme !== "turned" && !themes.includes(theme)) return null;
+      await tx.update(person).set({ theme }).where(eq(person.id, personId));
+      return { theme, themes, sockenImBesitz: Math.max(0, besitz) };
+    });
+    if (!ergebnis) return c.json<Fehler>({ code: "theme_nicht_gekauft" }, 409);
+    return c.json<LadenStand>(ergebnis);
+  });
   return geschuetzt;
+}
+
+function kaeufeLesen(tx: AppDb, personId: string) {
+  return tx.select({ theme: themeKauf.theme, preis: themeKauf.preis }).from(themeKauf).where(eq(themeKauf.personId, personId)).orderBy(themeKauf.zeitpunkt);
+}
+
+/** Socken im Besitz und gekaufte Themes. Sperrt die Zeile der Person, damit zwei Ausgaben zugleich nicht dieselben Socken nehmen. */
+async function besitzSperren(tx: AppDb, personId: string) {
+  const [p] = await tx.select({ gestrickt: person.strickstuecke }).from(person).where(eq(person.id, personId)).for("update");
+  const drehs = await tx.$count(gluecksradDreh, eq(gluecksradDreh.personId, personId));
+  const kaeufe = await kaeufeLesen(tx, personId);
+  return { besitz: (p?.gestrickt ?? 0) - drehs - kaeufe.reduce((summe, k) => summe + k.preis, 0), themes: kaeufe.map((k) => k.theme) };
 }
 
 function isoTag(d: Date): string {

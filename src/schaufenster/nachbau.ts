@@ -554,8 +554,8 @@ export class Nachbau {
       return this.json({ verfuegbar: false, stand: { modus: "turned" }, auswahl: { gut: [], guenstig: [] }, claudeCode: null, chatgpt: null, lokal: null });
     }
     if (pfad === "/api/dienstschluessel") {
-      const keiner = { typesafe: false, deepgram: false, tavily: false, mistral: false, cohere: false };
-      return this.json({ verfuegbar: keiner, typesafe: null, deepgram: null, tavily: null, mistral: null, cohere: null });
+      const keiner = { typesafe: false, deepgram: false, tavily: false, mistral: false, cohere: false, jina: false };
+      return this.json({ verfuegbar: keiner, typesafe: null, deepgram: null, tavily: null, mistral: null, cohere: null, jina: null });
     }
     if (pfad === "/api/mikrofon") return this.json({ weg: "deepgram", modell: null, rechner: null });
     // Ticket 650: Im Schaufenster läuft nichts auf einem Server weiter.

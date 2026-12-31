@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "vitest";
 import type { Aufnahme } from "../scripts/aufnahme";
 import type { Einordnung } from "../src/server/entscheider";
-import { gespraechSchema, lernzielListeSchema, sessionSchema, type Session } from "../src/shared/schemas";
+import { gespraechSchema, lernzielListeSchema, sessionSchema, themenplanSchema, type Session } from "../src/shared/schemas";
 import { ANTWORT_MIT_BEGRUENDUNG, alleEreignisse, hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
 
 // Planmodus, Ticket 83. Siehe 03-lernablauf.md, "Ablauf einer Session": Turny darf den Plan nur im Planmodus
@@ -196,6 +196,13 @@ describe("Wunsch zum Plan im Hauptchat", () => {
     const { umgebung, cookie, id } = await mitWunsch(mitGrundlage, zweite);
     await eingeben(umgebung, cookie, id, WUNSCH);
     expect((await planLesen(umgebung, cookie, id)).map((p) => p.name)).toEqual(["Das Herz", "Der Kreislauf", "Wie ACE-Hemmer wirken"]);
+    // Ticket 738: Jeder Schritt trägt die Lernzielgruppe seiner Lernziele, auch der neue.
+    const nachher = sessionSchema.parse(await (await umgebung.anfrage(`/api/sessions/${id}`, { cookie })).json());
+    const themenplan = themenplanSchema.parse(await (await umgebung.anfrage(`/api/themen/${nachher.themaId ?? ""}/lernzielplan`, { cookie })).json());
+    expect(nachher.plan?.map((p) => p.gruppe)).toEqual(
+      nachher.plan?.map((p) => themenplan.gruppen.find((g) => g.lernziele.includes(p.lernziele[0]?.id ?? ""))?.id),
+    );
+    expect(nachher.plan?.[0]?.gruppe).toEqual(expect.any(String));
     await eingeben(umgebung, cookie, id, WUNSCH);
 
     const [erste, letzte] = (await gespraech(umgebung, cookie, id)).nachrichten.filter((n) => n.planGeaendert);

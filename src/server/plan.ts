@@ -13,7 +13,8 @@ import { besitzerInSession, besitzerSpalten, gehoert } from "./lernziel-besitz";
 import { modellFehler } from "./modellfehler";
 import { rahmenZumThema } from "./themenlage";
 import { exaktWerteFuerTurny, type ExaktWerteDesThemas } from "./exakt-werte";
-import { gruppenAusSchritten, themenplanLesen, turnyPlantEin, turnySetztPfeile } from "./themenplan";
+import { neueGrundlagenEintragen, pfeileLesen, turnySetztPfeile } from "./pfeile";
+import { gruppenAusSchritten, themenplanLesen } from "./themenplan";
 import { dokumenteLesen } from "./session-dokumente";
 import { sessionLesen } from "./sessions";
 import { nurProbePdfs } from "./probe-pdfs";
@@ -125,8 +126,8 @@ export interface Lage {
   lernziele: Lernziel[];
   /** Ticket 218: der gemeinsame Plan des Themas, `null` ohne Thema. Die Grundlagen der Lernziele stammen daraus. */
   themenplan: Lernzielplan | null;
-  /** Ticket 381: die Pfeile im Plan einer Session ohne Thema (Ticket 377), mit Thema leer. IDs von Lernzielen der Session. */
-  sessionPfeile: Pfeil[];
+  /** Die Pfeile zwischen den Lernzielen, aus dem Plan des Themas oder ohne Thema aus dem der Session (Ticket 737). */
+  pfeile: Pfeil[];
   /** Ticket 27: wann die Person "Abschliessen" bestätigte oder der letzte Schritt endete. null davor. */
   abschliessenAm: Date | null;
   /** Ticket 422: die Exakt-Werte einer Session ohne Thema. Mit Thema leer, dort gelten die des Themas. */
@@ -158,7 +159,6 @@ export async function lageLesen(tx: AppDb, personId: string, sessionId: string):
   const [ab] = await tx
     .select({
       am: session.abschliessenAm,
-      pfeile: session.lernzielPfeile,
       exaktWerte: session.exaktWerte,
       exaktVorschlaege: session.exaktVorschlaege,
       anweisungen: session.anweisungen,
@@ -178,7 +178,7 @@ export async function lageLesen(tx: AppDb, personId: string, sessionId: string):
     abschliessenAm: ab?.am ?? null,
     thema: t ?? null,
     themenplan,
-    sessionPfeile: t ? [] : (ab?.pfeile ?? []),
+    pfeile: themenplan?.pfeile ?? (await pfeileLesen(tx, { sessionId })),
     exaktOhneThema: { exaktWerte: ab?.exaktWerte ?? "", exaktVorschlaege: ab?.exaktVorschlaege ?? [] },
     lernziele,
     fundstellen: new Map(
@@ -496,31 +496,14 @@ export async function grundlagenAnlegen(
     .returning({ id: lernziel.id, nr: lernziel.nr });
   for (const a of angelegt) idVon.set(neueGrundlagen[a.nr - erste]?.kurz ?? "", a.id);
   const pfeile = neueGrundlagen.flatMap((g) => g.fuer.map((f) => ({ von: idVon.get(g.kurz) ?? "", nach: idVon.get(f) ?? "" })));
-  if (themaId === null) {
-    await turnySetztSessionPfeile(tx, sessionId, pfeile.filter((p) => p.nach !== ""));
-    return idVon;
-  }
-  // Ticket 218: Die neuen Grundlagen kommen in den gemeinsamen Plan des Themas, die Person sieht sie dort.
-  await turnyPlantEin(
+  await neueGrundlagenEintragen(
     tx,
     personId,
-    themaId,
+    besitzer,
     [...angelegt].sort((a, b) => a.nr - b.nr).map((a) => a.id),
     pfeile.filter((p) => p.nach !== "" && p.nach !== p.von),
   );
   return idVon;
-}
-
-/**
- * Ticket 381: Turnys Pfeile im Plan einer Session ohne Thema, in `session.lernziel_pfeile` (Ticket 377). Entfernt zuerst,
- * setzt dann. Pfeile auf sich selbst und doppelte fallen weg.
- */
-export async function turnySetztSessionPfeile(tx: AppDb, sessionId: string, setzen: Pfeil[], entfernen: Pfeil[] = []): Promise<void> {
-  if (setzen.length === 0 && entfernen.length === 0) return;
-  const [s] = await tx.select({ pfeile: session.lernzielPfeile }).from(session).where(eq(session.id, sessionId)).for("update");
-  const pfeile = (s?.pfeile ?? []).filter((p) => !entfernen.some((x) => x.von === p.von && x.nach === p.nach));
-  for (const p of setzen) if (p.von !== p.nach && !pfeile.some((x) => x.von === p.von && x.nach === p.nach)) pfeile.push(p);
-  await tx.update(session).set({ lernzielPfeile: pfeile }).where(eq(session.id, sessionId));
 }
 
 /** Ein Stück des Pfads, wie es in `schritt` gespeichert wird. `lernziele` sind IDs. */
@@ -536,7 +519,7 @@ interface Stueck {
  * Themas. Ein Stück setzt jedes frühere Stück voraus, aus dem ein Pfeil zu einem seiner Lernziele führt. `ersatzName`
  * nennt den Namen für ein Lernziel ohne Gruppe.
  */
-export function stueckeAusReihe(reihe: string[], plan: Lernzielplan, ersatzName: ReadonlyMap<string, string>): Stueck[] {
+export function stueckeAusReihe(reihe: string[], plan: Pick<Lernzielplan, "gruppen" | "pfeile">, ersatzName: ReadonlyMap<string, string>): Stueck[] {
   const gruppeVon = new Map(plan.gruppen.flatMap((g) => g.lernziele.map((id) => [id, g] as const)));
   const stuecke: Stueck[] = [];
   for (const id of reihe) {
@@ -591,7 +574,7 @@ async function schritteSpeichern(tx: AppDb, personId: string, sessionId: string,
 async function planAusThema(tx: AppDb, personId: string, lage: Lage, themaId: string, antwort: PlanAntwort): Promise<void> {
   const idVon = await grundlagenAnlegen(tx, personId, lage, antwort.neueGrundlagen);
   await gruppenAusSchritten(tx, personId, themaId, antwort.schritte, idVon);
-  await turnySetztPfeile(tx, personId, themaId, pfeileAusKurz(antwort.pfeile, idVon));
+  await turnySetztPfeile(tx, personId, { themaId }, pfeileAusKurz(antwort.pfeile, idVon));
   const { plan } = await themenplanLesen(tx, themaId);
   const ersatzName = new Map<string, string>();
   for (const s of antwort.schritte) for (const k of s.lernziele) {
@@ -624,7 +607,7 @@ async function planSpeichern(tx: AppDb, personId: string, lage: Lage, roh: PlanA
   }));
   const schritte = fehlvorstellungZuerst(geordnet, await mitFehlvorstellung(tx, lage));
   const idVon = await grundlagenAnlegen(tx, personId, lage, roh.neueGrundlagen);
-  await turnySetztSessionPfeile(tx, lage.session.id, pfeileAusKurz(roh.pfeile, idVon));
+  await turnySetztPfeile(tx, personId, { sessionId: lage.session.id }, pfeileAusKurz(roh.pfeile, idVon));
   await schritteSpeichern(
     tx,
     personId,

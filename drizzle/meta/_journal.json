@@ -1450,6 +1450,13 @@
       "when": 1798640333984,
       "tag": "0206_flawless_giant_man",
       "breakpoints": true
+    },
+    {
+      "idx": 207,
+      "version": "7",
+      "when": 1798721614373,
+      "tag": "0207_powerful_gamma_corps",
+      "breakpoints": true
     }
   ]
 }

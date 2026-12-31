@@ -197,22 +197,24 @@ export function eigenerSchluesselErstellen({
 }
 
 /**
+ * Welche Verbindung gilt, wenn die Person mehrere hat: die erste, die sie eingeschaltet hat, sonst ihr eigener Schlüssel.
+ * Aufrufe und Einstellungen richten sich danach (Ticket 741).
+ */
+export const RANGFOLGE = ["claudeCode", "chatgpt", "lokal"] as const;
+
+/**
  * Der Zugang für das Gateway: Claude Code, wenn die Person es eingeschaltet hat (Ticket 466), ChatGPT, solange sie dort angemeldet ist (Ticket 584), ihre eigene Adresse (Ticket 634), sonst ihr eigener Schlüssel. Ist nichts verbunden, wirft es `KeinSchluessel`. Das Gateway fragt vor jedem Aufruf.
  */
 export function zugangNachModus(
   eigener: Pick<EigenerSchluessel, "zugang">,
   art: Modellart,
-  claudeCode?: { zugang: (personId: string, art: Modellart) => Promise<EigenerZugang | null> },
-  chatgpt?: { zugang: (personId: string, art: Modellart) => Promise<EigenerZugang | null> },
-  lokal?: { zugang: (personId: string, art: Modellart) => Promise<EigenerZugang | null> },
+  andere: Partial<Record<(typeof RANGFOLGE)[number], Pick<EigenerSchluessel, "zugang">>>,
 ): (personId: string) => Promise<EigenerZugang & { modus: Modus }> {
   return async (personId) => {
-    const cli = await claudeCode?.zugang(personId, art);
-    if (cli) return { ...cli, modus: "claudeCode" };
-    const abo = await chatgpt?.zugang(personId, art);
-    if (abo) return { ...abo, modus: "chatgpt" };
-    const server = await lokal?.zugang(personId, art);
-    if (server) return { ...server, modus: "lokal" };
+    for (const modus of RANGFOLGE) {
+      const zugang = await andere[modus]?.zugang(personId, art);
+      if (zugang) return { ...zugang, modus };
+    }
     const eigen = await eigener.zugang(personId, art);
     if (!eigen) throw new KeinSchluessel();
     return { ...eigen, modus: "eigenerSchluessel" };

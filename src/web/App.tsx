@@ -81,6 +81,7 @@ function Ansicht(props: { geladen: () => void }) {
           <Start
             hintergrund={zustand.ich.hintergrund}
             einstellungen={einstellungenAus(zustand.ich)}
+            theme={zustand.ich.theme}
             vorlagen={zustand.ich.vorlagen}
             kontoGeloescht={async () => {
               await browserZuruecksetzen(true);

@@ -69,6 +69,9 @@ import {
 import { Planungsseite } from "./Planung";
 import { TagebuchSeite, type TagebuchWahl } from "./Tagebuch";
 import { Profilseite, StreakKnopf } from "./Profil";
+import { Laden } from "./Laden";
+import { themeAnwenden, themeMerken } from "./theme";
+import type { ThemeId } from "../shared/themes";
 import { VorlagenKontext } from "./Filterwahl";
 import { Gluecksrad, heuteEintraegeLaden, themaEintraegeLaden, RadKnopf } from "./Gluecksrad";
 import { ELearningErstellen } from "./ELearning";
@@ -175,6 +178,8 @@ export function Start(props: {
   /** Die Einstellungen der Person beim Laden (Ticket 40). */
   einstellungen: Einstellungen;
   /** Ticket 484: beim Laden, danach hält `Start` sie. */
+  /** Ticket 748: das eingeschaltete Theme. */
+  theme: ThemeId;
   vorlagen: GespeicherteVorlage[];
   /** "Konto löschen" ist durch, die Person ist abgemeldet (Ticket 40). */
   kontoGeloescht: () => void | Promise<void>;
@@ -296,6 +301,12 @@ export function Start(props: {
   } | null>(null);
   /** Ticket 38: Streak, XP, Ziel und Verbrauch. Neu geladen, wenn die Übersicht, "Streak" oder "Einstellungen" öffnet. */
   const [profil, setProfil] = useState<Profil | null>(null);
+  const [theme, setTheme] = useState(props.theme);
+  useEffect(() => {
+    themeAnwenden(theme);
+    themeMerken(theme);
+  }, [theme]);
+  const [ladenOffen, setLadenOffen] = useState(false);
   const [einstellungenOffen, setEinstellungenOffen] = useState(false);
   /** Ticket 305: die Stelle, an der das Fenster aufgeht, wenn nicht die Seitenleiste es öffnet. */
   const [einstellungenZiel, setEinstellungenZiel] = useState<EinstellungenZiel | undefined>(undefined);
@@ -1106,6 +1117,9 @@ export function Start(props: {
               ) : ansicht.art === "streak" ? (
                 <Profilseite
                   profil={profil}
+                  ladenOeffnen={() => {
+                    setLadenOffen(true);
+                  }}
                   geaendert={() => void profilNeuLaden()}
                   zurueck={() => {
                     setAnsicht({ art: "heute" });
@@ -1466,6 +1480,21 @@ export function Start(props: {
                   laden={radEintraege}
                 />
               )}
+              {ladenOffen && profil && (
+                <Laden
+                  theme={theme}
+                  themes={profil.themes}
+                  sockenImBesitz={profil.sockenImBesitz}
+                  geaendert={(stand) => {
+                    setTheme(stand.theme);
+                    setProfil((p) => (p ? { ...p, themes: stand.themes, sockenImBesitz: stand.sockenImBesitz } : p));
+                  }}
+                  schliessen={() => {
+                    setLadenOffen(false);
+                  }}
+                  melden={melden}
+                />
+              )}
               {sessionOffen && (
                 <NeueSession
                   themen={uebersicht.themen}
@@ -1575,6 +1604,10 @@ export function Start(props: {
               {einstellungenOffen && (
                 <Einstellungsfenster
                   {...(einstellungenZiel ? { ziel: einstellungenZiel } : {})}
+                  ladenOeffnen={() => {
+                    setEinstellungenOffen(false);
+                    setLadenOffen(true);
+                  }}
                   profil={profil}
                   profilNeuLaden={profilNeuLaden}
                   hintergrund={hintergrund}

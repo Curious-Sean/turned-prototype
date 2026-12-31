@@ -6,9 +6,10 @@ import { zeilenTeilen } from "./zeilenumbruch";
 /**
  * Fassung der Regeln, nach denen `seitenAufteilen` teilt. Jede Änderung, die andere Seiten ergibt, erhöht sie um eins:
  * Dann teilt turned die Seiten früher eingelesener Texte und Transkripte beim nächsten Start neu (Ticket 62).
- * 1 war der Schnitt nach genau 80 Zeichen (Ticket 59), 2 der Umbruch zwischen Wörtern (Ticket 62).
+ * 1 war der Schnitt nach genau 80 Zeichen (Ticket 59), 2 der Umbruch zwischen Wörtern (Ticket 62), 3 eine Seite je
+ * PowerPoint-Folie (Ticket 732).
  */
-export const SEITENREGELN = 2;
+export const SEITENREGELN = 3;
 
 /** Zeilen pro Seite auf dem festen A4-Blatt. Startwert ohne Evidenz wie `ZEICHEN_PRO_ZEILE` in shared/zeilenumbruch.ts. */
 export const ZEILEN_PRO_SEITE = 45;

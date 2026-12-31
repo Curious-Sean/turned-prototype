@@ -17,7 +17,7 @@ const dokument = (i: number): Kontext["dokumente"][number] => ({
   hinzugefuegt: false,
 });
 
-for (const anzahl of [1, 12]) {
+for (const anzahl of [1, 12, 60]) {
   test(`mit ${String(anzahl)} Dokumenten: die Zahl stimmt, das Kreuz nimmt eines heraus und die Zahl sinkt sofort`, async ({
     person: { page },
   }) => {
@@ -60,6 +60,16 @@ for (const anzahl of [1, 12]) {
     if (BILDER) {
       mkdirSync(BILDER, { recursive: true });
       await page.screenshot({ path: `${BILDER}/liste-${String(anzahl)}.png` });
+    }
+
+    // Ticket 735: Viele Einträge stehen als Leiste rechts. Der Knopf bleibt frei, er und das Kreuz schliessen sie.
+    if (anzahl === 60) {
+      await liste.getByRole("button", { name: de["leiste.schliessen"] }).click();
+      await expect(liste).toBeHidden();
+      await knopf.click();
+      await knopf.click();
+      await expect(liste).toBeHidden();
+      await knopf.click();
     }
 
     await liste

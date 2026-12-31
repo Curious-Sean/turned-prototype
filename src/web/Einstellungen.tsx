@@ -169,6 +169,8 @@ export function Einstellungsfenster(props: {
   impressumOeffnen: () => void;
   melden: (text: string, stoerung?: boolean) => void;
   schliessen: () => void;
+  /** Ticket 748: schliesst das Fenster und öffnet Turnys Laden. */
+  ladenOeffnen: () => void;
   /** Ticket 305: Ohne Ziel öffnet das Fenster beim Konto. */
   ziel?: EinstellungenZiel;
 }) {
@@ -518,6 +520,12 @@ export function Einstellungsfenster(props: {
                     props.aendern({ stricken: an });
                   }}
                 />
+                <div className="einstellungen-zeile">
+                  <span className="wachsen">{t("einstellungen.theme")}</span>
+                  <button type="button" className="neben" onClick={props.ladenOeffnen}>
+                    {t("laden.oeffnen")}
+                  </button>
+                </div>
               </div>
             </>
           )}

@@ -5,9 +5,10 @@ export type Figur = "aus" | "strickt" | "ruht" | "fertig" | "traurig";
 
 const GRUEN = "#00A676";
 const SCHATTEN = "#008A62";
-const WOLLE = "#E07A5F";
-const WOLLE_DUNKEL = "#B9563D";
-const WOLLE_HELL = "#FBE3CF";
+// Ticket 748: Die Farbe der Wolle kommt vom Theme.
+const WOLLE = "var(--wolle)";
+const WOLLE_DUNKEL = "var(--wolle-dunkel)";
+const WOLLE_HELL = "var(--wolle-hell)";
 const HOLZ = "#F0CB92";
 const HOLZ_DUNKEL = "#7A4A1F";
 

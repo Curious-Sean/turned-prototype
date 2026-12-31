@@ -336,6 +336,18 @@ describe("Aufrufe", () => {
     expect(openai.anfragen.at(-1)).toMatchObject({ tool_choice: "required" });
   });
 
+  test("eine Form mit freiwilligem Feld läuft über das Werkzeug, weil OpenAI sie im strikten Modus ablehnt", async () => {
+    await anmelden();
+    openai.antworten = (a) => (a.text?.format?.type === "json_schema" ? textAntwort(a.model, '{"schritte":["A"]}') : werkzeugAntwort(a.model, "antwort_abgeben", { schritte: ["A"] }));
+    const schritte = z.array(z.string());
+    expect(await u.gateway.geformt(auftrag(), z.object({ name: z.string().optional(), schritte }))).toEqual({ schritte: ["A"] });
+    expect(openai.anfragen.at(-1)).toMatchObject({ tool_choice: "required" });
+
+    // Sind alle Felder Pflicht, bleibt es beim strikten Modus.
+    expect(await u.gateway.geformt(auftrag(), z.object({ schritte }))).toEqual({ schritte: ["A"] });
+    expect(openai.anfragen.at(-1)?.text?.format).toMatchObject({ type: "json_schema", strict: true });
+  });
+
   test("neue Modelle prüft Turned erneut, fremde lehnt es ab", async () => {
     await anmelden();
     const antwort = await u.anfrage("/api/modellzugang/chatgpt/modelle", { cookie, methode: "PUT", body: { gut: "gpt-intern", guenstig: "gpt-klein" } });

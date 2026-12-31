@@ -15,13 +15,17 @@ const WIEDER_GUT = 40;
  */
 const FRIST_SEKUNDEN = 10;
 
-const LERNBLOCK_MIN = 1;
+/** Ticket 736, entschieden am 31.12.2026 vom Gründer: kein Lernblock unter 5 Minuten. */
+const LERNBLOCK_MIN = 5;
 export const LERNBLOCK_MAX = 120;
 /** Schritt von − und + beim Lernblock im Fenster. */
 export const LERNBLOCK_SCHRITT = 5;
 /** Ticket 228: − und + ändern die Lernzeit um 15 Minuten, bis 4 Stunden. */
 export const LERNZEIT_SCHRITT = 15;
 const LERNZEIT_MAX = 240;
+
+/** Ticket 731: Ein kürzerer Rest an Lernzeit nach der letzten Pause fällt weg, in Minuten. */
+const REST_MIN = 5;
 
 export type Phase = "lernen" | "pause";
 
@@ -81,11 +85,17 @@ export interface Stand {
   abschnitte: Abschnitt[];
   /** Die nächste Pause, solange die Person in einem Lernblock ist. */
   naechstePause: Abschnitt | undefined;
+  /** Ticket 730: Sekunde, in der die Lernzeit endet. Früher als die eingestellte Lernzeit, wenn eine Pause am Schluss wegfällt. */
+  ende: number;
   /** Ticket 252: Sekunden der Schonfrist am Anfang des Lernblocks, 0 oder weniger ausserhalb. */
   fristRest: number;
 }
 
-/** Teilt die Lernzeit in Lernblöcke und Pausen. Der letzte Abschnitt endet mit der Lernzeit, auch mitten im Block. */
+/**
+ * Teilt die Lernzeit in Lernblöcke und Pausen. Der letzte Lernblock endet mit der Lernzeit, auch mitten im Block. Ticket 730,
+ * entschieden am 30.12.2026 vom Gründer: Eine Pause am Schluss fällt weg, ganz oder angefangen. Ticket 731, gleich entschieden:
+ * Bleiben nach der letzten Pause weniger als `REST_MIN` Lernzeit, fallen dieser Rest und die Pause weg. Anders als `segsOf` im Mockup.
+ */
 function abschnitteVon({ lernzeit, lernblock, pause }: Zeitplan): Abschnitt[] {
   const ende = lernzeit * 60;
   const liste: Abschnitt[] = [];
@@ -95,9 +105,9 @@ function abschnitteVon({ lernzeit, lernblock, pause }: Zeitplan): Abschnitt[] {
     liste.push({ phase: "lernen", start: t, laenge: lernen });
     t += lernen;
     if (t >= ende) break;
-    const p = Math.min(pause * 60, ende - t);
-    liste.push({ phase: "pause", start: t, laenge: p });
-    t += p;
+    if (ende - t - pause * 60 < REST_MIN * 60) break;
+    liste.push({ phase: "pause", start: t, laenge: pause * 60 });
+    t += pause * 60;
   }
   return liste;
 }
@@ -109,13 +119,15 @@ export function standVon({ vergangen }: Uhr, plan: Zeitplan): Stand {
   const ende = abschnitt.start + abschnitt.laenge;
   const um = vergangen >= ende && abschnitt === letzter;
   const lernt = !um && abschnitt.phase === "lernen";
+  const naechstePause = lernt ? abschnitte.find((a) => a.phase === "pause" && a.start > vergangen) : undefined;
   return {
     phase: abschnitt.phase,
     rest: um ? 0 : ende - vergangen,
     um,
     abschnitt,
     abschnitte,
-    naechstePause: lernt ? abschnitte.find((a) => a.phase === "pause" && a.start > vergangen) : undefined,
+    naechstePause,
+    ende: letzter.start + letzter.laenge,
     fristRest: lernt ? FRIST_SEKUNDEN - (vergangen - abschnitt.start) : 0,
   };
 }

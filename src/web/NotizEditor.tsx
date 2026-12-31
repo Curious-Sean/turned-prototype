@@ -26,7 +26,7 @@ import {
   type BlockTypeSelectItem,
   type DefaultReactSuggestionItem,
 } from "@blocknote/react";
-import { HERVORHEBEN_FARBEN, hervorhebenGrund, OBSIDIAN_HEX, type HervorhebenFarbe } from "../shared/hervorheben";
+import { HERVORHEBEN_FARBEN, hervorhebenGrund, textfarbe, type HervorhebenFarbe } from "../shared/hervorheben";
 import type { Sprache } from "../shared/schemas";
 import { uebersetzen, type Schluessel } from "../shared/woerterbuch";
 import { SuggestionMenu } from "@blocknote/core/extensions";
@@ -135,7 +135,7 @@ const FARBNAME: Record<HervorhebenFarbe, Schluessel> = {
 export const notizTheme: Theme = {
   colors: {
     editor: { text: "var(--tinte)", background: "transparent" },
-    menu: { text: "var(--tinte)", background: "#fff" },
+    menu: { text: "var(--tinte)", background: "var(--weiss)" },
     // Auch Grund der Symbole im Menü "/": hell wie die Flächen des Mockups, nicht dunkel.
     tooltip: { text: "var(--tinte)", background: "var(--flaeche-tief)" },
     hovered: { text: "var(--tinte)", background: "var(--flaeche-tief)" },
@@ -146,7 +146,7 @@ export const notizTheme: Theme = {
     sideMenu: "var(--tinte-aus)",
     // `text` ist die Textfarbe, `background` der Grund beim Hervorheben.
     highlights: Object.fromEntries(
-      HERVORHEBEN_FARBEN.map((f) => [f, { text: OBSIDIAN_HEX[f], background: hervorhebenGrund(f) }]),
+      HERVORHEBEN_FARBEN.map((f) => [f, { text: textfarbe(f), background: hervorhebenGrund(f) }]),
     ),
   },
   borderRadius: 5,
@@ -347,7 +347,7 @@ function Formatleiste() {
               if (aktiv) editor.removeStyles({ textColor: farbe });
               else editor.addStyles({ textColor: farbe });
             }}
-            icon={<span aria-hidden="true" style={{ color: OBSIDIAN_HEX[farbe] }}>{t("notiz.textfarbe.zeichen")}</span>}
+            icon={<span aria-hidden="true" style={{ color: textfarbe(farbe) }}>{t("notiz.textfarbe.zeichen")}</span>}
           />
         );
       })}
@@ -367,7 +367,7 @@ function Formatleiste() {
               if (aktiv) editor.removeStyles({ backgroundColor: farbe });
               else editor.addStyles({ backgroundColor: farbe });
             }}
-            icon={<span className="hervorheben-punkt" style={{ backgroundColor: hervorhebenGrund(farbe), borderColor: OBSIDIAN_HEX[farbe] }} />}
+            icon={<span className="hervorheben-punkt" style={{ backgroundColor: hervorhebenGrund(farbe), borderColor: textfarbe(farbe) }} />}
           />
         );
       })}

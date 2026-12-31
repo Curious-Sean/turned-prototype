@@ -7,8 +7,6 @@ import { Fragment, useCallback, useEffect, useReducer, useRef, useState, type Cl
 import { antwortZerlegen, aussagen, belegteAbschnitte, type Abschnitt, type Beleg, type Widerspruch } from "../shared/antwort";
 import type { Zeichenbereich } from "../shared/seitentext";
 import {
-  arbeitsschrittAnhaengen,
-  type Arbeitsschritt,
   grobgruppeSchema,
   type BelegAusschnitt,
   type BelegDokument,
@@ -106,6 +104,7 @@ import { EvidenzKontext, useEvidenzOeffnen, useEvidenzZugang, type EvidenzVorgab
 import { useLeistensuche } from "./Leistensuche";
 import type { Abrufantwort } from "./Planabruf";
 import { Nebenkarte } from "./Nebenkarte";
+import { antwortBeginnt, antwortNach, type LaufendeAntwort } from "./laufende-antwort";
 import { LAGE_AM_ANFANG, naechsteLage, nebenstand, sichtbarerTeil } from "./nebenlage";
 import { Nebenblock, Planaenderungszeile } from "./Nebenblock";
 import { useEscape, useSchliessenDaneben } from "./escape";
@@ -191,19 +190,8 @@ export function Schrittgespraech(props: {
   const t = useT();
   const { sprache } = useSprache();
   const [gespraech, setGespraech] = useState<Gespraech | null>(null);
-  /**
-   * Was gerade läuft: die eigene Antwort, null bei Turnys Nachfrage bei Stille, Turnys Text bis hierher und seine
-   * Arbeitsschritte bis hierher (Ticket 77).
-   */
-  const [laufend, setLaufend] = useState<{
-    eigene: SessionNachricht | null;
-    turny: string;
-    schritte: Arbeitsschritt[];
-    /** Ticket 554: Turny antwortet im Block im Verlauf, zum Plan oder nach einer Abweichung. */
-    neben: boolean;
-    /** Ticket 602: Turny zeichnet ein Diagramm. */
-    zeichnet?: boolean;
-  } | null>(null);
+  /** Was gerade läuft. Was Turnys Stream daran ändert, steht in `laufende-antwort.ts` (Ticket 740). */
+  const [laufend, setLaufend] = useState<LaufendeAntwort | null>(null);
   /** Ticket 668: Karte, Nebenfenster und grün umrandete Nachricht, die Regeln stehen in `nebenlage.ts`. */
   const [lage, lageAendern] = useReducer(naechsteLage, LAGE_AM_ANFANG);
   /** Tickets 222 und 668: der Text im Block im Verlauf und der in der Nebenfrage, dazu die laufende Nebenfrage und der Stand der Zwischenfrage. */
@@ -523,10 +511,9 @@ export function Schrittgespraech(props: {
   useEffect(() => {
     if (!zusammenhangFaellig || zusammenhangGestartet.current) return;
     zusammenhangGestartet.current = true;
-    setFehler(false);
     const vorgemerkt = props.vorgemerkt;
     if (!vorgemerkt) {
-      setLaufend({ eigene: null, turny: "", schritte: [], neben: false });
+      beginnen();
       void strom((beiEreignis, signal) => zusammenhangStellen(props.sessionId, beiEreignis, false, signal), false);
       return;
     }
@@ -542,7 +529,7 @@ export function Schrittgespraech(props: {
       ...(vorgemerkt.skizzeId ? { skizzeId: vorgemerkt.skizzeId } : {}),
       ...(vorgemerkt.weitereSkizzen.length > 0 ? { weitereSkizzen: vorgemerkt.weitereSkizzen } : {}),
     } as const;
-    setLaufend({ eigene, turny: "", schritte: [], neben: false });
+    beginnen({ eigene });
     void (async () => {
       const gestellt = await zusammenhangStellen(props.sessionId, () => undefined, true).then(
         () => true,
@@ -564,8 +551,7 @@ export function Schrittgespraech(props: {
   const abschliessenNr = props.abschliessen ?? 0;
   useEffect(() => {
     if (abschliessenNr === 0) return;
-    setFehler(false);
-    setLaufend({ eigene: null, turny: "", schritte: [], neben: false });
+    beginnen();
     void strom((beiEreignis, signal) => sessionAbschliessen(props.sessionId, beiEreignis, signal), false);
   }, [abschliessenNr, props.sessionId]);
 
@@ -581,9 +567,7 @@ export function Schrittgespraech(props: {
   async function springen(lernziel: string) {
     setReiter("antwort");
     setUeberspringen(false);
-    setFehler(false);
-    setPausiertBis(null);
-    setLaufend({ eigene: null, turny: "", schritte: [], neben: false });
+    beginnen();
     await strom(async (beiEreignis, signal) => {
       const ergebnis = await alsNaechstesLernen(
         props.sessionId,
@@ -626,8 +610,6 @@ export function Schrittgespraech(props: {
     // vorgemerkte Antwort aus dem Abruf während der Planerstellung trägt eigene Anhänge, die im Feld bleiben liegen.
     const mitBildern = vorgemerkt.length === 0 && klick === null ? (imNeben ? nebenbild : hauptbild).bilder : [];
     setDenkwegFehlt(false);
-    setFehler(false);
-    setPausiertBis(null);
     // Die eigene Antwort erscheint sofort. Nach Turnys Antwort kommt das ganze Gespräch neu vom Server.
     const eigene = {
       id: crypto.randomUUID(),
@@ -639,7 +621,7 @@ export function Schrittgespraech(props: {
       ...(zitate[ziel].length > 0 ? { zitate: zitate[ziel] } : {}),
       ...(imNeben ? { neben: imNeben } : {}),
     } as const;
-    setLaufend({ eigene, turny: "", schritte: [], neben: imNeben !== null });
+    beginnen({ eigene, neben: imNeben !== null });
     const ids = await bilderSpeichern(mitBildern, t("bild.karte"));
     if (!ids) {
       setFehler(true);
@@ -647,14 +629,14 @@ export function Schrittgespraech(props: {
       return;
     }
     const anhang = alsAnhang(vorgemerkt.length > 0 ? vorgemerkt : ids);
-    if (ids.length > 0) setLaufend({ eigene: { ...eigene, ...anhang }, turny: "", schritte: [], neben: imNeben !== null });
+    if (ids.length > 0) setLaufend(antwortBeginnt({ eigene: { ...eigene, ...anhang }, neben: imNeben !== null }));
     const machart = machartLesen();
     const { planwunsch } = await strom((beiEreignis, signal) => schrittAntworten(
           props.sessionId,
           { text, sicherheit, ...(zitate[ziel].length > 0 ? { zitate: zitate[ziel] } : {}), ...(option === undefined ? {} : { option }), ...anhang, ...(nurEingefuegtMitText(mitBildern, text, t) ? { eingefuegt: true } : {}), ...(machart === "schnell" ? {} : { machart }), ...klick },
           beiEreignis,
           signal,
-        ), true, mitBildern, ziel);
+        ), true, { mitBildern, ziel });
     if (props.planmodus || planwunsch) await props.planGeaendert?.();
   }
 
@@ -697,33 +679,52 @@ export function Schrittgespraech(props: {
   /** Ticket 172: Turnys Nachfrage bei Stille, als Stream wie ein Hinweis. Ein Fehler zeigt nichts, die Uhr läuft weiter. */
   async function nachfragen() {
     if (laufend !== null) return;
-    setLaufend({ eigene: null, turny: "", schritte: [], neben: false });
+    setLaufend(antwortBeginnt());
     let angekommen = false;
-    await nachfrageStellen(props.sessionId, (ereignis) => {
-      if (ereignis.art === "fertig") angekommen = true;
-      if (ereignis.art === "stueck") setLaufend((bisher) => bisher && { ...bisher, turny: bisher.turny + ereignis.text });
-    }).catch(() => undefined);
-    await laden();
-    setLaufend(null);
+    await strom(
+      (beiEreignis, signal) =>
+        nachfrageStellen(
+          props.sessionId,
+          (ereignis) => {
+            if (ereignis.art === "fertig") angekommen = true;
+            beiEreignis(ereignis);
+          },
+          signal,
+        ),
+      false,
+      { still: true },
+    );
     setNachgefragt(angekommen);
   }
 
   async function ueberspringenAbschicken(gruende: UeberspringGrund[], anderer: string) {
     if (laufend !== null) return;
     setUeberspringen(false);
-    setFehler(false);
-    setPausiertBis(null);
-    setLaufend({ eigene: null, turny: "", schritte: [], neben: false });
+    beginnen();
     await strom((beiEreignis, signal) => frageUeberspringen(props.sessionId, { gruende, anderer }, beiEreignis, signal), true);
   }
 
-  /** Liest Turnys Stream mit, danach kommt das ganze Gespräch neu vom Server. `leeren`: die Eingabe danach zurücksetzen. `mitBildern`: die eingefügten Bilder, die mitgingen. */
+  /** Turny beginnt zu antworten. Meldungen zur Antwort davor verschwinden. */
+  function beginnen(angaben?: Parameters<typeof antwortBeginnt>[0]) {
+    setFehler(false);
+    setPausiertBis(null);
+    setLaufend(antwortBeginnt(angaben));
+  }
+
+  /** Liest Turnys Stream mit, danach kommt das ganze Gespräch neu vom Server. `leeren`: die Eingabe danach zurücksetzen. `mitBildern`: die eingefügten Bilder, die mitgingen. `still`: Ein Fehler zeigt nichts, und von einer abgebrochenen Antwort bleibt nichts, der Server speichert sie nicht (Ticket 740). */
   async function strom(
     start: (beiEreignis: (e: TurnyEreignis) => void, signal: AbortSignal) => Promise<void>,
     leeren: boolean,
-    mitBildern: Anhang[] = [],
-    /** Ticket 222: das Eingabefeld, aus dem die Nachricht kam. "nebenfrage" steht für das Feld im Nebenfenster oder im Block. */
-    ziel: Zitatziel = "hauptchat",
+    {
+      mitBildern = [],
+      ziel = "hauptchat",
+      still = false,
+    }: {
+      mitBildern?: Anhang[];
+      /** Ticket 222: das Eingabefeld, aus dem die Nachricht kam. "nebenfrage" steht für das Feld im Nebenfenster oder im Block. */
+      ziel?: Zitatziel;
+      still?: boolean;
+    } = {},
   ): Promise<{ planwunsch: boolean }> {
     let planwunsch = false;
     let geleert = false;
@@ -741,18 +742,13 @@ export function Schrittgespraech(props: {
     hauptAbbruch.current = abbruch;
     let teil = "";
     await start((ereignis) => {
+      setLaufend((bisher) => antwortNach(bisher, ereignis));
       switch (ereignis.art) {
         case "stueck":
           teil += ereignis.text;
-          setLaufend((bisher) => bisher && { ...bisher, turny: bisher.turny + ereignis.text });
-          break;
-        case "arbeitsschritt":
-          setLaufend((bisher) => bisher && { ...bisher, schritte: arbeitsschrittAnhaengen(bisher.schritte, ereignis.schritt) });
           break;
         case "neu":
-          // Der Server hat den bisherigen Anlauf verworfen, etwa weil die Frage die Prüfung nicht bestand.
           teil = "";
-          setLaufend((bisher) => bisher && { ...bisher, turny: "" });
           break;
         case "fertig":
         case "grobfrage":
@@ -768,22 +764,19 @@ export function Schrittgespraech(props: {
           break;
         case "fehler":
           // Ticket 278: Lehnt der Anbieter die Bilder ab, bleiben Text und Bilder im Feld, und die Meldung nennt den Grund.
-          setFehler(ereignis.code === "turny_fehler" ? true : ereignis.code);
+          if (!still) setFehler(ereignis.code === "turny_fehler" ? true : ereignis.code);
           break;
         case "pausiert":
-          setPausiertBis(ereignis.bis);
+          if (!still) setPausiertBis(ereignis.bis);
           break;
         case "planwunsch":
           // Ticket 554: Der Wunsch zum Plan und Turnys Antwort stehen als Block im Verlauf. Die Sicherheit galt der Lernfrage.
           if (leeren) eingabeLeeren();
-          setLaufend((bisher) => bisher && { ...bisher, neben: true, eigene: bisher.eigene && { ...bisher.eigene, sicherheit: null, neben: "plan" } });
           planwunsch = true;
           break;
         case "planwunsch_danach":
           // Ticket 557: Turnys Reaktion auf die Antwort ist gespeichert, jetzt schreibt er zum Plan, im Block darunter.
           teil = "";
-          // Der Wunsch steht schon im geladenen Block.
-          setLaufend({ eigene: null, turny: "", schritte: [], neben: true });
           void laden();
           planwunsch = true;
           break;
@@ -817,10 +810,10 @@ export function Schrittgespraech(props: {
           break;
       }
     }, abbruch.signal).catch(() => {
-      if (!abbruch.signal.aborted) setFehler(true);
+      if (!abbruch.signal.aborted && !still) setFehler(true);
     });
     if (hauptAbbruch.current === abbruch) hauptAbbruch.current = null;
-    if (abbruch.signal.aborted) {
+    if (abbruch.signal.aborted && !still) {
       if (leeren) eingabeLeeren();
       await ladenNachAbbruch(teil);
     } else await laden();
@@ -834,9 +827,7 @@ export function Schrittgespraech(props: {
    */
   async function grobfrageSchliessen(nachrichtId: string) {
     if (laufend !== null) return;
-    setFehler(false);
-    setPausiertBis(null);
-    setLaufend({ eigene: null, turny: "", schritte: [], neben: false });
+    beginnen();
     await strom((beiEreignis, signal) => grobfrageVerwerfen(props.sessionId, nachrichtId, beiEreignis, signal), false);
   }
 
@@ -894,11 +885,9 @@ export function Schrittgespraech(props: {
   async function diagrammErzeugen(d: DiagrammEingabe) {
     if (laufend !== null) return;
     setTurnyWeg(null);
-    setFehler(false);
-    setPausiertBis(null);
     const text = diagrammBitte(t, d, props.schritt ?? "");
     const eigene = { id: crypto.randomUUID(), rolle: "person", text, sicherheit: null, zeitpunkt: new Date().toISOString() } as const;
-    setLaufend({ eigene, turny: "", schritte: [], neben: false, zeichnet: true });
+    beginnen({ eigene, zeichnet: true });
     letztesDiagramm.current = d;
     await strom((beiEreignis, signal) => diagrammAnfordern(props.sessionId, d, beiEreignis, signal), false);
   }

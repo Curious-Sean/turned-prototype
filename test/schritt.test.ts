@@ -1509,6 +1509,19 @@ describe("Nachfrage bei Stille, Ticket 172", () => {
     expect(stand.offen).toMatchObject({ art: "lernzielfrage", text: FRAGE });
   });
 
+  // Ticket 728: Der Nutzer sah die Nachfrage mit Tags als Text, etwa "antwort>Bist du immer noch an der offenen Frage …<antwort".
+  test("schreibt Turny die Nachfrage in einen Tag, sieht die Person nur den Fliesstext", async () => {
+    const { umgebung, cookie, id } = await bisZurAntwort(["schritt-nachfrage-tags.sse"]);
+    u = umgebung;
+
+    const ereignisse = await alleEreignisse(await u.anfrage(`/api/sessions/${id}/nachfrage`, { cookie, methode: "POST" }));
+    const stand = await gespraech(u, cookie, id);
+
+    const gestreamt = ereignisse.flatMap((e) => (e.art === "stueck" ? [e.text] : [])).join("");
+    expect(gestreamt).toBe("Bist du immer noch an der offenen Frage zum ACE-Hemmer dran?");
+    expect(stand.nachrichten.at(-1)?.text).toBe(`Bist du immer noch an der offenen Frage zum ACE-Hemmer dran?\n<frage>${FRAGE}</frage>`);
+  });
+
   test("keine Nachfrage in einer unterbrochenen oder fremden Session", async () => {
     u = await umgebungErstellen(["plan.sse"]);
     const cookie = await personAnmelden(u, "lena");

@@ -60,6 +60,14 @@ export function websuchen(model: string, mal: number): Response {
 
 export const ablehnung = (status: number, code: string, message: string) => Response.json({ error: { message, type: "invalid_request_error", param: null, code } }, { status });
 
+/** Im strikten Modus verlangt OpenAI jedes Feld unter `required`, sonst HTTP 400 (Ticket 747). */
+function felderFehlen(schema: unknown): boolean {
+  if (typeof schema !== "object" || schema === null) return false;
+  const { properties, required } = schema as { properties?: object; required?: string[] };
+  if (properties && Object.keys(properties).some((feld) => !required?.includes(feld))) return true;
+  return Object.values(schema).some(felderFehlen);
+}
+
 /** Antwortet auf den Selbsttest, wie es ein Modell täte, das alles kann. */
 export function kannAlles(a: Anfrage): Response {
   const inhalt = JSON.stringify(a.input);
@@ -180,6 +188,8 @@ export class OpenAiAttrappe {
     if (adresse !== "https://api.openai.com/v1/responses") throw new Error(`Unerwarteter Aufruf: ${adresse}`);
     const anfrage = anfrageSchema.parse(JSON.parse(koerper));
     this.anfragen.push(anfrage);
+    const format = anfrage.text?.format;
+    if (format?.strict === true && felderFehlen(format.schema)) return ablehnung(400, "invalid_json_schema", "Invalid schema for response_format: 'required' must include every key in properties.");
     const antwort = await this.antworten(anfrage);
     // Wie beim echten `fetch` bricht das Signal auch eine laufende Antwort ab.
     return new Response(antwort.body?.pipeThrough(new TransformStream(), init?.signal ? { signal: init.signal } : {}), antwort);

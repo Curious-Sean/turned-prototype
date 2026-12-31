@@ -1,3 +1,4 @@
+import { dateitext, folien } from "../shared/dateitext";
 import { pdfSeitenzahl } from "../shared/pdf-schneiden";
 import { seitenAufteilen } from "../shared/seitenumbruch";
 
@@ -17,7 +18,7 @@ export interface Auswahl {
   ordner: boolean;
 }
 
-const LESBAR = /\.(pdf|txt|md|vtt|srt)$/i;
+const LESBAR = /\.(pdf|txt|md|vtt|srt|docx|pptx|html?)$/i;
 
 /** Eine einzeln gewählte Datei. Sie geht ungeprüft mit, ein falsches Format meldet der Server wie bisher. */
 export function einzelneDatei(datei: File): Auswahl {
@@ -88,13 +89,14 @@ async function sammeln(eintrag: FileSystemEntry, ueber: string, liste: { datei: 
 const MD_UEBERSCHRIFT = /^#{1,6}\s/;
 
 /**
- * Seiten einer Datei, wie der Server sie zählt: PDF nach PDF.js, Text wie A4 in Word. Bei .vtt und .srt zählen Kopf,
+ * Seiten einer Datei, wie der Server sie zählt: PDF nach PDF.js, PowerPoint nach Folien, Text wie A4 in Word, bei Word und HTML nur der Text. Bei .vtt und .srt zählen Kopf,
  * Nummern und Zeitmarken nicht mit. Eine Datei, die sich nicht lesen lässt, zählt 0, der Upload meldet sie danach.
  */
 export async function seitenzahl(datei: File): Promise<number> {
   const name = datei.name.toLowerCase();
   if (name.endsWith(".pdf")) return (await pdfSeitenzahl(new Uint8Array(await datei.arrayBuffer()))) ?? 0;
-  let text = (await datei.text()).replace(/\r\n?/g, "\n");
+  if (name.endsWith(".pptx")) return (await folien(new Uint8Array(await datei.arrayBuffer()))).length;
+  let text = (await dateitext(name, new Uint8Array(await datei.arrayBuffer()))).replace(/\r\n?/g, "\n");
   if (name.endsWith(".vtt") || name.endsWith(".srt")) {
     text = text
       .split("\n")

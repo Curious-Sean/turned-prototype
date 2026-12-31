@@ -9,7 +9,7 @@ import { entschluesseln, schluesselAbleiten, Unlesbar, verschluesseln } from "./
 
 // Eigene Schlüssel einer Person für Dienste neben den Sprachmodellen: Deepgram für die
 // Umschrift des Mikrofons (Ticket 203), Tavily für die Websuche (Ticket 291), Mistral OCR zum Einlesen (Ticket 344) und
-// Cohere für die Suche im Material (Ticket 332, entschieden am 21.12.2026 vom Gründer). Nur der Schlüssel, keine Adresse und kein Modell (entschieden am 15.12.2026 vom
+// Cohere für die Suche im Material (Ticket 332, entschieden am 21.12.2026 vom Gründer) und Jina Reader für Seiten (Ticket 724). Nur der Schlüssel, keine Adresse und kein Modell (entschieden am 15.12.2026 vom
 // Gründer). Der Schlüssel gilt unabhängig vom Modus für die Sprachmodelle.
 // Speicherung, Prüfaufruf, Anzeige, Löschen und Herausgabe wie beim eigenen Schlüssel (Ticket 51).
 
@@ -32,8 +32,8 @@ export interface Dienstschluessel {
 }
 
 /** Name des Dienstes und seines Anbieters in Meldungen. */
-const DIENSTNAME: Record<Dienst, string> = { deepgram: "Deepgram", tavily: "die Websuche", mistral: "Mistral OCR", cohere: "die Suche im Material" };
-const ANBIETERNAME: Record<Dienst, string> = { deepgram: "Deepgram", tavily: "Tavily", mistral: "Mistral", cohere: "Cohere" };
+const DIENSTNAME: Record<Dienst, string> = { deepgram: "Deepgram", tavily: "die Websuche", mistral: "Mistral OCR", cohere: "die Suche im Material", jina: "Jina Reader" };
+const ANBIETERNAME: Record<Dienst, string> = { deepgram: "Deepgram", tavily: "Tavily", mistral: "Mistral", cohere: "Cohere", jina: "Jina" };
 
 /** Zweck der Schlüsselableitung aus SCHLUESSEL_GEHEIMNIS. Ändern macht gespeicherte Schlüssel unlesbar. */
 export const DIENST_ZWECK = "turned dienstschluessel v1";
@@ -65,11 +65,12 @@ export function dienstschluesselErstellen({
   async function lesen(personId: string): Promise<DienstschluesselStand> {
     const zeilen = await alsPerson(db, personId, (tx) => tx.select().from(tabelle).where(and(eq(tabelle.personId, personId), inArray(tabelle.dienst, dienstSchema.options))));
     const stand: DienstschluesselStand = {
-      verfuegbar: { deepgram: geheim !== null, tavily: geheim !== null, mistral: geheim !== null, cohere: geheim !== null },
+      verfuegbar: { deepgram: geheim !== null, tavily: geheim !== null, mistral: geheim !== null, cohere: geheim !== null, jina: geheim !== null },
       deepgram: null,
       tavily: null,
       mistral: null,
       cohere: null,
+      jina: null,
     };
     for (const z of zeilen) {
       // Ohne lesbaren Schlüssel zeigt die Oberfläche keine Endung, die Person kann ihn aber löschen.

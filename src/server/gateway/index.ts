@@ -328,6 +328,17 @@ function schemaFuersModell(schema: z.ZodType): unknown {
   return z.toJSONSchema(schema, { io: "input" });
 }
 
+/** Ob im JSON-Schema auf irgendeiner Ebene ein Feld freiwillig ist, also unter `required` fehlt. */
+function hatFreiwilliges(schema: unknown): boolean {
+  if (typeof schema !== "object" || schema === null) return false;
+  const { properties, required } = schema as { properties?: unknown; required?: unknown };
+  if (typeof properties === "object" && properties !== null) {
+    const pflicht: unknown[] = Array.isArray(required) ? required : [];
+    if (Object.keys(properties).some((feld) => !pflicht.includes(feld))) return true;
+  }
+  return Object.values(schema).some(hatFreiwilliges);
+}
+
 /**
  * Grob geschätzte Tokens der Eingabe: Zeichen geteilt durch `ZEICHEN_PRO_TOKEN`, dazu `BILD_TOKENS` je Bild oder
  * Datei. Werkzeugaufrufe und ihre Ergebnisse zählen als JSON, das Schema der verlangten Form ebenso.
@@ -754,8 +765,11 @@ export function gatewayErstellen({
     // Ticket 330: Mit `werkzeuge` im Auftrag geht die Form über das Werkzeug, auch wenn das Modell strukturierte Ausgabe
     // kann. Im strukturierten Modus schrieb ein Modell sofort JSON und las keine Seite, der Vorschlag kam leer zurück.
     const kannWerkzeuge = katalog.werkzeuge(zugang.anbieter, zugang.modell);
+    // Ticket 747: Im strikten Modus lehnt OpenAI ein Schema mit freiwilligen Felden ab (HTTP 400), etwa das des Plans.
+    // OpenRouter reicht die Anfrage ebenso strikt weiter. Die Form geht dann über das Werkzeug.
+    const strikt = !zugang.lokal && (zugang.anbieter === "openai" || zugang.anbieter === "openrouter");
     const weg: Formweg =
-      auftrag.werkzeuge && kannWerkzeuge
+      kannWerkzeuge && (auftrag.werkzeuge || (strikt && hatFreiwilliges(schemaFuersModell(schema))))
         ? "werkzeug"
         : katalog.strukturiert(zugang.anbieter, zugang.modell)
           ? "strukturiert"

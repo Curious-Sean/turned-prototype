@@ -1,3 +1,4 @@
+import type { ThemeId } from "../shared/themes";
 import type { Partiewahl, Schachzug } from "../shared/schach-formen";
 import { schachAntwortSchema, type SchachAntwort, type SchachkarteEingabe } from "../shared/schemas";
 import { betreiberAntwortSchema, type BetreiberAntwort } from "../shared/betreiber";
@@ -37,6 +38,9 @@ import {
   umschriftSchema,
   evidenzDokumentSchema,
   evidenzSchema,
+  rechercheberichtSchema,
+  type EvidenzBerichtAnfrage,
+  type Recherchebericht,
   evidenzStandSchema,
   websucheVorschlagSchema,
   type MikrofonAendern,
@@ -117,8 +121,10 @@ import {
   type VorlageAendern,
   profilSchema,
   gluecksradErgebnisSchema,
+  ladenStandSchema,
   type GluecksradDreh,
   type GluecksradErgebnis,
+  type LadenStand,
   vorbildSchema,
   vorbilderSchema,
   einladungSchema,
@@ -785,6 +791,11 @@ export async function evidenzStandLaden(): Promise<Ergebnis<EvidenzStand>> {
 /** Ticket 709: sucht im Web nach Quellen zu Thema, Frage oder Website, auf Wunsch mit einem Bericht. Speichert nichts. */
 export async function evidenzSuchen(anfrage: EvidenzAnfrage, signal: AbortSignal): Promise<Ergebnis<Evidenz>> {
   return lesen(await senden("/api/evidenz/suche", anfrage, "POST", signal), evidenzSchema);
+}
+
+/** Ticket 726: Turny schreibt einen Bericht aus den Quellen einer Suche. Speichert nichts. */
+export async function evidenzBerichten(anfrage: EvidenzBerichtAnfrage): Promise<Ergebnis<Recherchebericht>> {
+  return lesen(await senden("/api/evidenz/bericht", anfrage, "POST"), rechercheberichtSchema);
 }
 
 /** Ticket 709: legt einen Fund dort als Dokument an, wo ein Upload landet: im Thema, mit null unter "Nicht zugeordnet". */
@@ -1523,8 +1534,8 @@ export async function grobfrageZurueck(sessionId: string, nachrichtId: string): 
 }
 
 /** Ticket 172: Turny fragt nach einigen Minuten Stille nach. Die Nachfrage kommt als Stream wie ein Hinweis. */
-export async function nachfrageStellen(sessionId: string, beiEreignis: (e: TurnyEreignis) => void): Promise<void> {
-  await ereignisseLesen(await senden(`/api/sessions/${encodeURIComponent(sessionId)}/nachfrage`, null), beiEreignis);
+export async function nachfrageStellen(sessionId: string, beiEreignis: (e: TurnyEreignis) => void, signal?: AbortSignal): Promise<void> {
+  await ereignisseLesen(await senden(`/api/sessions/${encodeURIComponent(sessionId)}/nachfrage`, null, "POST", signal), beiEreignis);
 }
 
 /** Überspringt die offene Frage mit Gründen, Ticket 23. Turny antwortet als Stream wie auf eine Antwort. */
@@ -1829,6 +1840,15 @@ export function lesezeichenZuruecknehmen(versuchId: string, bestaetigt: boolean)
 /** Ticket 385: ein Dreh am Glücksrad. Der Server wählt das Feld und zählt eine Socke ab, ohne Socke "keine_socke". */
 export async function gluecksradDrehen(eingabe: GluecksradDreh): Promise<Ergebnis<GluecksradErgebnis>> {
   return lesen(await senden("/api/gluecksrad", eingabe), gluecksradErgebnisSchema);
+}
+
+/** Ticket 748: Turnys Laden. */
+export async function themeKaufen(theme: ThemeId): Promise<Ergebnis<LadenStand>> {
+  return lesen(await senden("/api/laden/kauf", { theme }), ladenStandSchema);
+}
+
+export async function themeEinschalten(theme: ThemeId): Promise<Ergebnis<LadenStand>> {
+  return lesen(await senden("/api/laden/theme", { theme }), ladenStandSchema);
 }
 
 /** Ticket 227: Turnys Strickstück ist fertig, der Server zählt es für das Profil. */

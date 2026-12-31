@@ -5,6 +5,7 @@ import type { Mangel } from "../fragepruefung";
 import type { VerlaufsEintrag } from "../gateway";
 import type { Planstand } from "../planaenderung";
 import type { Partie } from "../../shared/schach-formen";
+import { THEME_IDS } from "../../shared/themes";
 import type { ThemaFachzeichen } from "../../shared/fachzeichen";
 import type { Abrufantwort, ExaktVorschlag, ELearningNeueFassung, ThemaAusELearning, Zitat } from "../../shared/schemas";
 import type { ELearningFassung, KopieInhalt } from "../e-learning-fassung";
@@ -190,6 +191,8 @@ export const person = pgTable("person", {
    */
   stricken: boolean("stricken").notNull().default(true),
   strickstuecke: integer("strickstuecke").notNull().default(0),
+  /** Ticket 748: das eingeschaltete Theme aus Turnys Laden, "turned" oder ein gekauftes. */
+  theme: text("theme", { enum: THEME_IDS }).notNull().default("turned"),
   /**
    * Ticket 307, entschieden am 21.12.2026 vom Gründer: "Socken anzeigen". An: Die Ansicht "Streak" zeigt die Zahl der
    * fertigen Socken, und die Heatmap schaltet zwischen aktiven Minuten und Socken pro Tag um. Standard an seit
@@ -2986,6 +2989,23 @@ export const gluecksradDreh = pgTable("gluecksrad_dreh", {
   ansicht: text("ansicht").notNull(),
   ergebnis: text("ergebnis").notNull(),
 });
+
+/**
+ * Ticket 748, entschieden am 31.12.2026 vom Gründer: ein Theme, das die Person in Turnys Laden gekauft hat. `preis` ist
+ * der bezahlte Preis in Socken, so ändert ein neuer Preis im Katalog den Besitz nicht nachträglich.
+ */
+export const themeKauf = pgTable(
+  "theme_kauf",
+  {
+    personId: text("person_id")
+      .notNull()
+      .references(() => person.id, { onDelete: "cascade" }),
+    theme: text("theme", { enum: THEME_IDS }).notNull(),
+    preis: integer("preis").notNull(),
+    zeitpunkt: timestamp("zeitpunkt", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.personId, t.theme] })],
+);
 
 /**
  * Ticket 626: die Schachpartie der Person gegen den Bot (03-lernablauf.md, "Schach"), höchstens eine. `partie` ist der

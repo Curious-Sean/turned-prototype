@@ -56,7 +56,8 @@ test("Turny rät einmal zur Pause und erst nach dem Aufladen über 40 % wieder",
 
 test("Eingaben ausserhalb der Grenzen gelten nicht", () => {
   expect(lernblockAus("25:00")).toBe(25);
-  expect(lernblockAus("0")).toBeNull();
+  expect(lernblockAus("5")).toBe(5);
+  expect(lernblockAus("4")).toBeNull();
   expect(lernblockAus("121")).toBeNull();
   expect(lernblockAus("zehn")).toBeNull();
   // Nach 20 Minuten lässt sich die Lernzeit nicht unter 30 Minuten stellen.
@@ -69,4 +70,21 @@ test("die Uhr holt einen gebremsten Tab nach, einen schlafenden Computer nicht (
   expect(sekundenSeit(0, 996)).toBe(1);
   expect(sekundenSeit(0, 60_000)).toBe(60);
   expect(sekundenSeit(0, 3_600_000)).toBe(1);
+});
+
+test("endet der Plan mit einer Pause oder einem Teil davon, endet die Lernzeit mit dem letzten Lernblock (Ticket 730)", () => {
+  // Beispiel des Nutzers: 1 h 30 mit 25 Minuten Lernen und 5 Minuten Pause ergibt 25, 5, 25, 5, 25 und Schluss nach 1 h 25.
+  const neunzig = { lernzeit: 90, lernblock: 25, pause: 5 };
+  const stand = standVon(los, neunzig);
+  expect(stand.abschnitte.map((a) => a.laenge / 60)).toEqual([25, 5, 25, 5, 25]);
+  expect(stand.ende).toBe(85 * 60);
+  expect(standVon({ ...los, vergangen: 85 * 60 }, neunzig)).toMatchObject({ um: true, rest: 0 });
+  // 60 Minuten mit 27 und 5 enden mit einer angefangenen Pause von 1 Minute, die wegfällt.
+  expect(standVon(los, { lernzeit: 60, lernblock: 27, pause: 5 }).ende).toBe(59 * 60);
+  // Ticket 731: Ein Rest unter 5 Minuten nach der letzten Pause fällt samt der Pause weg. 45 mit 40 und 4 ergibt 40 statt 40, 4, 1.
+  const kurz = standVon(los, { lernzeit: 45, lernblock: 40, pause: 4 });
+  expect(kurz.abschnitte.map((a) => a.laenge / 60)).toEqual([40]);
+  expect(kurz.ende).toBe(40 * 60);
+  // Ein Rest von genau 5 Minuten bleibt: 50 mit 40 und 5 ergibt 40, 5, 5.
+  expect(standVon(los, { lernzeit: 50, lernblock: 40, pause: 5 }).abschnitte.map((a) => a.laenge / 60)).toEqual([40, 5, 5]);
 });

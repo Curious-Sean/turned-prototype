@@ -2,11 +2,12 @@ import type { Sprache } from "../shared/schemas";
 import { einstellungenAendern } from "./api";
 import { LERNORT_SPEICHER } from "./lernort";
 import { spracheDesBrowsers } from "./sprache";
+import { THEME_SPEICHER } from "./theme";
 
 /** Was Turned im Browser speichert, beginnt mit diesem Wort. */
 const TURNED = "turned";
-/** Davon gehört zu den Inhalten: die Station der Demo und was sich auf gelöschte Sessions und Karten bezieht. Der Rest ist eine Einstellung. */
-const INHALTE = ["turned-demo", LERNORT_SPEICHER, "turned.viewer.zu."];
+/** Davon gehört zu den Inhalten: die Station der Demo und was sich auf gelöschte Sessions, Karten und Käufe bezieht. Der Rest ist eine Einstellung. */
+const INHALTE = ["turned-demo", LERNORT_SPEICHER, "turned.viewer.zu.", THEME_SPEICHER];
 
 /**
  * Ticket 623: Räumt auf, was "Turned zurücksetzen" auf dem Server nicht erreicht: den Speicher des Browsers und mit

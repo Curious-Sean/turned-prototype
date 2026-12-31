@@ -191,25 +191,28 @@ export async function turnyPlantEin(
   );
 }
 
+/** Entfernt zuerst, setzt dann. Pfeile auf sich selbst und doppelte fallen weg. */
+export function pfeileGeaendert(bisher: readonly Pfeil[], setzen: readonly Pfeil[], entfernen: readonly Pfeil[]): Pfeil[] {
+  const pfeile = bisher.filter((p) => !entfernen.some((x) => x.von === p.von && x.nach === p.nach));
+  for (const p of setzen) if (p.von !== p.nach && !pfeile.some((x) => x.von === p.von && x.nach === p.nach)) pfeile.push(p);
+  return pfeile;
+}
+
 /**
  * Ticket 378: Turny setzt und entfernt Pfeile zwischen Lernzielen, beim Planen einer Session und im Planmodus. Gilt im
- * Plan und im Vorschlag wie jede Änderung durch Turny. Die Reihenfolge bleibt.
+ * Plan und im Vorschlag wie jede Änderung durch Turny. Die Reihenfolge bleibt. Aufrufer nehmen `turnySetztPfeile` aus
+ * `pfeile.ts`.
  */
-export async function turnySetztPfeile(
+export async function turnySetztThemenpfeile(
   tx: AppDb,
   personId: string,
   themaId: string,
   setzen: Pfeil[],
-  entfernen: Pfeil[] = [],
+  entfernen: Pfeil[],
 ): Promise<void> {
-  if (setzen.length === 0 && entfernen.length === 0) return;
   await sperren(tx, themaId);
   const { plan, vorschlag } = await zeileLesen(tx, themaId);
-  const neu = (g: Gespeichert): Gespeichert => {
-    const pfeile = g.pfeile.filter((p) => !entfernen.some((x) => x.von === p.von && x.nach === p.nach));
-    for (const p of setzen) if (p.von !== p.nach && !pfeile.some((x) => x.von === p.von && x.nach === p.nach)) pfeile.push(p);
-    return { ...g, pfeile };
-  };
+  const neu = (g: Gespeichert): Gespeichert => ({ ...g, pfeile: pfeileGeaendert(g.pfeile, setzen, entfernen) });
   await zeileSchreiben(tx, personId, themaId, neu(plan), neu(vorschlag));
 }
 

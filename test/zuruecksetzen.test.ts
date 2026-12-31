@@ -19,7 +19,7 @@ const INHALTE = [
   "link", "markierung", "mitschrift", "mitschrift_block", "nacherzaehlung", "nachricht", "nebenfrage", "notiz",
   "notiz_bild", "ordner", "plan_erledigt", "planaenderung", "planung", "planung_thema", "reibung", "schachpartie", "schritt", "schritt_lernziel", "seite",
   "session", "session_dokument", "session_lernziel", "session_mitschrift", "session_notiz", "skizze", "socke", "tagebuch",
-  "termin", "thema", "todo", "ueberspringen", "versuch", "vorbild",
+  "termin", "thema", "theme_kauf", "todo", "ueberspringen", "versuch", "vorbild",
 ];
 const EINSTELLUNGEN = ["anweisung", "uebersicht_vorlage", "eigener_schluessel", "dienstschluessel", "claude_code_zugang", "chatgpt_zugang", "lokaler_zugang"];
 const KONTO = ["einwilligung", "tokenverbrauch"];
@@ -31,7 +31,7 @@ const OHNE_PERSON = ["person", "modellkatalog", "modellwahl", "anbieterschluesse
 const SPALTEN_KONTO = [
   "id", "username", "administrator", "created_at", "updated_at",
 ];
-const SPALTEN_INHALTE = ["strickstuecke"];
+const SPALTEN_INHALTE = ["strickstuecke", "theme"];
 const SPALTEN_EINSTELLUNGEN = [
   "sprache", "hintergrund", "ablenkungs_hinweis", "pomodoro_pause", "pausenton", "countdown", "countdown_sekunden",
   "mitschrift_automatisch", "zwischenfrage", "zwischenfrage_sekunden", "zusammenfassen_ab", "karteikarten_alle_themen", "zahlen_im_zusammenhang",

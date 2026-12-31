@@ -7,7 +7,7 @@ import { claudeCodeZugang as tabelle } from "./db/schema";
 import { SchluesselAbgelehnt, type EigenerZugang } from "./eigener-schluessel";
 import { AnbieterFehler, grundAus } from "./fehlergrund";
 import { sprachmodell } from "./gateway/anbieter";
-import { cliSuchen, type GefundeneCli } from "./gateway/claude-code-cli";
+import { cliSuchen, MINDESTVERSION, type GefundeneCli } from "./gateway/claude-code-cli";
 import type { Modellart } from "./gateway/katalog";
 
 // Claude Code als Modellzugang, Ticket 466, ADR 0012. Turny läuft über das Programm `claude` auf dem Rechner, auf dem
@@ -19,7 +19,7 @@ type Stand = Extract<ModellzugangStand, { modus: "claudeCode" }>;
 export interface ClaudeCodeZugang {
   /** Ticket 618: Holen und Anmelden in der Desktop-App. Sonst null. */
   desktop: ClaudeCodeDesktop | null;
-  /** Die CLI und die Wahl der Person. Sucht die CLI jedes Mal neu. Läuft Turned nicht lokal, beides null. */
+  /** Die CLI und die Wahl der Person. Sucht die CLI jedes Mal neu. Läuft Turned nicht lokal, beides null, ausser die Person hat es noch eingeschaltet. */
   lesen: (personId: string) => Promise<{ cli: ClaudeCodeCli | null; stand: Stand | null }>;
   /** Schickt jedem Modell einen festen Satz und speichert erst dann. Wirft `SchluesselAbgelehnt`, ohne etwas zu ändern. */
   speichern: (personId: string, wahl: ClaudeCodeSpeichern) => Promise<void>;
@@ -32,8 +32,11 @@ export interface ClaudeCodeZugang {
   zugang: (personId: string, art: Modellart) => Promise<EigenerZugang | null>;
 }
 
+const NUR_LOKAL = "Claude Code geht nur, wenn Turned lokal läuft.";
+
 const MELDUNG: Record<ClaudeCodeCli["stand"], (cli: ClaudeCodeCli) => string> = {
   bereit: () => "",
+  nicht_lokal: () => NUR_LOKAL,
   fehlt: () => "Claude Code ist auf dem Rechner, auf dem Turned läuft, nicht installiert.",
   unklar: () => "Claude Code nennt keine Version.",
   zu_alt: ({ version, mindestens }) => `Claude Code ${version ?? ""} ist zu alt, nötig ist ${mindestens}.`,
@@ -71,13 +74,16 @@ export function claudeCodeZugangErstellen({
     desktop,
 
     lesen: async (personId) => {
-      if (!nutzbar) return { cli: null, stand: null };
-      const [gefunden, z] = await Promise.all([programmFinden(), zeile(personId)]);
+      const z = await zeile(personId);
+      const stand: Stand | null = z ? { modus: "claudeCode", gut: z.modellGut, guenstig: z.modellGuenstig } : null;
+      // Ticket 741: Ist es noch eingeschaltet, scheitert jeder Aufruf. Die Person muss das sehen und es ausschalten können.
+      if (!nutzbar) return { cli: stand && { stand: "nicht_lokal", version: null, mindestens: MINDESTVERSION, desktop: null }, stand };
+      const gefunden = await programmFinden();
       const { programm } = gefunden;
       const cli = desktop
         ? { ...gefunden.cli, desktop: { angemeldet: programm !== null && (await desktop.angemeldet(programm)), mb: desktop.mb, vorgang: desktop.vorgang() } }
         : gefunden.cli;
-      return { cli, stand: z ? { modus: "claudeCode", gut: z.modellGut, guenstig: z.modellGuenstig } : null };
+      return { cli, stand };
     },
 
     speichern: async (personId, wahl) => {
@@ -110,7 +116,7 @@ export function claudeCodeZugangErstellen({
       const z = await zeile(personId);
       if (!z) return null;
       const modell = art === "guenstig" ? z.modellGuenstig : z.modellGut;
-      if (!nutzbar) throw new AnbieterFehler("anthropic", modell, undefined, "Claude Code geht nur, wenn Turned lokal läuft.");
+      if (!nutzbar) throw new AnbieterFehler("anthropic", modell, undefined, NUR_LOKAL);
       let programm = bekannt;
       if (programm === null) {
         const gefunden = await programmFinden();

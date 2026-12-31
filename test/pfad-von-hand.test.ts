@@ -102,6 +102,27 @@ describe("Plan der Session von Hand", () => {
     expect(thema.schritte).toMatchObject({ [ziele.l1]: 1, [ziele.l3]: 2, [ziele.l4]: 4, [ziele.l2]: 5, [ziele.l5]: 3 });
   });
 
+  test("ohne Thema folgen die Voraussetzungen aus den Pfeilen der Session (Ticket 737)", async () => {
+    const { umgebung, cookie, id, session, ziele } = await vorbereiten();
+    await umgebung.anfrage(`/api/sessions/${id}`, { methode: "PATCH", cookie, body: { themaId: null, bestaetigt: true } });
+    const pfeile = [{ von: ziele.l3, nach: ziele.l2 }, { von: ziele.l1, nach: ziele.l5 }];
+    expect((await umgebung.anfrage(`/api/sessions/${id}/lernzielplan`, { methode: "PUT", cookie, body: { pfeile } })).status).toBe(200);
+
+    const antwort = await umgebung.anfrage(`/api/sessions/${id}/pfad`, {
+      methode: "PUT",
+      cookie,
+      body: { folge: [ziele.l3, ziele.l5, ziele.l2], stand: session.planStand },
+    });
+    expect(antwort.status, await antwort.clone().text()).toBe(200);
+    const neu = sessionSchema.parse(await antwort.json());
+    expect(neu.plan?.map((p) => [p.lernziele.map((l) => l.kurznummer), p.voraussetzungen])).toEqual([
+      [["L1"], []],
+      [["L3"], []],
+      [["L5"], [1]],
+      [["L2"], [2]],
+    ]);
+  });
+
   test("ein Lernziel kommt heraus, eines aus dem Thema hinzu, die Gruppenzuordnung gilt auch im Thema", async () => {
     const { umgebung, cookie, themaId, id, session, ziele, gruppen } = await vorbereiten();
     const antwort = await umgebung.anfrage(`/api/sessions/${id}/pfad`, {

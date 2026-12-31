@@ -1,6 +1,7 @@
 import type { Dienst } from "../shared/schemas";
 import { coherePruefen } from "./bedeutung";
 import { deepgramPruefen } from "./deepgram";
+import { jinaPruefen } from "./jina";
 import { mistralPruefen } from "./dokumente/mistral-ocr";
 import { suchdienstPruefen } from "./websuche";
 
@@ -9,6 +10,7 @@ const PRUEFUNG: Record<Dienst, (schluessel: string, holen?: typeof fetch) => Pro
   tavily: (schluessel, holen) => suchdienstPruefen("tavily", schluessel, holen),
   mistral: mistralPruefen,
   cohere: coherePruefen,
+  jina: jinaPruefen,
 };
 
 /**

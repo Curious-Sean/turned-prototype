@@ -20,10 +20,15 @@ export const OBSIDIAN_HEX: Record<HervorhebenFarbe, string> = {
   purple: "#7852ee",
 };
 
+/** Textfarbe in der App. Ein Theme (Ticket 748) hellt sie auf oder dunkelt sie ab. */
+export function textfarbe(farbe: HervorhebenFarbe): string {
+  return `var(--textfarbe-${farbe}, ${OBSIDIAN_HEX[farbe]})`;
+}
+
 /** Der blasse Grund beim Hervorheben, in Notizen und hinter Fundstellen. */
 export function hervorhebenGrund(farbe: HervorhebenFarbe): string {
   const [r, g, b] = [1, 3, 5].map((i) => String(parseInt(OBSIDIAN_HEX[farbe].slice(i, i + 2), 16)));
-  return `rgba(${r ?? ""}, ${g ?? ""}, ${b ?? ""}, .28)`;
+  return `rgba(${r ?? ""}, ${g ?? ""}, ${b ?? ""}, var(--marker-kraft, .28))`;
 }
 
 /** Ticket 255: die Farben der Dokumente in der Reihenfolge, in der sie zur Session kamen. Ab dem siebten von vorn. */

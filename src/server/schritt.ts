@@ -5,13 +5,13 @@ import { Hono, type Context } from "hono";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import { mitZitaten } from "../shared/zitat";
-import { lernhandlung, nachricht, nebenfrage, person, schritt, seite, session, skizze, ueberspringen, versuch } from "./db/schema";
+import { nachricht, nebenfrage, person, schritt, seite, session, ueberspringen, versuch } from "./db/schema";
 import { FormFehler, type Auftrag, type Gateway, type VerlaufsEintrag } from "./gateway";
 import { idAusPfad, type Angemeldet, eingabeLesen, idPflicht } from "./http";
-import { eigeneAnweisungen, ORIGINALE, type Anweisungen } from "./anweisungen";
-import { exaktDerSession, lageLesen, rahmenDerSession, type Lage } from "./plan";
+import { ORIGINALE, type Anweisungen } from "./anweisungen";
+import { exaktDerSession, lageLesen, type Lage } from "./plan";
 import { modellFehler } from "./modellfehler";
-import { schrittRegeln, ZEICHNUNG_FORM, type Vorgabe } from "./schrittregeln";
+import { ZEICHNUNG_FORM, type Vorgabe } from "./schrittregeln";
 import { REGELN_FUER_ALLE } from "./turny";
 import { diagrammBitte, diagrammWorueber } from "../shared/diagrammbitte";
 import { SVG_BLOCK, svgBereinigen, svgBloeckeBereinigen } from "../shared/svg-diagramm";
@@ -42,9 +42,9 @@ import {
   versucheIn,
   type NachBewertung,
 } from "./versuch";
-import { kontextAendern, kontextLesen, turnyImKontext, type Gespraechseintrag } from "./gespraechsverlauf";
+import { kontextAendern, kontextLesen } from "./gespraechsverlauf";
 import { dokumenteLesen, type SessionDokument } from "./session-dokumente";
-import { materialNachtragen, seitenFuerLernziele, werkzeugeDerSession } from "./session-material";
+import { seitenFuerLernziele } from "./session-material";
 import { streamSSE } from "hono/streaming";
 import { eingabebilderLesen, skizzenPngs, type Eingabebilder } from "./skizzen";
 import { EINORDNEN_STATUS } from "./dokumente/besitz";
@@ -71,7 +71,8 @@ import {
 } from "./lernhandlung";
 import { z } from "zod";
 import { naechsterZug, zugZumGewaehlten, zusammenhangSitzung, type Zug, type Zuglage } from "./zug";
-import { abfrageVorgabe, lernzieleDesSchritts, lernzieleImLaufendenSchritt, sitzungText, type Lernziel } from "./sitzungstext";
+import { abfrageVorgabe, lernzieleDesSchritts, type Lernziel } from "./sitzungstext";
+import { bilderImEintrag, eintraegeLesen, laufenderSchritt, turnBeginnen, type Eintrag } from "./turn";
 import { DiagrammUnbrauchbar, einEreignis, pausiertAntwort, turnyAntwort, type Anlaeufe, type Folge, type Turnyteil } from "./turny-antwort";
 import { dokumentText, fremdePunktePruefen, quellenPruefen, stelleLesen, type FundstellenEntscheider, type Pruefort, type Pruefseite } from "./quellenpruefung";
 import { modellwissenPruefung } from "./materialtreue";
@@ -80,7 +81,6 @@ import { anstehendesLernziel, gestellteFragen, offeneLernziele, steuern } from "
 import { ANTWORT_SCHON_BEWERTET, planAendern, planAenderungLesen, PLANWUNSCH_FOLGT, planmodusVorgabe, type PlanAnlass } from "./planmodus";
 import { aenderungenIn, aenderungFesthalten, aenderungZuruecknehmen, vorherLesen } from "./planaenderung";
 import { sessionLesen } from "./sessions";
-import { fachzeichenAnleitung } from "./fachzeichen";
 import { exaktWerteFuerPruefung } from "./exakt-werte";
 import { nurZahlenAllein } from "./zahlenpruefung";
 import {
@@ -106,10 +106,8 @@ import {
   sicherheitSchema,
   type Fehler,
   type FrageArt,
-  type Fundstellenpruefung,
   type Grobgruppe,
   VERMUTUNGEN_MINDESTENS,
-  type Arbeitsschritt,
   type Gespraech,
   type Kontext,
   type Materialtreue,
@@ -121,11 +119,9 @@ import {
   type DiagrammEingabe,
   type Machart,
   type DiagrammWahl,
-  type Neben,
   type Nebenfrage,
   type ZwischenfrageRueckblick,
   ergebnisSchema,
-  type Zitat,
   type SessionNachricht,
   type Sicherheit,
   type Sprache,
@@ -477,107 +473,11 @@ async function pruefseitenLesen(tx: AppDb, dokumente: SessionDokument[]): Promis
   );
 }
 
-/** Eine gespeicherte Nachricht der Session, mit Art und Schritt für den Ablauf. */
-interface Eintrag {
-  id: string;
-  nr: number;
-  rolle: VerlaufRolle;
-  text: string;
-  art: FrageArt | null;
-  schrittId: string | null;
-  sicherheit: number | null;
-  zeitpunkt: Date;
-  fundstellen: Fundstellenpruefung[];
-  /** Ticket 77: was Turny tat, während er die Nachricht schrieb. Nur für die Person, nie für das Modell. */
-  arbeitsschritte: Arbeitsschritt[];
-  /** Ticket 24: die Skizze der Person mit ihrem PNG. null: keine. */
-  skizze: { id: string; png: Uint8Array } | null;
-  /** Ticket 278: die weiteren eingefügten Bilder der Nachricht, in ihrer Reihenfolge. */
-  weitere: { id: string; png: Uint8Array }[];
-  /** Ticket 263: Text, den die Person angestrichen hat und mit der Nachricht schickte. */
-  zitate: Zitat[];
-  /** Ticket 554: Die Nachricht gehört zum Nebenkontext. */
-  neben: Neben | null;
-}
-
-async function eintraegeLesen(tx: AppDb, sessionId: string): Promise<Eintrag[]> {
-  const zeilen = await tx
-    .select({
-      id: nachricht.id,
-      nr: nachricht.nr,
-      rolle: nachricht.rolle,
-      text: nachricht.text,
-      art: nachricht.art,
-      schrittId: nachricht.schrittId,
-      sicherheit: nachricht.sicherheit,
-      zeitpunkt: nachricht.zeitpunkt,
-      fundstellen: nachricht.fundstellen,
-      arbeitsschritte: nachricht.arbeitsschritte,
-      zitate: nachricht.zitate,
-      neben: nachricht.neben,
-      skizzeId: skizze.id,
-      skizzePng: skizze.vorschau,
-      abweichung: lernhandlung.abweichung,
-      abweichungStand: lernhandlung.abweichungStand,
-      weitereSkizzen: nachricht.weitereSkizzen,
-    })
-    .from(nachricht)
-    .leftJoin(skizze, eq(skizze.id, nachricht.skizzeId))
-    .leftJoin(lernhandlung, eq(lernhandlung.nachrichtId, nachricht.id))
-    .where(eq(nachricht.sessionId, sessionId))
-    .orderBy(asc(nachricht.nr));
-  const weitere = await skizzenPngs(tx, zeilen.flatMap((z) => z.weitereSkizzen));
-  return zeilen.map(({ skizzeId, skizzePng, weitereSkizzen, abweichung, abweichungStand, ...e }, i) => ({
-    ...e,
-    // Ticket 554: Die Eingabe hinter einer Grobfrage gehört zum Gespräch über die Motivation, ausser das Kreuz verwarf sie.
-    neben: abweichung === "motivational" && abweichungStand !== "verworfen" && abweichungStand !== "antwort" ? ("abweichung" as const) : e.neben,
-    // Ticket 297: Die Eingabe hinter einer mit dem Kreuz geschlossenen Grobfrage trägt die Art der Frage, die damals
-    // offen war, nach derselben Regel wie `offeneFrage`.
-    art:
-      abweichungStand === "antwort" && e.art === null
-        ? (zeilen.slice(0, i).findLast((z) => z.schrittId === e.schrittId && z.rolle === "turny")?.art ?? "einschaetzung")
-        : e.art,
-    skizze: skizzeId === null || skizzePng === null ? null : { id: skizzeId, png: skizzePng },
-    weitere: weitereSkizzen.flatMap((id) => weitere.filter((w) => w.id === id)),
-  }));
-}
-
 /** Ticket 297: die Bilder einer schon gespeicherten Nachricht, in der Form von `eingabebilderLesen`. */
 async function bilderDerNachricht(tx: AppDb, skizzeId: string | null, weitereIds: string[]): Promise<Eingabebilder> {
   const alle = await skizzenPngs(tx, skizzeId === null ? [] : [skizzeId, ...weitereIds]);
   const erste = alle.find((b) => b.id === skizzeId) ?? null;
   return { erste, weitere: alle.filter((b) => b !== erste) };
-}
-
-/**
- * Der Verlauf für das Modell. Eine Skizze steht als Bild in der Nachricht der Person, mit der sie kam (Ticket 24).
- * Ticket 263: Ihre Zitate stehen vor ihrem Text, jedes mit seiner Quelle.
- */
-function alsVerlauf(eintraege: Eintrag[]): Gespraechseintrag[] {
-  return eintraege.map(({ id, nr, rolle, text: roh, skizze: s, weitere, zitate }) => {
-    const text = mitZitaten(roh, zitate);
-    const bilder = [...(s ? [s] : []), ...weitere].map(({ png }) => ({ png }));
-    return { id, nr, eintrag: { rolle, text, ...bilderImEintrag(bilder) } };
-  });
-}
-
-/**
- * Ticket 554: der Hauptkontext, den Turny beim Lernen liest: das Gespräch ohne den Nebenkontext. Kehrt Turny aus dem
- * Gespräch über die Motivation zur offenen Frage zurück oder ersetzt sie, gehört nur diese Frage dazu.
- */
-function hauptkontext(eintraege: Eintrag[]): Eintrag[] {
-  return eintraege.flatMap((e) => {
-    if (e.neben === null) return [e];
-    if (e.rolle !== "turny" || e.schrittId === null) return [];
-    const start = /<(?:fragedaten|frage)>/.exec(e.text)?.index;
-    return start === undefined ? [] : [{ ...e, text: e.text.slice(start) }];
-  });
-}
-
-/** Die Bilder einer Nachricht der Person, wie das Gateway sie erwartet: das erste als `bild`, die übrigen dahinter. */
-function bilderImEintrag(bilder: { png: Uint8Array }[]): Pick<VerlaufsEintrag, "bild" | "weitereBilder"> {
-  const [erstes, ...weitere] = bilder;
-  return { ...(erstes ? { bild: erstes } : {}), ...(weitere.length > 0 ? { weitereBilder: weitere } : {}) };
 }
 
 /** Was eine Person in der Session sieht: ihre Nachrichten und Turnys. Das Material sieht sie im Viewer. */
@@ -601,18 +501,6 @@ function sichtbar(e: Eintrag): SessionNachricht | null {
     ...(rolle.data === "turny" && merkenLesen(e.text).length > 0 ? { merken: merkenLesen(e.text) } : {}),
     ...(e.neben ? { neben: e.neben } : {}),
   };
-}
-
-/** Der laufende Schritt mit seiner ID und Einschätzung. null ohne Plan oder wenn kein Schritt läuft. */
-async function laufenderSchritt(tx: AppDb, lage: Lage) {
-  const plan = lage.session.plan?.find((s) => s.status === "laeuft");
-  if (!plan) return null;
-  const [zeile] = await tx
-    .select({ id: schritt.id, einschaetzung: schritt.einschaetzung })
-    .from(schritt)
-    .where(and(eq(schritt.sessionId, lage.session.id), eq(schritt.nr, plan.nr)))
-    .for("update");
-  return zeile ? { ...zeile, plan } : null;
 }
 
 /** Ticket 299: die Einschätzung jedes Schritts nach Nummer, null ohne. */
@@ -690,6 +578,14 @@ function ohneFrageTag(text: string): string {
 function ohneFrage(text: string): string {
   const start = text.indexOf("<frage>");
   return sichtbarerText(start < 0 ? text : text.slice(0, start)).trim();
+}
+
+/**
+ * Ticket 728: die Nachfrage bei Stille als reiner Fliesstext. Manche Modelle schreiben den Satz in einen erfundenen Tag wie
+ * <antwort>. Der Inhalt bleibt, die Tags fallen weg. Ein "<" vor einem Leerzeichen, etwa in "a < b", ist kein Tag.
+ */
+function nachfrageText(text: string): string {
+  return ohneFrage(text).replace(/<\/?[a-z_][\w-]*(\s[^<>]*)?\/?>/gi, "").trim();
 }
 
 /** Die Zeile in <sitzung> für den zweiten Anlauf, wenn der Schleife der Hinweis-Tag fehlte. */
@@ -888,31 +784,6 @@ async function schrittWechseln(tx: AppDb, sessionId: string, schrittId: string, 
 /** Die Wege, auf denen ein Turn im Schritt bleibt (lernhandlung.ts, `wegDerEingabe`). */
 type WegImSchritt = "antwort" | "grobfrage" | "pause" | NebenDerFrage;
 
-/**
- * Der Auftrag an Turny im Gespräch einer Session: Regeln und Rahmen stehen hier einmal. Jeder Weg gibt nur mit, was bei
- * ihm wechselt, und seine Werkzeuge. Turny liest den Hauptkontext. Mit `neben` liest er dahinter das Gespräch über den
- * Plan oder über die Motivation, in dem der Turn steht (Ticket 554). So bleibt der Anfang der Anfrage überall gleich.
- */
-function auftragImSchritt(
-  db: Datenbank,
-  tx: AppDb,
-  lage: Lage,
-  ort: { personId: string; sessionId: string },
-  eintraege: Eintrag[],
-  teil: Omit<Parameters<typeof turnyImKontext>[4], "personId" | "sessionId" | "zweck" | "regeln" | "rahmen"> & { regeln?: string },
-  { zusatz = [], neben = null }: { zusatz?: VerlaufsEintrag[]; neben?: Neben | null } = {},
-): Promise<Auftrag> {
-  const nebenkontext = neben ? alsVerlauf(eintraege.filter((e) => e.neben === neben)).map((e) => e.eintrag) : [];
-  return turnyImKontext(
-    db,
-    tx,
-    lage,
-    alsVerlauf(hauptkontext(eintraege)),
-    { ...ort, zweck: "gespraech", regeln: `${REGELN_FUER_ALLE}\n\n${schrittRegeln(lage.zahlenImZusammenhang, lage.anweisungen)}`, rahmen: rahmenDerSession(lage) + fachzeichenAnleitung(lage.thema) + eigeneAnweisungen(lage.anweisungen), ...teil },
-    [...nebenkontext, ...zusatz],
-  );
-}
-
 export function schrittRouten({
   db,
   gateway,
@@ -1044,13 +915,11 @@ export function schrittRouten({
         await grobfrageZurueck(tx, sessionId, nachrichtId.data);
         return "schon_beantwortet" as const;
       }
-      const auftrag: Auftrag = await auftragImSchritt(db, tx, lage, { personId, sessionId }, await eintraegeLesen(tx, sessionId), {
+      // Das Material trug schon der Turn nach, der die Grobfrage zeigte.
+      const turn = await turnBeginnen({ db, tx, bedeutung }, lage, { personId, sessionId }, aktuell, { nachtragen: false });
+      const auftrag: Auftrag = await turn.auftrag({
         wechselnd: {
-          sitzung: sitzungText(
-            lage,
-            aktuell.plan,
-            lernzieleImLaufendenSchritt(lage, aktuell.plan, await versucheIn(tx, sessionId)),
-            aktuell.einschaetzung,
+          sitzung: await turn.sitzung(
             { art: "abweichung_feinfrage", zeile: `Vorgabe: Feinfrage nach einer Abweichung. Gruppe „${GRUPPE_NAME[gruppe]}“.` },
             [],
           ),
@@ -1216,18 +1085,17 @@ export function schrittRouten({
     const aktuell = lage && (await laufenderSchritt(tx, lage));
     if (!lage || !aktuell || lage.session.status !== "laeuft" || lage.abschliessenAm !== null) return null;
     if (!(await eingabebilderLesen(tx, eingabe.skizzeId, eingabe.weitereSkizzen))) return "ungueltige_eingabe";
-    await materialNachtragen(tx, { personId, sessionId });
+    const turn = await turnBeginnen({ db, tx, bedeutung }, lage, { personId, sessionId }, aktuell);
     const [eigene] = await tx
       .insert(nachricht)
       .values({ personId, sessionId, schrittId: null, rolle: "person", text: eingabe.text, art: null, zitate: eingabe.zitate, skizzeId: eingabe.skizzeId, weitereSkizzen: eingabe.weitereSkizzen, neben: "plan" })
       .returning({ id: nachricht.id });
     // Ticket 121: Ein Wunsch zum Plan aus dem Hauptchat ist eingeordnet, die Lernhandlung wird gemessen.
     if (eigene && eingeordnet) await einordnungFesthalten(tx, { personId, sessionId, nachrichtId: eigene.id, versuchId: null, einordnung: eingeordnet });
-    const dokumente = await dokumenteLesen(tx, sessionId);
     const lernziele = lage.lernziele.filter((l) => !l.ausKontextEntfernt);
-    const auftrag = await auftragImSchritt(db, tx, lage, { personId, sessionId }, await eintraegeLesen(tx, sessionId), {
-      wechselnd: { sitzung: sitzungText(lage, aktuell.plan, lernziele, aktuell.einschaetzung, { art: anlass, zeile: [planmodusVorgabe(lage, anlass), ...(nachAntwort ? [ANTWORT_SCHON_BEWERTET] : [])].join("\n") }, []) },
-      ...(await werkzeugeDerSession(db, tx, { personId, sessionId, schrittId: aktuell.id }, dokumente, bedeutung)),
+    const auftrag = await turn.auftrag({
+      wechselnd: { sitzung: await turn.sitzung({ art: anlass, zeile: [planmodusVorgabe(lage, anlass), ...(nachAntwort ? [ANTWORT_SCHON_BEWERTET] : [])].join("\n") }, [], lernziele) },
+      mitWerkzeugen: true,
     }, { neben: "plan" });
     return { anlass, auftrag, lage };
   };
@@ -1331,16 +1199,15 @@ export function schrittRouten({
       const aktuell = lage && (await laufenderSchritt(tx, lage));
       if (!lage || !aktuell) return null;
       if (!(await eingabebilderLesen(tx, eingabe.skizzeId, eingabe.weitereSkizzen))) return null;
-      await materialNachtragen(tx, { personId, sessionId });
+      const turn = await turnBeginnen({ db, tx, bedeutung }, lage, { personId, sessionId }, aktuell);
       // Ticket 120: Die Bitte um ein Diagramm steht im Gespräch wie im Mockup, "Visualisiere als Ablauf: …".
       const d = eingabe.diagramm;
       const personText = d ? diagrammBitte(uebersetzer(lage.sprache), d, aktuell.plan.name) : eingabe.text;
       await tx.insert(nachricht).values({ personId, sessionId, schrittId: null, rolle: "person", text: personText, art: null, zitate: eingabe.zitate, skizzeId: eingabe.skizzeId, weitereSkizzen: eingabe.weitereSkizzen });
-      const dokumente = await dokumenteLesen(tx, sessionId);
       const vorgabe = d ? diagrammVorgabe(d, diagrammWorueber(uebersetzer("de"), d, aktuell.plan.name), true) : FREI_VORGABE;
-      const auftrag: Auftrag = await auftragImSchritt(db, tx, lage, { personId, sessionId }, await eintraegeLesen(tx, sessionId), {
-        wechselnd: { sitzung: sitzungText(lage, aktuell.plan, [], aktuell.einschaetzung, vorgabe, []) },
-        ...(await werkzeugeDerSession(db, tx, { personId, sessionId, schrittId: aktuell.id }, dokumente, bedeutung)),
+      const auftrag: Auftrag = await turn.auftrag({
+        wechselnd: { sitzung: await turn.sitzung(vorgabe, [], []) },
+        mitWerkzeugen: true,
         ...(d ? zumZeichnen(d.art, d.machart) : {}),
       });
       return { auftrag, materialtreue: lage.session.materialtreue };
@@ -1429,7 +1296,7 @@ export function schrittRouten({
       if (vermutung !== null && (abw.stand !== "feinfrage" || vermutungenLesen(abw.feinfrage)[vermutung] !== text)) return null;
       if (weiterLernen && abw.stand !== "gespraech") return null;
       if (!(await eingabebilderLesen(tx, eingabe.skizzeId, eingabe.weitereSkizzen))) return null;
-      await materialNachtragen(tx, { personId, sessionId });
+      const turn = await turnBeginnen({ db, tx, bedeutung }, lage, { personId, sessionId }, aktuell);
       if (abw.stand === "feinfrage") {
         // Erst mit der Antwort wird die Feinfrage eine Nachricht des Gesprächs, "Zurück" gibt es ab jetzt nicht mehr.
         await tx.insert(nachricht).values({ personId, sessionId, schrittId: null, rolle: "turny", text: abw.feinfrage, art: null, neben: "abweichung" });
@@ -1439,23 +1306,19 @@ export function schrittRouten({
       const eintraege = await eintraegeLesen(tx, sessionId);
       const offen = offeneFrage(eintraege, aktuell.id, EINSCHAETZUNG[lage.sprache](aktuell.plan.name));
       const versuche = await versucheIn(tx, sessionId);
-      const dokumente = await dokumenteLesen(tx, sessionId);
+      const { dokumente } = turn;
       const { ersatz, grundlage } = await ersatzLesen(tx, lage, aktuell.id, offen.art, dokumente);
       const klick = vermutung !== null ? "vermutung" : weiterLernen ? "weiter_lernen" : null;
       const befinden = await befindenText(tx, sessionId);
-      const auftrag: Auftrag = await auftragImSchritt(db, tx, lage, { personId, sessionId }, eintraege, {
+      const auftrag: Auftrag = await turn.auftrag({
         wechselnd: {
-          sitzung: sitzungText(
-            lage,
-            aktuell.plan,
-            lernzieleImLaufendenSchritt(lage, aktuell.plan, versuche),
-            aktuell.einschaetzung,
+          sitzung: await turn.sitzung(
             abweichungVorgabe(abw.gruppe, klick, offeneLernziele(lernzieleDesSchritts(lage, aktuell.plan), versuche)),
             [...(await guttunZeilen(tx, personId, abw.gruppe)), `Offene Frage: ${offen.text}`, ERSATZ_ZEILE(ersatz)],
           ),
           ...(befinden ? { messwerte: befinden } : {}),
         },
-        ...(await werkzeugeDerSession(db, tx, { personId, sessionId, schrittId: aktuell.id }, dokumente, bedeutung)),
+        mitWerkzeugen: true,
       }, { neben: "abweichung" });
       return { auftrag, offen, ersatz, grundlage, schrittId: aktuell.id, dokumente, ort: { personId, themaId: lage.thema?.id ?? null, sessionId } };
     });
@@ -1651,17 +1514,14 @@ export function schrittRouten({
       return n.id;
     };
 
-    const dokumente = await dokumenteLesen(tx, sessionId);
+    // Ticket 174: Das Material trägt `turnBeginnen` nach, auch was seither über "Dokument hinzufügen" dazukam.
+    const turn = await turnBeginnen({ db, tx, bedeutung }, lage, { personId, sessionId }, aktuell);
+    const { dokumente } = turn;
     let eintraege = await eintraegeLesen(tx, sessionId);
     const offen = offeneFrage(eintraege, aktuell.id, EINSCHAETZUNG[lage.sprache](aktuell.plan.name));
     if (!eintraege.some((e) => e.schrittId === aktuell.id)) {
-      // Erster Turn im Schritt: Material und Einschätzung kommen in den Verlauf, damit der nächste Turn mit demselben
-      // Anfang beginnt. Das Material bleibt für alle Schritte im Verlauf (session-material.ts).
-      await materialNachtragen(tx, { personId, sessionId });
+      // Erster Turn im Schritt: Die Einschätzung kommt in den Verlauf, damit der nächste Turn mit demselben Anfang beginnt.
       await neu("turny", `<frage>${offen.text}</frage>`, "einschaetzung");
-    } else {
-      // Ticket 174: was seither über "Dokument hinzufügen" dazukam.
-      await materialNachtragen(tx, { personId, sessionId });
     }
     if (einordnung && weg !== "antwort") {
       // Die Eingabe beantwortet die offene Frage nicht (Ticket 19). Sie bleibt ohne Art, Versuch und Bewertung, und die
@@ -1682,13 +1542,9 @@ export function schrittRouten({
       const chatMachart = d?.machart ?? (eingabe.machart === "hochwertig" ? "hochwertig" : "schnell");
       // Ticket 612: Will die Person es leichter oder ist sie müde, darf Turny die offene Frage durch eine leichtere ersetzen.
       const leichter = weg === "sonstiges" ? await ersatzLesen(tx, lage, aktuell.id, offen.art, dokumente) : null;
-      const nebenbei: Auftrag = await auftragImSchritt(db, tx, lage, { personId, sessionId }, await eintraegeLesen(tx, sessionId), {
+      const nebenbei: Auftrag = await turn.auftrag({
         wechselnd: {
-          sitzung: sitzungText(
-            lage,
-            aktuell.plan,
-            lernzieleImLaufendenSchritt(lage, aktuell.plan, await versucheIn(tx, sessionId)),
-            aktuell.einschaetzung,
+          sitzung: await turn.sitzung(
             d
               ? diagrammVorgabe(d, diagrammWorueber(uebersetzer("de"), d, aktuell.plan.name))
               : weg === "visualisierung"
@@ -1698,7 +1554,7 @@ export function schrittRouten({
           ),
         },
         // Bei grossem Material holt Turny die Seiten für die Bewertungspunkte der leichteren Frage selbst.
-        ...(leichter ? await werkzeugeDerSession(db, tx, { personId, sessionId, schrittId: aktuell.id }, dokumente, bedeutung) : {}),
+        mitWerkzeugen: leichter !== null,
         ...(weg === "visualisierung" ? zumZeichnen(d?.art ?? einordnung.diagrammArt ?? "automatisch", chatMachart) : {}),
       });
       return {
@@ -1760,12 +1616,12 @@ export function schrittRouten({
     const zug = naechsterZug(zuglage);
     // Ticket 26: die Antwort auf die Energiefrage als Hintergrundzeile.
     const befindenZeile = await befindenText(tx, sessionId);
-    const auftrag: Auftrag = await auftragImSchritt(db, tx, lage, { personId, sessionId }, eintraege, {
+    const auftrag: Auftrag = await turn.auftrag({
       wechselnd: {
         sitzung: zug.sitzung,
         messwerte: [grund ? ueberspringMesswerte(grund) : messwerteText(sicherheit), befindenZeile, einordnung?.dazu?.includes("plan") ? PLANWUNSCH_FOLGT : ""].filter(Boolean).join("\n"),
       },
-      ...(await werkzeugeDerSession(db, tx, { personId, sessionId, schrittId: aktuell.id }, dokumente, bedeutung)),
+      mitWerkzeugen: true,
     });
     const ort = { personId, themaId: lage.thema?.id ?? null, sessionId };
     return {
@@ -2163,17 +2019,12 @@ export function schrittRouten({
       if (!lage) return "nicht_gefunden" as const;
       const aktuell = await laufenderSchritt(tx, lage);
       if (!aktuell) return "ungueltige_eingabe" as const;
-      await materialNachtragen(tx, { personId, sessionId });
+      const turn = await turnBeginnen({ db, tx, bedeutung }, lage, { personId, sessionId }, aktuell);
       const vorgabe = zeichnungVorgabe(eingabe, diagrammWorueber(uebersetzer("de"), eingabe, aktuell.plan.name));
-      const lernziele = lage.session.planAn ? lernzieleImLaufendenSchritt(lage, aktuell.plan, await versucheIn(tx, sessionId)) : [];
+      const lernziele = lage.session.planAn ? undefined : [];
       const zusatz: VerlaufsEintrag[] = [{ rolle: "person", text: diagrammBitte(uebersetzer(lage.sprache), eingabe, aktuell.plan.name) }];
-      return auftragImSchritt(
-        db,
-        tx,
-        lage,
-        { personId, sessionId },
-        await eintraegeLesen(tx, sessionId),
-        { regeln: REGELN_FUER_ALLE, form: ZEICHNUNG_FORM, wechselnd: { sitzung: sitzungText(lage, aktuell.plan, lernziele, aktuell.einschaetzung, vorgabe, []) } },
+      return turn.auftrag(
+        { regeln: REGELN_FUER_ALLE, form: ZEICHNUNG_FORM, wechselnd: { sitzung: await turn.sitzung(vorgabe, [], lernziele) } },
         { zusatz },
       );
     });
@@ -2225,7 +2076,7 @@ export function schrittRouten({
         neben = { id: n.id, frage: text, rueckfrage: null, gedanke: null, antwort: null, zitate, skizzeId, weitereSkizzen };
       }
       const schritt = neben.gedanke === null && !bitte ? ("rueckfrage" as const) : ("antwort" as const);
-      await materialNachtragen(tx, { personId, sessionId });
+      const turn = await turnBeginnen({ db, tx, bedeutung }, lage, { personId, sessionId }, aktuell);
       // Ticket 263: Turny liest die Zitate vor dem Text, mit dem sie kamen.
       // Ticket 264: Ihr Bild steht wie eine Skizze in derselben Nachricht.
       // Ticket 278: ebenso jedes weitere Bild.
@@ -2240,13 +2091,9 @@ export function schrittRouten({
           { rolle: "person", text: mitZitaten(neben.gedanke, neben.gedankeZitate ?? []), ...(await bilderVon(neben.gedankeSkizzeId, neben.gedankeWeitereSkizzen)) },
         );
       }
-      const auftrag: Auftrag = await auftragImSchritt(db, tx, lage, { personId, sessionId }, await eintraegeLesen(tx, sessionId), {
+      const auftrag: Auftrag = await turn.auftrag({
         wechselnd: {
-          sitzung: sitzungText(
-            lage,
-            aktuell.plan,
-            lernzieleImLaufendenSchritt(lage, aktuell.plan, await versucheIn(tx, sessionId)),
-            aktuell.einschaetzung,
+          sitzung: await turn.sitzung(
             bitte ? diagrammVorgabe(bitte, diagrammWorueber(uebersetzer("de"), bitte, aktuell.plan.name)) : NEBENFRAGE_VORGABE[schritt],
             [],
           ),
@@ -2316,14 +2163,10 @@ export function schrittRouten({
       const aktuell = s.status === "laeuft" && !s.planmodus && lage.abschliessenAm === null ? await laufenderSchritt(tx, lage) : null;
       if (!aktuell) return { fehler: 409 as const };
       const offen = offeneFrage(await eintraegeLesen(tx, sessionId), aktuell.id, EINSCHAETZUNG[lage.sprache](aktuell.plan.name));
-      await materialNachtragen(tx, { personId, sessionId });
-      const auftrag: Auftrag = await auftragImSchritt(db, tx, lage, { personId, sessionId }, await eintraegeLesen(tx, sessionId), {
+      const turn = await turnBeginnen({ db, tx, bedeutung }, lage, { personId, sessionId }, aktuell);
+      const auftrag: Auftrag = await turn.auftrag({
         wechselnd: {
-          sitzung: sitzungText(
-            lage,
-            aktuell.plan,
-            lernzieleImLaufendenSchritt(lage, aktuell.plan, await versucheIn(tx, sessionId)),
-            aktuell.einschaetzung,
+          sitzung: await turn.sitzung(
             NACHFRAGE_VORGABE,
             [],
           ),
@@ -2339,10 +2182,10 @@ export function schrittRouten({
     const { auftrag, offen, schrittId } = vorbereitet;
 
     return turnyAntwort(c, gateway, {
-      sichtbar: ohneFrage,
+      sichtbar: nachfrageText,
       fehlerText: "Turny konnte nicht nachfragen",
       arbeit: async ({ anlauf }) => {
-        const wortlaut = ohneFrage(await anlauf(auftrag));
+        const wortlaut = nachfrageText(await anlauf(auftrag));
         const text = `${wortlaut}\n<frage>${offen.text}</frage>`;
         return alsPerson(db, personId, (tx) => turnySpeichern(tx, { personId, sessionId, schrittId, text, art: offen.art }));
       },
@@ -2368,13 +2211,13 @@ export function schrittRouten({
       const aktuell = await laufenderSchritt(tx, lage);
       const eintraege = await eintraegeLesen(tx, sessionId);
       if (!aktuell || !zusammenhangFaellig(lage, eintraege, (await versucheIn(tx, sessionId)).length)) return { ohneFrage: true as const };
-      await materialNachtragen(tx, { personId, sessionId });
-      const dokumente = await dokumenteLesen(tx, sessionId);
+      const turn = await turnBeginnen({ db, tx, bedeutung }, lage, { personId, sessionId }, aktuell);
+      const { dokumente } = turn;
       // Ticket 400: Die Seiten der Lernziele stehen vor der Frage im Verlauf, Turny braucht dafür kein Werkzeug.
       const seitenJeLernziel = await seitenFuerLernziele(tx, { personId, sessionId, schrittId: aktuell.id }, dokumente, lernzieleDesPlans(lage), bedeutung);
-      const auftrag: Auftrag = await auftragImSchritt(db, tx, lage, { personId, sessionId }, await eintraegeLesen(tx, sessionId), {
+      const auftrag: Auftrag = await turn.auftrag({
         wechselnd: { sitzung: zusammenhangSitzung(lage, aktuell.plan, festeFrage, seitenJeLernziel) },
-        ...(await werkzeugeDerSession(db, tx, { personId, sessionId, schrittId: aktuell.id }, dokumente, bedeutung)),
+        mitWerkzeugen: true,
       });
       const seiten = await pruefseitenLesen(tx, dokumente);
       return {
@@ -2446,11 +2289,11 @@ export function schrittRouten({
         wahl,
       );
       if (!sprung) return { fehler: "bereits_erledigt" as const };
-      await materialNachtragen(tx, { personId, sessionId });
-      const dokumente = await dokumenteLesen(tx, sessionId);
-      const auftrag: Auftrag = await auftragImSchritt(db, tx, lage, { personId, sessionId }, await eintraegeLesen(tx, sessionId), {
+      const turn = await turnBeginnen({ db, tx, bedeutung }, lage, { personId, sessionId }, aktuell);
+      const { dokumente } = turn;
+      const auftrag: Auftrag = await turn.auftrag({
         wechselnd: { sitzung: sprung.sitzung },
-        ...(await werkzeugeDerSession(db, tx, { personId, sessionId, schrittId: aktuell.id }, dokumente, bedeutung)),
+        mitWerkzeugen: true,
       });
       return { auftrag, sprung, lage, dokumente, seiten: await pruefseitenLesen(tx, dokumente) };
     });
@@ -2535,13 +2378,13 @@ export function schrittRouten({
         await tx.update(schritt).set({ status: offen ? "ausgelassen" : "erledigt" }).where(eq(schritt.id, aktuell.id));
         return { ohneFrage: true as const };
       }
-      const dokumente = await dokumenteLesen(tx, sessionId);
-      await materialNachtragen(tx, { personId, sessionId });
-      const auftrag: Auftrag = await auftragImSchritt(db, tx, lage, { personId, sessionId }, await eintraegeLesen(tx, sessionId), {
+      const turn = await turnBeginnen({ db, tx, bedeutung }, lage, { personId, sessionId }, aktuell);
+      const { dokumente } = turn;
+      const auftrag: Auftrag = await turn.auftrag({
         wechselnd: {
-          sitzung: sitzungText(lage, aktuell.plan, lernzieleDesPlans(lage), aktuell.einschaetzung, { art: "abschlussfrage", zeile: "Vorgabe: Abschlussfrage." }, steuerung.zeilen),
+          sitzung: await turn.sitzung({ art: "abschlussfrage", zeile: "Vorgabe: Abschlussfrage." }, steuerung.zeilen, lernzieleDesPlans(lage)),
         },
-        ...(await werkzeugeDerSession(db, tx, { personId, sessionId, schrittId: aktuell.id }, dokumente, bedeutung)),
+        mitWerkzeugen: true,
       });
       const seiten = await pruefseitenLesen(tx, dokumente);
       return {
@@ -2616,11 +2459,13 @@ export function vorschreiberErstellen({
       if (!dran) return null;
       const { lage, lernziel, davor } = dran;
       const plan = lage.session.plan?.find((p) => p.nr === dran.schritt.nr) ?? null;
-      const dokumente = await dokumenteLesen(tx, sessionId);
+      // Ohne die Sperre auf dem laufenden Schritt trüge ein gleichzeitiger Turn das Material doppelt nach.
+      const turn = await turnBeginnen({ db, tx, bedeutung }, lage, { personId, sessionId }, { ...dran.schritt, plan }, { nachtragen: false });
+      const { dokumente } = turn;
       const zeile = abfrageVorgabe({ kurznummer: lernziel.kurznummer, wortlaut: lernziel.wortlaut, davor }, "Abfrage als Zwischenfrage");
-      const auftrag: Auftrag = await auftragImSchritt(db, tx, lage, { personId, sessionId }, await eintraegeLesen(tx, sessionId), {
-        wechselnd: { sitzung: sitzungText(lage, plan, [lernziel], dran.schritt.einschaetzung, { art: "abfrage_zwischenfrage", zeile }, []) },
-        ...(await werkzeugeDerSession(db, tx, { personId, sessionId, schrittId: dran.schritt.id }, dokumente, bedeutung)),
+      const auftrag: Auftrag = await turn.auftrag({
+        wechselnd: { sitzung: await turn.sitzung({ art: "abfrage_zwischenfrage", zeile }, [], [lernziel]) },
+        mitWerkzeugen: true,
       });
       const grundlage: Pruefgrundlage = { ...pruefgrundlage(lage, await pruefseitenLesen(tx, dokumente)), verlangt: [], anstehend: lernziel.kurznummer };
       return { auftrag, grundlage, lernziel, dokumente, schrittId: dran.schritt.id, themaId: lage.thema?.id ?? null };

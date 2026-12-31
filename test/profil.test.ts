@@ -202,6 +202,31 @@ describe("Turny strickt, Ticket 227", () => {
   });
 });
 
+describe("Turnys Laden, Ticket 748", () => {
+  test("ein Kauf kostet seinen Preis, schaltet das Theme ein, und nur Gekauftes lässt sich einschalten", async () => {
+    const cookie = await personAnmelden(u, "laden");
+    const kaufen = (theme: string) => u.anfrage("/api/laden/kauf", { cookie, body: { theme } });
+    const einschalten = (theme: string) => u.anfrage("/api/laden/theme", { cookie, body: { theme } });
+    const theme = async () => ((await (await u.anfrage("/api/ich", { cookie })).json()) as { theme: string }).theme;
+    for (let i = 0; i < 7; i++) await u.anfrage("/api/strickstueck", { cookie, methode: "POST" });
+
+    expect((await kaufen("salbei")).status).toBe(409);
+    expect((await einschalten("nacht")).status).toBe(409);
+    expect(await theme()).toBe("turned");
+
+    // Zwei Käufe zugleich zahlen nicht mit denselben Socken.
+    const zugleich = await Promise.all([kaufen("nacht"), kaufen("nacht")]);
+    expect(zugleich.map((a) => a.status).sort()).toEqual([200, 409]);
+    expect(await theme()).toBe("nacht");
+    expect(await profil(cookie)).toMatchObject({ strickstuecke: 7, sockenImBesitz: 2, themes: ["nacht"] });
+
+    expect((await einschalten("turned")).status).toBe(200);
+    expect(await theme()).toBe("turned");
+    expect((await einschalten("nacht")).status).toBe(200);
+    expect(await profil(cookie)).toMatchObject({ sockenImBesitz: 2 });
+  });
+});
+
 describe("Glücksrad, Ticket 385", () => {
   test("ein Dreh kostet eine Socke im Besitz, die Heatmap zählt weiter alle gestrickten", async () => {
     const cookie = await personAnmelden(u, "rad");

@@ -19,6 +19,8 @@ import { entscheiderMitLehrmodell } from "./entscheider";
 import { dienstschluesselErstellen } from "./dienstschluessel";
 import { deepgramErstellen } from "./deepgram";
 import { websucheErstellen } from "./websuche";
+import { jinaLeser } from "./jina";
+import { OhneGeheimnis } from "./eigener-schluessel";
 import { schluesselPruefen } from "./schluesselpruefung";
 import { mistralEingeschaltet, mistralLeserErstellen } from "./dokumente/mistral-ocr";
 import { meldungAnhaengeAufraeumen } from "./meldungen";
@@ -47,8 +49,8 @@ if (k.SCHLUESSEL_GEHEIMNIS) {
 }
 const verbindungen = await rollenFreischalten(k.DATABASE_URL, k.BETTER_AUTH_SECRET);
 const db = datenbankVerbinden(verbindungen.app);
-// Modellkatalog von models.dev, beim Start und danach einmal am Tag (Ticket 56). Ohne Netz gilt die letzte Fassung.
-const katalog = await katalogStarten({ db });
+// Modellkatalog von models.dev, beim Start im Hintergrund und danach einmal am Tag (Tickets 56 und 743). Bis er da ist, gilt die letzte Fassung.
+const { katalog } = await katalogStarten({ db });
 const { pool: personen } = poolOeffnen(verbindungen.auth);
 const protokoll = verbrauchInDatenbank(db);
 const kostenlimit = kostenlimitAusDatenbank(db, { zeitzone: k.KOSTENLIMIT_ZEITZONE });
@@ -76,7 +78,7 @@ const chatgpt = chatgptZugangErstellen({ db, geheimnis: k.BETTER_AUTH_SECRET, ru
 const lokal = lokalerZugangErstellen({ db, geheimnis: k.BETTER_AUTH_SECRET, nutzbar: laeuftLokal });
 // Beide Gateways lesen vor jedem Aufruf die Verbindung der Person, so gilt eine neue ohne Neustart.
 const gateway = gatewayMitWahl({
-  zugang: zugangNachModus(eigenerSchluessel, "gut", claudeCode, chatgpt, lokal),
+  zugang: zugangNachModus(eigenerSchluessel, "gut", { claudeCode, chatgpt, lokal }),
   katalog,
   protokoll,
   kostenlimit,
@@ -84,7 +86,7 @@ const gateway = gatewayMitWahl({
 // Bildbeschreibungen beim Upload und Kurzbeschreibungen schreibt das günstige Modell (Tickets 08, 11 und 48). Es zählt
 // ins selbe Wochenlimit.
 const guenstigesGateway = gatewayMitWahl({
-  zugang: zugangNachModus(eigenerSchluessel, "guenstig", claudeCode, chatgpt, lokal),
+  zugang: zugangNachModus(eigenerSchluessel, "guenstig", { claudeCode, chatgpt, lokal }),
   katalog,
   protokoll,
   kostenlimit,
@@ -126,6 +128,14 @@ const websuche = websucheErstellen({
   protokoll,
   kostenlimit,
 });
+// Ticket 724: Jina Reader liest Seiten, die Turned sonst nicht lesen kann, nur mit dem Schlüssel der Person.
+const jina = async (personId: string) => {
+  const schluessel = await dienstschluessel.schluessel(personId, "jina").catch((fehler: unknown) => {
+    if (fehler instanceof OhneGeheimnis) return null;
+    throw fehler;
+  });
+  return schluessel === null ? null : jinaLeser(schluessel);
+};
 // Ticket 203: Das Mikrofon schreibt über Deepgram um, mit dem Schlüssel der Person. Ohne sieht sie dort einen Fehler.
 const umschreiber = deepgramErstellen({
   schluessel: (personId) => dienstschluessel.schluessel(personId, "deepgram"),
@@ -142,7 +152,7 @@ const entscheider = entscheiderMitLehrmodell(gateway);
 const handyfotos = handyfotosErstellen();
 // Ticket 694: Die Desktop-App startet den Tunnel selbst, solange ein QR-Code offen ist.
 const eigenerTunnel = desktopApp.cloudflared !== null && nurDieserRechner ? eigenerTunnelErstellen({ ...desktopApp.cloudflared, fotos: handyfotos }) : null;
-const app = appErstellen({ db, personen, merkmal, konto: desktopApp.konto ?? (() => kontoOeffnen(personen)), vertrauteUrspruenge: [new URL(k.BASE_URL).origin, ...k.vertrauteUrspruenge], gateway, guenstig: guenstigesGateway, dokumente: { ablage, warteschlange }, eigenerSchluessel, claudeCode, chatgpt, lokal, dienstschluessel, umschreiber, lokaleUmschrift, websuche, entscheider, bedeutung, handyfotos, ...(eigenerTunnel ? { handyweg: eigenerTunnel.weg } : {}), betreiber, zeitzone: k.KOSTENLIMIT_ZEITZONE, wochenkosten: kostenlimit.woche });
+const app = appErstellen({ db, personen, merkmal, konto: desktopApp.konto ?? (() => kontoOeffnen(personen)), vertrauteUrspruenge: [new URL(k.BASE_URL).origin, ...k.vertrauteUrspruenge], gateway, guenstig: guenstigesGateway, dokumente: { ablage, warteschlange }, eigenerSchluessel, claudeCode, chatgpt, lokal, dienstschluessel, umschreiber, lokaleUmschrift, websuche, jina, entscheider, bedeutung, handyfotos, ...(eigenerTunnel ? { handyweg: eigenerTunnel.weg } : {}), betreiber, zeitzone: k.KOSTENLIMIT_ZEITZONE, wochenkosten: kostenlimit.woche });
 
 // Gebaute Oberfläche aus `npm run build`. In der Entwicklung liefert Vite sie aus.
 // Ticket 621: Ohne diese Angabe hält der Browser die Seite eine Weile für aktuell und zeigt nach einer neuen Version die alte.

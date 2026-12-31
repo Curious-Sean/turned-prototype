@@ -5,6 +5,7 @@ import { bewertungspunkt, dokument, karteikarte, konzept, lernziel, schritt, sch
 import { besitzerSpalten as dokumentBesitzerSpalten, mitSessionWandernd, themaWechseln } from "./dokumente/besitz";
 import { besitzerSpalten, gehoert, type Besitzer } from "./lernziel-besitz";
 import { mitPapierkorb } from "./papierkorb";
+import { pfeileLesen } from "./pfeile";
 import { lernzieleEntfernen, lernzieleUmziehen, themenplanLesen, turnyPlantEin } from "./themenplan";
 import type { SessionUmzug } from "../shared/schemas";
 
@@ -277,17 +278,20 @@ export async function sessionHerausziehen(tx: AppDb, personId: string, s: Sessio
 
 /**
  * Ticket 268, ADR 0011: Eine Session ohne Thema kommt in ein Thema. Ihre Lernziele gehen ins Thema, mit der bisherigen
- * Kurznummer, wenn sie dort frei ist, und ans Ende seines Plans. Ihre Konzepte gehen mit; gibt es den Namen im Thema
+ * Kurznummer, wenn sie dort frei ist, und in seinen Plan, mit ihren Pfeilen (Ticket 737). Ihre Konzepte gehen mit; gibt es den Namen im Thema
  * schon, gilt der Stand von dort, wie beim Umzug zwischen Themen. Der Aufrufer hält Session und Thema gesperrt.
  */
 export async function sessionInsThema(tx: AppDb, personId: string, sessionId: string, themaId: string): Promise<void> {
   const ziele = await tx.select().from(lernziel).where(eq(lernziel.sessionId, sessionId)).orderBy(asc(lernziel.nr));
   if (ziele.length > 0) {
+    const pfeile = await pfeileLesen(tx, { sessionId });
     const nummern = await nummernVergeben(tx, ziele, themaId);
     for (const z of ziele) {
       await tx.update(lernziel).set({ ...besitzerSpalten({ themaId }), nr: nummern.get(z.id) ?? z.nr }).where(eq(lernziel.id, z.id));
     }
-    await turnyPlantEin(tx, personId, themaId, ziele.map((z) => z.id), []);
+    await turnyPlantEin(tx, personId, themaId, ziele.map((z) => z.id), pfeile);
+    // Sonst kämen sie zurück, wenn die Session das Thema wieder verlässt.
+    await tx.update(session).set({ lernzielPfeile: [] }).where(eq(session.id, sessionId));
   }
   const eigene = await tx.select().from(konzept).where(gehoert(konzept, { sessionId }));
   for (const k of eigene) {

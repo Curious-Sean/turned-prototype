@@ -10,7 +10,7 @@ import { vorpruefen, type Vorpruefung } from "./dokumente/material";
 import type { Warteschlange } from "./dokumente/warteschlange";
 import { dokumentPasst } from "../shared/seitengrenze";
 import { evidenzHinzufuegenSchema, type EvidenzDokument, type EvidenzHinzufuegen, type Fehler, type Recherchebericht, type Umfang } from "../shared/schemas";
-import { seiteLesen, type Webabruf } from "./webseite";
+import type { Seitenlesen } from "./webseite";
 
 // Ticket 303, entschieden am 21.12.2026 vom Gründer: Ein Fund aus dem Web, den die Person hinzufügt,
 // wird Material der Session mit Fundstelle (03-lernablauf.md, "Materialtreue"). Der Server
@@ -22,16 +22,16 @@ import { seiteLesen, type Webabruf } from "./webseite";
 const WEBFUND_FASSUNG = "webfund: öffentliche Seite aus der Websuche, keine Bestätigung der Person";
 const BERICHT_FASSUNG = "recherchebericht: von Turny aus öffentlichen Seiten geschrieben, keine Bestätigung der Person";
 
-/** Der Text einer Quelle aus der Suche nach externer Evidenz. `ganz`: der Text der Seite, null heisst nur Auszug. */
-function quelleText(q: { titel: string; url: string; auszug: string }, ganz: string | null, abgerufen: Date): string {
+/** Der Text einer Quelle aus der Suche nach externer Evidenz. `ganz`: der Text der Seite, null heisst nur Auszug oder KI-erzeugtes Dokument. */
+function quelleText(q: { titel: string; url: string; auszug: string; ki: boolean }, ganz: string | null, abgerufen: Date): string {
   return [
     q.titel,
     "",
     `Quelle aus dem Web: ${q.url}`,
     `Abgerufen am ${abgerufen.toISOString().slice(0, 10)}. Turned hat die Quelle nicht geprüft.`,
-    ...(ganz === null ? ["Nur Auszug aus der Suche, nicht die ganze Seite."] : []),
+    ...(ganz !== null ? [] : q.ki ? ["KI-erzeugtes Dokument: Die KI hat diesen Text über die Seite geschrieben, er ist nicht der Wortlaut der Seite. Turned konnte die Seite nicht lesen."] : ["Nur Auszug aus der Suche, nicht die ganze Seite."]),
     "",
-    ganz ?? (q.auszug.trim() || "(Kein Auszug)"),
+    ganz ?? q.auszug.trim(),
     "",
   ].join("\n");
 }
@@ -137,7 +137,7 @@ const kodieren = (text: string) => new TextEncoder().encode(text);
  * POST /api/sessions/:id/webfunde: ein Treffer aus dem Fenster in der Session, als Auszug.
  * POST /api/evidenz/dokumente: eine Quelle mit ganzem Text, wo er frei zugänglich ist, oder ein Bericht (Ticket 708).
  */
-export function webfundRouten({ abrufen, ...teile }: Teile & { abrufen: Webabruf }) {
+export function webfundRouten({ lesen, ...teile }: Teile & { lesen: Seitenlesen }) {
   const routen = new Hono<Angemeldet>();
 
   routen.post("/evidenz/dokumente", async (c) => {
@@ -150,13 +150,15 @@ export function webfundRouten({ abrufen, ...teile }: Teile & { abrufen: Webabruf
       neu = { pruefname: name, dateiname: name, daten: kodieren(berichtText(fund, new Date())), webadresse: null, fassung: BERICHT_FASSUNG };
     } else {
       const url = new URL(fund.url).toString();
-      const inhalt = await seiteLesen(url, abrufen);
+      const inhalt = await lesen(c.var.personId, url);
       const gemeinsam = { dateiname: fund.titel, webadresse: url, fassung: WEBFUND_FASSUNG };
       if (typeof inhalt === "object" && inhalt.art === "pdf") {
         neu = { ...gemeinsam, pruefname: "webfund.pdf", daten: inhalt.daten };
       } else {
-        const ganz = typeof inhalt === "object" ? inhalt.text : null;
-        if (ganz === null) umfang = "auszug";
+        const ganz = typeof inhalt === "object" && inhalt.text.trim() !== "" ? inhalt.text : null;
+        // Ticket 722: Ohne Text der Seite und ohne Auszug entstünde ein leeres Dokument.
+        if (ganz === null && fund.auszug.trim() === "") return ablehnen(c, "datei_unlesbar");
+        if (ganz === null) umfang = fund.ki ? "ki" : "auszug";
         neu = { ...gemeinsam, pruefname: "webfund.txt", daten: kodieren(quelleText(fund, ganz, new Date())) };
       }
     }

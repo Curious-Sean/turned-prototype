@@ -65,7 +65,7 @@ import { dokumentRouten } from "./dokumente/routen";
 import { probePdfRouten } from "./probe-pdfs";
 import { evidenzErstellen, evidenzRouten } from "./evidenz";
 import { webfundRouten } from "./webfunde";
-import { webAbrufen, type Webabruf } from "./webseite";
+import { seiteLesen, webAbrufen, type Fremdleser, type Seitenlesen, type Webabruf } from "./webseite";
 import { karteikartenRouten } from "./karteikarten";
 import { leisteRouten } from "./leiste";
 import { lesezeichenRouten } from "./lesezeichen";
@@ -136,6 +136,7 @@ async function ichLesen(tx: AppDb, personId: string): Promise<Ich | null> {
     kontextGetrennt: p.kontextGetrennt,
     nachfrageBeiStille: p.nachfrageBeiStille,
     stricken: p.stricken,
+    theme: p.theme,
     turnyBegeistert: p.turnyBegeistert,
     turnyErmutigend: p.turnyErmutigend,
     turnyEigenerText: p.turnyEigenerText,
@@ -199,6 +200,7 @@ export function appErstellen({
   lokaleUmschrift = null,
   websuche,
   webabruf = webAbrufen,
+  jina = () => Promise.resolve(null),
   fundstellen = entscheiderMitLehrmodell(gateway),
   bedeutung = null,
   vorschreiber = vorschreiberErstellen({ db, gateway, entscheider, fundstellen, bedeutung }),
@@ -243,6 +245,8 @@ export function appErstellen({
   websuche?: WebsucheDienst;
   /** Ticket 708: ruft eine Seite aus dem Web ab. Tests setzen eine Attrappe ein. */
   webabruf?: Webabruf;
+  /** Ticket 724: Jina Reader mit dem Schlüssel der Person. null: Sie hat keinen, dann geht keine Adresse an Jina. */
+  jina?: (personId: string) => Promise<Fremdleser | null>;
   /**
    * Entscheidet bei unklarem Treffer der Quellenprüfung (Ticket 21). Ohne Angabe das Lehrmodell (Ticket 123). null: Dort
    * entscheidet die Regel des Codes, ohne Modell.
@@ -271,6 +275,12 @@ export function appErstellen({
 }) {
   const app = new Hono();
   const tagesuhr = { zeitzone, jetzt };
+  // Ticket 724: Den Schlüssel für Jina liest der Server erst, wenn Turned eine Seite weder selbst noch im Fenster lesen kann.
+  const lesen: Seitenlesen = (personId, adresse) =>
+    seiteLesen(adresse, webabruf, undefined, async (url) => {
+      const leser = await jina(personId);
+      return leser ? leser(url) : null;
+    });
   const urspruenge = new Set(vertrauteUrspruenge);
   app.use("*", mitSicherheitskopf);
   // Ticket 333: Jeder Fehler kommt in einer Form zur Oberfläche, mit Herkunft, Wortlaut und ID.
@@ -503,7 +513,7 @@ export function appErstellen({
   geschuetzt.route("/", todosRouten(db, tagesuhr, guenstig));
   geschuetzt.route("/", dokumentRouten({ db, ...dokumente }));
   geschuetzt.route("/", probePdfRouten({ db, ablage: dokumente.ablage, bedeutung }));
-  geschuetzt.route("/", webfundRouten({ db, ...dokumente, abrufen: webabruf }));
+  geschuetzt.route("/", webfundRouten({ db, ...dokumente, lesen }));
   geschuetzt.route("/", lernzielRouten({ db, gateway, guenstig, bedeutung }));
   geschuetzt.route("/", exaktVorschlagRouten({ db, guenstig }));
   geschuetzt.route("/", lernzielplanRouten(db));
@@ -545,7 +555,7 @@ export function appErstellen({
   geschuetzt.route("/", mikrofonRouten({ db, gateway, lokal: lokaleUmschrift }));
   if (websuche) {
     geschuetzt.route("/", websucheRouten({ websuche }));
-    geschuetzt.route("/", evidenzRouten({ evidenz: evidenzErstellen({ gateway, websuche, abrufen: webabruf }), db }));
+    geschuetzt.route("/", evidenzRouten({ evidenz: evidenzErstellen({ gateway, websuche, lesen }), db }));
   }
   geschuetzt.route("/", sucheRouten(db, bedeutung));
   geschuetzt.route("/", lernsucheRouten(db, bedeutung));

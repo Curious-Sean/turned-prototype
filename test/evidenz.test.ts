@@ -7,7 +7,7 @@ import { cliSuchen } from "../src/server/gateway/claude-code-cli";
 import { KalenderAbrufFehler } from "../src/server/kalender-abruf";
 import type { Webabruf } from "../src/server/webseite";
 import { chatgptAdresseSchema, evidenzDokumentSchema, evidenzSchema, evidenzStandSchema, fehlerSchema, modellzugangSchema } from "../src/shared/schemas";
-import { kannAlles, OpenAiAttrappe, textAntwort, websuchen } from "./openai-attrappe";
+import { kannAlles, OpenAiAttrappe, websuchen, werkzeugAntwort } from "./openai-attrappe";
 import { pdfBauen } from "./pdf";
 import { hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
 
@@ -135,6 +135,18 @@ describe("über den Modellzugang", () => {
     expect(await stand()).toBe("tavily");
   });
 
+  test("kann Turned eine Seite nicht lesen und fehlt der Wortlaut, gilt die Wiedergabe des Modells, gekennzeichnet (Ticket 725)", async () => {
+    const wiedergabe = "Laut der Seite senkt Digoxin die Sterblichkeit nicht.";
+    writeFileSync(path.join(ordner, "evidenz.json"), JSON.stringify({ quellen: [{ ...quelle(GESPERRT), auszug: "", wiedergabe }, { ...quelle(DIG), wiedergabe: "anders" }], bericht: null }));
+    u = await umgebungErstellen([], undefined, { claudeCode: () => cliSuchen([programm]), webabruf: web });
+    cookie = await personAnmelden(u, "mia");
+    await u.anfrage("/api/modellzugang/claude-code", { cookie, methode: "PUT", body: { gut: "opus", guenstig: "haiku" } });
+
+    const { quellen } = evidenzSchema.parse(await (await suchen("Digoxin")).json());
+
+    expect(quellen.map((q) => [q.umfang, q.auszug])).toEqual([["ki", wiedergabe], ["ganz", quelle(DIG).auszug]]);
+  });
+
   test("braucht das Modell mehr als acht Suchen, sagt die Antwort es", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     u = await umgebungErstellen([], undefined, { claudeCode: () => cliSuchen([programm]), webabruf: web });
@@ -160,11 +172,12 @@ describe("über den Modellzugang", () => {
     expect(openai.anfragen.flatMap((a) => a.tools ?? []).map((t) => t.type)).not.toContain("web_search");
 
     expect(await stand()).toBe("chatgpt");
-    openai.antworten = (a) => (a.tools?.some((t) => t.type === "web_search") ? textAntwort(a.model, JSON.stringify({ quellen: [quelle(DIG)], bericht: null })) : kannAlles(a));
+    openai.antworten = (a) => (a.tools?.some((t) => t.type === "web_search") ? werkzeugAntwort(a.model, "antwort_abgeben", { quellen: [quelle(DIG)], bericht: null }) : kannAlles(a));
     const antwort = await suchen("Digoxin");
 
     expect(evidenzSchema.parse(await antwort.json()).quellen.map((q) => q.url)).toEqual([DIG]);
-    expect(openai.anfragen.at(-1)?.tools?.map((t) => t.type)).toEqual(["web_search"]);
+    // Ticket 747: "wiedergabe" ist freiwillig, darum kommt die Form über das Werkzeug im Namensraum "turned".
+    expect(openai.anfragen.at(-1)?.tools?.map((t) => t.type)).toEqual(["web_search", "namespace"]);
 
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     openai.antworten = (a) => websuchen(a.model, 9);
@@ -208,6 +221,45 @@ describe("Fund hinzufügen", () => {
     expect(auszug).not.toContain("reduced hospitalisation");
   });
 
+  test("eine Seite, die Turned nicht lesen kann, liest Jina Reader mit dem Schlüssel der Person (Ticket 724)", async () => {
+    const gelesen: string[] = [];
+    const jina = (_: string | URL | Request, init?: RequestInit) => {
+      gelesen.push((init?.body as URLSearchParams).get("url") ?? "");
+      return Promise.resolve(new Response(`<main><p>${VOLLTEXT}</p></main>`));
+    };
+    await u.schliessen();
+    u = await umgebungErstellen([], undefined, { jina });
+    cookie = await personAnmelden(u, "mia");
+    const themaId = await themaAnlegen(u, cookie);
+
+    const seite = await hinzufuegen({ art: "thema", themaId }, fund("https://example.org/nur-im-browser"));
+
+    expect(seite.umfang).toBe("ganz");
+    expect(gelesen).toEqual(["https://example.org/nur-im-browser"]);
+    expect(await datei(seite.dokumentId)).toContain("reduced hospitalisation");
+  });
+
+  test("eine Seite ohne lesbaren Text und ohne Auszug wird kein Dokument (Ticket 722)", async () => {
+    const themaId = await themaAnlegen(u, cookie);
+
+    const leer = await u.anfrage("/api/evidenz/dokumente", { cookie, body: { ziel: { art: "thema", themaId }, fund: { ...fund(GESPERRT), auszug: " " } } });
+
+    expect(leer.status).toBe(400);
+    expect(await dokumente(`/api/themen/${themaId}/dokumente`)).toEqual([]);
+  });
+
+  test("ohne Text der Seite wird die Wiedergabe der KI das Dokument, gekennzeichnet als KI-erzeugtes Dokument (Tickets 725 und 734)", async () => {
+    const themaId = await themaAnlegen(u, cookie);
+
+    const ki = await hinzufuegen({ art: "thema", themaId }, { ...fund(GESPERRT), auszug: "Laut der Seite kein Effekt.", ki: true });
+
+    expect([ki.status, ki.umfang]).toEqual([201, "ki"]);
+    const text = await datei(ki.dokumentId);
+    expect(text).toContain("Laut der Seite kein Effekt.");
+    expect(text).toContain("KI-erzeugtes Dokument");
+    expect(text).toContain("nicht der Wortlaut der Seite");
+  });
+
   test("ein Bericht liegt mit Vermerk unter \"Nicht zugeordnet\"", async () => {
     const { dokumentId, status } = await hinzufuegen({ art: "nichtZugeordnet" }, { art: "bericht", titel: "Digoxin", text: `Kein Effekt (${DIG}).` });
 
@@ -229,4 +281,42 @@ describe("Fund hinzufügen", () => {
     const fremd = await u.anfrage("/api/evidenz/dokumente", { cookie: andere, body: { ziel: { art: "thema", themaId }, fund: fund(DIG) } });
     expect(fremd.status).toBe(404);
   });
+});
+
+// Ticket 726: Ohne Bericht steht unter den Quellen der Knopf "Zusammenfassung von Turny schreiben".
+test("der Bericht zu gefundenen Quellen liest ihren ganzen Text und nimmt den Auszug, wo die Seite gesperrt ist", async () => {
+  const bericht = { titel: "Digoxin", text: `Kein Effekt auf die Sterblichkeit (DIG 1997, ${DIG}).` };
+  u = await umgebungErstellen([sagt(bericht)], undefined, { webabruf: web });
+  cookie = await personAnmelden(u, "mia");
+
+  const antwort = await u.anfrage("/api/evidenz/bericht", {
+    cookie,
+    body: { auftrag: "Digoxin", quellen: [{ titel: "DIG Trial", url: DIG, auszug: "" }, { titel: "NEJM", url: GESPERRT, auszug: "Auszug der Bezahlseite" }] },
+  });
+
+  expect(antwort.status).toBe(200);
+  expect(await antwort.json()).toEqual(bericht);
+  const anModell = u.api.roh.at(-1) ?? "";
+  expect(anModell).toContain("reduced hospitalisation");
+  expect(anModell).toContain("Auszug der Bezahlseite");
+  expect(anModell).not.toContain("Menü");
+});
+
+// Ticket 734: Der Bericht darf ein KI-erzeugtes Dokument nutzen und kennzeichnet jede Aussage, die nur darauf beruht.
+test("ein KI-erzeugtes Dokument geht als solches gekennzeichnet an das Modell, ein Wortlaut ohne Kennzeichen", async () => {
+  u = await umgebungErstellen([sagt({ titel: "Digoxin", text: "Kein Effekt." })], undefined, { webabruf: web });
+  cookie = await personAnmelden(u, "mia");
+
+  const antwort = await u.anfrage("/api/evidenz/bericht", {
+    cookie,
+    body: { auftrag: "Digoxin", quellen: [{ titel: "Blog", url: GESPERRT, auszug: "Laut dem Blog kein Effekt.", ki: true }, { titel: "Abstract", url: "https://example.org/abstract", auszug: "No effect." }] },
+  });
+
+  expect(antwort.status).toBe(200);
+  const anModell = JSON.parse(u.api.roh.at(-1) ?? "{}") as unknown;
+  const text = JSON.stringify(anModell);
+  const quellen = [...text.matchAll(/<quelle>(.*?)<\/quelle>/g)].map((m) => m[1] ?? "");
+  expect(quellen).toHaveLength(2);
+  expect(quellen[0]).toContain("KI-erzeugtes Dokument");
+  expect(quellen[1]).not.toContain("KI-erzeugtes Dokument");
 });

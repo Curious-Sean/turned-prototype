@@ -19,6 +19,7 @@ import { insThemaUebergeben, materialGeben, herkunftPruefen, waehlbareDokumente 
 import { idAusPfad, type Angemeldet, eingabeLesen, idPflicht } from "./http";
 import { ordnerPasst } from "./ordner";
 import { sessionInPapierkorbLegen, sessionUmfang } from "./papierkorb";
+import { turnySetztPfeile } from "./pfeile";
 import { startlage } from "../shared/einlesestand";
 import {
   sessionAnpassenSchema,
@@ -294,7 +295,7 @@ export function sessionRouten({ db }: { db: Datenbank }) {
           return von !== undefined && nach !== undefined && von !== nach ? [{ von, nach }] : [];
         }),
       );
-      if (pfeile.length > 0) await tx.update(session).set({ lernzielPfeile: pfeile }).where(eq(session.id, neu.id));
+      await turnySetztPfeile(tx, personId, { sessionId: neu.id }, pfeile);
       const zielIds = [...lernzielIds, ...angelegt.map((l) => l.id)];
       if (zielIds.length > 0) {
         await tx.insert(sessionLernziel).values(zielIds.map((lernzielId) => ({ personId, sessionId: neu.id, lernzielId })));
