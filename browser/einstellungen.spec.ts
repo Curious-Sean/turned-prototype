@@ -169,30 +169,21 @@ test("Turnys Anweisungen: eigener Text ersetzt einen Abschnitt, ausgeschaltet gi
   await expect(tags.getByRole("textbox")).toHaveCount(0);
 });
 
-test("Websites für Leitlinien & Behörden: eintragen, ändern, entfernen (Ticket 305)", async ({ person: { page } }) => {
+test("Häufige Quellen: eintragen, ändern, entfernen (Ticket 790)", async ({ person: { page } }) => {
   const fenster = await oeffnen(page, "einstellungen.bereich_lernen");
-  await expect(fenster.getByText(de["einstellungen.bereich_evidenz"], { exact: true })).toBeVisible();
-  const neu = fenster.getByRole("textbox", { name: de["einstellungen.leitlinien_neu"] });
-  await neu.fill("https://www.AWMF.org/leitlinien");
-  await neu.press("Enter");
-  await neu.fill("bag.admin.ch");
-  await neu.press("Enter");
-  await neu.fill("localhost");
-  await neu.press("Enter");
-  await expect(fenster.getByRole("alert")).toContainText("localhost");
-  await expect(neu).toHaveValue("localhost");
-  await expect.poll(async () => (await ich(page)).leitlinienWebsites).toEqual(["awmf.org", "bag.admin.ch"]);
+  const neu = fenster.getByRole("textbox", { name: de["einstellungen.quellen_neu"] });
+  for (const quelle of ["https://www.Example.org/brot", "Lehrbücher"]) {
+    await neu.fill(quelle);
+    await neu.press("Enter");
+  }
+  await expect.poll(async () => (await ich(page)).haeufigeQuellen).toEqual(["example.org", "Lehrbücher"]);
+  if (process.env.TURNED_BILDER) await page.screenshot({ path: `${process.env.TURNED_BILDER}/790-einstellungen.png` });
 
-  const website = (w: string) => de["einstellungen.leitlinien_website"].replace("{website}", w);
-  const awmf = fenster.getByRole("textbox", { name: website("awmf.org") });
-  await awmf.fill("nice.org.uk");
-  await awmf.blur();
-  await fenster.getByRole("button", { name: de["einstellungen.leitlinien_entfernen"].replace("{website}", "bag.admin.ch") }).click();
-  await expect.poll(async () => (await ich(page)).leitlinienWebsites).toEqual(["nice.org.uk"]);
-
-  await page.reload();
-  const wieder = await oeffnen(page, "einstellungen.bereich_lernen");
-  await expect(wieder.getByRole("textbox", { name: website("nice.org.uk") })).toHaveValue("nice.org.uk");
+  const eintrag = fenster.getByRole("textbox", { name: de["einstellungen.quellen_eintrag"].replace("{quelle}", "example.org") });
+  await eintrag.fill("Backbücher");
+  await eintrag.blur();
+  await fenster.getByRole("button", { name: de["einstellungen.quellen_entfernen"].replace("{quelle}", "Lehrbücher") }).click();
+  await expect.poll(async () => (await ich(page)).haeufigeQuellen).toEqual(["Backbücher"]);
 });
 
 test("Daten herunterladen liefert das ZIP", async ({ person: { page } }) => {

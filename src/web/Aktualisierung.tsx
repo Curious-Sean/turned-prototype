@@ -25,11 +25,39 @@ function useAktualisierung(): Aktualisierung | null {
   return wert;
 }
 
+/** Nur diese eine Seite der Systemeinstellungen öffnet die App, siehe desktop/fenster/haupt.ts. Die Adresse ist nur aus der Liste github.com/bvanpeski/SystemPreferences belegt. */
+const DATENSCHUTZ_SICHERHEIT = "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension";
+
+/** Ticket 795: nach dem Herunterladen auf dem Mac. Dieses Turned bleibt offen, bis das neue startet und es ersetzt. */
+function MacAnleitung() {
+  const t = useT();
+  const [nummer, setNummer] = useState<1 | 2 | 3>(1);
+  return (
+    <div className="wachsen">
+      <small className="aktualisierung-ablauf">{t("aktualisierung.mac_schritt", { nummer: String(nummer) })}</small>
+      <div>{t(`aktualisierung.mac_${nummer}`)}</div>
+      <div className="aktualisierung-knoepfe">
+        {nummer > 1 && (
+          <button type="button" className="neben klein-knopf" onClick={() => { setNummer(nummer === 3 ? 2 : 1); }}>
+            {t("aktualisierung.mac_zurueck")}
+          </button>
+        )}
+        {nummer === 2 && <a href={DATENSCHUTZ_SICHERHEIT}>{t("aktualisierung.mac_einstellungen")}</a>}
+        {nummer < 3 && (
+          <button type="button" className="haupt klein-knopf" onClick={() => { setNummer(nummer === 1 ? 2 : 3); }}>
+            {t("aktualisierung.mac_weiter")}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** Die Frage mit ihrem Knopf. Auf dem Mac und unter Linux (Ticket 718) lädt der Knopf nur die Datei, danach steht da, was die Person damit tut. */
 function Angebot(props: { vonHand: boolean; version: string }) {
   const t = useT();
   const [stand, setStand] = useState<"frage" | "laeuft" | "geholt" | "fehler">("frage");
-  if (stand === "geholt") return <span className="wachsen">{t(navigator.userAgent.includes("Linux") ? "aktualisierung.linux_weiter" : "aktualisierung.mac_weiter")}</span>;
+  if (stand === "geholt") return navigator.userAgent.includes("Linux") ? <span className="wachsen">{t("aktualisierung.linux_weiter")}</span> : <MacAnleitung />;
   return (
     <>
       <span className="wachsen">

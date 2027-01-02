@@ -2,6 +2,7 @@ import pg from "pg";
 import { afterEach, expect, test } from "vitest";
 import { neueKarte } from "../src/server/fsrs";
 import { dokumentSchema, lernsucheSchema, lernzielListeSchema, sessionSchema } from "../src/shared/schemas";
+import type { Aufnahme } from "../scripts/aufnahme";
 import { cohereAttrappe } from "./cohere-attrappe";
 import { pdfBauen } from "./pdf";
 import { hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
@@ -126,4 +127,67 @@ test("mit Embedding findet die Bedeutung der Dokumente die Session, in Anführun
   cohere.anfragen.length = 0;
   expect((await suchen(u, lena, '"Herzschwäche"')).treffer.map((t) => t.id)).toEqual([notfall]);
   expect(cohere.anfragen).toEqual([]);
+});
+
+// Ticket 786: Auf der Übersicht und der Themenseite wählt das Sprachmodell.
+const sagt = (inhalt: object): Aufnahme => ({
+  datei: "websuche-suchtext.sse",
+  ersetzen: { von: '\\"digoxin heart failure mortality guideline\\"\\n', durch: JSON.stringify(JSON.stringify(inhalt)).slice(1, -1) },
+});
+
+async function turnySucht(umgebung: Umgebung, cookie: string, body: object) {
+  const antwort = await umgebung.anfrage("/api/lernsuche", { cookie, body });
+  expect(antwort.status).toBe(200);
+  return lernsucheSchema.parse(await antwort.json());
+}
+
+test("das Modell sieht Lernziele und Lernstand, seine Reihenfolge gilt, unbekannte Nummern fallen weg", async () => {
+  u = await umgebungErstellen([sagt({ treffer: [3, 9, 1, 3], rueckfragen: [] })]);
+  const { lena, herz, niere } = await lenaMitSessions(u);
+
+  // Zuletzt angelegt steht zuerst: 1 Niere, 2 EKG, 3 Herzinsuffizienz.
+  expect((await turnySucht(u, lena, { eingabe: "Herzschwäche" })).treffer.map((t) => [t.art, t.id])).toEqual([["session", herz], ["deck", herz], ["session", niere]]);
+  const anfrage = u.api.roh.at(-1) ?? "";
+  expect(anfrage).toContain("Lernziele: erklären, wie ACE-Hemmer wirken");
+  expect(anfrage).toContain("Die Session hat 1 Lernziel und 1 Karte zum Abfragen.");
+  expect(anfrage).toContain("Die Session ist neu");
+});
+
+test("mit Thema sieht das Modell nur dessen Sessions, auch der Ersatz bleibt im Thema", async () => {
+  u = await umgebungErstellen([sagt({ treffer: [1, 2], rueckfragen: [] }), sagt({ falsch: 1 }), sagt({ falsch: 1 })]);
+  const { lena, herz, themaId } = await lenaMitSessions(u);
+
+  expect((await turnySucht(u, lena, { eingabe: "etwas Kurzes", themaId })).treffer.map((t) => t.id)).toEqual([herz, herz]);
+  expect(u.api.roh.at(-1)).not.toMatch(/EKG|Niere/);
+  expect((await turnySucht(u, lena, { eingabe: "Hemmer EKG", themaId })).treffer.map((t) => t.id)).toEqual([herz, herz]);
+});
+
+test("ein aus dem Kontext entferntes Lernziel geht nicht ans Modell", async () => {
+  u = await umgebungErstellen([sagt({ treffer: [], rueckfragen: [] })]);
+  const { lena } = await lenaMitSessions(u);
+  await sql(u, "UPDATE lernziel SET aus_kontext_entfernt = true");
+
+  expect(await turnySucht(u, lena, { eingabe: "Herzschwäche" })).toEqual({ treffer: [] });
+  expect(u.api.roh.at(-1)).not.toContain("ACE-Hemmer");
+});
+
+test("bei Rückfragen gibt es keine Treffer, nach den Antworten fragt Turny nicht mehr", async () => {
+  const wahl = { treffer: [1], rueckfragen: [{ frage: "Welches Organ?", antworten: ["Herz", "Niere"] }, { frage: "Nur eine Antwort?", antworten: ["ja"] }] };
+  u = await umgebungErstellen([sagt(wahl), sagt(wahl), sagt(wahl)]);
+  const { lena, niere } = await lenaMitSessions(u);
+
+  expect(await turnySucht(u, lena, { eingabe: "Insuffizienz" })).toEqual({ treffer: [], rueckfragen: [wahl.rueckfragen[0]] });
+  expect((await turnySucht(u, lena, { eingabe: "Insuffizienz", antworten: [{ frage: "Welches Organ?", antwort: "Niere" }] })).treffer.map((t) => t.id)).toEqual([niere]);
+  expect(u.api.roh.at(-1)).toContain("Welches Organ? Niere");
+  expect((await turnySucht(u, lena, { eingabe: "Insuffizienz", antworten: [] })).rueckfragen).toBeUndefined();
+});
+
+test("antwortet das Modell nicht, sucht das Stichwort und die Antwort sagt es; Anführungszeichen gehen nie ans Modell", async () => {
+  u = await umgebungErstellen([sagt({ falsch: 1 }), sagt({ falsch: 1 })]);
+  const { lena, ekg } = await lenaMitSessions(u);
+
+  expect(await turnySucht(u, lena, { eingabe: '"EKG"' })).toMatchObject({ treffer: [{ id: ekg }] });
+  expect(u.api.roh).toHaveLength(0);
+  const ersatz = await turnySucht(u, lena, { eingabe: "EKG" });
+  expect(ersatz).toMatchObject({ treffer: [{ id: ekg }], turnyAusgefallen: true });
 });

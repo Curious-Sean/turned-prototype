@@ -40,15 +40,18 @@ export function istSvg(daten: Uint8Array): boolean {
 }
 
 /**
- * Wandelt ein SVG in ein PNG mit SVG_PNG_BREITE Pixeln Breite, die längste Seite höchstens SVG_PNG_LAENGSTE_SEITE.
+ * Wandelt ein SVG in ein PNG mit `breite` Pixeln Breite, die längste Seite höchstens `laengsteSeite`.
  * Jedes Bild bekommt einen eigenen Worker. Er rechnet neben dem Server her und endet spätestens nach `zeitLimitMs`.
  * Kaputte, leere oder zu aufwendige SVGs ergeben `{ ok: false }`, nie einen Absturz.
  */
-export async function svgAlsPng(svg: Uint8Array, { zeitLimitMs = SVG_ZEITLIMIT_MS } = {}): Promise<SvgUmwandlung> {
+export async function svgAlsPng(
+  svg: Uint8Array,
+  { zeitLimitMs = SVG_ZEITLIMIT_MS, breite = SVG_PNG_BREITE, laengsteSeite = SVG_PNG_LAENGSTE_SEITE } = {},
+): Promise<SvgUmwandlung> {
   const { wasm, schriften } = await werkzeugLaden();
   return new Promise((fertig) => {
     const arbeiter = new Worker(new URL("./svg-png-arbeiter.js", import.meta.url), {
-      workerData: { svg, breite: SVG_PNG_BREITE, laengsteSeite: SVG_PNG_LAENGSTE_SEITE, wasm, schriften },
+      workerData: { svg, breite, laengsteSeite, wasm, schriften },
     });
     let erledigt = false;
     const ende = (ergebnis: SvgUmwandlung) => {

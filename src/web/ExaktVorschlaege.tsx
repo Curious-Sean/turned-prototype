@@ -98,6 +98,7 @@ export function ExaktListe(props: {
           </ul>
         </>
       )}
+      {liste.length === 0 && !/\d/.test(props.umschreibung) && <p className="klein leise">{t("rahmen.exakt_ohne_zahl")}</p>}
       {props.umschreibung.trim() !== "" && (
         <button type="button" className="neben klein-knopf" disabled={sucht} onClick={() => void suchen()}>
           {t(sucht ? "rahmen.exakt_sucht" : liste.length > 0 ? "rahmen.exakt_neu_suchen" : "rahmen.exakt_suchen")}

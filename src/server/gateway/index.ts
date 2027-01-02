@@ -122,8 +122,12 @@ export interface Auftrag {
    * bekommt es, am Ende der Regeln. Den übrigen gibt der Anbieter das Schema (Ticket 530).
    */
   form?: string;
-  /** Ticket 602: Das Modell soll wenig denken, etwa beim Zeichnen nach festem Raster. Wirkt nur bei Claude Code. */
-  denktiefe?: "niedrig";
+  /**
+   * Ticket 602: Das Modell soll wenig denken, etwa beim Zeichnen nach festem Raster. Wirkt nur bei Claude Code.
+   * "tiefste" (Ticket 798): die tiefste Stufe, die das Modell kennt, bei jedem Zugang, wenn möglich ohne Denken.
+   * Claude Code: "low".
+   */
+  denktiefe?: "niedrig" | "tiefste";
   /** Die Session, für die der Aufruf ist. Steht in `tokenverbrauch`. */
   sessionId?: string;
   /**
@@ -290,7 +294,7 @@ export type GatewayEinstellungen = ModellZugang & {
    * Woher Preis, Fähigkeiten und Grenzen des Modells kommen. Das Gateway fragt bei jedem Aufruf, so gilt ein neuer Katalog
    * ohne Neustart.
    */
-  katalog: Pick<Modellkatalog, "preis" | "strukturiert" | "werkzeuge" | "grenzen" | "ton" | "bilder">;
+  katalog: Pick<Modellkatalog, "preis" | "strukturiert" | "werkzeuge" | "grenzen" | "ton" | "bilder" | "tiefsteDenkstufe">;
   protokoll: Verbrauchsprotokoll;
   kostenlimit: Kostenlimit;
   /** Die Uhr. Bestimmt die Woche des Kostenlimits und den Zeitpunkt in `tokenverbrauch`. Tests stellen sie. */
@@ -562,6 +566,7 @@ export function gatewayErstellen({
     const halt = auftrag.websuche ? new AbortController() : null;
     const signale = [auftrag.abbruch, halt?.signal].filter((s) => s !== undefined);
     const eingabe = eingabeSchaetzen(instructions, messages, form && form.weg !== "text" ? form.schema : undefined);
+    const stufe = auftrag.denktiefe === "tiefste" ? katalog.tiefsteDenkstufe?.(zugang.anbieter, zugang.modell) : undefined;
     const ergebnis = streamText({
       model: modell,
       // Ticket 634: Das Kontextfenster eines lokalen Modells kennt nur sein Server, er begrenzt die Ausgabe selbst.
@@ -572,8 +577,15 @@ export function gatewayErstellen({
       prepareStep: ({ stepNumber }) => (stepNumber === MAX_RUNDEN ? letzteRunde(form) : undefined),
       ...(form?.weg === "strukturiert" ? { output: Output.object({ schema: form.schema }) } : {}),
       ...(signale.length > 0 ? { abortSignal: AbortSignal.any(signale) } : {}),
+      // "none" heisst im AI SDK: die tiefste Stufe, die das Modell kennt. Das Paket von OpenRouter liest sie nicht.
+      ...(auftrag.denktiefe === "tiefste" ? { reasoning: "none" as const } : {}),
       ...(auftrag.denktiefe || auftrag.websuche
-        ? { providerOptions: { "claude-code": { ...(auftrag.denktiefe ? { denktiefe: auftrag.denktiefe } : {}), ...(auftrag.websuche ? { imWeb: true } : {}) } } }
+        ? {
+            providerOptions: {
+              "claude-code": { ...(auftrag.denktiefe ? { denktiefe: "niedrig" } : {}), ...(auftrag.websuche ? { imWeb: true } : {}) },
+              ...(stufe ? { openrouter: { reasoning: { effort: stufe } } } : {}),
+            },
+          }
         : {}),
       ...(auftrag.websuche ? werkzeugeFuersWeb(modus, form) : werkzeugeDerAnfrage(auftrag.werkzeuge, form, beiSchritt)),
     });

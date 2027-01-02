@@ -127,7 +127,7 @@ export function exaktVorschlagRouten({ db, guenstig }: { db: Datenbank; guenstig
     const eingabe = await eingabeLesen(c, exaktVorschlagOhneThemaSchema);
     const ids = [...new Set(eingabe.dokumentIds)];
     const gelesen = await alsPerson(db, personId, async (tx) => {
-      if ((await waehlbareDokumente(tx, null, ids)).length !== ids.length) return null;
+      if ((await waehlbareDokumente(tx, ids)).length !== ids.length) return null;
       const p = await personLesen(tx, personId);
       const material = ids.length === 0 ? { material: [], liestEin: false } : await materialLesen(tx, inArray(dokument.id, ids));
       return { p, material };

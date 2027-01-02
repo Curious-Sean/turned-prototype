@@ -1,6 +1,7 @@
+import { belegteNummern, freieNummern } from "./lernziel-nummern";
 import { Hono, type Context } from "hono";
 import { PgBoss } from "pg-boss";
-import { and, count, desc, eq, inArray, isNotNull, isNull, lt, notInArray, sql, type SQL } from "drizzle-orm";
+import { and, count, desc, eq, inArray, isNotNull, isNull, lt, notInArray, or, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn, AnyPgTable } from "drizzle-orm/pg-core";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import {
@@ -32,7 +33,7 @@ import {
   versuch,
 } from "./db/schema";
 import type { Ablage } from "./dokumente/ablage";
-import { ohneSession, ohneThema, vonBesitzer } from "./dokumente/besitz";
+import { geteilteOrdnen, mitErstemThema, ohneSession, ohneThema, themenGeteilter, vonBesitzer } from "./dokumente/besitz";
 import { fehlerZahl } from "./fehler";
 import { BILD_ADRESSE, bilderIn } from "./notiz-markdown";
 import { markdownDerVerlinkendenErneuern, markdownLesen, markdownMitSkizzeErneuern, markdownZumDokumentErneuern } from "./notizen";
@@ -71,6 +72,12 @@ const planungText = sql<string>`concat_ws(E'\n', ${sql.join(
 /** Ticket 361: Nur diese Arten haben einen Text neben dem Titel, den die Suche im Papierkorb mitliest. */
 const TABELLEN = {
   notiz: { tabelle: notiz, titel: notiz.titel, text: notiz.markdown },
+  // Ticket 793: Eine Mitschrift trägt den Namen ihrer Session, ihr Text steht in ihrer Notiz.
+  mitschrift: {
+    tabelle: mitschrift,
+    titel: sql`(SELECT s.name FROM session s WHERE s.id = mitschrift.session_id)`,
+    text: sql`(SELECT n.markdown FROM notiz n WHERE n.mitschrift_id = mitschrift.id)`,
+  },
   skizze: { tabelle: skizze, titel: skizze.titel },
   diagramm: { tabelle: diagramm, titel: diagramm.titel },
   karteikarte: { tabelle: karteikarte, titel: karteikarte.frage, text: karteikarte.antwort },
@@ -155,6 +162,7 @@ export async function inPapierkorbLegen(tx: AppDb, art: PapierkorbArt, id: strin
 async function verweiseErneuern(tx: AppDb, art: PapierkorbArt, id: string): Promise<void> {
   if (art === "skizze") await markdownMitSkizzeErneuern(tx, id);
   if (art === "notiz") await markdownDerVerlinkendenErneuern(tx, id);
+  if (art === "mitschrift") await markdownDerVerlinkendenErneuern(tx, id, "mitschrift");
   if (art === "dokument") await markdownZumDokumentErneuern(tx, id);
 }
 
@@ -211,7 +219,9 @@ export async function wiederherstellen(tx: AppDb, art: PapierkorbEintragArt, id:
   if (art === "bild") return bildWiederherstellen(tx, id);
   const { tabelle } = TABELLEN[art];
   if (art === "tagebuch") await neuenTagebucheintragWeglegen(tx, id);
+  if (art === "mitschrift") await neueMitschriftWeglegen(tx, id);
   const zurueck = await mitPapierkorb(tx, async () => {
+    if (art === "lernziel") await nummerFreimachen(tx, id);
     const zeilen = await tx
       .update(tabelle)
       .set({ geloeschtAm: null })
@@ -221,12 +231,15 @@ export async function wiederherstellen(tx: AppDb, art: PapierkorbEintragArt, id:
     const notizen: string[] = [];
     const dokumente: string[] = [];
     if (art === "ordner" || art === "thema" || art === "session") {
+      await verdraengteMitschriftenLoesen(tx, id);
       for (const t of MITNEHMBAR) {
         const mit = await tx.update(t).set({ geloeschtAm: null, geloeschtMit: null }).where(eq(t.geloeschtMit, id)).returning({ id: t.id });
         if (t === notiz) notizen.push(...mit.map((n) => n.id));
         if (t === dokument) dokumente.push(...mit.map((d) => d.id));
       }
     }
+    // Ticket 759: Mit dem Thema kommen seine geteilten Dokumente, auch die, die ein später gelöschtes Thema mitnahm.
+    if (art === "ordner" || art === "thema" || art === "dokument") dokumente.push(...(await geteilteOrdnen(tx)));
     return { notizen, dokumente };
   });
   if (zurueck === null) return false;
@@ -235,6 +248,19 @@ export async function wiederherstellen(tx: AppDb, art: PapierkorbEintragArt, id:
   for (const n of zurueck.notizen) await verweiseErneuern(tx, "notiz", n);
   for (const d of zurueck.dokumente) await verweiseErneuern(tx, "dokument", d);
   return true;
+}
+
+/**
+ * Ticket 757: Trägt inzwischen ein anderes Lernziel die Kurznummer von `id`, bekommt dieses vor dem Wiederherstellen die
+ * kleinste freie. Mit sichtbarem Papierkorb aufrufen.
+ */
+async function nummerFreimachen(tx: AppDb, id: string): Promise<void> {
+  const [l] = await tx.select({ nr: lernziel.nr, themaId: lernziel.themaId, sessionId: lernziel.sessionId }).from(lernziel).where(and(eq(lernziel.id, id), isNotNull(lernziel.geloeschtAm)));
+  if (!l) return;
+  if (l.themaId !== null) await tx.select({ id: thema.id }).from(thema).where(eq(thema.id, l.themaId)).for("update");
+  else if (l.sessionId !== null) await tx.select({ id: session.id }).from(session).where(eq(session.id, l.sessionId)).for("update");
+  const belegt = await belegteNummern(tx, l.themaId === null ? { sessionId: l.sessionId ?? "" } : { themaId: l.themaId });
+  if (belegt.has(l.nr)) await tx.update(lernziel).set({ nr: freieNummern(belegt, 1)[0] ?? 0 }).where(eq(lernziel.id, id));
 }
 
 /**
@@ -248,6 +274,33 @@ async function neuenTagebucheintragWeglegen(tx: AppDb, id: string): Promise<void
       WHERE alt.id = ${id} AND alt.geloescht_am IS NOT NULL
         AND neu.person_id = alt.person_id AND neu.art = alt.art AND neu.datum = alt.datum AND neu.geloescht_am IS NULL`),
   );
+}
+
+/**
+ * Ticket 793: Vor dem Wiederherstellen der Mitschrift `id`: Hat ihre Session inzwischen eine neue, kommt die neue in den
+ * Papierkorb, wie beim Tagebuch.
+ */
+async function neueMitschriftWeglegen(tx: AppDb, id: string): Promise<void> {
+  const weg = await mitPapierkorb(tx, async () => {
+    const { rows } = await tx.execute<{ id: string }>(sql`
+      UPDATE mitschrift AS neu SET geloescht_am = now() FROM mitschrift AS alt
+      WHERE alt.id = ${id} AND alt.geloescht_am IS NOT NULL AND alt.geloescht_mit IS NULL
+        AND neu.session_id = alt.session_id AND neu.geloescht_am IS NULL
+      RETURNING neu.id`);
+    return rows;
+  });
+  for (const m of weg) await verweiseErneuern(tx, "mitschrift", m.id);
+}
+
+/**
+ * Ticket 793: Vor dem Wiederherstellen von `wurzel`, mit sichtbarem Papierkorb: Holte die Person inzwischen eine ältere
+ * Mitschrift derselben Session zurück, bleibt die mit `wurzel` gegangene als eigener Eintrag im Papierkorb.
+ */
+async function verdraengteMitschriftenLoesen(tx: AppDb, wurzel: string): Promise<void> {
+  await tx.execute(sql`
+    UPDATE mitschrift AS m SET geloescht_mit = NULL
+    WHERE m.geloescht_mit = ${wurzel}
+      AND EXISTS (SELECT 1 FROM mitschrift AS da WHERE da.session_id = m.session_id AND da.geloescht_am IS NULL)`);
 }
 
 /** Bedingung: Die Zeile nennt einen Ordner, den die Person nicht sieht, weil er im Papierkorb liegt. */
@@ -340,7 +393,8 @@ async function mitnehmen(tx: AppDb, wurzel: string, tabelle: Mitnehmbar, bedingu
 
 /**
  * Was ein Thema mitnimmt (02-datenmodell.md, Regel "Papierkorb"): Sessions, Dokumente und eigene Notizen nach `wahl`,
- * die übrigen kommen unter "Nicht zugeordnet". Lernziele, Termine und Karteikarten gehen immer mit; sie tragen keine
+ * die übrigen kommen unter "Nicht zugeordnet". Ein Dokument, das in einem anderen Thema steht, bleibt dort (ADR 0018).
+ * Lernziele, Termine und Karteikarten gehen immer mit; sie tragen keine
  * eigene Spalte, die Row-Level Security blendet sie mit ihrem Thema aus (Migration 0096). Todos gehen nie mit.
  */
 async function themaInhaltMitnehmen(tx: AppDb, wurzel: string, themaIds: string[], wahl: ThemaLoeschenWahl): Promise<void> {
@@ -357,8 +411,9 @@ async function themaInhaltMitnehmen(tx: AppDb, wurzel: string, themaIds: string[
   // Ticket 156: Ein Versuch beim Wiederholen hat keine Session. Er geht wie seine Karteikarte immer mit dem Thema.
   const ziele = tx.select({ id: lernziel.id }).from(lernziel).where(imThema(lernziel.themaId));
   await mitnehmen(tx, wurzel, versuch, and(isNull(versuch.sessionId), inArray(versuch.lernzielId, ziele)));
+  await geteilteOrdnen(tx);
   for (const id of themaIds) {
-    if (wahl.dokumente) await mitnehmen(tx, wurzel, dokument, vonBesitzer({ art: "thema", themaId: id }));
+    if (wahl.dokumente) await mitnehmen(tx, wurzel, dokument, mitErstemThema(id));
     else await ohneThema(tx, id);
   }
   if (wahl.notizen) await mitnehmen(tx, wurzel, notiz, imThema(notiz.themaId));
@@ -438,9 +493,12 @@ export async function themaUmfang(tx: AppDb, id: string): Promise<ThemaUmfang | 
   const [t] = await tx.select({ id: thema.id }).from(thema).where(eq(thema.id, id));
   if (!t) return null;
   const zahl = async (tabelle: AnyPgTable, bedingung: SQL | undefined) => (await tx.select({ n: count() }).from(tabelle).where(bedingung))[0]?.n ?? 0;
+  // Ticket 759: Geteilte Dokumente bleiben in ihren anderen Themen und stehen nicht zur Wahl.
+  const geteilte = [...(await themenGeteilter(tx)).values()].filter((themen) => themen.some((x) => x.id === id)).length;
   return {
     sessions: await zahl(session, eq(session.themaId, id)),
-    dokumente: await zahl(dokument, vonBesitzer({ art: "thema", themaId: id })),
+    dokumente: (await zahl(dokument, vonBesitzer({ art: "thema", themaId: id }))) - geteilte,
+    geteilteDokumente: geteilte,
     notizen: await zahl(notiz, eq(notiz.themaId, id)),
     lernziele: await zahl(lernziel, eq(lernziel.themaId, id)),
     termine: await zahl(termin, eq(termin.themaId, id)),
@@ -618,6 +676,15 @@ export async function endgueltigLoeschen(tx: AppDb, grenze?: Date): Promise<stri
       // Mit einem Thema gehen Sessions, Lernziele, Termine und Karten über die Fremdschlüssel (Ticket 190).
       await tx.delete(tabelle).where(faellig(tabelle.geloeschtAm));
     }
+    // Ticket 793: Die Zeile einer geleerten Session blieb nur wegen dem, was die Person behielt. Ist nichts mehr da, geht sie.
+    await tx.delete(session).where(
+      and(
+        isNotNull(session.geleertAm),
+        sql`NOT EXISTS (SELECT 1 FROM mitschrift m WHERE m.session_id = session.id)
+          AND NOT EXISTS (SELECT 1 FROM versuch v WHERE v.session_id = session.id)
+          AND NOT EXISTS (SELECT 1 FROM lernziel l WHERE l.session_id = session.id)`,
+      ),
+    );
     // Ticket 156: Versuche ohne Session gehen nicht mit einer Session, sondern einzeln.
     await tx.delete(versuch).where(and(isNull(versuch.sessionId), faellig(versuch.geloeschtAm)));
     // Bilder, die die Person aus dem Text einer Notiz gelöscht hat (Ticket 192).
@@ -629,7 +696,8 @@ export async function endgueltigLoeschen(tx: AppDb, grenze?: Date): Promise<stri
 /**
  * Ticket 198: löscht die Sessions, die `faellig` trifft, endgültig, samt allem, was mit ihnen ging. Behielt die Person
  * beim Löschen Mitschrift oder Versuche, hängen diese zwingend an der Session: Dann bleibt deren Zeile verborgen, und
- * das Aufräumen löscht Gespräch, Plan und alles andere einzeln. Versuche verlieren dabei ihren Schritt.
+ * das Aufräumen löscht Gespräch, Plan und alles andere einzeln. Ebenso, wenn ihre Mitschrift allein im Papierkorb liegt
+ * und ihre 30 Tage noch laufen (Ticket 793). Versuche verlieren dabei ihren Schritt.
  */
 async function sessionsLeeren(tx: AppDb, faellig: SQL): Promise<void> {
   const ids = (await tx.select({ id: session.id }).from(session).where(and(faellig, isNull(session.geleertAm)))).map((z) => z.id);
@@ -637,7 +705,7 @@ async function sessionsLeeren(tx: AppDb, faellig: SQL): Promise<void> {
   const behalten = new Set(
     [
       ...(await tx.select({ id: versuch.sessionId }).from(versuch).where(and(inArray(versuch.sessionId, ids), isNull(versuch.geloeschtAm)))),
-      ...(await tx.select({ id: mitschrift.sessionId }).from(mitschrift).where(and(inArray(mitschrift.sessionId, ids), isNull(mitschrift.geloeschtAm)))),
+      ...(await tx.select({ id: mitschrift.sessionId }).from(mitschrift).where(and(inArray(mitschrift.sessionId, ids), or(isNull(mitschrift.geloeschtAm), isNull(mitschrift.geloeschtMit))))),
     ].flatMap((z) => (z.id === null ? [] : [z.id])),
   );
   const ganz = ids.filter((id) => !behalten.has(id));
@@ -645,7 +713,7 @@ async function sessionsLeeren(tx: AppDb, faellig: SQL): Promise<void> {
   const leer = [...behalten];
   if (leer.length === 0) return;
   await tx.delete(versuch).where(and(inArray(versuch.sessionId, leer), isNotNull(versuch.geloeschtAm)));
-  await tx.delete(mitschrift).where(and(inArray(mitschrift.sessionId, leer), isNotNull(mitschrift.geloeschtAm)));
+  await tx.delete(mitschrift).where(and(inArray(mitschrift.sessionId, leer), isNotNull(mitschrift.geloeschtMit)));
   await tx.delete(nachricht).where(inArray(nachricht.sessionId, leer));
   await tx.delete(schritt).where(inArray(schritt.sessionId, leer));
   for (const t of [nebenfrage, nacherzaehlung, befinden, reibung, lernhandlung, ueberspringen, sessionLernziel, planaenderung]) {

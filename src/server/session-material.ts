@@ -4,9 +4,9 @@ import type { AppDb, Datenbank } from "./db/client";
 import { bildbeschreibung, dokument, nachricht, seite } from "./db/schema";
 import type { VerlaufsEintrag, Werkzeuge } from "./gateway";
 import { zuGrossFuerKontext } from "./material";
-import { seitenLesenIn } from "./dokumente/seiten";
+import { BILD_FEHLT, seitenLesenIn } from "./dokumente/seiten";
 import { materialWerkzeuge } from "./material-werkzeuge";
-import { dokumenteAlsText, dokumenteIm, gelesenAlsText, gelesenIm, nurDokumenteIm, seiteAlsText, verzeichnisAlsText } from "./materialtext";
+import { bilderAlsText, dokumenteAlsText, dokumenteIm, fehlendeBilderIm, gelesenAlsText, gelesenIm, nurDokumenteIm, seiteAlsText, verzeichnisAlsText } from "./materialtext";
 import { suchen } from "./suche";
 import { dokumenteLesen, type SessionDokument } from "./session-dokumente";
 import type { VerlaufRolle } from "../shared/schemas";
@@ -63,6 +63,7 @@ async function materialText(tx: AppDb, dokumente: SessionDokument[], nurVerzeich
       text: seite.text,
       zeitmarken: seite.zeitmarken,
       bild: bildbeschreibung.text,
+      bildFehlt: BILD_FEHLT,
     })
     .from(seite)
     .leftJoin(bildbeschreibung, and(eq(bildbeschreibung.dokumentId, seite.dokumentId), eq(bildbeschreibung.nr, seite.nr)))
@@ -73,19 +74,31 @@ async function materialText(tx: AppDb, dokumente: SessionDokument[], nurVerzeich
 
 /**
  * Hängt jedes eingeschaltete Dokument an den Verlauf, das dort noch fehlt: beim ersten Turn alle, später ein
- * hinzugefügtes. Der Aufrufer hält die Sperre auf dem laufenden Schritt, so schreiben zwei Anfragen nicht doppelt.
+ * hinzugefügtes. Dazu die Beschreibungen der Bilder, die beim Anhängen noch nicht gelesen waren (Ticket 800). Der Aufrufer hält die Sperre auf dem laufenden Schritt, so schreiben zwei Anfragen nicht doppelt.
  */
 export async function materialNachtragen(tx: AppDb, ort: { personId: string; sessionId: string }): Promise<void> {
   const dokumente = await dokumenteLesen(tx, ort.sessionId);
   const zeilen = await tx
     .select({ text: nachricht.text })
     .from(nachricht)
-    .where(and(eq(nachricht.sessionId, ort.sessionId), eq(nachricht.rolle, "material")));
+    .where(and(eq(nachricht.sessionId, ort.sessionId), eq(nachricht.rolle, "material")))
+    .orderBy(asc(nachricht.zeitpunkt), asc(nachricht.id));
   const da = new Set(zeilen.flatMap((z) => dokumenteIm(z.text)));
   const fehlt = dokumente.filter((d) => d.bereit && d.an && !da.has(d.kurz));
-  if (fehlt.length === 0) return;
-  const text = await materialText(tx, fehlt, await holtSelbst(tx, dokumente));
-  await tx.insert(nachricht).values({ ...ort, schrittId: null, rolle: "material", text, art: null });
+  const neu: string[] = [];
+  const ohneBild = fehlendeBilderIm(zeilen.map((z) => z.text));
+  for (const d of dokumente.filter((d) => d.an)) {
+    const seiten = [...(ohneBild.get(d.kurz) ?? [])];
+    if (seiten.length === 0) continue;
+    const bilder = await tx
+      .select({ nr: bildbeschreibung.nr, text: bildbeschreibung.text })
+      .from(bildbeschreibung)
+      .where(and(eq(bildbeschreibung.dokumentId, d.id), inArray(bildbeschreibung.nr, seiten)))
+      .orderBy(asc(bildbeschreibung.nr));
+    if (bilder.length > 0) neu.push(bilderAlsText(d.kurz, bilder));
+  }
+  if (fehlt.length > 0) neu.push(await materialText(tx, fehlt, await holtSelbst(tx, dokumente)));
+  for (const text of neu) await tx.insert(nachricht).values({ ...ort, schrittId: null, rolle: "material", text, art: null });
 }
 
 /**

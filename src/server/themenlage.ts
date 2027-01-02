@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { anweisungenLesen, type Anweisungen } from "./anweisungen";
 import type { AppDb } from "./db/client";
 import { dokument, person, thema } from "./db/schema";
@@ -6,7 +6,7 @@ import { vonBesitzer } from "./dokumente/besitz";
 import { exaktWerteFuerTurny } from "./exakt-werte";
 import { materialLesen, type MaterialDokument } from "./material";
 import { ART_SPALTEN, rahmenDerPerson, SACHLICH, type TurnysArt } from "./turny";
-import { RAHMEN_TEXTFELDER, type Materialtreue, type RahmenTextfeld, type Sprache, type Zweck } from "../shared/schemas";
+import { MATERIALTREUE_STANDARD, RAHMEN_TEXTFELDER, type Materialtreue, type RahmenTextfeld, type Sprache, type Zweck } from "../shared/schemas";
 
 // Was Turny über ein Thema und die Person weiss, bevor es dazu etwas schreibt: Rahmen, Hintergrund, Art und Material.
 
@@ -17,8 +17,8 @@ const ZWECK_TEXT: Record<Zweck, string> = {
 };
 
 const FELD_TEXT: Record<RahmenTextfeld, string> = {
-  hintergrund: "Hintergrund fürs Thema",
-  setting: "Setting",
+  hintergrund: "Hintergrund zum Thema",
+  setting: "Anwendungsfall",
   weglassen: "Weglassen",
   tiefenfilter: "Tiefenfilter",
   exaktWerte: "Exakt-Werte",
@@ -75,7 +75,7 @@ export function rahmenZumThema(
     `Zweck: ${ZWECK_TEXT[t.zweck]}`,
     "Rahmen des Themas:",
     ...felder,
-    `- Materialtreue: ${session?.materialtreue ?? t.materialtreue ?? "strikt"}`,
+    `- Materialtreue: ${session?.materialtreue ?? t.materialtreue ?? MATERIALTREUE_STANDARD}`,
   ].join("\n");
 }
 
@@ -83,7 +83,7 @@ export function rahmenZumThema(
 export async function lageLesen(tx: AppDb, personId: string, themaId: string, nur?: string[]): Promise<Lage | null> {
   const [t] = await tx.select().from(thema).where(eq(thema.id, themaId));
   if (!t) return null;
-  return { ...(await personLesen(tx, personId)), thema: t, ...(await materialLesen(tx, and(vonBesitzer({ art: "thema", themaId }), nur && inArray(dokument.id, nur)))) };
+  return { ...(await personLesen(tx, personId)), thema: t, ...(await materialLesen(tx, nur ? inArray(dokument.id, nur) : vonBesitzer({ art: "thema", themaId }))) };
 }
 
 /** Sprache, Hintergrund, Turnys Art, die Einstellung zu Zahlen (Ticket 419) und die eigenen Texte (Ticket 531). */

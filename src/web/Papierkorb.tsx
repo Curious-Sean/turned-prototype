@@ -40,6 +40,17 @@ export function Papierkorb(props: { melden: (text: string, stoerung?: boolean) =
       props.melden(t("papierkorb.fehler"), true);
       return;
     }
+    // Ticket 794: Hatte die Session inzwischen eine neue Mitschrift, liegt diese jetzt hier.
+    if (e.art === "mitschrift") {
+      const danach = await papierkorbLaden();
+      if (danach.ok) {
+        const vorher = new Set(eintraege?.map((x) => x.id));
+        const getauscht = danach.wert.some((x) => x.art === "mitschrift" && !vorher.has(x.id));
+        setEintraege(danach.wert);
+        props.melden(t(getauscht ? "papierkorb.mitschrift_getauscht" : "papierkorb.wiederhergestellt"));
+        return;
+      }
+    }
     props.melden(t("papierkorb.wiederhergestellt"));
     // Ticket 583: Mit einer Planung kommen ihre Lerntermine zurück.
     if (e.art === "planung") void termineNeuLaden();

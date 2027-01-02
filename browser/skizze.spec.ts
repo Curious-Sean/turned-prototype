@@ -104,6 +104,8 @@ async function rechteckZeichnen(page: Page, dialog: string = de["skizze.titel"])
   const editor = page.getByRole("dialog", { name: dialog, exact: true });
   // Ticket 710: Beim Öffnen ist der Stift gewählt. Das Werkzeug ist ein verdecktes Optionsfeld unter seinem Symbol.
   await expect(editor.getByTestId("toolbar-freedraw")).toBeChecked();
+  // Ticket 764: mit dem dünnsten Strich.
+  await expect(editor.getByTestId("strokeWidth-thin")).toBeChecked();
   await editor.getByTestId("toolbar-rectangle").click({ force: true });
   const flaeche = await editor.locator("canvas.interactive").boundingBox();
   if (!flaeche) throw new Error("Zeichenfläche fehlt");
@@ -126,7 +128,11 @@ test("eine angehängte Skizze geht mit Senden ab, steht als Bild im Gespräch un
   await zug.getByRole("menuitem", { name: de["skizze.zeichnen"] }).click();
   const editor = page.getByRole("dialog", { name: de["skizze.titel"] });
   await editor.getByRole("textbox", { name: de["skizze.name"] }).fill("Nachlast");
+  // Ticket 764: Der Editor öffnet im Vollbild. Darin gezeichnet, verkleinert und gesendet.
+  const fenster = page.viewportSize();
+  expect(await editor.boundingBox()).toMatchObject({ x: 0, y: 0, width: fenster?.width, height: fenster?.height });
   await rechteckZeichnen(page);
+  await editor.getByRole("button", { name: de["viewer.vollbild_verlassen"] }).click();
   await editor.getByRole("button", { name: de["skizze.senden"] }).click();
 
   // Ticket 502: Die Skizze liegt als Anhang über dem Feld. Das Kreuz entfernt sie, erst "Senden" schickt sie ab.

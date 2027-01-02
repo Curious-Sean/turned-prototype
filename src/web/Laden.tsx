@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import type { LadenStand } from "../shared/schemas";
 import { THEME_GRUPPEN, THEME_IDS, THEMES, type Theme, type ThemeId } from "../shared/themes";
 import { themeEinschalten, themeKaufen } from "./api";
@@ -111,16 +111,33 @@ export function Laden(props: LadenStand & { geaendert: (stand: LadenStand) => vo
 
 /** Die Seite im Kleinen: Leiste oben, Seitenleiste, eine Karte mit Zeilen und Knopf. */
 function Miniatur({ theme: th }: { theme: Theme }) {
+  const t = useT();
+  const { form } = th;
+  // Ticket 762: Ecken, Ränder und Schatten gleich wie auf der Seite, nur halb so gross.
+  const halb = (wert: string) => wert.replace(/(\d+)px/g, (_, zahl: string) => `${String(Number(zahl) / 2)}px`);
+  const kasten: CSSProperties = form
+    ? { background: form.deckend === undefined ? th.flaeche : `color-mix(in srgb, ${th.flaeche} ${String(form.deckend)}%, transparent)`, border: halb(form.rahmen), borderRadius: halb(form.ecken[2]), boxShadow: halb(form.schatten) }
+    : { background: th.flaeche, border: `1px solid ${th.rand}` };
   return (
     <span className="laden-mini" style={{ background: th.muster ? `${th.muster}, ${th.grund}` : th.grund }} aria-hidden="true">
       <i style={{ inset: "0 0 auto", height: 10, borderRadius: 0, background: th.kopf }} />
-      <i style={{ left: 5, top: 15, width: 20, height: 42, background: th.flaeche, border: `1px solid ${th.rand}` }} />
+      <i style={{ left: 5, top: 15, width: 20, height: 42, ...kasten }} />
       <i style={{ left: 8, top: 20, width: 13, height: 2, background: th.leise }} />
       <i style={{ left: 8, top: 26, width: 10, height: 2, background: th.leise }} />
-      <i style={{ left: 30, top: 15, width: 46, height: 30, background: th.flaeche, border: `1px solid ${th.rand}` }} />
-      <i style={{ left: 34, top: 20, width: 28, height: 3, background: th.text }} />
-      <i style={{ left: 34, top: 27, width: 36, height: 2, background: th.leise }} />
-      <i style={{ left: 34, top: 34, width: 16, height: 7, background: th.akzent }} />
+      <i style={{ left: 30, top: 15, width: 46, height: form ? 38 : 30, ...kasten }} />
+      {form ? (
+        <>
+          <b style={{ color: th.text, fontFamily: form.titel.schrift ?? "var(--schrift)", fontWeight: form.titel.staerke, letterSpacing: form.titel.weite, textTransform: form.titel.gross ? "uppercase" : undefined }}>{t("laden.mini")}</b>
+          <i style={{ left: 37, top: 33, width: 32, height: 2, background: th.leise }} />
+          <i style={{ left: 37, top: 39, width: 18, height: 8, background: th.akzent, borderRadius: halb(form.ecken[1]), boxShadow: halb(form.schattenKnopf) }} />
+        </>
+      ) : (
+        <>
+          <i style={{ left: 34, top: 20, width: 28, height: 3, background: th.text }} />
+          <i style={{ left: 34, top: 27, width: 36, height: 2, background: th.leise }} />
+          <i style={{ left: 34, top: 34, width: 16, height: 7, background: th.akzent }} />
+        </>
+      )}
     </span>
   );
 }

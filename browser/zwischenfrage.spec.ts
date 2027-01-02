@@ -422,7 +422,7 @@ test("Abruf während der Planerstellung (Ticket 412): Enter ohne Sicherheit zeig
   await expect(page.getByRole("button", { name: de["schritt.senden"] })).toHaveAttribute("title", de["schritt.sicherheit_hinweis"]);
   await feld.press("Enter");
   await expect(hinweis).toBeVisible();
-  await expect(feld).toHaveValue(ANTWORT);
+  await expect(feld).toHaveText(ANTWORT);
   await page.getByRole("slider", { name: de["schritt.sicherheit"] }).click();
   await expect(hinweis).toHaveCount(0);
   await feld.press("Enter");

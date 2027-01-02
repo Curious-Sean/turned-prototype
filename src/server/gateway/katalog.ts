@@ -70,6 +70,8 @@ const modellSchema = z.object({
   /** Ob das Modell JSON nach einem Schema ausgeben kann. Manche Modelle haben das Feld nicht. */
   structured_output: z.boolean().optional(),
   modalities: z.object({ input: z.array(z.string()) }),
+  /** Wie sich das Denken einstellen lässt. Eine unbekannte Form lässt nur diese Angabe weg, nicht den ganzen Katalog. */
+  reasoning_options: z.array(z.object({ type: z.string(), values: z.array(z.string().nullable()).optional() })).optional().catch(undefined),
   /** Grenzen in Tokens. Modelle für Bilder oder Sprache haben hier 0. */
   limit: z.object({ context: z.number().nonnegative().optional(), output: z.number().nonnegative().optional() }).optional(),
   cost: grundpreisSchema
@@ -89,6 +91,9 @@ const katalogSchema = z.object(
     typeof anbieterEintragSchema
   >,
 );
+
+/** Denkstufen, tiefste zuerst. */
+const DENKSTUFEN = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 /** Der geprüfte Katalog, nur mit den fünf Anbietern von turned und nur mit den Feldern, die turned liest. */
 export type Katalogdaten = z.infer<typeof katalogSchema>;
@@ -148,6 +153,11 @@ export interface Modellkatalog {
   ton: (anbieter: Anbieter, modell: string) => boolean;
   /** Ob das Modell Bilder als Eingabe versteht (Ticket 264). Für unbekannte Modelle `true`: Der Anbieter entscheidet. */
   bilder: (anbieter: Anbieter, modell: string) => boolean;
+  /**
+   * Die tiefste Denkstufe des Modells, "none" heisst ohne Denken (Ticket 798). `undefined`, wenn der Katalog keine nennt.
+   * Nur OpenRouter braucht sie, bei den übrigen Anbietern kennt das AI SDK die Stufen.
+   */
+  tiefsteDenkstufe?: (anbieter: Anbieter, modell: string) => string | undefined;
   /** Ausgabegrenze und Kontextfenster des Modells. Fehlt eine Angabe oder ist sie 0, gilt der Ersatzwert. */
   grenzen: (anbieter: Anbieter, modell: string) => Grenzen;
 }
@@ -197,6 +207,12 @@ export function katalogAus(daten: Katalogdaten): Modellkatalog {
     werkzeuge: (anbieter, id) => modell(anbieter, id)?.tool_call === true,
     ton: (anbieter, id) => modell(anbieter, id)?.modalities.input.includes("audio") === true,
     bilder: (anbieter, id) => modell(anbieter, id)?.modalities.input.includes("image") ?? true,
+    tiefsteDenkstufe: (anbieter, id) => {
+      const wege = modell(anbieter, id)?.reasoning_options ?? [];
+      if (wege.some((w) => w.type === "toggle")) return "none";
+      const stufen = wege.find((w) => w.type === "effort")?.values ?? [];
+      return DENKSTUFEN.find((s) => stufen.includes(s));
+    },
     grenzen: (anbieter, id) => {
       const limit = modell(anbieter, id)?.limit;
       return {
@@ -325,6 +341,7 @@ export async function katalogStarten({
     grenzen: (anbieter, modell) => aktuell.grenzen(anbieter, modell),
     ton: (anbieter, modell) => aktuell.ton(anbieter, modell),
     bilder: (anbieter, modell) => aktuell.bilder(anbieter, modell),
+    tiefsteDenkstufe: (anbieter, modell) => aktuell.tiefsteDenkstufe?.(anbieter, modell),
   };
   return { katalog, ersterAbruf };
 }

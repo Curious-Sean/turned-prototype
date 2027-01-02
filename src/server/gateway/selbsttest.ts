@@ -11,7 +11,7 @@ import type { Modellkatalog } from "./katalog";
 export type Faehigkeiten = Partial<Record<ChatGptPunkt, ChatGptErgebnis["geht"]>>;
 
 /** Der Teil des Modellkatalogs, den das Gateway über ein Modell braucht. */
-export type Gatewaykatalog = Pick<Modellkatalog, "preis" | "strukturiert" | "werkzeuge" | "grenzen" | "ton" | "bilder">;
+export type Gatewaykatalog = Pick<Modellkatalog, "preis" | "strukturiert" | "werkzeuge" | "grenzen" | "ton" | "bilder" | "tiefsteDenkstufe">;
 
 /** Ein rotes Quadrat, 64 mal 64 Pixel. */
 const ROTES_BILD = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAT0lEQVR42u3PQQkAAAgEsItw/dMZxQi+hcEKLNO+FgEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQGBywLQTQDx3uY1cQAAAABJRU5ErkJggg==";

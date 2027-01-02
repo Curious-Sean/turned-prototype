@@ -137,7 +137,10 @@ async function starten(): Promise<void> {
     if (sicherung) console.log(`Datenbank vor der Migration gesichert: ${sicherung}`);
   }
   const datenbankPort = await freierPort();
-  await datenbankStarten(ort, datenbankPort);
+  // Ticket 754: Während Postgres startet, lädt Node schon den Code des Servers. Scheitert es, meldet es der Import von index.
+  const postgres = datenbankStarten(ort, datenbankPort);
+  import("../../src/server/app").catch(() => undefined);
+  await postgres;
   const url = `postgres://postgres:${passwort}@127.0.0.1:${datenbankPort}/postgres`;
   await migrieren(url);
   await standMerken(ort, migration);

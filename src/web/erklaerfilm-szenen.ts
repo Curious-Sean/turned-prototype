@@ -37,7 +37,7 @@ export function erklaerfilmBauen(sprache: Sprache, schmal: boolean): Film {
     // Schmal wäre die ganze Seite unlesbar klein, dort stehen nur die Kästen rechts.
     const [termine, dokumente] = [stelle("thema", "termine"), stelle("thema", "dokumente")];
     zeig("thema", drin.von, drin.bis, [{ ab: drin.von, eng: [termine[0], termine[1], termine[2], dokumente[1] + dokumente[3] - termine[1]] }]);
-    const runde = sag("Eine Session ist eine Lernrunde mit einigen dieser Lernziele.", "A session is one round of studying with some of these goals.");
+    const runde = sag("Eine Session ist eine Lernrunde mit einigen dieser Lernziele.", "A session is one round of studying with some of these learning goals.");
     const wahl = stelle("neue-session", "lernziele");
     zeig("neue-session", runde.von, runde.bis, [{ ab: runde.von + 1, ort: wahl, eng: anteil(wahl, 0, 0, 0.6, 1), rahmen: wahl }]);
     const plan = sag("Turny ordnet sie zu einem Plan. Du kannst ihn ändern.", "Turny arranges them into a plan. You can change it.");

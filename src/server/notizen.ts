@@ -340,14 +340,14 @@ export async function markdownMitSkizzeErneuern(tx: AppDb, skizzeId: string): Pr
 
 /**
  * Ticket 100: schreibt das Markdown jeder Notiz der Person neu, die auf diese Notiz zeigt, auch das der Notiz selbst, wenn
- * sie auf eine eigene Überschrift zeigt. `geaendert_am` bleibt, die Person hat diese Notizen nicht bearbeitet.
+ * sie auf eine eigene Überschrift zeigt. Ticket 793: ebenso für eine Mitschrift. `geaendert_am` bleibt, die Person hat diese Notizen nicht bearbeitet.
  */
-export async function markdownDerVerlinkendenErneuern(tx: AppDb, zielId: string): Promise<void> {
+export async function markdownDerVerlinkendenErneuern(tx: AppDb, zielId: string, zielArt: "notiz" | "mitschrift" = "notiz"): Promise<void> {
   const quellen = await tx
     .selectDistinct({ id: notiz.id, inhalt: notiz.inhalt })
     .from(link)
     .innerJoin(notiz, eq(notiz.id, link.notizId))
-    .where(and(eq(link.zielArt, "notiz"), eq(link.zielId, zielId)));
+    .where(and(eq(link.zielArt, zielArt), eq(link.zielId, zielId)));
   for (const q of quellen) {
     await tx
       .update(notiz)

@@ -109,7 +109,7 @@ export function eigenerTunnelErstellen({
       halt.abort();
       if (lauf?.halt === halt) lauf = null;
       // Ihre QR-Codes führen nirgends mehr hin. Der Dialog bietet einen neuen an.
-      fotos.alleVerwerfen();
+      fotos.tunnelVerwerfen();
     };
     prozess.once("error", ausgefallen);
     prozess.once("exit", ausgefallen);

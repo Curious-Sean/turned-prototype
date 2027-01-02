@@ -5,6 +5,7 @@ import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import { bildbeschreibung, dokument, seite, thema } from "./db/schema";
 import { abschnittText, type Auftraggeber, type Bedeutung } from "./bedeutung";
 import { SUCHTREFFER_HOECHSTENS } from "./gateway/werkzeuge";
+import { imSelbenThema } from "./dokumente/besitz";
 import type { Angemeldet } from "./http";
 import type { Bedeutungsstand, Fehler, Suchergebnis, Suchtreffer } from "../shared/schemas";
 import { anfrageZerlegen, genauMuster, ohneAnfuehrungszeichen, suchwoerter } from "../shared/freitext";
@@ -464,7 +465,7 @@ export function sucheRouten(db: Datenbank, bedeutung: Bedeutung | null = null) {
       // Dokumenten dieser Session oder nur in diesem Dokument.
       const nachbarn =
         d.themaId !== null
-          ? await tx.select({ id: dokument.id }).from(dokument).where(eq(dokument.themaId, d.themaId))
+          ? await tx.select({ id: dokument.id }).from(dokument).where(imSelbenThema(tx, dokumentId))
           : d.sessionId !== null
             ? await tx.select({ id: dokument.id }).from(dokument).where(eq(dokument.sessionId, d.sessionId))
             : [{ id: dokumentId }];

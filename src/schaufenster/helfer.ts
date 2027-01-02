@@ -27,18 +27,6 @@ export function melden(text: string): void {
   }, 5000);
 }
 
-/** Setzt einen Wert so, dass React ihn als Eingabe der Person sieht. */
-function eingeben(feld: HTMLInputElement | HTMLTextAreaElement, wert: string): void {
-  const art = feld instanceof HTMLInputElement ? HTMLInputElement : HTMLTextAreaElement;
-  const setzen = (w: string) => {
-    Object.getOwnPropertyDescriptor(art.prototype, "value")?.set?.call(feld, w);
-    feld.dispatchEvent(new Event("input", { bubbles: true }));
-  };
-  // Steht der Wert schon da, etwa die Mitte des Reglers ohne Wahl, meldet React keine Änderung.
-  if (feld.value === wert) setzen(wert === "0" ? "1" : "0");
-  setzen(wert);
-}
-
 /**
  * Ticket 515 und 527, entschieden am 26.12.2026 vom Gründer: Die Person antwortet wie in der Session, genau zweimal. Auf
  * die erste Frage tippt sie "Weiss nicht", auf die zweite steht eine halb richtige Antwort fest im Eingabefeld, die Turny
@@ -49,11 +37,14 @@ export function helferStarten(nachbau: Nachbau, sprache: Sprache): void {
 
   /** Legt die vorbereitete Antwort ins Feld. Ändert sich der Stand, kommt die nächste. */
   function vorbereiten(form: Element): void {
-    const feld = form.querySelector<HTMLTextAreaElement>(".eingabe-rahmen textarea");
+    const feld = form.querySelector<HTMLElement>(".eingabe-rahmen .zitatfeld");
     if (!feld || feld.dataset.stand === nachbau.stand) return;
-    feld.readOnly = true;
+    feld.contentEditable = "false";
+    feld.setAttribute("aria-readonly", "true");
     feld.dataset.stand = nachbau.stand;
-    if (nachbau.bereit) eingeben(feld, nachbau.bereit);
+    if (!nachbau.bereit) return;
+    feld.textContent = nachbau.bereit;
+    feld.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText" }));
   }
 
   let fuehrt = 0;
@@ -109,7 +100,7 @@ export function helferStarten(nachbau: Nachbau, sprache: Sprache): void {
   document.addEventListener(
     "keydown",
     (e) => {
-      if (e.key === "Enter" && !e.shiftKey && e.target instanceof HTMLTextAreaElement) pruefen(e);
+      if (e.key === "Enter" && !e.shiftKey && e.target instanceof Element && e.target.matches(".zitatfeld")) pruefen(e);
     },
     true,
   );

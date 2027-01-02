@@ -1,12 +1,14 @@
+import { belegteNummern, freieNummern } from "./lernziel-nummern";
 import { fachzeichenVorschlagSpeichern } from "./fachzeichen";
 import { Hono } from "hono";
-import { and, asc, count, eq, inArray, isNotNull, max, sql } from "drizzle-orm";
+import { and, asc, count, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { gefestigtNachfuehren } from "./gefestigt";
 import { z } from "zod";
 import { anweisung, type Anweisungen } from "./anweisungen";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import { dokument, lernziel, thema, versuch } from "./db/schema";
 import { gehoert, type Besitzer } from "./lernziel-besitz";
+import { pfeileLesen } from "./pfeile";
 import { grundlagenIm, themenplanLesen, turnyPlantEin } from "./themenplan";
 import type { Auftrag, Gateway, VerlaufsEintrag, Werkzeuge } from "./gateway";
 import type { Bedeutung } from "./bedeutung";
@@ -17,7 +19,7 @@ import { lageLesen, personLesen, rahmenZumThema } from "./themenlage";
 import { materialWerkzeuge } from "./material-werkzeuge";
 import { herkunftPruefen, waehlbareDokumente } from "./dokumente/besitz";
 import { type Angemeldet, eingabeLesen, idPflicht } from "./http";
-import { loeschenAntwort, mitPapierkorb } from "./papierkorb";
+import { loeschenAntwort } from "./papierkorb";
 import { schritteNachHaken } from "./kann-ich";
 import { themaAusZeile } from "./thema";
 import { auszuegeIm, probeLernziele } from "./probe-pdfs";
@@ -69,8 +71,8 @@ Ein Lernziel ist eine Fähigkeit: was die Person am Ende mit dem Stoff tun kann.
 - "gruppe": der Name der Lernzielgruppe, in 2 bis 5 Wörtern. Eine Lernzielgruppe fasst Lernziele zusammen, die die Person in einer Session gemeinsam lernt, weil sie zu einem Zusammenhang gehören. Lernziele derselben Gruppe tragen denselben Namen.${ergaenzen ? ` Nennt der Tag <vorhandene_lernziele> unter "Lernzielgruppen:" eine passende Gruppe, nimm ihren Namen.` : ""}
 
 Der Rahmen des Themas grenzt ab, was ein Lernziel wird. Ein Feld mit "(leer)" gibt nichts vor.
-- Hintergrund der Person, Hintergrund fürs Thema und Zweck: wofür die Person lernt. Wähle Lernziele, die sie dafür braucht.
-- Setting: wo sie das Gelernte anwendet, etwa in einer mündlichen Prüfung. Formuliere die Tätigkeiten passend dazu.
+- Hintergrund der Person, Hintergrund zum Thema und Zweck: wofür die Person lernt. Wähle Lernziele, die sie dafür braucht.
+- Anwendungsfall: wo sie das Gelernte anwendet, etwa in einer mündlichen Prüfung. Formuliere die Tätigkeiten passend dazu.
 - Weglassen: was nicht drankommt. Daraus wird kein Lernziel.
 - Tiefenfilter: eine Frage, an der du jedes Detail prüfst. Ein Detail, bei dem die Antwort nein ist, wird kein Lernziel.
 - Exakt-Werte: Zahlen und Formeln, die wörtlich sitzen müssen. Nenne sie im Wortlaut des Lernziels, zu dessen Zusammenhang sie gehören. Bei anderen Zahlen zielt das Lernziel auf das Konzept dahinter.
@@ -265,7 +267,7 @@ function alsVorschlaege(antwort: z.infer<typeof vorschlagAntwortSchema>, materia
 
 /**
  * Alle Lernziele eines Themas, die `tx` sieht, nach Kurznummer, mit ihren Grundlagen aus dem Plan des Themas. Ticket 292,
- * ADR 0011: mit `{ sessionId }` die Lernziele einer Session ohne Thema, ohne Grundlagen, weil nur ein Thema einen Plan hat.
+ * ADR 0011: mit `{ sessionId }` die Lernziele einer Session ohne Thema, mit den Grundlagen aus ihren Pfeilen (Ticket 750).
  */
 export async function lernzieleLesen(tx: AppDb, besitzer: Besitzer): Promise<Lernziel[]> {
   const zeilen = await tx
@@ -273,7 +275,7 @@ export async function lernzieleLesen(tx: AppDb, besitzer: Besitzer): Promise<Ler
     .from(lernziel)
     .where(gehoert(lernziel, besitzer))
     .orderBy(asc(lernziel.nr));
-  const grundlagen = "themaId" in besitzer ? grundlagenIm((await themenplanLesen(tx, besitzer.themaId)).plan) : new Map<string, string[]>();
+  const grundlagen = grundlagenIm(await pfeileLesen(tx, besitzer));
   const nrVon = new Map(zeilen.map((z) => [z.id, z.nr]));
   return zeilen.map((z) => ({
     id: z.id,
@@ -327,17 +329,17 @@ export async function lernzieleAnlegen(
     .for("update");
   if (!t) return null;
   if (neu.length === 0) return [];
-  // Ticket 304: auch Nummern von Lernzielen im Papierkorb sind belegt, sonst scheiterte ihr Wiederherstellen.
-  const [hoechste] = await mitPapierkorb(tx, () => tx.select({ nr: max(lernziel.nr) }).from(lernziel).where(eq(lernziel.themaId, themaId)));
-  const erste = (hoechste?.nr ?? 0) + 1;
-  const herkunft = await herkunftPruefen(tx, themaId, neu);
-  const angelegt = await tx
+  const nummern = freieNummern(await belegteNummern(tx, { themaId }), neu.length);
+  const ids = neu.map(() => crypto.randomUUID());
+  const herkunft = await herkunftPruefen(tx, neu);
+  await tx
     .insert(lernziel)
     .values(
       neu.map((l, stelle) => ({
+        id: ids[stelle],
         personId,
         themaId,
-        nr: erste + stelle,
+        nr: nummern[stelle] ?? 0,
         wortlaut: l.wortlaut,
         denkstufe: l.denkstufe,
         erkennbarAn: l.erkennbarAn,
@@ -345,14 +347,12 @@ export async function lernzieleAnlegen(
         ...(l.aufgabe === undefined ? {} : { aufgabe: l.aufgabe }),
         ...herkunft[stelle],
       })),
-    )
-    .returning({ id: lernziel.id, nr: lernziel.nr });
-  const idVon = new Map(angelegt.map((a) => [a.nr - erste, a.id]));
+    );
   // Ticket 218: Die neuen Lernziele und ihre Grundlagen kommen in den gemeinsamen Plan des Themas.
-  const pfeile = neu.flatMap((l, stelle) => l.grundlagen.map((g) => ({ von: idVon.get(g) ?? "", nach: idVon.get(stelle) ?? "" })));
-  const gruppeVon = new Map(neu.flatMap((l, stelle) => (l.gruppe ? [[idVon.get(stelle) ?? "", l.gruppe] as const] : [])));
-  await turnyPlantEin(tx, personId, themaId, [...angelegt].sort((x, y) => x.nr - y.nr).map((a) => a.id), pfeile, gruppeVon);
-  return neu.map((_, stelle) => idVon.get(stelle) ?? "");
+  const pfeile = neu.flatMap((l, stelle) => l.grundlagen.map((g) => ({ von: ids[g] ?? "", nach: ids[stelle] ?? "" })));
+  const gruppeVon = new Map(neu.flatMap((l, stelle) => (l.gruppe ? [[ids[stelle] ?? "", l.gruppe] as const] : [])));
+  await turnyPlantEin(tx, personId, themaId, ids, pfeile, gruppeVon);
+  return ids;
 }
 
 /** Wege zu den Lernzielen eines Themas. */
@@ -413,7 +413,7 @@ export function lernzielRouten({
     const { entwuerfe, dokumentIds } = await eingabeLesen(c, vorschlagImThemaSchema);
     const gelesenes = await alsPerson(db, personId, async (tx) => {
       const nur = dokumentIds && [...new Set(dokumentIds)];
-      if (nur && (await waehlbareDokumente(tx, themaId, nur)).length !== nur.length) return null;
+      if (nur && (await waehlbareDokumente(tx, nur)).length !== nur.length) return null;
       const l = await lageLesen(tx, personId, themaId, nur);
       if (!l) return null;
       const ziele = await tx
@@ -446,7 +446,7 @@ export function lernzielRouten({
     const eingabe = await eingabeLesen(c, vorschlagOhneThemaSchema);
     const ids = [...new Set(eingabe.dokumentIds)];
     const vorlage = await alsPerson(db, personId, async (tx): Promise<(Vorlage & { mitgeliefert: LernzielVorschlag[] | null }) | null> => {
-      if ((await waehlbareDokumente(tx, null, ids)).length !== ids.length) return null;
+      if ((await waehlbareDokumente(tx, ids)).length !== ids.length) return null;
       const p = await personLesen(tx, personId);
       const leerOder = (text: string) => (text === "" ? "(leer)" : text);
       const rahmen = [

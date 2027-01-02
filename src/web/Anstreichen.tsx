@@ -1,3 +1,4 @@
+import { zitatmarke } from "../shared/zitat";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { MitschriftWeg, Zitat, ZitatQuelle } from "../shared/schemas";
 import { useT } from "./sprache";
@@ -321,42 +322,12 @@ export function useQuellenname(): (quelle: ZitatQuelle) => string {
   };
 }
 
-/** Die Zitate über einem Eingabefeld, je ein Kärtchen mit Quelle und Kreuz. Sie gehen mit der nächsten Nachricht mit. */
-export function Zitatkarten(props: { zitate: Zitat[]; entfernen: (stelle: number) => void }) {
-  const t = useT();
+/** Die Zitate einer Nachricht aus der Zeit vor Ticket 766. Seither steht jedes als Kärtchen im Text. */
+export function Zitate(props: { text: string; zitate: Zitat[] | undefined }) {
   const quellenname = useQuellenname();
   return (
     <>
-      {props.zitate.map((z, i) => (
-        <div key={i} className="zitat-karte" role="group" aria-label={t("zitat.karte")}>
-          <Icon name="format_quote" groesse={18} />
-          <div className="zitat-inhalt">
-            <span className="zitat-text">{z.text}</span>
-            <span className="zitat-quelle">{quellenname(z.quelle)}</span>
-          </div>
-          <button
-            type="button"
-            className="symbol"
-            title={t("zitat.entfernen")}
-            aria-label={t("zitat.entfernen")}
-            onClick={() => {
-              props.entfernen(i);
-            }}
-          >
-            <Icon name="close" groesse={18} />
-          </button>
-        </div>
-      ))}
-    </>
-  );
-}
-
-/** Die Zitate in einer gesendeten Nachricht. */
-export function Zitate(props: { zitate: Zitat[] | undefined }) {
-  const quellenname = useQuellenname();
-  return (
-    <>
-      {(props.zitate ?? []).map((z, i) => (
+      {(props.zitate ?? []).map((z, i) => props.text.includes(zitatmarke(i + 1)) ? null : (
         <blockquote key={i} className="zitat">
           {z.text}
           <span className="zitat-quelle">{quellenname(z.quelle)}</span>

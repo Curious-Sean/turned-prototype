@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import {
+  ABFRAGE_STANDARD,
+  MATERIALTREUE_STANDARD,
   FUER_THEMA_ALLE,
   startregler,
   vorwissenSchema,
@@ -8,6 +10,7 @@ import {
   type ExaktVorschlag,
   type Fokus,
   type Lernziel,
+  type Lernzielgruppe,
   type LernzieleSpeichern,
   type Ordner,
   type Regler,
@@ -19,12 +22,13 @@ import {
   lernzielVorschlagListeSchema,
   type LernzielVorschlag,
 } from "../shared/schemas";
-import { einlesestand, startlage } from "../shared/einlesestand";
+import { bilderOffen, einlesestand, startlage } from "../shared/einlesestand";
 import type { Schluessel } from "../shared/woerterbuch";
 import {
   dokumenteLaden,
   exaktWerteVorschlagenOhneThema,
   lernzieleLaden,
+  lernzielplanLaden,
   lernzielVorschlagOhneThema,
   ordnerDokumenteLaden,
   themaLaden,
@@ -40,7 +44,6 @@ import { Fragearten } from "./Fragearten";
 import { ExaktListe } from "./ExaktVorschlaege";
 import { Steuerwahl, Wahl } from "./Steuerfelder";
 import { useT } from "./sprache";
-import { useHinzufuegenName } from "./ExterneEvidenz";
 import { useImHintergrund } from "./hintergrund";
 import { AUSZUEGE, auszugDateiname } from "../shared/probe-pdfs";
 import type { Ergebnis } from "./api";
@@ -48,6 +51,7 @@ import { useEinstellungen } from "./Einstellungen";
 import { demoLaeuft, demoVorwahl } from "./Demo";
 import { angepassteMinuten } from "./themenstand";
 import { Fehlermeldung } from "./Meldefenster";
+import { gruppenStil } from "./gruppenstil";
 import { Icon } from "./Icon";
 import { LernzielFelder, NAECHSTE } from "./Lernziele";
 import { DialogHintergrund } from "./DialogHintergrund";
@@ -59,8 +63,8 @@ const MINUTEN_PRO_ZIEL = 12;
 /** Wert der Auswahl "+ Neues Thema" im Feld Thema. Eine UUID kann nie so lauten. */
 const NEUES_THEMA = "neu";
 
-/** Werte ohne Thema und für ein Thema ohne Startwerte: leer, Materialtreue "strikt", alle Häkchen gesetzt (Ticket 87). */
-const OHNE_STARTWERTE: Sessionwerte = { weglassen: "", tiefenfilter: "", materialtreue: "strikt", fuerThema: FUER_THEMA_ALLE };
+/** Werte ohne Thema und für ein Thema ohne Startwerte: leer, Materialtreue im Standard, alle Häkchen gesetzt (Ticket 87). */
+const OHNE_STARTWERTE: Sessionwerte = { weglassen: "", tiefenfilter: "", materialtreue: MATERIALTREUE_STANDARD, fuerThema: FUER_THEMA_ALLE };
 
 /**
  * Was der Dialog zum gewählten Thema geladen hat. Bei Thema "Keine" ist `themaId` null, `thema` fehlt, und `dokumente`
@@ -73,7 +77,12 @@ interface ThemaDaten {
   dokumente: Dokument[];
   ordner: Ordner[];
   lernziele: Lernziel[];
+  /** Ticket 758: die Lernzielgruppen im Plan des Themas. Leer ohne Thema. */
+  gruppen: Lernzielgruppe[];
 }
+
+/** Ohne Thema und Session: unter "Nicht zugeordnet" oder in einem Ordner. */
+const istLose = (d: Dokument) => d.themaId === null && d.sessionId === null;
 
 /** Ticket 191: Bei Thema "Keine" die Dokumente unter "Nicht zugeordnet" und die in Ordnern, sonst die des Themas. */
 async function materialLaden(themaId: string | null): Promise<Dokument[] | null> {
@@ -142,7 +151,7 @@ export function NeueSession(props: {
   const [vorwissen, setVorwissen] = useState<Vorwissen>("erstes_lernen");
   const [fokus, setFokus] = useState<Fokus>("verstehen");
   const [tiefe, setTiefe] = useState<Tiefe>("standard");
-  const [abfrageAbstand, setAbfrageAbstand] = useState<AbfrageAbstand>("schritt");
+  const [abfrageAbstand, setAbfrageAbstand] = useState<AbfrageAbstand>(ABFRAGE_STANDARD);
   const [werte, setWerte] = useState<Sessionwerte>(OHNE_STARTWERTE);
   /** Ticket 422: Exakt-Werte ohne Thema, die Eingabe und Turnys Vorschläge. Mit Thema gelten die des Themas. */
   const [exaktWerte, setExaktWerte] = useState("");
@@ -150,7 +159,6 @@ export function NeueSession(props: {
   const [regler, setRegler] = useState<Regler>(() => startregler("verstehen"));
   const [meldung, setMeldung] = useState<Schluessel | null>(null);
   const [hochladenOffen, setHochladenOffen] = useState(false);
-  const hinzufuegenName = useHinzufuegenName("neue_session.hochladen");
   /** Ticket 399: zählt hoch, wenn ein Upload unter "Nicht zugeordnet" landet, damit die Zeile aufklappt. */
   const [loseOeffnen, setLoseOeffnen] = useState(0);
   /** Die Dokumente, die die Person in diesem Dialog ohne Thema hochgeladen hat. Ohne Start liegen sie unter "Nicht zugeordnet". */
@@ -185,10 +193,10 @@ export function NeueSession(props: {
     const laden: Promise<ThemaDaten | null> =
       themaId === null
         ? Promise.all([materialLaden(null), themenLaden()]).then(([d, u]) =>
-            d && u.ok ? { themaId, thema: null, dokumente: d, ordner: u.wert.ordner, lernziele: [] } : null,
+            d && u.ok ? { themaId, thema: null, dokumente: d, ordner: u.wert.ordner, lernziele: [], gruppen: [] } : null,
           )
-        : Promise.all([themaLaden(themaId), materialLaden(themaId), lernzieleLaden(themaId)]).then(([th, d, l]) =>
-            th.ok && d && l.ok ? { themaId, thema: th.wert, dokumente: d, ordner: [], lernziele: l.wert } : null,
+        : Promise.all([themaLaden(themaId), materialLaden(themaId), lernzieleLaden(themaId), lernzielplanLaden(themaId)]).then(([th, d, l, p]) =>
+            th.ok && d && l.ok ? { themaId, thema: th.wert, dokumente: d, ordner: [], lernziele: l.wert, gruppen: p.ok ? p.wert.gruppen : [] } : null,
           );
     void laden.then((geladen) => {
       if (!gilt || !geladen) return;
@@ -207,7 +215,7 @@ export function NeueSession(props: {
       const { rahmen } = geladen.thema ?? { rahmen: null };
       setWerte(
         rahmen
-          ? { ...OHNE_STARTWERTE, weglassen: rahmen.weglassen, tiefenfilter: rahmen.tiefenfilter, materialtreue: rahmen.materialtreue ?? "strikt" }
+          ? { ...OHNE_STARTWERTE, weglassen: rahmen.weglassen, tiefenfilter: rahmen.tiefenfilter, materialtreue: rahmen.materialtreue ?? MATERIALTREUE_STANDARD }
           : OHNE_STARTWERTE,
       );
       // Ticket 42: Ein Thema aus einem E-Learning bringt Fokus, Tiefe und "Abfragen nach" als Startwerte mit.
@@ -224,24 +232,48 @@ export function NeueSession(props: {
     };
   }, [themaId]);
 
-  const wartet = daten?.dokumente.some((d) => einlesestand(d.status) === "wartet") ?? false;
+  const wartet = daten?.dokumente.some((d) => einlesestand(d.status) === "wartet" || bilderOffen([d]) > 0) ?? false;
+  // Ticket 758: die Lernziele unter ihrer Lernzielgruppe, in der Reihenfolge und Farbe des Plans. Ohne Gruppe stehen sie am Ende.
+  const gruppen = (daten?.gruppen ?? [])
+    .map((g, i) => ({ id: g.id, name: g.name, stil: gruppenStil(i), lernziele: g.lernziele.flatMap((id) => daten?.lernziele.find((l) => l.id === id) ?? []) }))
+    .filter((g) => g.lernziele.length > 0);
+  const ohneGruppe = (daten?.lernziele ?? []).filter((l) => !gruppen.some((g) => g.lernziele.includes(l)));
+  if (gruppen.length > 0 && ohneGruppe.length > 0) gruppen.push({ id: "ohne", name: t("neue_session.ohne_gruppe"), stil: {}, lernziele: ohneGruppe });
+  const zielZeile = (l: Lernziel) => (
+    <li key={l.id} className={gruppen.length > 0 ? "ziel-in-gruppe" : undefined}>
+      <label>
+        <input
+          type="checkbox"
+          checked={lernzielIds.includes(l.id)}
+          onChange={() => {
+            setLernzielIds((ids) => umschalten(ids, l.id));
+          }}
+        />
+        <span className="kennung">{l.kurznummer}</span>
+        <span className="ziel-text">{l.wortlaut}</span>
+        <span className={`stand stand-${l.stand}`}>{t(`stand.${l.stand}`)}</span>
+      </label>
+    </li>
+  );
   // Ticket 705: Nur Lernziele, die gewählt sind, bestimmen die Vorwahl und die Seiten am Dokument.
   const gewaehlteZiele = [...(daten?.lernziele ?? []).filter((l) => lernzielIds.includes(l.id)), ...neueZiele.filter((z) => z.an)];
   const zuZielen = themaId === null ? null : dokumenteZuZielen(gewaehlteZiele, daten?.dokumente ?? []);
   const dokumentIds = eigeneWahl ?? (themaId === null ? [] : (zuZielen?.ids ?? (daten?.dokumente ?? []).map((d) => d.id)));
   const lage = startlage((daten?.dokumente ?? []).filter((d) => dokumentIds.includes(d.id)));
 
-  // Solange ein Dokument eingelesen wird, holt der Dialog alle 2 s den Stand. Die Auswahl bleibt dabei.
+  const ohneBilder = bilderOffen((daten?.dokumente ?? []).filter((d) => dokumentIds.includes(d.id)));
+
+  // Solange ein Dokument eingelesen wird oder Bilder offen sind, holt der Dialog alle 2 s den Stand. Die Auswahl bleibt dabei.
   useEffect(() => {
     if (!wartet) return;
     let gilt = true;
     const zeit = setTimeout(() => {
       void materialLaden(themaId).then((ergebnis) => {
         if (!gilt || !ergebnis) return;
-        const stand = new Map(ergebnis.map((x) => [x.id, x.status]));
+        const stand = new Map(ergebnis.map((x) => [x.id, x]));
         setDaten((alt) =>
           alt?.themaId === themaId
-            ? { ...alt, dokumente: alt.dokumente.map((x) => ({ ...x, status: stand.get(x.id) ?? x.status })) }
+            ? { ...alt, dokumente: alt.dokumente.map((x) => ({ ...x, status: stand.get(x.id)?.status ?? x.status, bilder: stand.get(x.id)?.bilder ?? x.bilder })) }
             : alt,
         );
       });
@@ -461,7 +493,8 @@ export function NeueSession(props: {
                     </span>
                   )}
                   <div className="wahl material-wahl">
-                    {themaId !== null && daten.dokumente.map(materialKnopf)}
+                    {/* Ticket 760: Ohne Thema stehen hier die aus einem Thema oder einer anderen Session, der Rest im Baum darunter. */}
+                    {daten.dokumente.filter((d) => themaId !== null || !istLose(d)).map(materialKnopf)}
                     <button
                       type="button"
                       className="hochladen-knopf"
@@ -470,13 +503,13 @@ export function NeueSession(props: {
                       }}
                     >
                       <Icon name="add" groesse={15} />
-                      {t(hinzufuegenName)}
+                      {t("upload.titel")}
                     </button>
                   </div>
-                  {themaId === null && daten.dokumente.length > 0 && (
+                  {themaId === null && daten.dokumente.some(istLose) && (
                     <OrdnerWahl
                       ordner={daten.ordner}
-                      dokumente={daten.dokumente}
+                      dokumente={daten.dokumente.filter(istLose)}
                       dokumentKnopf={materialKnopf}
                       loseOeffnen={loseOeffnen}
                     />
@@ -487,6 +520,18 @@ export function NeueSession(props: {
                   <span className="feldname">
                     {t("neue_session.lernziele")}{" "}
                     <Info text={t(themaId === null ? "neue_session.lernziele_hilfe_ohne_thema" : "neue_session.lernziele_hilfe")} />
+                    {gewaehlteZiele.length > 0 && (
+                      <button
+                        type="button"
+                        className="link ziele-abwaehlen"
+                        onClick={() => {
+                          setLernzielIds([]);
+                          setNeueZiele((alt) => alt.map((z) => ({ ...z, an: false })));
+                        }}
+                      >
+                        {t("neue_session.alle_abwaehlen")}
+                      </button>
+                    )}
                   </span>
                   {daten.lernziele.length + neueZiele.length === 0 ? (
                     <span className="leise klein">
@@ -494,22 +539,29 @@ export function NeueSession(props: {
                     </span>
                   ) : (
                     <ul className="ziel-wahl">
-                      {daten.lernziele.map((l) => (
-                        <li key={l.id}>
-                          <label>
-                            <input
-                              type="checkbox"
-                              checked={lernzielIds.includes(l.id)}
-                              onChange={() => {
-                                setLernzielIds((ids) => umschalten(ids, l.id));
-                              }}
-                            />
-                            <span className="kennung">{l.kurznummer}</span>
-                            <span className="ziel-text">{l.wortlaut}</span>
-                            <span className={`stand stand-${l.stand}`}>{t(`stand.${l.stand}`)}</span>
-                          </label>
-                        </li>
+                      {gruppen.map((g) => (
+                        <Fragment key={g.id}>
+                          <li className="ziel-gruppe" style={g.stil}>
+                            <label>
+                              <input
+                                type="checkbox"
+                                checked={g.lernziele.every((l) => lernzielIds.includes(l.id))}
+                                ref={(kasten) => {
+                                  if (kasten) kasten.indeterminate = !kasten.checked && g.lernziele.some((l) => lernzielIds.includes(l.id));
+                                }}
+                                onChange={(e) => {
+                                  const ids = g.lernziele.map((l) => l.id);
+                                  const an = e.target.checked;
+                                  setLernzielIds((alt) => [...alt.filter((id) => !ids.includes(id)), ...(an ? ids : [])]);
+                                }}
+                              />
+                              <span className="ziel-text">{g.name}</span>
+                            </label>
+                          </li>
+                          {g.lernziele.map(zielZeile)}
+                        </Fragment>
                       ))}
+                      {gruppen.length === 0 && ohneGruppe.map(zielZeile)}
                       {neueZiele.map((z, stelle) =>
                         themaId === null ? (
                           <ZielOhneThema
@@ -696,6 +748,7 @@ export function NeueSession(props: {
           </>
         )}
 
+        {ohneBilder > 0 && <p className="leise klein">{t("dokumente.bilder_offen", { n: String(ohneBilder) })}</p>}
         {schritt === 1 && lage.wartet.length > 0 && (
           <p className="leise klein">{t("neue_session.wartet", { namen: lage.wartet.map((d) => d.dateiname).join(", ") })}</p>
         )}
@@ -760,6 +813,14 @@ export function NeueSession(props: {
       {hochladenOffen && (
         <HochladenDialog
           themaId={themaId}
+          bereits={{
+            drin: dokumentIds,
+            hinzufuegen: (gewaehlt) => {
+              setDaten((alt) => alt && { ...alt, dokumente: [...alt.dokumente, ...gewaehlt.filter((d) => !alt.dokumente.some((x) => x.id === d.id))] });
+              setEigeneWahl([...dokumentIds, ...gewaehlt.map((d) => d.id)]);
+              if (themaId === null && gewaehlt.some((d) => istLose(d) && d.ordnerId === null)) setLoseOeffnen((n) => n + 1);
+            },
+          }}
           // Ticket 681: Liegen die Beispiel-PDFs schon da, wählt die Person sie im Material.
           beispiele={!(daten?.dokumente ?? []).some((d) => AUSZUEGE.some((a) => auszugDateiname(a, "de") === d.dateiname || auszugDateiname(a, "en") === d.dateiname))}
           schliessen={() => {

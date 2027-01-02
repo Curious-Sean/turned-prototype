@@ -97,13 +97,21 @@ Do not copy the folder between Windows and a Mac. The two databases sort text di
 
 ## New version
 
-Turned checks for a new version at startup and once a day, from version 0.5.0 on. It then asks "Update to version …?". Click "Download", and your browser downloads the file. macOS only lets signed programs replace themselves, so you do the rest by hand.
+Turned checks for a new version at startup and once a day, from version 0.5.0 on. It then asks "Update to version …?". Click "Download", and your browser downloads the file. Turned has no certificate from Apple, so it cannot install the update by itself. Leave Turned open, it shows you the next steps:
+
+1. In "Downloads", open the downloaded file and then Turned. macOS blocks it. Close the message. Do not choose "Move to Trash".
+2. Open "System Settings", "Privacy & Security", scroll down and click "Open Anyway" next to the message about Turned.
+3. The new Turned asks whether to move to the "Applications" folder. Click "Yes, move". If the old Turned is still open, it asks you to quit it first. The old one goes to the Trash, and the new one opens.
+
+Your data stays. If the new version changes the database, Turned makes a copy first. An older version does not open data from a newer one. The downloaded Turned can stay in "Downloads", and you can delete it there. If you open it again, it points you to the one in "Applications".
+
+These steps and the question come with version 0.11.0. Older versions only tell you to replace Turned by hand.
 
 Open "Settings", "Help" to check yourself or to turn the automatic check off. Turned asks GitHub, which sees your IP address.
 
 The question only appears if the maintainer signed the details of the new version with a secret key, which is not on GitHub. Otherwise Turned offers nothing, and a check by hand tells you so. Your browser downloads the file, and Turned does not check it: someone who takes over the project's GitHub account could still replace the file itself. Version 0.5.0 does not check signatures yet.
 
-Close Turned, unpack the new file and replace "Turned" in "Applications". macOS blocks the new version once more, so repeat steps 5 and 6. Your data stays. If the new version changes the database, Turned makes a copy first. An older version does not open data from a newer one.
+If moving fails, close Turned and drag the new one to "Applications" yourself. Choose "Replace", not "Keep Both": two copies of Turned share the same data and get in each other's way.
 
 You see your version under "Settings", "Help".
 

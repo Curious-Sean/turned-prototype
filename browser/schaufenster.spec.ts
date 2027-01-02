@@ -143,11 +143,11 @@ async function demoDurchspielen(page: Page, app: FrameLocator, sprache: "de" | "
   await expect(app.locator(".schaufenster-meldung")).toHaveText(eigen.nichtVerfuegbar);
   await app.locator(".schaufenster-meldung").evaluate((m) => { m.remove(); });
   // Ticket 527: genau zwei Antworten, zuerst "Weiss nicht", dann die halb richtige, die fest im Feld steht.
-  await expect(feld).toHaveValue("");
+  await expect(feld).toHaveText("");
   await form.getByRole("button", { name: buch["schritt.weiss_nicht"] }).click();
   await station("naechste");
-  await expect(feld).toHaveValue(antworten.w ?? "", { timeout: 30_000 });
-  await expect(feld).toHaveAttribute("readonly", "");
+  await expect(feld).toHaveText(antworten.w ?? "", { timeout: 30_000 });
+  await expect(feld).toHaveAttribute("aria-readonly", "true");
   await form.getByRole("slider", { name: buch["schritt.sicherheit"] }).fill("70");
   await zeigtAuf(form.getByRole("button", { name: buch["schritt.senden"] }));
   await knipsen("zweite-antwort");

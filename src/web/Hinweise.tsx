@@ -116,7 +116,7 @@ const RUHIG_MS = 500;
 /** Ticket 494: So lange darf die Person nichts getippt haben, bevor ein Hinweis erscheint. */
 const TIPPPAUSE_MS = 3000;
 
-const TEXTFELD = 'textarea, [contenteditable="true"], input:not([type="range"], [type="checkbox"], [type="radio"])';
+const TEXTFELD = 'textarea, [contenteditable="true"], .zitatfeld, input:not([type="range"], [type="checkbox"], [type="radio"])';
 const imTextfeld = (el: EventTarget | null): el is HTMLElement => el instanceof HTMLElement && el.closest(TEXTFELD) !== null;
 
 function gesehen(): Set<string> {

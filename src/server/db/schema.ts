@@ -7,7 +7,7 @@ import type { Planstand } from "../planaenderung";
 import type { Partie } from "../../shared/schach-formen";
 import { THEME_IDS } from "../../shared/themes";
 import type { ThemaFachzeichen } from "../../shared/fachzeichen";
-import type { Abrufantwort, ExaktVorschlag, ELearningNeueFassung, ThemaAusELearning, Zitat } from "../../shared/schemas";
+import type { Abrufantwort, Bildangaben, ExaktVorschlag, ELearningNeueFassung, ThemaAusELearning, Zitat } from "../../shared/schemas";
 import type { ELearningFassung, KopieInhalt } from "../e-learning-fassung";
 import {
   type AnyPgColumn,
@@ -212,10 +212,10 @@ export const person = pgTable("person", {
   /** Ticket 290: die Kästen, die die Person auf der Übersicht ausgeblendet hat. Leer: alle sichtbar. */
   uebersichtAusgeblendet: text("uebersicht_ausgeblendet").array().notNull().default(sql`'{}'::text[]`),
   /**
-   * Ticket 305: die Websites für die Quellenart "Leitlinien & Behörden" der externen Evidenz, als Hostnamen. Die Person
-   * trägt sie in den Einstellungen ein, turned gibt keine vor. Leer: Die Art filtert nicht.
+   * Häufige Quellen der Person für die Websuche, Hostnamen oder Worte. Sie trägt sie in den Einstellungen ein, turned gibt
+   * keine vor. Der Name der Spalte stammt aus Ticket 305, als sie nur Websites für Leitlinien enthielt.
    */
-  leitlinienWebsites: text("leitlinien_websites").array().notNull().default(sql`'{}'::text[]`),
+  haeufigeQuellen: text("leitlinien_websites").array().notNull().default(sql`'{}'::text[]`),
   /**
    * Ticket 345: der Satz der Person, welche Bilder für sie Lerninhalt sind. Gilt für alle ihre Dokumente, die danach
    * eingelesen werden. Seit Ticket 693 ungenutzt, der Wortlaut der Person bleibt stehen. Leer: kein Satz.
@@ -403,8 +403,13 @@ export const nachricht = pgTable(
      * `belegteAbschnitte` (Ticket 21). Leer bei der Person und bei Nachrichten ohne Fundstelle.
      */
     fundstellen: jsonb("fundstellen").$type<Fundstellenpruefung[]>().notNull().default([]),
-    /** Nur bei der Person: die Skizze, die sie mit der Nachricht schickte (Ticket 24). Das Modell bekommt ihr PNG. */
+    /**
+     * Bei der Person die Skizze, die sie mit der Nachricht schickte (Ticket 24). Bei Turny das Bild einer Bildfrage
+     * (Ticket 769). Das Modell bekommt das PNG.
+     */
     skizzeId: uuid("skizze_id"),
+    /** Nur bei Turny (Ticket 769): was das Bild zeigt und woher es kommt. Die Person liest es erst nach ihrer Antwort. */
+    bildangaben: jsonb("bildangaben").$type<Bildangaben>(),
     /**
      * Ticket 278: die weiteren eingefügten Bilder der Nachricht nach `skizzeId`, je eine Skizze, in der Reihenfolge des
      * Einfügens. Ohne Fremdschlüssel: Wer liest, verbindet mit `skizze` und lässt gelöschte weg.
@@ -765,7 +770,7 @@ export const thema = pgTable(
     zweck: text("zweck", { enum: werteliste(zweckSchema.options) }).notNull(),
     // Eine Spalte pro Textfeld des Rahmens, Name in snake_case, etwa exakt_werte.
     ...proTextfeld((feld) => text(snakeCase(feld)).notNull().default("")),
-    /** Startwert neuer Sessions, Ticket 87. Leer heisst: nicht gesetzt, eine neue Session startet mit "strikt". */
+    /** Startwert neuer Sessions, Ticket 87. Leer heisst: nicht gesetzt, eine neue Session startet mit `MATERIALTREUE_STANDARD`. */
     materialtreue: text("materialtreue", { enum: werteliste(materialtreueSchema.options) }),
     /** Ticket 174: "Turny hält sich daran" auf der Themenseite. Aus: Turny bekommt die Textfelder des Rahmens nicht. */
     rahmenAn: boolean("rahmen_an").notNull().default(true),
@@ -1170,6 +1175,8 @@ export const dokument = pgTable(
     nichtVertraulichAm: timestamp("nicht_vertraulich_am", { withTimezone: true }).notNull(),
     nichtVertraulichFassung: text("nicht_vertraulich_fassung").notNull(),
     status: text("status", { enum: werteliste(einlesestatusSchema.options) }).notNull().default("wird_eingelesen"),
+    /** Ticket 800: wann der Worker mit den Bildseiten fertig war, auch wenn einzelne scheiterten. Leer: Er ist noch nicht fertig. */
+    bilderFertigAm: timestamp("bilder_fertig_am", { withTimezone: true }),
     inhaltsverzeichnis: jsonb("inhaltsverzeichnis").$type<Inhaltseintrag[]>().notNull().default([]),
     hochgeladenAm: timestamp("hochgeladen_am", { withTimezone: true }).notNull().defaultNow(),
     /** Ticket 189: seit wann das Dokument im Papierkorb liegt, leer ausserhalb. Siehe src/server/papierkorb.ts. */
@@ -1288,9 +1295,9 @@ export const lernziel = pgTable(
     // Die Datenbank nimmt nur die Stufen aus `prioritaetSchema` an.
     check("lernziel_prioritaet", sql`${t.prioritaet} IN (${sql.raw(prioritaetSchema.options.map((p) => `'${p}'`).join(", "))})`),
     index("lernziel_person_id_idx").on(t.personId),
-    // Eine Kurznummer nur einmal pro Thema oder pro Session, auch bei gleichzeitigem Speichern.
-    unique("lernziel_nr_eindeutig").on(t.themaId, t.nr),
-    unique("lernziel_nr_in_session_eindeutig").on(t.sessionId, t.nr),
+    // Eine Kurznummer nur einmal pro Thema oder pro Session, auch bei gleichzeitigem Speichern. Ticket 757: Im Papierkorb belegt sie nichts.
+    uniqueIndex("lernziel_nr_eindeutig").on(t.themaId, t.nr).where(sql`${t.geloeschtAm} IS NULL`),
+    uniqueIndex("lernziel_nr_in_session_eindeutig").on(t.sessionId, t.nr).where(sql`${t.geloeschtAm} IS NULL`),
     unique("lernziel_id_person_id_eindeutig").on(t.id, t.personId),
     check("lernziel_thema_oder_session", sql`(${t.themaId} IS NULL) <> (${t.sessionId} IS NULL)`),
     index("lernziel_session_id_idx").on(t.sessionId),
@@ -1632,6 +1639,36 @@ export const sessionLernziel = pgTable(
       name: "session_lernziel_lernziel_fk",
       columns: [t.lernzielId, t.personId],
       foreignColumns: [lernziel.id, lernziel.personId],
+    }).onDelete("cascade"),
+  ],
+);
+
+/**
+ * Ticket 759, ADR 0018: die weiteren Themen eines Dokuments. Das erste steht in `dokument.thema_id` und nie hier. Nur
+ * src/server/dokumente/besitz.ts liest und schreibt diese Tabelle.
+ */
+export const dokumentThema = pgTable(
+  "dokument_thema",
+  {
+    personId: text("person_id")
+      .notNull()
+      .references(() => person.id, { onDelete: "cascade" }),
+    dokumentId: uuid("dokument_id").notNull(),
+    themaId: uuid("thema_id").notNull(),
+  },
+  (t) => [
+    primaryKey({ name: "dokument_thema_pk", columns: [t.dokumentId, t.themaId] }),
+    index("dokument_thema_person_id_idx").on(t.personId),
+    index("dokument_thema_thema_id_idx").on(t.themaId),
+    foreignKey({
+      name: "dokument_thema_weiteres_dokument_fk",
+      columns: [t.dokumentId, t.personId],
+      foreignColumns: [dokument.id, dokument.personId],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "dokument_thema_weiteres_thema_fk",
+      columns: [t.themaId, t.personId],
+      foreignColumns: [thema.id, thema.personId],
     }).onDelete("cascade"),
   ],
 );
@@ -2594,7 +2631,8 @@ export const mitschrift = pgTable(
   },
   (t) => [
     index("mitschrift_person_id_idx").on(t.personId),
-    unique("mitschrift_eine_pro_session").on(t.sessionId),
+    // Ticket 793: Liegt eine Mitschrift allein im Papierkorb, darf die Session eine neue beginnen.
+    uniqueIndex("mitschrift_eine_pro_session").on(t.sessionId).where(sql`${t.geloeschtAm} IS NULL`),
     unique("mitschrift_id_person_id_eindeutig").on(t.id, t.personId),
     foreignKey({
       name: "mitschrift_session_fk",

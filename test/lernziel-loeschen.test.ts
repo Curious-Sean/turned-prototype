@@ -25,23 +25,28 @@ async function anlegen(cookie: string, themaId: string, wortlaut: string) {
   return lernzielListeSchema.parse(await (await u.anfrage(`/api/themen/${themaId}/lernziele`, { cookie, body })).json());
 }
 
-test("ein gelöschtes Lernziel liegt im Papierkorb, behält seine Kurznummer und kommt zurück", async () => {
+test("ein gelöschtes Lernziel gibt seine Kurznummer frei und kommt mit einer freien zurück", async () => {
   const cookie = await personAnmelden(u, "lea");
   const themaId = await themaAnlegen(u, cookie, "Niere");
-  const [weg] = await anlegen(cookie, themaId, "die Filtration erklären");
-  if (!weg) throw new Error("kein Lernziel");
+  await anlegen(cookie, themaId, "eins");
+  await anlegen(cookie, themaId, "zwei");
+  const [eins, zwei, drei] = await anlegen(cookie, themaId, "drei");
+  if (!eins || !zwei || !drei) throw new Error("kein Lernziel");
 
-  expect((await u.anfrage(`/api/lernziele/${weg.id}`, { cookie, methode: "DELETE" })).status).toBe(204);
-  expect(await lernziele(cookie, themaId)).toEqual([]);
+  for (const l of [eins, zwei]) expect((await u.anfrage(`/api/lernziele/${l.id}`, { cookie, methode: "DELETE" })).status).toBe(204);
   const eintraege = papierkorbEintragSchema.array().parse(await (await u.anfrage("/api/papierkorb", { cookie })).json());
-  expect(eintraege.map((e) => [e.art, e.id, e.titel])).toEqual([["lernziel", weg.id, "die Filtration erklären"]]);
+  expect(eintraege.map((e) => e.titel).sort()).toEqual(["eins", "zwei"]);
 
-  // Ein neues Lernziel bekommt nicht die Nummer des gelöschten, sonst scheiterte das Wiederherstellen.
-  const neu = (await anlegen(cookie, themaId, "die Rückresorption erklären")).find((l) => l.id !== weg.id);
-  expect(neu?.kurznummer).not.toBe(weg.kurznummer);
+  // Ticket 757: L3 bleibt, die neuen füllen zuerst die Lücken. Eine Grundlage zeigt trotz der Lücke auf das richtige Lernziel.
+  const neue = ["a", "b", "c"].map((wortlaut, i) => ({ wortlaut, denkstufe: "remember", erkennbarAn: "", grundlagen: i === 2 ? [0] : [] }));
+  await u.anfrage(`/api/themen/${themaId}/lernziele`, { cookie, body: { lernziele: neue } });
+  const nummern = async () => Object.fromEntries((await lernziele(cookie, themaId)).map((l) => [l.wortlaut, l.kurznummer]));
+  expect(await nummern()).toEqual({ a: "L1", b: "L2", drei: "L3", c: "L4" });
+  const da = await lernziele(cookie, themaId);
+  expect(da.find((l) => l.wortlaut === "c")?.grundlagen).toEqual([da.find((l) => l.wortlaut === "a")?.id]);
 
-  expect((await u.anfrage(`/api/papierkorb/lernziel/${weg.id}/wiederherstellen`, { cookie, body: {} })).status).toBe(204);
-  expect((await lernziele(cookie, themaId)).map((l) => l.id).sort()).toEqual([weg.id, neu?.id].sort());
+  expect((await u.anfrage(`/api/papierkorb/lernziel/${eins.id}/wiederherstellen`, { cookie, body: {} })).status).toBe(204);
+  expect(await nummern()).toEqual({ a: "L1", b: "L2", drei: "L3", c: "L4", eins: "L5" });
 });
 
 test("das Aufräumen löscht ein Lernziel nach 30 Tagen endgültig", async () => {

@@ -2,12 +2,15 @@
 // nichts. Belege von Apple im Ticket. Die Aufgabe ist eine Datei im Benutzerordner und braucht keine Administratorrechte.
 // Ein Mac hat kein Deinstallieren: Bleibt die Datei nach dem Löschen von Turned liegen, findet `open` nichts und endet.
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { alsXmlText, ERINNERN, type Aufgabe } from "./erinnerung";
 
 const NAME = "ch.turned.app.erinnerung";
+
+/** Aus Turned.app/Contents/MacOS/Turned wird Turned.app. */
+const paketAlsXml = (programm: string) => alsXmlText(dirname(dirname(dirname(programm))));
 
 /**
  * Jeden Tag um `uhrzeit`. Schläft der Mac dann, holt launchd den Start beim Aufwachen nach. War er aus, holt launchd nichts
@@ -17,8 +20,6 @@ const NAME = "ch.turned.app.erinnerung";
  */
 export function agentAlsPlist(programm: string, uhrzeit: string): string {
   const [stunde, minute] = uhrzeit.split(":").map(Number);
-  // Turned.app/Contents/MacOS/Turned
-  const paket = dirname(dirname(dirname(programm)));
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -32,7 +33,7 @@ export function agentAlsPlist(programm: string, uhrzeit: string): string {
     <string>/usr/bin/open</string>
     <string>-n</string>
     <string>-g</string>
-    <string>${alsXmlText(paket)}</string>
+    <string>${paketAlsXml(programm)}</string>
     <string>--args</string>
     <string>${ERINNERN}</string>
   </array>
@@ -75,5 +76,6 @@ export function macAufgabe(zuhause: string, programm: string): Aufgabe {
     },
     entfernen: entladen,
     vorhanden: () => Promise.resolve(existsSync(datei)),
+    zeigtWoanders: () => existsSync(datei) && !readFileSync(datei, "utf8").includes(`<string>${paketAlsXml(programm)}</string>`),
   };
 }

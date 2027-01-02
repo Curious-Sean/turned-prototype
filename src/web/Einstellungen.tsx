@@ -3,7 +3,8 @@ import {
   COUNTDOWN_SEKUNDEN_MAX,
   COUNTDOWN_SEKUNDEN_MIN,
   KOSTENLIMIT_MAX,
-  LEITLINIEN_WEBSITES_MAX,
+  HAEUFIGE_QUELLEN_MAX,
+  QUELLE_LAENGE_MAX,
   POMODORO_PAUSE_MAX,
   POMODORO_PAUSE_MIN,
   spracheSchema,
@@ -15,7 +16,7 @@ import {
   ZUSAMMENFASSEN_AB_MIN,
   ZWISCHENFRAGE_SEKUNDEN_MAX,
   ZWISCHENFRAGE_SEKUNDEN_MIN,
-  websiteNormalisieren,
+  quelleNormalisieren,
   type Ich,
   type DienstschluesselStand,
   type Modellzugang,
@@ -69,7 +70,7 @@ export type Einstellungen = Pick<
   | "turnyErmutigend"
   | "turnyEigenerText"
   | "uebersichtAusgeblendet"
-  | "leitlinienWebsites"
+  | "haeufigeQuellen"
   | "mistralOcr"
   | "tagEndetUm"
   | "zeitfaktor"
@@ -99,7 +100,7 @@ const STANDARD: Einstellungen = {
   turnyErmutigend: false,
   turnyEigenerText: "",
   uebersichtAusgeblendet: [],
-  leitlinienWebsites: [],
+  haeufigeQuellen: [],
   mistralOcr: false,
   tagEndetUm: "00:00",
   zeitfaktor: 1,
@@ -422,10 +423,10 @@ export function Einstellungsfenster(props: {
               <span className="einstellungen-bereich" id="einstellungen-evidenz">
                 {t("einstellungen.bereich_evidenz")}
               </span>
-              <LeitlinienWebsites
-                websites={e.leitlinienWebsites}
+              <HaeufigeQuellen
+                quellen={e.haeufigeQuellen}
                 aendern={(neu) => {
-                  props.aendern({ leitlinienWebsites: neu });
+                  props.aendern({ haeufigeQuellen: neu });
                 }}
               />
             </>
@@ -758,49 +759,41 @@ function Turnysart(props: { einstellungen: Einstellungen; aendern: (neu: Partial
 }
 
 /**
- * Ticket 305: die Websites für die Quellenart "Leitlinien & Behörden" der externen Evidenz (entschieden am 21.12.2026 vom
- * Gründer). turned gibt keine vor. Jede Zeile lässt sich ändern und mit dem Kreuz entfernen, das leere Feld darunter
- * nimmt eine neue auf. Eine Adresse wird zum Hostnamen, wie der Server sie speichert.
+ * Ticket 790: was die Person bei der Websuche oft braucht, als Website oder in Worten. turned gibt nichts vor. Jeder Eintrag
+ * ist im Reiter "Aus dem Web" ein Knopf. Jede Zeile lässt sich ändern und mit dem Kreuz entfernen, das leere Feld darunter
+ * nimmt eine neue auf.
  */
-function LeitlinienWebsites(props: { websites: string[]; aendern: (neu: string[]) => void }) {
+function HaeufigeQuellen(props: { quellen: string[]; aendern: (neu: string[]) => void }) {
   const t = useT();
-  const { websites } = props;
+  const { quellen } = props;
   const [neu, setNeu] = useState("");
-  const [falsch, setFalsch] = useState<string | null>(null);
 
-  /** Setzt die Website an `stelle`, hinter der letzten heisst neu. Leer entfernt sie. Falsch: bleibt, wie sie war. */
+  /** Setzt die Quelle an `stelle`, hinter der letzten heisst neu. Leer entfernt sie. */
   function setzen(stelle: number, eingabe: string) {
-    const ohne = websites.filter((_, i) => i !== stelle);
+    const ohne = quellen.filter((_, i) => i !== stelle);
     if (eingabe.trim() === "") {
-      setFalsch(null);
-      if (stelle < websites.length) props.aendern(ohne);
-      return true;
+      if (stelle < quellen.length) props.aendern(ohne);
+      return;
     }
-    const host = websiteNormalisieren(eingabe);
-    if (host === null) {
-      setFalsch(eingabe.trim());
-      return false;
-    }
-    setFalsch(null);
-    const liste = [...websites];
-    liste.splice(stelle, stelle < websites.length ? 1 : 0, host);
+    const liste = [...quellen];
+    liste.splice(stelle, stelle < quellen.length ? 1 : 0, quelleNormalisieren(eingabe));
     const einmal = [...new Set(liste)];
-    if (einmal.join() !== websites.join()) props.aendern(einmal);
-    return true;
+    if (einmal.join() !== quellen.join()) props.aendern(einmal);
   }
 
   return (
     <div className="einstellungen-karte einstellungen-websites">
-      <span className="klein leise">{t("einstellungen.leitlinien_hilfe")}</span>
-      <ul aria-label={t("einstellungen.leitlinien")}>
-        {websites.map((w, i) => (
+      <span className="klein leise">{t("einstellungen.quellen_hilfe")}</span>
+      <ul aria-label={t("einstellungen.quellen")}>
+        {quellen.map((w, i) => (
           <li key={w} className="einstellungen-zeile">
             <input
               className="wachsen"
+              maxLength={QUELLE_LAENGE_MAX}
               defaultValue={w}
-              aria-label={t("einstellungen.leitlinien_website", { website: w })}
+              aria-label={t("einstellungen.quellen_eintrag", { quelle: w })}
               onBlur={(e) => {
-                if (!setzen(i, e.currentTarget.value)) e.currentTarget.value = w;
+                setzen(i, e.currentTarget.value);
               }}
               onKeyDown={(e) => {
                 if (e.key === "Enter") e.currentTarget.blur();
@@ -809,10 +802,10 @@ function LeitlinienWebsites(props: { websites: string[]; aendern: (neu: string[]
             <button
               type="button"
               className="symbol"
-              title={t("einstellungen.leitlinien_entfernen", { website: w })}
-              aria-label={t("einstellungen.leitlinien_entfernen", { website: w })}
+              title={t("einstellungen.quellen_entfernen", { quelle: w })}
+              aria-label={t("einstellungen.quellen_entfernen", { quelle: w })}
               onClick={() => {
-                props.aendern(websites.filter((x) => x !== w));
+                props.aendern(quellen.filter((x) => x !== w));
               }}
             >
               <Icon name="close" groesse={16} />
@@ -820,32 +813,29 @@ function LeitlinienWebsites(props: { websites: string[]; aendern: (neu: string[]
           </li>
         ))}
       </ul>
-      {websites.length < LEITLINIEN_WEBSITES_MAX && (
+      {quellen.length < HAEUFIGE_QUELLEN_MAX && (
         <form
           className="einstellungen-zeile"
           onSubmit={(e) => {
             e.preventDefault();
-            if (setzen(websites.length, neu)) setNeu("");
+            setzen(quellen.length, neu);
+            setNeu("");
           }}
         >
           <input
             className="wachsen"
+            maxLength={QUELLE_LAENGE_MAX}
             value={neu}
-            placeholder={t("einstellungen.leitlinien_platzhalter")}
-            aria-label={t("einstellungen.leitlinien_neu")}
+            placeholder={t("einstellungen.quellen_platzhalter")}
+            aria-label={t("einstellungen.quellen_neu")}
             onChange={(e) => {
               setNeu(e.target.value);
             }}
           />
-          <button type="submit" className="symbol" title={t("einstellungen.leitlinien_neu")} aria-label={t("einstellungen.leitlinien_neu")}>
+          <button type="submit" className="symbol" title={t("einstellungen.quellen_neu")} aria-label={t("einstellungen.quellen_neu")}>
             <Icon name="add" groesse={16} />
           </button>
         </form>
-      )}
-      {falsch !== null && (
-        <span className="klein fehler" role="alert">
-          {t("einstellungen.leitlinien_falsch", { eingabe: falsch })}
-        </span>
       )}
     </div>
   );
@@ -1070,7 +1060,7 @@ export function einstellungenAus(ich: Ich): Einstellungen {
     turnyErmutigend: ich.turnyErmutigend,
     turnyEigenerText: ich.turnyEigenerText,
     uebersichtAusgeblendet: ich.uebersichtAusgeblendet,
-    leitlinienWebsites: ich.leitlinienWebsites,
+    haeufigeQuellen: ich.haeufigeQuellen,
     mistralOcr: ich.mistralOcr,
     tagEndetUm: ich.tagEndetUm,
     zeitfaktor: ich.zeitfaktor,

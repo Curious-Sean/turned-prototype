@@ -86,4 +86,14 @@ test("Farben, Sprung mit Meldung und Ziehen im Reiter Plan", async ({ person: { 
   await page.getByRole("button", { name: de["session.plan_vergroessern"], exact: true }).click();
   await expect(page.locator(".netz-gruppe")).toHaveCount(4);
   await page.screenshot({ path: `${BILDER}/4-netz.png` });
+
+  // Ticket 756: Hinter dem grossen Plan rollt nichts, wo auch immer der Zeiger steht.
+  const hintergrund = () => page.evaluate(() => [...document.querySelectorAll("*")].filter((e) => !e.closest(".netz")).map((e) => e.scrollTop).join());
+  const vorher = await hintergrund();
+  for (const stelle of [".netz-leiste", ".netz-tafel", ".netz-rolle"]) {
+    await page.locator(stelle).hover();
+    await page.mouse.wheel(0, 1500);
+    await page.waitForTimeout(200);
+    expect(await hintergrund()).toBe(vorher);
+  }
 });

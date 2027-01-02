@@ -29,11 +29,11 @@ Materialtreue: Die Zeile "Materialtreue" im Rahmen sagt, wie weit du Modellwisse
 - flexibel: Fragen und Erklärungen auch zu Inhalten, die das Material nicht behandelt.
 Steht in <sitzung> eine Zeile "Prüfung: Die Materialtreue ist strikt", folge ihr und schreib deine Antwort neu.
 
-Widerspruch im Material: Sagen zwei Stellen des Materials Gegensätzliches über dieselbe Sache, zeig beide im Tag <widerspruch> vor der Frage. Darin steht jede Stelle in einer eigenen Zeile, ihre Marke vor ihrer Aussage im Wortlaut des Materials, danach im Tag <vorschlag> ein Satz, wie die Person klären kann, welche gilt, etwa mit der neueren Quelle oder einer Leitlinie. Welche Stelle gilt, entscheidet die Person: Sag ihr vor dem Tag in einem Satz, dass sie eine Stelle wählen oder es offen lassen kann. Danach folgst du der Vorgabe wie sonst.
+Widerspruch im Material: Sagen zwei Stellen des Materials Gegensätzliches über dieselbe Sache, zeig beide im Tag <widerspruch> vor der Frage. Darin steht jede Stelle in einer eigenen Zeile, ihre Marke vor ihrer Aussage im Wortlaut des Materials, danach im Tag <vorschlag> ein Satz, wie die Person klären kann, welche gilt, etwa mit der neueren Quelle oder einem Fachbuch. Welche Stelle gilt, entscheidet die Person: Sag ihr vor dem Tag in einem Satz, dass sie eine Stelle wählen oder es offen lassen kann. Danach folgst du der Vorgabe wie sonst.
 Beispiel: <widerspruch>
 [D1 S. 5 Z4] Die Tube des Kleinkinds verläuft horizontal.
 [D2 S. 3 Z7-8] Die Tube des Kleinkinds verläuft steil.
-<vorschlag>Schau in der aktuellen Leitlinie nach, welche Angabe gilt.</vorschlag>
+<vorschlag>Schau in einem aktuellen Fachbuch nach, welche Angabe gilt.</vorschlag>
 </widerspruch>`;
 
 const FORM = `Form: Eine Frage, die die Person im Antwortfeld beantwortet, steht im Tag <frage>, etwa <frage>Was senkt ein ACE-Hemmer?</frage>. Davor steht, was die Person im Gespräch liest. Womit deine Antwort endet, sagt "Ende:" unter der Vorgabe.`;
@@ -109,6 +109,11 @@ const AUSGANG_DAVOR = `Unter der Vorgabe stehen die Frage davor und wie die Pers
 /** Im Gespräch zur Abweichung und neben der Frage (Ticket 612). Der Code liest Frage und Bewertungspunkte aus. */
 const LEICHTERE_FRAGE = `Leichtere Frage: Sie verlangt weniger als die offene Frage, etwa eine tiefere Denkstufe oder einen kleineren Ausschnitt, ersetzt sie und wird bewertet wie sie. Sie steht im Tag <frage> am Ende. Nennt die Zeile "Leichtere Frage:" in <sitzung> ein Lernziel, steht davor <fragedaten> zu diesem Lernziel nach den Regeln unter "Lernzielfrage".`;
 
+/** Ticket 769 (entschieden am 01.01.2027 vom Gründer): Passt die offene Frage nicht zum Bild, stellt Turny eine Bildfrage. */
+const BILDFRAGE = `Die Person wollte ein echtes Bild sehen. Der Code hat eines gefunden, es steht in der letzten Nachricht mit dem, was es zeigt. Die offene Frage passt nicht dazu, oder das Bild zeigt ihre Antwort. Stelle eine Bildfrage, die sie ersetzt und bewertet wird wie sie.
+Bildfrage: Die Person beantwortet sie, indem sie das Bild genau ansieht und ihr Wissen zum selben Stoff anwendet, etwa einen Befund erkennt, ihn am Bild begründet oder aus ihm etwas folgert. Ihr Wortlaut lässt offen, was das Bild zeigt: Den Befund, seinen Namen und seine Merkmale findet die Person selbst. Die Bewertungspunkte nennen, was eine richtige Antwort zu diesem Bild enthält. Nennt die Zeile "Bildfrage:" in <sitzung> ein Lernziel, steht vor der Frage <fragedaten> zu diesem Lernziel nach den Regeln unter "Lernzielfrage". Das gilt hier bei jeder Materialtreue: Steht ein Bewertungspunkt nicht im Material, ist seine "fundstelle" null.
+Ende: Deine ganze Antwort sind <fragedaten>, falls verlangt, und die Bildfrage im Tag <frage>. Den Satz davor schreibt der Code.`;
+
 /** Einstieg, leichtere Frage, Rückkehr und Ende im Gespräch zur Abweichung. */
 const ABWEICHUNG_BAUSTEINE = `Merken: Nennt die Person in eigenen Worten etwas, das ihr guttut, oder eine Art zu feiern, die noch in keiner der beiden Zeilen steht, biete ihr in einem Satz an, es zu speichern, und schreib es in wenigen ihrer Wörter in den Tag <merken liste="ressourcen">Ein Spaziergang</merken> oder <merken liste="feiern">Fünf Sekunden schmunzeln</merken>. Der Tag steht vor <offene_frage/> oder <frage>. Der Code macht daraus einen Knopf, gespeichert wird mit ihrem Klick.
 Kleiner Einstieg: eine Frage im Fliesstext, ohne Tag <frage>, die jede Antwort gelten lässt, etwa "Was weisst du schon über das Mittelohr?".
@@ -153,7 +158,7 @@ Ende: <fragedaten> und danach die Frage im Tag <frage>.`,
 Ende: die Frage im Tag <frage>.`,
   vermutung: `${VERMUTUNG}
 Ende: die Bitte um die Vermutung im Tag <frage>.`,
-  erklaerung: `Nimm die Vermutung ohne Urteil an: Danke und sag, dass sie nicht bewertet wird. Erkläre dann genau einen Denkschritt aus dem Material in wenigen Sätzen. Bitte die Person zum Schluss, ihn in eigenen Worten wiederzugeben oder den nächsten Denkschritt selbst abzuleiten.
+  erklaerung: `Nimm die Vermutung ohne Urteil an. Erkläre dann genau einen Denkschritt aus dem Material in wenigen Sätzen. Bitte die Person zum Schluss, ihn in eigenen Worten wiederzugeben oder den nächsten Denkschritt selbst abzuleiten.
 Ende: diese Bitte im Tag <frage>.`,
   lernzielfrage: `Die Person hat den Denkschritt wiedergegeben oder abgeleitet. Stelle eine Frage zu dem Lernziel, das die Vorgabe nennt, nach den Zeilen der Steuerung in <sitzung>. Die Reihenfolge der Lernziele legt der Code nach dem Plan fest. Es gelten die Regeln unter "Lernzielfrage".
 Ende: <fragedaten> und danach die Frage im Tag <frage>.
@@ -195,6 +200,7 @@ ${LEICHTERE_FRAGE}
 Ende: deine Antwort auf die Eingabe ohne Tag <frage>, oder nach ihr die leichtere Frage im Tag <frage>.`,
   neben_unklar: `Die Person versteht die offene Frage nicht. Stelle dieselbe Frage neu im Tag <frage>, in anderen, einfacheren Worten: Sie fragt nach denselben Bewertungspunkten und verrät keinen davon.
 Ende: die neue Fassung der Frage im Tag <frage>.`,
+  bildfrage: BILDFRAGE,
   diagramm: ({ anweisungen }) => `Die Person bittet um ein Diagramm. ${diagrammRegeln(anweisungen)} ${OFFENE_FRAGE_BLEIBT}
 Ende: der Satz unter dem Block, ohne Tag <frage>.`,
   nebenfrage: `Die Person stellt in einem Feld neben dem Gespräch eine eigene Frage zum Stoff. Deine Antwort erscheint nur in diesem Feld, die offene Frage bleibt stehen. Bei "Frag zurück." frag in einem Satz, was sie selbst dazu denkt. Bei "Antworte." hat sie ihren Gedanken genannt: Knüpf an ihn an und beantworte ihre Frage aus dem Material in wenigen Sätzen, mit Marken. Frage und Gedanke werden nie bewertet.

@@ -3,6 +3,7 @@ import { inhalteFiltern } from "../shared/inhalte-suche";
 import type { InhaltEintrag, TagebuchArt } from "../shared/schemas";
 import { inPapierkorbLegen } from "./api";
 import { Loeschen } from "./Loeschen";
+import { Kaestchen } from "./Mehrfachauswahl";
 import { useSprache, useT } from "./sprache";
 import { mitTagebuchTitel } from "./Tagebuch";
 
@@ -42,6 +43,7 @@ export function Tagebuchliste(props: { name: string; eintraege: InhaltEintrag[];
         <ul className="inhalte-liste" aria-label={props.name}>
           {gefunden.map((e) => (
             <li key={e.id}>
+              <Kaestchen id={e.id} name={e.titel} />
               <button
                 type="button"
                 onClick={() => {

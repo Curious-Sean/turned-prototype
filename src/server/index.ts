@@ -9,6 +9,7 @@ import { einleserErstellen, textseitenNachholen } from "./dokumente/einleser";
 import { warteschlangeStarten } from "./dokumente/warteschlange";
 import { handyfotosErstellen } from "./handyfoto";
 import { eigenerTunnelErstellen } from "./eigener-tunnel";
+import { wlanWegErstellen } from "./wlan-weg";
 import { gatewayMitWahl, kostenlimitAusDatenbank, verbrauchInDatenbank } from "./gateway";
 import { katalogStarten } from "./gateway/katalog";
 import { migrieren } from "./db/migrieren";
@@ -152,7 +153,7 @@ const entscheider = entscheiderMitLehrmodell(gateway);
 const handyfotos = handyfotosErstellen();
 // Ticket 694: Die Desktop-App startet den Tunnel selbst, solange ein QR-Code offen ist.
 const eigenerTunnel = desktopApp.cloudflared !== null && nurDieserRechner ? eigenerTunnelErstellen({ ...desktopApp.cloudflared, fotos: handyfotos }) : null;
-const app = appErstellen({ db, personen, merkmal, konto: desktopApp.konto ?? (() => kontoOeffnen(personen)), vertrauteUrspruenge: [new URL(k.BASE_URL).origin, ...k.vertrauteUrspruenge], gateway, guenstig: guenstigesGateway, dokumente: { ablage, warteschlange }, eigenerSchluessel, claudeCode, chatgpt, lokal, dienstschluessel, umschreiber, lokaleUmschrift, websuche, jina, entscheider, bedeutung, handyfotos, ...(eigenerTunnel ? { handyweg: eigenerTunnel.weg } : {}), betreiber, zeitzone: k.KOSTENLIMIT_ZEITZONE, wochenkosten: kostenlimit.woche });
+const app = appErstellen({ db, personen, merkmal, konto: desktopApp.konto ?? (() => kontoOeffnen(personen)), vertrauteUrspruenge: [new URL(k.BASE_URL).origin, ...k.vertrauteUrspruenge], gateway, guenstig: guenstigesGateway, dokumente: { ablage, warteschlange }, eigenerSchluessel, claudeCode, chatgpt, lokal, dienstschluessel, umschreiber, lokaleUmschrift, websuche, jina, entscheider, bedeutung, handyfotos, ...(eigenerTunnel ? { handyweg: eigenerTunnel.weg, wlanweg: wlanWegErstellen(handyfotos) } : {}), betreiber, zeitzone: k.KOSTENLIMIT_ZEITZONE, wochenkosten: kostenlimit.woche });
 
 // Gebaute Oberfläche aus `npm run build`. In der Entwicklung liefert Vite sie aus.
 // Ticket 621: Ohne diese Angabe hält der Browser die Seite eine Weile für aktuell und zeigt nach einer neuen Version die alte.

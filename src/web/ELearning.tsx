@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  ABFRAGE_STANDARD,
   eLearningTeilSchema,
   fokusSchema,
   startregler,
@@ -299,7 +300,7 @@ export function ELearningErstellen(props: { aendern?: string; zurueck: () => voi
   const [rechte, setRechte] = useState(false);
   const [fokus, setFokus] = useState<Fokus>("verstehen");
   const [tiefe, setTiefe] = useState<Tiefe>("standard");
-  const [abfrageAbstand, setAbfrageAbstand] = useState<AbfrageAbstand>("schritt");
+  const [abfrageAbstand, setAbfrageAbstand] = useState<AbfrageAbstand>(ABFRAGE_STANDARD);
   const [weglassen, setWeglassen] = useState("");
   const [tiefenfilter, setTiefenfilter] = useState("");
   const [passwortAn, setPasswortAn] = useState(SCHAUFENSTER);

@@ -3,6 +3,7 @@ import { asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { diagrammeFuerInhalte } from "./diagramme";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import { dokument, karteikarte, lernziel, mitschrift, notiz, ordner, seite, session, sessionLernziel, skizze, thema } from "./db/schema";
+import { themenGeteilter } from "./dokumente/besitz";
 import type { Angemeldet } from "./http";
 import { mitPapierkorb } from "./papierkorb";
 import { tagebuchLesen } from "./tagebuch";
@@ -147,6 +148,7 @@ const LESEN: Record<InhaltArt, (tx: AppDb, personId: string) => Promise<InhaltEi
       .leftJoin(session, eq(session.id, dokument.sessionId))
       .leftJoin(ordner, eq(ordner.id, dokument.ordnerId))
       .orderBy(desc(dokument.hochgeladenAm), desc(dokument.id));
+    const themen = await themenGeteilter(tx);
     const seiten = await tx.select({ dokumentId: seite.dokumentId, text: seite.text }).from(seite).orderBy(asc(seite.nr));
     return zeilen.map(({ d, thema: themaName, session: sessionName, ordner: ordnerName }) => ({
       id: d.id,
@@ -155,7 +157,7 @@ const LESEN: Record<InhaltArt, (tx: AppDb, personId: string) => Promise<InhaltEi
         .filter((s) => s.dokumentId === d.id)
         .map((s) => s.text)
         .join("\n\n"),
-      ort: themaName ?? sessionName ?? ordnerName ?? "",
+      ort: themen.get(d.id)?.map((x) => x.name).join(", ") ?? themaName ?? sessionName ?? ordnerName ?? "",
       themaId: d.themaId,
       sessionId: d.sessionId,
       quelle: { art: d.art, hochgeladen: d.hochgeladenAm.toISOString() },

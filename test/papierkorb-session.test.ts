@@ -180,6 +180,67 @@ describe("Mitschrift", () => {
     expect(await papierkorb(cookie)).toEqual([]);
   });
 
+  async function mitschriftId(cookie: string) {
+    return (await mitschriften(cookie))[0]?.id ?? "";
+  }
+
+  async function schreiben(cookie: string, session: string, konzept: string) {
+    const r = await u.anfrage(`/api/sessions/${session}/mitschrift`, { cookie, methode: "PATCH", body: { markdown: `## Konzepte\n\n### ${konzept}\n- x` } });
+    expect(r.ok).toBe(true);
+  }
+
+  test("allein gelöscht liegt die Mitschrift im Papierkorb, die Session beginnt eine neue, Wiederherstellen tauscht beide (Ticket 793)", async () => {
+    const cookie = await personAnmelden(u, "jana");
+    const session = await sessionMitMitschrift(cookie);
+    const alt = await mitschriftId(cookie);
+
+    expect((await u.anfrage(`/api/mitschriften/${alt}`, { cookie, methode: "DELETE" })).status).toBe(204);
+
+    expect(await mitschriften(cookie)).toEqual([]);
+    expect((await papierkorb(cookie)).map((e) => [e.art, e.id, e.titel])).toEqual([["mitschrift", alt, "Nachlast"]]);
+    expect((await papierkorb(cookie))[0]?.text).toContain("Druck");
+    expect((await u.anfrage(`/api/sessions/${session}`, { cookie })).status).toBe(200);
+
+    await schreiben(cookie, session, "Vorlast");
+    const neu = await mitschriftId(cookie);
+    expect(neu).not.toBe(alt);
+
+    expect((await u.anfrage(`/api/papierkorb/mitschrift/${alt}/wiederherstellen`, { cookie, body: {} })).status).toBe(204);
+    expect(await mitschriftId(cookie)).toBe(alt);
+    expect((await papierkorb(cookie)).map((e) => e.id)).toEqual([neu]);
+  });
+
+  test("holt die Person erst die ältere Mitschrift und dann die Session zurück, bleibt die neuere im Papierkorb (Ticket 793)", async () => {
+    const cookie = await personAnmelden(u, "karl");
+    const session = await sessionMitMitschrift(cookie);
+    const alt = await mitschriftId(cookie);
+    await u.anfrage(`/api/mitschriften/${alt}`, { cookie, methode: "DELETE" });
+    await schreiben(cookie, session, "Vorlast");
+    const neu = await mitschriftId(cookie);
+    await sessionLoeschen(cookie, session, { mitschrift: true });
+
+    await u.anfrage(`/api/papierkorb/mitschrift/${alt}/wiederherstellen`, { cookie, body: {} });
+    expect((await u.anfrage(`/api/papierkorb/session/${session}/wiederherstellen`, { cookie, body: {} })).status).toBe(204);
+
+    expect(await mitschriftId(cookie)).toBe(alt);
+    expect((await papierkorb(cookie)).map((e) => [e.art, e.id])).toEqual([["mitschrift", neu]]);
+  });
+
+  test("eine später gelöschte Mitschrift behält ihre 30 Tage, auch wenn die Session vorher fällig ist (Ticket 793)", async () => {
+    const cookie = await personAnmelden(u, "lena");
+    const session = await sessionMitMitschrift(cookie);
+    const id = await mitschriftId(cookie);
+    await sessionLoeschen(cookie, session, {});
+    await u.anfrage(`/api/mitschriften/${id}`, { cookie, methode: "DELETE" });
+    await u.alsVerwaltung(`UPDATE session SET geloescht_am = now() - interval '31 days' WHERE id = '${session}'`);
+
+    await papierkorbAufraeumen({ db: u.db, ablage: u.ablage });
+    expect((await papierkorb(cookie)).map((e) => [e.art, e.titel])).toEqual([["mitschrift", "Nachlast"]]);
+
+    await papierkorbAufraeumen({ db: u.db, ablage: u.ablage, jetzt: new Date(Date.now() + 31 * TAG) });
+    expect(await papierkorb(cookie)).toEqual([]);
+  });
+
   test("gewählt geht die Mitschrift mit der Session; das Aufräumen löscht beide", async () => {
     const cookie = await personAnmelden(u, "ida");
     const session = await sessionMitMitschrift(cookie);

@@ -12,6 +12,8 @@ export function themeAnwenden(id: ThemeId): void {
   for (const name of NAMEN) wurzel.style.setProperty(`--${name}`, werte[name] ?? null);
   wurzel.dataset.theme = id;
   wurzel.toggleAttribute("data-dunkel", THEMES[id].dunkel === true);
+  wurzel.toggleAttribute("data-bild", THEMES[id].bild === true);
+  wurzel.toggleAttribute("data-form", THEMES[id].form !== undefined);
 }
 
 export function themeMerken(id: ThemeId): void {

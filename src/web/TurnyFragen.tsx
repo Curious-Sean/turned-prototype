@@ -1,8 +1,9 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject, type SyntheticEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type Dispatch, type RefObject, type SetStateAction, type SyntheticEvent } from "react";
 import { machartSchema, type DiagrammArt, type DiagrammEingabe, type DiagrammWahl, type Machart, type TurnyEreignis, type Zitat } from "../shared/schemas";
+import { zitateFuerSenden } from "../shared/zitat";
 import { diagrammBitte } from "../shared/diagrammbitte";
 import { istSvgDiagramm, svgBereinigen, svgTexte } from "../shared/svg-diagramm";
-import { Zitatkarten } from "./Anstreichen";
+import { Zitatfeld } from "./Zitatfeld";
 import type { Schluessel } from "../shared/woerterbuch";
 import { nebenfrageSenden, skizzeSpeichern, zeichnungAnfordern } from "./api";
 import { alsAnhang, anhangText, bildEinfuegen, Bildkarte, bilderSpeichern, ohneGesendete, OHNE_BILDER, type Bildstand } from "./Bildanhang";
@@ -14,11 +15,16 @@ import { Fehlermeldung } from "./Meldefenster";
 import { Icon, type IconName } from "./Icon";
 import { useSchliessenDaneben } from "./escape";
 
-// Ticket 120: "Turny fragen" wie im Mockup. Der Knopf öffnet "Turny soll …" mit zwei Wegen: als Diagramm erklären und
-// eine Nebenfrage beantworten. Siehe 03-lernablauf.md, "Nebenfrage und Visualisieren".
+// Ticket 120: "Turny fragen" wie im Mockup. Der Knopf öffnet "Turny soll …" mit drei Wegen: eine Nebenfrage
+// beantworten, einfacher erklären (Ticket 763) und als Diagramm erklären. Siehe 03-lernablauf.md, "Nebenfrage und Visualisieren".
 
-/** Die zwei Wege hinter "Turny fragen". */
-export type TurnyFragenWeg = "diagramm" | "nebenfrage";
+/** Die Wege hinter "Turny fragen", in der Reihenfolge des Gründers vom 01.01.2027. */
+const WEGE = [
+  { weg: "nebenfrage", icon: "contact_support" },
+  { weg: "einfacher", icon: "lightbulb" },
+  { weg: "diagramm", icon: "schema" },
+] as const satisfies { weg: string; icon: IconName }[];
+export type TurnyFragenWeg = (typeof WEGE)[number]["weg"];
 
 /** Das Dropdown "Turny soll …" unter dem Pfeil, rechtsbündig. Es liegt in der Pille um den Pfeil (`.senden-gruppe`). */
 export function TurnyFragenMenue(props: { waehlen: (weg: TurnyFragenWeg) => void }) {
@@ -26,26 +32,19 @@ export function TurnyFragenMenue(props: { waehlen: (weg: TurnyFragenWeg) => void
   return (
     <div className="menue turny-menue" role="menu" aria-label={t("turny_fragen.soll")}>
       <span className="turny-menue-titel">{t("turny_fragen.soll")}</span>
-      <button
-        type="button"
-        role="menuitem"
-        onClick={() => {
-          props.waehlen("diagramm");
-        }}
-      >
-        <Icon name="schema" groesse={18} className="menue-symbol" />
-        {t("turny_fragen.diagramm")}
-      </button>
-      <button
-        type="button"
-        role="menuitem"
-        onClick={() => {
-          props.waehlen("nebenfrage");
-        }}
-      >
-        <Icon name="contact_support" groesse={18} className="menue-symbol" />
-        {t("turny_fragen.nebenfrage")}
-      </button>
+      {WEGE.map(({ weg, icon }) => (
+        <button
+          key={weg}
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            props.waehlen(weg);
+          }}
+        >
+          <Icon name={icon} groesse={18} className="menue-symbol" />
+          {t(`turny_fragen.${weg}`)}
+        </button>
+      ))}
     </div>
   );
 }
@@ -101,6 +100,8 @@ export interface NebenfrageLaufend {
   /** Tickets 264 und 278: die eingefügten Bilder der Zeile, abgelegt als Skizzen. */
   bilder: string[];
   turny: string;
+  /** Ticket 766: Die Antwort gilt. Vorher steht sie nur eingeklappt unter "Turny schreibt …". */
+  fertig?: boolean;
   /** Ticket 602: Turny zeichnet ein Diagramm. */
   zeichnet?: boolean;
 }
@@ -110,16 +111,15 @@ export interface NebenfrageLaufend {
  * der Nebenfrage stehen darüber im Verlauf des Fensters. Turny fragt einmal zurück, was die Person selbst denkt, dann
  * antwortet er. `text`: was im Feld steht, auch vorausgefüllt aus dem Hauptchat. `geschickt`: lädt das Gespräch neu.
  * `laufend` hält das Fenster, damit es die Zeilen zeigt, solange Turny schreibt.
- * Ticket 263: `zitate` liegen als Kärtchen über dem Feld und gehen mit der nächsten Frage mit.
- * Ticket 264: ebenso `bild`, das eingefügte Bild. `ohneBilder`: Das gewählte Modell liest keine Bilder.
+ * Ticket 264: `bild`, das eingefügte Bild, liegt als Kärtchen über dem Feld und geht mit der nächsten Frage mit. `ohneBilder`: Das gewählte Modell liest keine Bilder.
  */
 export function Nebenfrageform(props: {
   sessionId: string;
   text: string;
   /** Ticket 668: Der Text liegt bei der Ansicht. So überlebt er Schliessen und Andocken, und Tippen zählt nicht als Stille. */
-  textSetzen: (neu: string) => void;
+  textSetzen: Dispatch<SetStateAction<string>>;
+  /** Ticket 766: der Wortlaut der Zitate, die im Text als Marken stehen. */
   zitate: Zitat[];
-  zitateSetzen: (neu: (alt: Zitat[]) => Zitat[]) => void;
   bild: Bildstand;
   bildSetzen: (neu: (alt: Bildstand) => Bildstand) => void;
   ohneBilder: boolean;
@@ -130,6 +130,9 @@ export function Nebenfrageform(props: {
   abbruch: RefObject<AbortController | null>;
   /** Ticket 379: lädt das Gespräch nach einem Abbruch, bis Turnys Text bis hierher darin steht. */
   abgebrochen: (teil: string) => Promise<void>;
+  /** Ticket 763: Die Person wählte "einfacher erklären" im Hauptchat. Das Feld schickt die Bitte ab und meldet es. */
+  einfacher: boolean;
+  einfacherBegonnen: () => void;
 }) {
   const t = useT();
   const { text: eingabe, textSetzen: setEingabe } = props;
@@ -142,48 +145,50 @@ export function Nebenfrageform(props: {
   // Ticket 374: "als Diagramm erklären" zeigt die Auswahl der Art in der Karte, "Erzeugen" schickt die Bitte als Nebenfrage.
   const [auswahl, setAuswahl] = useState(false);
   const { laufend, laufendSetzen } = props;
-  const feld = useRef<HTMLTextAreaElement>(null);
-
-  // Ticket 476: Das Feld wächst mit dem Text, bis die Obergrenze im Stil es rollen lässt. Die Breite zählt mit: Die Karte
-  // bekommt sie erst nach dem ersten Zeichnen, und die Person zieht daran.
-  useLayoutEffect(() => {
-    const f = feld.current;
-    if (!f) return;
-    let breite = -1;
-    const messen = () => {
-      if (f.offsetWidth === breite) return;
-      breite = f.offsetWidth;
-      f.style.height = "auto";
-      f.style.height = `${String(f.scrollHeight + f.offsetHeight - f.clientHeight)}px`;
-    };
-    messen();
-    const beobachter = new ResizeObserver(messen);
-    beobachter.observe(f);
-    return () => {
-      beobachter.disconnect();
-    };
-  }, [eingabe]);
 
   function senden(e: SyntheticEvent) {
     e.preventDefault();
     void abschicken();
   }
 
-  async function abschicken(diagramm?: DiagrammEingabe) {
-    const { bilder } = diagramm ? OHNE_BILDER : props.bild;
-    const text = diagramm
+  // Ticket 763: `genommen` verhindert ein zweites Abschicken, bis die Ansicht `einfacher` zurücksetzt.
+  const genommen = useRef(false);
+  useEffect(() => {
+    if (!props.einfacher) genommen.current = false;
+    else if (!genommen.current) {
+      genommen.current = true;
+      props.einfacherBegonnen();
+      void abschicken(undefined, "hauptchat");
+    }
+  });
+
+  /** `diagramm` und `einfacher` sind Bitten aus dem Menü. Was im Feld steht, bleibt dabei stehen. */
+  async function abschicken(diagramm?: DiagrammEingabe, einfacher?: "hauptchat" | "nebenfrage") {
+    const ausMenue = diagramm !== undefined || einfacher !== undefined;
+    const { bilder } = ausMenue ? OHNE_BILDER : props.bild;
+    const { text, zitate } = zitateFuerSenden(diagramm
       ? diagrammBitte(t, diagramm, "")
-      : eingabe.trim() || anhangText(bilder, t);
+      : einfacher
+        ? t("turny_fragen.einfacher_bitte")
+        : eingabe.trim() || anhangText(bilder, t), ausMenue ? [] : props.zitate);
     if (text === "" || laufend) return;
     setAuswahl(false);
     setFehler(false);
     setPausiertBis(null);
-    const zitate = diagramm ? [] : props.zitate;
     setLetztesDiagramm(diagramm ?? null);
     laufendSetzen(() => ({ eigene: text, zitate, bilder: [], turny: "", zeichnet: diagramm !== undefined }));
+    // Ticket 767: Das Feld ist gleich beim Senden leer. Kommt die Frage nicht an, steht sie wieder da, vor dem, was die
+    // Person inzwischen schrieb.
+    if (!ausMenue) setEingabe("");
+    props.bildSetzen((alt) => ohneGesendete(alt, bilder));
+    const zuruecklegen = () => {
+      if (!ausMenue) setEingabe((neu) => [eingabe, neu].filter((x) => x.trim() !== "").join("\n"));
+      props.bildSetzen((alt) => ({ ...alt, bilder: [...bilder, ...alt.bilder] }));
+    };
     const ids = await bilderSpeichern(bilder, t("bild.karte"));
     if (!ids) {
       setFehler(true);
+      zuruecklegen();
       laufendSetzen(() => null);
       return;
     }
@@ -191,7 +196,8 @@ export function Nebenfrageform(props: {
     const abbruch = new AbortController();
     props.abbruch.current = abbruch;
     let teil = "";
-    await nebenfrageSenden(props.sessionId, { text, ...(zitate.length > 0 ? { zitate } : {}), ...alsAnhang(ids), ...(diagramm ? { diagramm } : {}) }, (ereignis: TurnyEreignis) => {
+    let angekommen = false as boolean;
+    await nebenfrageSenden(props.sessionId, { text, ...(zitate.length > 0 ? { zitate } : {}), ...alsAnhang(ids), ...(diagramm ? { diagramm } : {}), ...(einfacher ? { einfacher } : {}) }, (ereignis: TurnyEreignis) => {
       if (ereignis.art === "stueck") {
         teil += ereignis.text;
         laufendSetzen((l) => l && { ...l, turny: l.turny + ereignis.text });
@@ -201,9 +207,8 @@ export function Nebenfrageform(props: {
         laufendSetzen((l) => l && { ...l, turny: "" });
       }
       else if (ereignis.art === "fertig") {
-        if (!diagramm) setEingabe("");
-        props.zitateSetzen((alt) => alt.filter((z) => !zitate.includes(z)));
-        props.bildSetzen((alt) => ohneGesendete(alt, bilder));
+        angekommen = true;
+        laufendSetzen((l) => l && { ...l, fertig: true });
       }
       else if (ereignis.art === "fehler") setFehler(ereignis.code === "turny_fehler" ? true : ereignis.code);
       else if (ereignis.art === "pausiert") setPausiertBis(ereignis.bis);
@@ -212,25 +217,19 @@ export function Nebenfrageform(props: {
     });
     if (props.abbruch.current === abbruch) props.abbruch.current = null;
     if (abbruch.signal.aborted) {
-      // Die Frage ist beim Server angekommen und steht dort: Das Feld ist leer, die Person schreibt gleich weiter.
-      setEingabe("");
-      props.zitateSetzen((alt) => alt.filter((z) => !zitate.includes(z)));
-      props.bildSetzen((alt) => ohneGesendete(alt, bilder));
+      // Die Frage ist beim Server angekommen und steht dort: Das Feld bleibt leer.
       await props.abgebrochen(teil);
-    } else await props.geschickt();
+    } else {
+      if (!angekommen) zuruecklegen();
+      await props.geschickt();
+    }
     laufendSetzen(() => null);
   }
 
   return (
     <>
-      <Zitatkarten
-        zitate={laufend ? [] : props.zitate}
-        entfernen={(stelle) => {
-          props.zitateSetzen((alt) => alt.filter((_, i) => i !== stelle));
-        }}
-      />
       <Bildkarte
-        stand={laufend ? OHNE_BILDER : props.bild}
+        stand={props.bild}
         entfernen={(stelle) => {
           props.bildSetzen((alt) => ({ ...alt, bilder: alt.bilder.filter((_, i) => i !== stelle) }));
         }}
@@ -240,28 +239,26 @@ export function Nebenfrageform(props: {
       />
       <form className="nebenfrage-form" onSubmit={senden}>
         {/* Ticket 476: Enter sendet, Umschalt+Enter macht eine neue Zeile, wie im Hauptfeld. */}
-        <textarea
-          ref={feld}
-          rows={1}
+        <Zitatfeld
+          ziel="nebenfrage"
+          text={eingabe}
+          setzen={setEingabe}
+          zitate={props.zitate}
+          name={t("nebenfrage.eingabe")}
+          platzhalter={t("nebenfrage.eingabe")}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) senden(e);
           }}
-          aria-label={t("nebenfrage.eingabe")}
-          placeholder={t("nebenfrage.eingabe")}
           onPaste={(e) => {
             bildEinfuegen(e, props.ohneBilder, props.bildSetzen);
-          }}
-          value={eingabe}
-          onChange={(e) => {
-            setEingabe(e.target.value);
           }}
         />
         {/* Ticket 321: der runde Pfeil nach oben wie im Hauptchat. Ticket 379: Solange Turny antwortet, das Viereck. */}
         <span className="senden-gruppe">
           <TurnyFragenPfeil
             waehlen={(weg) => {
-              if (weg === "diagramm") setAuswahl(true);
-              else setAuswahl(false);
+              setAuswahl(weg === "diagramm");
+              if (weg === "einfacher") void abschicken(undefined, "nebenfrage");
             }}
           />
           {laufend ? (

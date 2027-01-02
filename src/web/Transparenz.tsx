@@ -3,8 +3,13 @@ import type { Schluessel } from "../shared/woerterbuch";
 import { Nutzungsbedingungen } from "./Nutzungsbedingungen";
 import { useT } from "./sprache";
 
-/** Alles, was den Computer verlassen kann, je mit Anlass, Inhalt und Empfänger. */
-const WEGE = ["turny", "umschrift", "suche", "bildseiten", "websuche", "handyfoto", "kalender", "version", "modelle", "meldung"] as const;
+/**
+ * Alles, was den Computer verlassen kann, getrennt danach, wann es gilt (Ticket 776): immer, nur mit einem verbundenen
+ * Dienst oder nur beim Benutzen einer Funktion. Kommt im Code eine Verbindung dazu, kommt hier eine Zeile dazu.
+ */
+const IMMER = ["version", "modelle"] as const;
+const MIT_DIENST = ["turny", "umschrift_ki", "websuche", "bildsuche", "claude_code", "tavily", "jina", "deepgram", "umschrift_lokal", "suche", "bildseiten", "kalender"] as const;
+const MIT_FUNKTION = ["handyfoto", "meldung"] as const;
 
 /**
  * Beispiele zum Umgang mit Daten. Die Angaben in `transparenz.beispiel.*` stammen von den verlinkten Seiten. Wer sie neu
@@ -81,19 +86,24 @@ export function Transparenzseite() {
 
       <Abschnitt titel="transparenz.wege.titel">
         <p>{t("transparenz.wege.einleitung")}</p>
-        <Tabelle kopf={["transparenz.wege.wann", "transparenz.wege.was", "transparenz.wege.wohin"]}>
-          {WEGE.map((w) => (
+        <h3>{t("transparenz.wege.immer")}</h3>
+        <Wegetabelle wege={IMMER} />
+        <h3>{t("transparenz.wege.mit_dienst")}</h3>
+        <p>{t("transparenz.wege.mit_dienst_text")}</p>
+        <Tabelle kopf={["transparenz.wege.dienst", "transparenz.wege.wann", "transparenz.wege.was"]}>
+          {MIT_DIENST.map((w) => (
             <tr key={w}>
+              <td>{t(`transparenz.weg.${w}.wohin`)}</td>
               <td>{t(`transparenz.weg.${w}.wann`)}</td>
               <td>{t(`transparenz.weg.${w}.was`)}</td>
-              <td>{t(`transparenz.weg.${w}.wohin`)}</td>
             </tr>
           ))}
         </Tabelle>
+        <h3>{t("transparenz.wege.mit_funktion")}</h3>
+        <Wegetabelle wege={MIT_FUNKTION} />
         <ul>
           <li>{t("transparenz.wege.lokal")}</li>
           <li>{t("transparenz.wege.handyfoto")}</li>
-          <li>{t("transparenz.wege.herunterladen")}</li>
         </ul>
       </Abschnitt>
 
@@ -145,6 +155,21 @@ function Abschnitt(props: { titel: Schluessel; children: ReactNode }) {
       <h2 id={id}>{t(props.titel)}</h2>
       {props.children}
     </section>
+  );
+}
+
+function Wegetabelle(props: { wege: readonly ((typeof IMMER)[number] | (typeof MIT_FUNKTION)[number])[] }) {
+  const t = useT();
+  return (
+    <Tabelle kopf={["transparenz.wege.wann", "transparenz.wege.was", "transparenz.wege.wohin"]}>
+      {props.wege.map((w) => (
+        <tr key={w}>
+          <td>{t(`transparenz.weg.${w}.wann`)}</td>
+          <td>{t(`transparenz.weg.${w}.was`)}</td>
+          <td>{t(`transparenz.weg.${w}.wohin`)}</td>
+        </tr>
+      ))}
+    </Tabelle>
   );
 }
 

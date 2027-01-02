@@ -18,7 +18,13 @@ export interface Materialseite {
   text: string;
   zeitmarken: { zeitmarke: string; stelle: number }[];
   bild: string | null;
+  /** Die Seite hat ein Bild, das noch kein Modell gelesen hat (Ticket 800). */
+  bildFehlt?: boolean;
 }
+
+const BILD = "Bildbeschreibung: ";
+/** Steht statt der Bildbeschreibung. `materialNachtragen` findet daran die Seiten, zu denen sie später kommt. */
+const BILD_FEHLT = "Bildbeschreibung fehlt: Dieses Bild ist noch nicht gelesen.";
 
 /**
  * Eine Seite hinter ihrer Marke wie [D1 S. 3], die Bildbeschreibung dahinter. PDF und Text mit nummerierten Zeilen
@@ -30,7 +36,7 @@ export function seiteAlsText(d: { kurz: string; art: Dokumentart }, s: Materials
   for (const z of d.art === "transkript" ? [...s.zeitmarken].reverse() : []) {
     text = `${text.slice(0, z.stelle)}[${kurz} ${z.zeitmarke}] ${text.slice(z.stelle)}`;
   }
-  const bild = s.bild === null ? "" : `\nBildbeschreibung: ${s.bild}`;
+  const bild = s.bild !== null ? `\n${BILD}${s.bild}` : s.bildFehlt ? `\n${BILD_FEHLT}` : "";
   return `[${kurz} S. ${String(s.nr)}]\n${text}${bild}`;
 }
 
@@ -60,6 +66,13 @@ export function verzeichnisAlsText(
 export function gelesenAlsText(gelesen: { kurz: string; von: number; bis: number }, texte: string[], hinweis?: string): string {
   const kopf = `Gelesen: ${gelesen.kurz} S. ${String(gelesen.von)} bis ${String(gelesen.bis)}`;
   return [kopf, ...texte, ...(hinweis === undefined ? [] : [hinweis])].join("\n\n");
+}
+
+const NACHGETRAGEN = "Jetzt gelesene Bilder: ";
+
+/** Bildbeschreibungen zu Seiten, die schon mit `BILD_FEHLT` im Verlauf stehen (Ticket 800). `text` null: ein Bild ohne Inhalt. */
+export function bilderAlsText(kurz: string, bilder: { nr: number; text: string | null }[]): string {
+  return [`${NACHGETRAGEN}${kurz}`, ...bilder.map((b) => `[${kurz} S. ${String(b.nr)}]\n${BILD}${b.text ?? "reine Dekoration"}`)].join("\n\n");
 }
 
 /** Ein Suchtreffer. `zeilen`: wo er in einem PDF oder Text steht (Ticket 410), null in Transkripten und Bildern. */
@@ -93,6 +106,8 @@ function verweisAlsText(rolle: "material" | "suchtreffer", seiten: string[]): st
 
 /** Das Kürzel in der Kopfzeile, mit der ein Dokument beginnt. */
 const KOPF = /^Dokument (D\d+): /;
+/** Die Zeile über einer Seite, wie `seiteAlsText` sie schreibt. */
+const SEITENKOPF = /^\[(D\d+) S\. (\d+)\]$/;
 const GELESEN = /^Gelesen: (D\d+) S\. (\d+) bis (\d+)/;
 /** Eine Marke mit Seite, dahinter höchstens Zeilen. Gruppe 1: Kürzel, Gruppe 2: Seite. */
 const MARKE = String.raw`\[(D\d+) S\. (\d+)(?: Z\d+(?:-\d+)?)?\]`;
@@ -118,6 +133,21 @@ export function gelesenIm(text: string): { kurz: string; von: number; bis: numbe
   return kurz === undefined ? null : { kurz, von: Number(von), bis: Number(bis) };
 }
 
+/** Je Kürzel die Seiten, deren Bild nach diesen Texten noch fehlt. `texte` in der Reihenfolge des Verlaufs. */
+export function fehlendeBilderIm(texte: string[]): Map<string, Set<number>> {
+  const fehlt = new Map<string, Set<number>>();
+  for (const text of texte) {
+    let seite: { kurz: string; nr: number } | null = null;
+    for (const zeile of text.split("\n")) {
+      const [, kurz, nr] = SEITENKOPF.exec(zeile) ?? [];
+      if (kurz !== undefined) seite = { kurz, nr: Number(nr) };
+      else if (seite && zeile === BILD_FEHLT) fehlt.set(seite.kurz, (fehlt.get(seite.kurz) ?? new Set()).add(seite.nr));
+      else if (seite && zeile.startsWith(BILD)) fehlt.get(seite.kurz)?.delete(seite.nr);
+    }
+  }
+  return fehlt;
+}
+
 /** Was vom Text bleibt, wenn Turny nur die Dokumente `an` sieht. null: nichts. */
 export function nurDokumenteIm(text: string, an: ReadonlySet<string>): string | null {
   if (KOPF.test(text)) {
@@ -126,6 +156,7 @@ export function nurDokumenteIm(text: string, an: ReadonlySet<string>): string | 
   }
   const gelesen = gelesenIm(text);
   if (gelesen) return an.has(gelesen.kurz) ? text : null;
+  if (text.startsWith(NACHGETRAGEN)) return an.has(text.slice(NACHGETRAGEN.length).split("\n", 1)[0] ?? "") ? text : null;
   if (text.startsWith(VERWEIS)) {
     const neu = text.replace(new RegExp(`${MARKE} ?`, "g"), (marke, kurz: string) => (an.has(kurz) ? marke : ""));
     return new RegExp(MARKE).test(neu) ? neu : null;

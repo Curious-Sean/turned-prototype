@@ -6,17 +6,21 @@ import { planStand } from "./lernzielplan";
 export type NaechsterSchritt =
   | { art: "session"; session: Weitermachen[number] }
   | { art: "karten" }
+  | { art: "erste" }
   | { art: "thema"; thema: Themenkarte; pruefung: Termin; unsicher: number }
   | { art: "neu" };
 
 /**
- * Die neuste angefangene Session, sonst die fälligen Karten, sonst das Thema mit der nächsten Prüfung und unsicheren
- * Lernzielen, sonst "Neue Session". `sessions` kommt vom Server, die neuste zuerst. Ticket 570, entschieden am 27.12.2026
- * vom Gründer: Eine angefangene Session steht immer zuoberst, auch eine alte.
+ * Die neuste angefangene Session, sonst die fälligen Karten, sonst vor der ersten Session immer diese (Ticket 778), sonst
+ * das Thema mit der nächsten Prüfung und unsicheren Lernzielen, sonst "Neue Session". `sessions` kommt vom Server, die
+ * neuste zuerst. Ticket 570, entschieden am 27.12.2026 vom Gründer: Eine angefangene Session steht immer zuoberst, auch
+ * eine alte.
  */
 export function naechsterSchritt(lage: {
   sessions: Weitermachen;
   faelligeKarten: number;
+  /** Die Person hat noch nie eine Session gestartet, auf der Themenseite keine in diesem Thema. */
+  nochKeineSession: boolean;
   themen: Themenkarte[];
   termine: Termin[];
   heute: string;
@@ -24,6 +28,7 @@ export function naechsterSchritt(lage: {
   const [session] = lage.sessions;
   if (session) return { art: "session", session };
   if (lage.faelligeKarten > 0) return { art: "karten" };
+  if (lage.nochKeineSession) return { art: "erste" };
   const [erstes] = lage.themen
     .flatMap((thema) => {
       const unsicher = Object.entries(thema.staende).reduce((n, [stand, zahl]) => (sitzt(stand as Stand) ? n : n + zahl), 0);

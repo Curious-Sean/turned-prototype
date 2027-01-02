@@ -311,14 +311,14 @@ describe("Anpassen während der Session", () => {
     const cookie = await personAnmelden(u, "lena");
     const id = await session(u, cookie, [{ wortlaut: "den Kreislauf beschreiben", denkstufe: "remember" }]);
     await antworten(u, cookie, id, { text: "Weiss nicht", sicherheit: null });
-    expect(anfrage(u, 1)).toContain("- Materialtreue: strikt");
+    expect(anfrage(u, 1)).toContain("- Materialtreue: normal");
 
-    const antwort = await u.anfrage(`/api/sessions/${id}/einstellungen`, { cookie, methode: "PATCH", body: { ...NEU, materialtreue: "normal" } });
+    const antwort = await u.anfrage(`/api/sessions/${id}/einstellungen`, { cookie, methode: "PATCH", body: { ...NEU, materialtreue: "strikt" } });
 
     expect(antwort.status).toBe(200);
-    expect(sessionSchema.parse(await antwort.json()).materialtreue).toBe("normal");
+    expect(sessionSchema.parse(await antwort.json()).materialtreue).toBe("strikt");
     await antworten(u, cookie, id, { text: "Weil es weniger drücken muss?", sicherheit: 30 });
-    expect(anfrage(u, 2)).toContain("- Materialtreue: normal");
+    expect(anfrage(u, 2)).toContain("- Materialtreue: strikt");
   });
 
   test("ohne Material bleibt die Materialtreue flexibel", async () => {
@@ -350,7 +350,7 @@ describe("Anpassen während der Session", () => {
     expect(falsch.status).toBe(400);
     expect(fremd.status).toBe(404);
     const gelesen = sessionSchema.parse(await (await u.anfrage(`/api/sessions/${id}`, { cookie: lena })).json());
-    expect(gelesen).toMatchObject({ fokus: "verstehen", tiefe: "standard", abfrageAbstand: "schritt", regler: startregler("verstehen") });
+    expect(gelesen).toMatchObject({ fokus: "verstehen", tiefe: "standard", abfrageAbstand: "denkschritt", regler: startregler("verstehen") });
   });
 });
 

@@ -82,7 +82,7 @@ test("eine Notiz im Vollbild bearbeiten; Escape führt zurück, Entwurf der Antw
   await expect(viewer.getByRole("textbox", { name: de["notiz.titel"] })).toHaveValue("Vorlast und Nachlast");
   await expect(page.getByText(TURNY)).toBeInViewport();
   await page.getByRole("tab", { name: de["schritt.reiter.antwort"] }).click();
-  await expect(page.getByRole("textbox", { name: de["schritt.eingabe"] })).toHaveValue(ENTWURF);
+  await expect(page.getByRole("textbox", { name: de["schritt.eingabe"] })).toHaveText(ENTWURF);
 });
 
 test("im Vollbild lässt sich im PDF markieren; der Knopf führt zurück zum selben Dokument", async ({ person: { page } }) => {

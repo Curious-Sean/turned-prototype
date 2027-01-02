@@ -1,3 +1,4 @@
+import { belegteNummern, freieNummern } from "./lernziel-nummern";
 import { and, asc, eq, inArray, isNull, ne, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import type { AppDb } from "./db/client";
@@ -80,11 +81,8 @@ async function andereSessions(tx: AppDb, sessionId: string, ids: string[]): Prom
 
 const kurz = (l: Zeile) => ({ kurznummer: `L${String(l.nr)}`, wortlaut: l.wortlaut });
 
-/**
- * Was mit der Session in ein anderes Thema geht, mit `nachOben` auf die oberste Ebene. Null, wenn `tx` sie nicht sieht.
- * Auf der obersten Ebene hat sie keinen Plan der Lernziele, darum fallen dann alle Pfeile ihrer wandernden Lernziele weg.
- */
-export async function umzugLesen(tx: AppDb, sessionId: string, nachOben = false): Promise<SessionUmzug | null> {
+/** Was mit der Session in ein anderes Thema oder auf die oberste Ebene geht. Null, wenn `tx` sie nicht sieht. */
+export async function umzugLesen(tx: AppDb, sessionId: string): Promise<SessionUmzug | null> {
   const [s] = await tx.select({ id: session.id, themaId: session.themaId }).from(session).where(eq(session.id, sessionId));
   if (!s) return null;
   return mitPapierkorb(tx, async () => {
@@ -99,8 +97,6 @@ export async function umzugLesen(tx: AppDb, sessionId: string, nachOben = false)
     const wandern = ziele.filter((z) => !andere.has(z.id));
     const fort = new Set(wandern.map((z) => z.id));
     const { plan } = await themenplanLesen(tx, themaId);
-    const faelltWeg = (p: { von: string; nach: string }) =>
-      nachOben ? fort.has(p.von) || fort.has(p.nach) : fort.has(p.von) !== fort.has(p.nach);
     return {
       wandern: wandern.map(kurz),
       bleiben: ziele.flatMap((z) => {
@@ -108,28 +104,27 @@ export async function umzugLesen(tx: AppDb, sessionId: string, nachOben = false)
         return sessions ? [{ ...kurz(z), sessions }] : [];
       }),
       dokumente,
-      pfeile: plan.pfeile.filter(faelltWeg).length,
+      pfeile: plan.pfeile.filter((p) => fort.has(p.von) !== fort.has(p.nach)).length,
     };
   });
 }
 
 /**
- * Je Lernziel seine Kurznummer im neuen Thema: die bisherige, wenn sie dort frei ist, sonst die nächste freie. So stimmen
- * die Kurznummern im Gespräch der Session so oft wie möglich weiter.
+ * Je Lernziel seine Kurznummer im neuen Thema: die bisherige, wenn sie dort frei ist, sonst die kleinste freie. So stimmen
+ * die Kurznummern im Gespräch der Session so oft wie möglich weiter. Ein Lernziel im Papierkorb belegt keine (Ticket 757).
  */
 async function nummernVergeben(tx: AppDb, ziele: Zeile[], themaId: string): Promise<Map<string, number>> {
-  // Ticket 304: auch Nummern von Lernzielen im Papierkorb sind belegt.
-  const zeilen = await mitPapierkorb(tx, () => tx.select({ nr: lernziel.nr }).from(lernziel).where(eq(lernziel.themaId, themaId)));
-  const belegt = new Set(zeilen.map((z) => z.nr));
+  const belegt = await belegteNummern(tx, { themaId });
+  const sichtbare = ziele.filter((z) => z.geloeschtAm === null);
   const nummern = new Map<string, number>();
-  for (const z of ziele) {
+  for (const z of sichtbare) {
     if (belegt.has(z.nr)) continue;
     nummern.set(z.id, z.nr);
     belegt.add(z.nr);
   }
-  for (const z of ziele) {
+  for (const z of sichtbare) {
     if (nummern.has(z.id)) continue;
-    const nr = Math.max(0, ...belegt) + 1;
+    const nr = freieNummern(belegt, 1)[0] ?? 0;
     nummern.set(z.id, nr);
     belegt.add(nr);
   }
@@ -245,8 +240,8 @@ export async function sessionUmziehen(tx: AppDb, personId: string, s: SessionMit
 /**
  * Ticket 268, ADR 0011: Zieht eine Session aus ihrem Thema auf die oberste Ebene. Ihre Lernziele gehören danach ihr,
  * samt Stand, Karten und Kurznummer, nach denselben Regeln wie beim Umzug in ein anderes Thema. Ein Lernziel, das eine
- * andere Session nutzt, bleibt im Thema, und die Session bekommt eine Kopie. Im Plan des Themas fallen die wandernden
- * Lernziele mit ihren Pfeilen weg. Die Person hat vorher bestätigt, was `umzugLesen` nennt. Der Aufrufer hält die
+ * andere Session nutzt, bleibt im Thema, und die Session bekommt eine Kopie. Pfeile zwischen Lernzielen, die mitgehen,
+ * auch als Kopie, gehören danach der Session (Ticket 750). Im Plan des Themas fallen die wandernden Lernziele weg. Die Person hat vorher bestätigt, was `umzugLesen` nennt. Der Aufrufer hält die
  * Session gesperrt.
  */
 export async function sessionHerausziehen(tx: AppDb, personId: string, s: SessionMitThema): Promise<void> {
@@ -255,13 +250,18 @@ export async function sessionHerausziehen(tx: AppDb, personId: string, s: Sessio
     const ziele = await zieleDerSession(tx, s);
     const andere = await andereSessions(tx, s.id, ziele.map((z) => z.id));
     const dokumente = await mitSessionWandernd(tx, s);
+    const neueId = new Map(ziele.map((z) => [z.id, andere.has(z.id) ? crypto.randomUUID() : z.id]));
+    const lernzielPfeile = (await pfeileLesen(tx, { themaId: s.themaId })).flatMap((p) => {
+      const [von, nach] = [neueId.get(p.von), neueId.get(p.nach)];
+      return von !== undefined && nach !== undefined ? [{ von, nach }] : [];
+    });
     await lernzieleEntfernen(tx, personId, s.themaId, new Set(ziele.filter((z) => !andere.has(z.id)).map((z) => z.id)));
     for (const z of ziele) {
-      if (!andere.has(z.id)) {
+      const id = neueId.get(z.id) ?? z.id;
+      if (id === z.id) {
         await tx.update(lernziel).set(besitzerSpalten({ sessionId: s.id })).where(eq(lernziel.id, z.id));
         continue;
       }
-      const id = crypto.randomUUID();
       await tx.insert(lernziel).values({ ...z, id, ...besitzerSpalten({ sessionId: s.id }), challengeLernzielId: null });
       await aufKopieUmstellen(tx, s.id, z.id, id);
     }
@@ -272,7 +272,7 @@ export async function sessionHerausziehen(tx: AppDb, personId: string, s: Sessio
         .set(dokumentBesitzerSpalten({ art: "session", sessionId: s.id }))
         .where(inArray(dokument.id, dokumente.map((d) => d.id)));
     }
-    await tx.update(session).set({ themaId: null, ordnerId: null }).where(eq(session.id, s.id));
+    await tx.update(session).set({ themaId: null, ordnerId: null, lernzielPfeile }).where(eq(session.id, s.id));
   });
 }
 

@@ -160,10 +160,10 @@ export async function themenplanLesen(tx: AppDb, themaId: string): Promise<Theme
   return { plan: aufgeloest, wieVorschlag: gleich(aufgeloest, aufloesen(ids, vorschlag)) };
 }
 
-/** Je Lernziel die IDs seiner Grundlagen im Plan, also der Lernziele mit einem Pfeil zu ihm. */
-export function grundlagenIm(plan: Lernzielplan): Map<string, string[]> {
+/** Je Lernziel die IDs seiner Grundlagen, also der Lernziele mit einem Pfeil zu ihm. */
+export function grundlagenIm(pfeile: readonly Pfeil[]): Map<string, string[]> {
   const ergebnis = new Map<string, string[]>();
-  for (const p of plan.pfeile) ergebnis.set(p.nach, [...(ergebnis.get(p.nach) ?? []), p.von]);
+  for (const p of pfeile) ergebnis.set(p.nach, [...(ergebnis.get(p.nach) ?? []), p.von]);
   return ergebnis;
 }
 

@@ -14,7 +14,7 @@ import { hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebu
 
 const INHALTE = [
   "abschnitt", "aenderung", "aktivitaet", "attrappe_klick", "befinden", "bewertungspunkt", "bildbeschreibung",
-  "challenge_teilnahme", "diagramm", "dokument", "e_learning", "e_learning_kopie", "externer_kalender", "externer_termin",
+  "challenge_teilnahme", "diagramm", "dokument", "dokument_thema", "e_learning", "e_learning_kopie", "externer_kalender", "externer_termin",
   "gluecksrad_dreh", "hinweis", "karteikarte", "konzept", "leistenplatz", "lernhandlung", "lernziel", "lernzielplan",
   "link", "markierung", "mitschrift", "mitschrift_block", "nacherzaehlung", "nachricht", "nebenfrage", "notiz",
   "notiz_bild", "ordner", "plan_erledigt", "planaenderung", "planung", "planung_thema", "reibung", "schachpartie", "schritt", "schritt_lernziel", "seite",

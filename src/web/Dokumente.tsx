@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
-import { zeitstempelformatSchema, zeitstempelPositionSchema, type Dokument, type Dokumentart, type DokumentHochgeladen } from "../shared/schemas";
+import { zeitstempelformatSchema, zeitstempelPositionSchema, type Dokument, type Dokumentart, type DokumentHochgeladen, type DokumentMitOrt } from "../shared/schemas";
+import { bilderOffen } from "../shared/einlesestand";
 import type { Schluessel } from "../shared/woerterbuch";
 import { useStand } from "./aenderungen";
 import { ABGEBROCHEN, useHochladen, type Hochladezahl } from "./hintergrund";
@@ -14,10 +15,8 @@ import { Seitenwahl } from "./Seitenwahl";
 import { Fehlermeldung } from "./Meldefenster";
 import { Icon, type IconName } from "./Icon";
 import { DialogHintergrund } from "./DialogHintergrund";
+import { BereitsInTurned } from "./BereitsInTurned";
 import { AusDemWeb, Dokumentreiterzeile, useEvidenzSuche, useHinzufuegenName, type EvidenzVorgabe, type Fund } from "./ExterneEvidenz";
-
-/** Bis zu so vielen Seiten geht ein Dokument ganz in den Kontext, darüber sucht Turny darin (01-architektur.md). */
-const GANZ_IM_KONTEXT = 30;
 
 /** Wie oft die Liste nachschaut, solange ein Dokument eingelesen wird. */
 export const NACHSCHAUEN_MS = 2000;
@@ -38,8 +37,8 @@ export const META: Record<Dokumentart, Schluessel> = {
 };
 
 /**
- * Die Meldung nach einem Upload, wie im Mockup: Art, Seitenzahl und ob das Dokument ganz in den Kontext geht. Fand der
- * Code in einem Transkript keine Zeitmarke, steht ein Hinweis dahinter.
+ * Die Meldung nach einem Upload. Ticket 777: Erfolg meldet nichts, das Dokument steht in der Liste, der Text ist dann
+ * leer. Fand der Code in einem Transkript keine Zeitmarke, steht ein Hinweis darauf.
  */
 export function hochladenMeldung(
   ergebnis: Ergebnis<DokumentHochgeladen>,
@@ -50,10 +49,7 @@ export function hochladenMeldung(
     const schluessel = ergebnis.code ? FEHLER[ergebnis.code] : undefined;
     return t(schluessel ?? "fehler.allgemein");
   }
-  const d = ergebnis.wert;
-  const werte = { art: t(ART[d.art]), n: String(d.seitenzahl) };
-  const meldung = t(d.seitenzahl > GANZ_IM_KONTEXT ? "upload.ok.gross" : "upload.ok.kontext", werte);
-  return d.ohneZeitmarken ? `${meldung}. ${t("upload.hinweis.ohne_zeitmarken")}` : meldung;
+  return ergebnis.wert.ohneZeitmarken ? t("upload.hinweis.ohne_zeitmarken") : "";
 }
 
 /**
@@ -65,8 +61,8 @@ export function hochladenStoerung(ergebnis: Ergebnis<DokumentHochgeladen>): bool
 }
 
 /**
- * Ticket 395: eine Meldung für alle Uploads eines Dialogs. Eine einzelne Datei meldet wie bisher, ein Ordner die Zahl
- * der hochgeladenen Dateien und dahinter den ersten Fehler.
+ * Ticket 395: eine Meldung für alle Uploads eines Dialogs. Scheitert ein Teil eines Ordners, steht dort die Zahl
+ * der hochgeladenen Dateien und dahinter der erste Fehler. Ist alles oben, ist der Text leer (Ticket 777).
  */
 export function hochladenMeldungen(
   ergebnisse: readonly Ergebnis<DokumentHochgeladen>[],
@@ -76,9 +72,10 @@ export function hochladenMeldungen(
   const [erstes] = ergebnisse;
   if (ergebnisse.length === 1 && erstes) return { text: hochladenMeldung(erstes, t), stoerung };
   const fehler = ergebnisse.find((e) => !e.ok);
+  if (!fehler) return { text: "", stoerung };
   const text = t("upload.ordner.fertig", { n: String(ergebnisse.filter((e) => e.ok).length), von: String(ergebnisse.length) });
-  const grund = fehler === ABGEBROCHEN ? t("upload.abgebrochen") : fehler && hochladenMeldung(fehler, t);
-  return { text: grund ? `${text}. ${grund}` : text, stoerung };
+  const grund = fehler === ABGEBROCHEN ? t("upload.abgebrochen") : hochladenMeldung(fehler, t);
+  return { text: `${text}. ${grund}`, stoerung };
 }
 
 /** Die hochgeladenen Dokumente aus den Ergebnissen eines Dialogs. */
@@ -349,10 +346,16 @@ export function HochladenDialog(props: {
   sessionId?: string;
   /** Ticket 709: öffnet den Reiter "Aus dem Web", ausgefüllt. */
   vorgabe?: EvidenzVorgabe | undefined;
+  /**
+   * Ticket 760: zeigt den Reiter "Bereits in Turned". `drin`: was schon im Material steht. `hinzufuegen` bekommt die
+   * Auswahl, danach schliesst der Dialog.
+   */
+  bereits?: { drin: readonly string[]; hinzufuegen: (dokumente: DokumentMitOrt[]) => void | Promise<void> };
   schliessen: () => void;
   fertig: (ergebnisse: Ergebnis<DokumentHochgeladen>[]) => void;
 }) {
   const t = useT();
+  const [bereitsWahl, setBereitsWahl] = useState<DokumentMitOrt[]>([]);
   const [auswahl, setAuswahl] = useState<Auswahl | null>(null);
   /** Die einzeln gewählte Datei. Nur bei ihr gibt es die Wahl der Seiten und Transkript. */
   const datei = auswahl && !auswahl.ordner ? (auswahl.dateien[0]?.datei ?? null) : null;
@@ -368,6 +371,8 @@ export function HochladenDialog(props: {
     vorgabe: props.vorgabe,
   });
   const imWeb = suche.reiter === "web";
+  const bereits = suche.reiter === "bereits" ? props.bereits : undefined;
+  const vomGeraet = !imWeb && !bereits;
   const montiert = useRef(true);
   useEffect(() => {
     montiert.current = true;
@@ -457,6 +462,12 @@ export function HochladenDialog(props: {
     zuEnde([...beispiele, ...ergebnisse]);
   }
 
+  async function bereitsHinzufuegen() {
+    setSendet(true);
+    await props.bereits?.hinzufuegen(bereitsWahl);
+    props.schliessen();
+  }
+
   async function ausDemWeb(fund: Fund): Promise<string | null> {
     const e = await fundHinzufuegen(props.themaId, fund);
     if (!e.ok) return hochladenMeldung(e, t);
@@ -473,10 +484,11 @@ export function HochladenDialog(props: {
             <Icon name="close" groesse={18} />
           </button>
         </div>
-        {suche.zugang && <Dokumentreiterzeile reiter={suche.reiter} waehlen={suche.setReiter} />}
+        <Dokumentreiterzeile reiter={suche.reiter} waehlen={suche.setReiter} bereits={props.bereits !== undefined} />
         {imWeb && <AusDemWeb suche={suche} hinzufuegen={ausDemWeb} />}
-        {!imWeb && upload.zahl && <HochladenStand zahl={upload.zahl} abbrechen={upload.abbrechen} />}
-        {!imWeb && !upload.zahl && (
+        {bereits && <BereitsInTurned drin={bereits.drin} wahl={bereitsWahl} setWahl={setBereitsWahl} />}
+        {vomGeraet && upload.zahl && <HochladenStand zahl={upload.zahl} abbrechen={upload.abbrechen} />}
+        {vomGeraet && !upload.zahl && (
           <>
             <span className="erklaerung">{t("upload.erklaerung")}</span>
             <DateiWahl
@@ -509,9 +521,15 @@ export function HochladenDialog(props: {
             <button type="button" className="neben" onClick={props.schliessen}>
               {t(upload.zahl ? "upload.schliessen" : "upload.abbrechen")}
             </button>
-            <button type="button" className="haupt" disabled={!bereit} onClick={() => void hochladen()}>
-              {t("upload.hochladen")}
-            </button>
+            {bereits ? (
+              <button type="button" className="haupt" disabled={bereitsWahl.length === 0 || sendet} onClick={() => void bereitsHinzufuegen()}>
+                {t("bereits.hinzufuegen")}
+              </button>
+            ) : (
+              <button type="button" className="haupt" disabled={!bereit} onClick={() => void hochladen()}>
+                {t("upload.hochladen")}
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -529,13 +547,13 @@ export function lesbar(d: Dokument): boolean {
   return d.status === "bereit" || (d.status === "ohne_textschicht" && d.art === "pdf");
 }
 
-/** Die Dokumente eines Themas, null bis zum ersten Laden. Fragt alle 2 s nach, solange eines eingelesen wird. */
+/** Die Dokumente eines Themas, null bis zum ersten Laden. Fragt alle 2 s nach, solange eines eingelesen wird oder Bilder offen sind. */
 export function useThemaDokumente(themaId: string): { liste: Dokument[] | null; neuLaden: () => void } {
   const [liste, setListe] = useState<Dokument[] | null>(null);
   const [stand, setStand] = useState(0);
   /** Etwa ein Dokument, das die Person in der Seitenleiste diesem Thema zuordnet. */
   const quellenstand = useStand("quellen");
-  const liestEin = liste?.some((d) => d.status === "wird_eingelesen") ?? false;
+  const liestEin = liste?.some((d) => d.status === "wird_eingelesen" || bilderOffen([d]) > 0) ?? false;
 
   useEffect(() => {
     let aktuell = true;
@@ -619,8 +637,10 @@ export function Dokumente(props: { themaId: string; melden: (text: string, stoer
               <DokumentLoeschen
                 id={d.id}
                 dateiname={d.dateiname}
+                themaId={props.themaId}
+                auchIn={d.auchIn}
                 geloescht={(ok) => {
-                  props.melden(ok ? t("leiste.nicht_zugeordnet.geloescht", { name: d.dateiname }) : t("fehler.allgemein"), !ok);
+                  props.melden(ok ? t(d.auchIn?.length ? "dokumente.aus_thema" : "leiste.nicht_zugeordnet.geloescht", { name: d.dateiname }) : t("fehler.allgemein"), !ok);
                   neuLaden();
                 }}
               />
@@ -628,6 +648,13 @@ export function Dokumente(props: { themaId: string; melden: (text: string, stoer
             <span className="dokument-meta">
               {t(META[d.art], { n: String(d.seitenzahl) })}
               {d.status === "wird_eingelesen" && ` · ${t("dokumente.status.wird_eingelesen")}`}
+              {d.bilder &&
+                d.bilder.gelesen < d.bilder.seiten &&
+                ` · ${
+                  d.bilder.fertig
+                    ? t("dokumente.bilder_ungelesen", { n: String(d.bilder.seiten - d.bilder.gelesen) })
+                    : t("dokumente.bilder_laufen", { n: String(d.bilder.gelesen), von: String(d.bilder.seiten) })
+                }`}
             </span>
             {(d.status === "ohne_textschicht" || d.status === "fehlgeschlagen") && (
               <Fehlermeldung

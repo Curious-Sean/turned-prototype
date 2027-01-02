@@ -7,6 +7,7 @@ import { de, expect, test } from "./fixtures";
 
 const AUFTRAG = "Schreib einen Überblick zu Vorhofflimmern";
 const FUNDE: Evidenz = {
+  teilfragen: [{ frage: "Wer braucht eine Antikoagulation?", begriffe: ["CHA2DS2-VA"], belegt: true }, { frage: "Wann hilft eine Ablation?", begriffe: [], belegt: false }],
   quellen: [
     { titel: "Leitlinie Vorhofflimmern", url: "https://leitlinie.invalid/vhf", auszug: "Antikoagulation nach Risiko.", art: "Leitlinie", jahr: 2024, umfang: "auszug", seiten: null },
     { titel: "Rhythmuskontrolle im Vergleich", url: "https://www.studie.invalid/rhythmus", auszug: "Früh behandeln.", art: "Übersichtsarbeit", jahr: 2023, umfang: "ganz", seiten: 12 },
@@ -93,6 +94,7 @@ test("Übersicht: ohne Zugang kein Reiter, mit Zugang suchen, schliessen, wieder
   await expect(liste.getByText(de["evidenz.ganzer_text_seiten"].replace("{n}", "12"))).toBeVisible();
   await expect(liste.getByText(de["evidenz.bericht.von_turny"])).toBeVisible();
   await expect(liste.getByRole("link", { name: "Leitlinie Vorhofflimmern" })).toHaveAttribute("href", "https://leitlinie.invalid/vhf");
+  await expect(dialog.getByRole("list", { name: de["evidenz.teilfragen"] }).getByRole("listitem").nth(1)).toContainText(de["evidenz.teilfrage.offen"]);
   await bild(page, "uebersicht-funde");
   await liste.getByText(de["evidenz.bericht.lesen"]).click();
   await expect(liste.getByRole("link", { name: "https://leitlinie.invalid/vhf" })).toBeVisible();
@@ -154,7 +156,7 @@ test("Neues Thema und Neue Session: Funde kommen dorthin, wo ein Upload landet",
   await expect.poll(() => offen.length).toBe(2);
   offen[1]?.();
   await dialog.getByRole("button", { name: `${de["evidenz.hinzufuegen"]}: Rhythmuskontrolle im Vergleich` }).click();
-  await expect(dialog.getByRole("listitem")).toHaveCount(4);
+  await expect(dialog.getByRole("list", { name: de["evidenz.gefunden"] }).getByRole("listitem")).toHaveCount(4);
   await bild(page, "neue-session");
   await dialog.getByRole("button", { name: de["evidenz.fertig"] }).click();
   await expect(session.getByRole("button", { name: /Rhythmuskontrolle im Vergleich/ })).toBeVisible();
@@ -191,10 +193,42 @@ test("eine weggeklickte Quelle fehlt in der Liste und im Auftrag für die Zusamm
   expect(anfragen).toEqual([
     {
       auftrag: "Vorhofflimmern",
+      teilfragen: FUNDE.teilfragen.map(({ frage, begriffe }) => ({ frage, begriffe })),
       quellen: [
         { titel: "Rhythmuskontrolle im Vergleich", url: "https://www.studie.invalid/rhythmus", auszug: "Früh behandeln." },
         { titel: "Kardiologie-Blog", url: "https://blog.invalid/vhf", auszug: "Laut dem Blog hilft Frühbehandlung.", ki: true },
       ],
     },
   ]);
+});
+
+// Ticket 772: Ein mehrdeutiger Auftrag führt zuerst zu Rückfragen, auch nach dem Schliessen des Fensters.
+test("Rückfragen vor der Suche: die Empfehlung ist gewählt, die Antworten gehen in die Suche, die Teilfragen stehen währenddessen da", async ({ person: { page } }) => {
+  const { offen } = await mitZugang(page);
+  const plaene: { antworten?: unknown }[] = [];
+  await page.route("**/api/evidenz/plan", async (route) => {
+    const anfrage = route.request().postDataJSON() as { antworten?: unknown };
+    plaene.push(anfrage);
+    const rueckfragen = anfrage.antworten ? [] : [{ frage: "Welche Blutung?", antworten: ["nach der Geburt", "nach einem Unfall"] }, { frage: "Für wen?", antworten: ["Erwachsene", "Kinder"] }];
+    await route.fulfill({ json: { teilfragen: ["Senkt Tranexamsäure die Sterblichkeit?"], rueckfragen } });
+  });
+  await dokumentHinzufuegen(page, de["upload.titel"]);
+  const dialog = page.getByRole("dialog", { name: de["upload.titel"] });
+  await dialog.getByRole("tab", { name: de["evidenz.reiter.web"] }).click();
+  await dialog.getByRole("textbox", { name: de["evidenz.auftrag"] }).fill("Tranexamsäure bei Blutung");
+  await dialog.getByRole("button", { name: de["evidenz.suchen"], exact: true }).click();
+
+  const welche = dialog.getByRole("group", { name: "Welche Blutung?" });
+  await expect(welche.getByRole("button", { name: "nach der Geburt" })).toHaveAttribute("aria-pressed", "true");
+  await welche.getByRole("button", { name: "nach einem Unfall" }).click();
+  await bild(page, "rueckfragen");
+  expect(offen).toHaveLength(0);
+  await dialog.getByRole("button", { name: de["evidenz.rueckfragen.suchen"] }).click();
+
+  await expect(dialog.getByRole("list", { name: de["evidenz.teilfragen"] })).toContainText("Senkt Tranexamsäure die Sterblichkeit?");
+  await bild(page, "teilfragen");
+  await expect.poll(() => offen.length).toBe(1);
+  expect(plaene[1]?.antworten).toEqual([{ frage: "Welche Blutung?", antwort: "nach einem Unfall" }, { frage: "Für wen?", antwort: "Erwachsene" }]);
+  offen[0]?.();
+  await expect(dialog.getByRole("list", { name: de["evidenz.gefunden"] })).toBeVisible();
 });

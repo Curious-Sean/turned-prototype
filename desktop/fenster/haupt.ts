@@ -17,9 +17,10 @@ import { aktualisierer, QUELLE } from "./aktualisierung";
 import { macAufgabe } from "./aufgabe-mac";
 import { windowsAufgabe } from "./aufgabe-windows";
 import { ERINNERN, ERINNERUNGSTEXTE, istFaellig, lernstandLesen, merkzettelLesen, merkzettelSchreiben, sollErinnern, textWaehlen } from "./erinnerung";
-import { seiteAlsPdf } from "./seite-als-pdf";
+import { imUnsichtbarenFenster, seiteAlsPdf } from "./seite-als-pdf";
 import { auftragAusfuehren, ENDUNG, sicherungFaellig, sicherungszettelLesen, sicherungszettelSchreiben, sicherungsziel, type Sicherungszettel } from "./sicherung";
 import { texteFuer } from "./texte";
+import { darfErsetzen, laeuftSchon, verschieben, ZIEL, zielOeffnen } from "./umzug-mac";
 
 /** Etwas länger als die Geduld des Dienstes und das Stoppen der Datenbank. */
 const ENDE_MS = 80_000;
@@ -37,6 +38,8 @@ const DATEN = process.env.TURNED_DATEN ?? join(process.env.LOCALAPPDATA ?? app.g
 const TURNED = join(process.resourcesPath, "turned");
 /** "Einstellungen öffnen" im Hinweis "Ablenkungen" (src/web/Ablenkungen.tsx): die Mitteilungen von Windows, auf dem Mac "Fokus". */
 const MITTEILUNGEN = MAC ? "x-apple.systempreferences:com.apple.Focus-Settings.extension" : "ms-settings:notifications";
+/** In der Anleitung nach dem Herunterladen auf dem Mac (src/web/Aktualisierung.tsx, Ticket 795). */
+const DATENSCHUTZ_SICHERHEIT = "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension";
 const PROTOKOLL = join(DATEN, "protokoll", "turned.log");
 const umgebung = { ...process.env, ELECTRON_RUN_AS_NODE: "1", TURNED_DATEN: DATEN, TURNED_PROGRAMME: join(TURNED, "postgres", "bin") };
 const DIENST = join(TURNED, "desktop", "dienst", "dienst.js");
@@ -70,6 +73,8 @@ const TAG_MS = 24 * 60 * 60 * 1000;
 /** Startet Turned täglich zum Erinnern (Ticket 611). Null: Für dieses System gibt es die Erinnerung nicht. */
 const aufgabe = process.platform === "win32" ? windowsAufgabe(DATEN, process.execPath) : MAC ? macAufgabe(app.getPath("home"), process.execPath) : null;
 const ZUM_ERINNERN = process.argv.includes(ERINNERN);
+/** Ticket 795: Dieses Turned liegt auf dem Mac ausserhalb von "Programme". */
+const AUSSERHALB = MAC && app.isPackaged && !app.isInApplicationsFolder();
 // Auf dem Mac ohne Symbol im Dock, bis die Person Turned öffnet.
 if (MAC && ZUM_ERINNERN) app.once("will-finish-launching", () => { app.setActivationPolicy("accessory"); });
 /** So lange wartet ein Start zum Erinnern höchstens auf einen Klick. Danach öffnet das System Turned bei einem Klick neu. */
@@ -82,6 +87,8 @@ let adresse: string | null = null;
 let merkmal = "";
 let turnedFenster: BrowserWindow | null = null;
 let startfenster: BrowserWindow | null = null;
+/** Vorher kommt keine Meldung im Startfenster an. */
+let startfensterBereit = Promise.resolve();
 let endet = false;
 let danachNeu = false;
 /** Die geprüfte Installationsdatei, die nach dem Beenden startet (Ticket 633). */
@@ -103,14 +110,15 @@ const anDienst = (nachricht: AnDienst) => dienst?.connected && dienst.send(nachr
 const eigene = (url: string) => adresse !== null && URL.parse(url)?.origin === adresse;
 
 /**
- * Öffnet eine fremde Adresse im normalen Browser und die eine Seite der Systemeinstellungen. Andere Adressen,
+ * Öffnet eine fremde Adresse im normalen Browser und die zwei Seiten der Systemeinstellungen. Andere Adressen,
  * etwa `file:` oder der Rest von `ms-settings:`, bleiben zu, sie könnten Programme starten.
  */
 function draussenOeffnen(url: string): void {
-  if (url === MITTEILUNGEN || ["http:", "https:", "mailto:"].includes(URL.parse(url)?.protocol ?? "")) void shell.openExternal(url);
+  if (url === MITTEILUNGEN || (MAC && url === DATENSCHUTZ_SICHERHEIT) || ["http:", "https:", "mailto:"].includes(URL.parse(url)?.protocol ?? "")) void shell.openExternal(url);
 }
 
 app.on("web-contents-created", (_ereignis, inhalt) => {
+  if (imUnsichtbarenFenster(inhalt)) return;
   inhalt.setWindowOpenHandler(({ url }) => {
     draussenOeffnen(url);
     return { action: "deny" };
@@ -315,7 +323,7 @@ function dienstStarten(): void {
   prozess.stderr?.pipe(protokoll, { end: false });
   let gemeldet = false;
   prozess.on("message", (nachricht: VomDienst) => {
-    if (nachricht.art === "schritt") startfenster?.webContents.send("stand", texte.schritt[nachricht.schritt]);
+    if (nachricht.art === "schritt") void startfensterBereit.then(() => startfenster?.webContents.send("stand", texte.schritt[nachricht.schritt]));
     else if (nachricht.art === "bereit") {
       adresse = nachricht.adresse;
       merkmal = nachricht.merkmal;
@@ -647,15 +655,18 @@ async function starten(): Promise<void> {
     app.quit();
     return;
   }
-  await startfensterZeigen();
+  // Ticket 754: Der Dienst wartet nicht auf das Startfenster. Ist er schneller, bricht das Laden ab, das schadet nicht.
+  startfensterBereit = startfensterZeigen().catch(console.error);
   dienstStarten();
+  await startfensterBereit;
   const vonSelbstSuchen = () => { if (aktualisierung?.lesen().an) void aktualisierung.suchen(true); };
   vonSelbstSuchen();
   setInterval(vonSelbstSuchen, TAG_MS);
   // Fehlt die Aufgabe, etwa nach einem Umzug der Daten, entsteht sie neu. Eine vorhandene bleibt, sonst ginge eine
   // verpasste Erinnerung verloren, die das System noch nachholt.
   const { an, uhrzeit } = merkzettelLesen(DATEN);
-  if (aufgabe && an && !(await aufgabe.vorhanden())) await erinnerungSetzen(an, uhrzeit);
+  // Zeigt sie auf ein anderes Turned, gilt das in "Programme" (Ticket 795).
+  if (aufgabe && an && (!(await aufgabe.vorhanden()) || (!AUSSERHALB && aufgabe.zeigtWoanders?.()))) await erinnerungSetzen(an, uhrzeit);
 }
 
 /** Startet Turned oder holt es nach vorn. */
@@ -672,8 +683,41 @@ function oeffnen(): void {
   fenster?.focus();
 }
 
-if (!app.requestSingleInstanceLock()) app.quit();
-else {
+/**
+ * Ticket 795: bietet an, nach "Programme" zu ziehen und das alte Turned dort zu ersetzen. false: Dieses Turned endet, das in
+ * "Programme" geht auf. Läuft vor der Sperre und vor dem Dienst, damit die Frage auch neben einem laufenden Turned erscheint.
+ */
+async function hierBleiben(): Promise<boolean> {
+  const t = texteFuer(app.getLocale()).umzug;
+  const fragen = async (message: string, detail: string, ja: string, nein: string) => {
+    app.focus({ steal: true });
+    return (await dialog.showMessageBox({ type: "question", message, detail, buttons: [ja, nein], defaultId: 0, cancelId: 1 })).response === 0;
+  };
+  if (!darfErsetzen(ZIEL, app.getVersion())) {
+    if (await fragen(t.schonDa, t.schonDaText, t.oeffnen, t.abbrechen)) await zielOeffnen();
+    return false;
+  }
+  if (!(await fragen(t.frage, t.frageText, t.ja, t.nein))) return true;
+  const fensterdaten = join(DATEN, "fenster");
+  while (laeuftSchon(fensterdaten)) {
+    if (!(await fragen(t.laeuft, t.laeuftText, t.weiter, t.abbrechen))) return false;
+    for (const bis = Date.now() + ENDE_MS; laeuftSchon(fensterdaten) && Date.now() < bis; ) await new Promise((fertig) => setTimeout(fertig, 500));
+  }
+  try {
+    await verschieben(process.execPath, (pfad) => shell.trashItem(pfad));
+    await zielOeffnen();
+  } catch (fehler) {
+    console.error(fehler);
+    await dialog.showMessageBox({ type: "warning", message: t.fehler, detail: t.fehlerText });
+  }
+  return false;
+}
+
+function anmelden(): void {
+  if (!app.requestSingleInstanceLock()) {
+    app.quit();
+    return;
+  }
   app.on("second-instance", (_ereignis, argumente) => {
     // Turned läuft schon: Der Dienst sagt, ob gerade jemand lernt, danach folgt höchstens die Mitteilung.
     if (argumente.includes(ERINNERN)) anDienst({ art: "lernstand" });
@@ -710,3 +754,10 @@ else {
     else oeffnen();
   });
 }
+
+if (AUSSERHALB && !ZUM_ERINNERN) {
+  void app.whenReady().then(hierBleiben).then((bleibt) => {
+    if (bleibt) anmelden();
+    else app.exit(0);
+  }).catch((fehler: unknown) => { console.error(fehler); app.exit(1); });
+} else anmelden();

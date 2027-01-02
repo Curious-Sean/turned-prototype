@@ -1,12 +1,13 @@
 import { abruffrageText } from "../shared/abruf";
 import type { Bedeutung } from "./bedeutung";
+import type { Bildfund, Bildsuche } from "./bildsuche";
 import { befindenText } from "./zwischenfrage";
 import { Hono, type Context } from "hono";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import { mitZitaten } from "../shared/zitat";
-import { nachricht, nebenfrage, person, schritt, seite, session, ueberspringen, versuch } from "./db/schema";
-import { FormFehler, type Auftrag, type Gateway, type VerlaufsEintrag } from "./gateway";
+import { nachricht, nebenfrage, person, schritt, seite, session, skizze, ueberspringen, versuch } from "./db/schema";
+import { Abgebrochen, FormFehler, type Auftrag, type Gateway, type VerlaufsEintrag } from "./gateway";
 import { idAusPfad, type Angemeldet, eingabeLesen, idPflicht } from "./http";
 import { ORIGINALE, type Anweisungen } from "./anweisungen";
 import { exaktDerSession, lageLesen, type Lage } from "./plan";
@@ -72,7 +73,7 @@ import {
 import { z } from "zod";
 import { naechsterZug, zugZumGewaehlten, zusammenhangSitzung, type Zug, type Zuglage } from "./zug";
 import { abfrageVorgabe, lernzieleDesSchritts, type Lernziel } from "./sitzungstext";
-import { bilderImEintrag, eintraegeLesen, laufenderSchritt, turnBeginnen, type Eintrag } from "./turn";
+import { bildEintrag, bilderImEintrag, eintraegeLesen, laufenderSchritt, turnBeginnen, type Eintrag } from "./turn";
 import { DiagrammUnbrauchbar, einEreignis, pausiertAntwort, turnyAntwort, type Anlaeufe, type Folge, type Turnyteil } from "./turny-antwort";
 import { dokumentText, fremdePunktePruefen, quellenPruefen, stelleLesen, type FundstellenEntscheider, type Pruefort, type Pruefseite } from "./quellenpruefung";
 import { modellwissenPruefung } from "./materialtreue";
@@ -203,15 +204,15 @@ const GRUPPE_NAME: Record<Grobgruppe, string> = {
 /** Ticket 110: was eine leichtere Frage hier ersetzen kann. Eine Etappe einer Aufgabe bleibt, wie sie ist. */
 type Ersatz = { art: "mit_punkten"; lernziel: string | null } | { art: "ohne_punkte"; offen: string[] } | { art: "keiner" };
 
-const ERSATZ_ZEILE = (e: Ersatz): string =>
+const ERSATZ_ZEILE = (e: Ersatz, was: "Leichtere Frage" | "Bildfrage" = "Leichtere Frage"): string =>
   e.art === "keiner"
     ? "Leichtere Frage: hier nicht möglich, die Aufgabe bleibt. Kehr mit <offene_frage/> zurück."
     : e.art === "ohne_punkte"
-      ? `Leichtere Frage: ohne <fragedaten>.${
+      ? `${was}: ohne <fragedaten>.${
           // Ticket 612: In der Schleife bleiben die offenen Punkte, an ihnen wird auch die leichtere Frage bewertet.
           e.offen.length > 0 ? ` Frag nach einem dieser offenen Bewertungspunkte, die Person sieht sie nicht:\n${e.offen.map((p, i) => `${String(i + 1)}. ${p}`).join("\n")}` : ""
         }`
-      : `Leichtere Frage: mit <fragedaten>${e.lernziel === null ? ', "lernziel": null' : ` zu ${e.lernziel}`}.`;
+      : `${was}: mit <fragedaten>${e.lernziel === null ? ', "lernziel": null' : ` zu ${e.lernziel}`}.`;
 
 /** Die leichtere Frage in Turnys Antwort. Leer: keine, oder er kehrt mit <offene_frage/> zur offenen zurück. */
 function leichtereFrage(antwort: string): string {
@@ -351,6 +352,15 @@ const NEBENFRAGE_VORGABE = {
   antwort: { art: "nebenfrage", zeile: "Vorgabe: Nebenfrage. Antworte." },
 } as const;
 
+/**
+ * Ticket 763: "einfacher erklären" über "Turny fragen", nach dem Skill `wait-what`: etwas Kontext, einfache Sprache nach
+ * ASD-STE100, die Begriffe des Fachs. `GLOSSARY.md` ist hier das Material.
+ */
+const einfacherVorgabe = (wo: "hauptchat" | "nebenfrage"): Vorgabe => ({
+  art: "nebenfrage",
+  zeile: `Vorgabe: Einfacher erklären. Die Person hat deine letzte Nachricht ${wo === "hauptchat" ? "im Lerngespräch" : "in der Nebenfrage"} nicht verstanden. Erklär genau diese Nachricht neu. Beginn mit etwas Kontext: worum es gerade geht und wozu. Schreib nach den Regeln von ASD-STE100 Simplified Technical English, übertragen auf die Sprache des Gesprächs. Nimm die Fachbegriffe des Materials und erklär jeden beim ersten Mal in wenigen Worten. Enthält die Nachricht die offene Frage, erklär, was sie verlangt, und lass die Person sie selbst beantworten.`,
+});
+
 /** Die Nebenfragen der Session, älteste zuerst. */
 async function nebenfragenIn(tx: AppDb, sessionId: string): Promise<Nebenfrage[]> {
   const zeilen = await tx
@@ -393,6 +403,32 @@ const PAUSE: Record<Sprache, string> = {
   de: "Mach ruhig Pause. Deine Frage wartet hier, bis du zurück bist.",
   en: "Take a break. Your question will wait here until you are back.",
 };
+
+/** Ticket 769: was Turny zur Bitte um ein Bild sagt. Feste Sätze: Ein eigener Satz des Modells könnte den Befund nennen. */
+const BILD_TEXT: Record<Sprache, { da: string; keines: string; modellLiestKeine: string }> = {
+  de: {
+    da: "Hier ist ein Bild dazu.",
+    keines: "Ich habe kein Bild gefunden, das zuverlässig zu deiner Frage passt. Deine Frage bleibt stehen.",
+    modellLiestKeine: "Das gewählte KI-Modell kann keine Bilder lesen. Ich könnte ein gefundenes Bild nicht prüfen und zeige dir darum keines.",
+  },
+  en: {
+    da: "Here is an image for it.",
+    keines: "I found no image that reliably fits your question. Your question stays open.",
+    modellLiestKeine: "The selected AI model cannot read images. I could not check an image I find, so I am not showing you one.",
+  },
+};
+const BILDFRAGE_VORGABE: Vorgabe = { art: "bildfrage", zeile: "Vorgabe: Bildfrage zum gefundenen Bild." };
+
+/**
+ * Ticket 769: Ob die Angaben zu Turnys Bild hinausgehen. Erst wenn die Person danach geantwortet und Turny darauf
+ * reagiert hat. In der Schleife ist die Frage weiter offen, dort nicht. Läuft kein Schritt mehr, ist keine Frage offen.
+ */
+function bildAufgeloest(eintraege: Eintrag[], bild: Eintrag, schrittLaeuft: boolean): boolean {
+  if (!schrittLaeuft) return true;
+  const lern = eintraege.filter((e) => e.neben === null && e.schrittId !== null && e.nr > bild.nr);
+  const antwort = lern.find((e) => e.rolle === "person" && e.art !== null);
+  return antwort !== undefined && lern.some((e) => e.rolle === "turny" && e.nr > antwort.nr && e.art !== "schleife");
+}
 
 /** Ticket 478: Die Einstiegsfrage stellt der Code. Sie fragt Wissen ab, im Code heisst sie weiter Einschätzung. */
 const EINSCHAETZUNG: Record<Sprache, (schritt: string) => string> = {
@@ -782,11 +818,12 @@ async function schrittWechseln(tx: AppDb, sessionId: string, schrittId: string, 
 }
 
 /** Die Wege, auf denen ein Turn im Schritt bleibt (lernhandlung.ts, `wegDerEingabe`). */
-type WegImSchritt = "antwort" | "grobfrage" | "pause" | NebenDerFrage;
+type WegImSchritt = "antwort" | "grobfrage" | "pause" | "bildfrage" | NebenDerFrage;
 
 export function schrittRouten({
   db,
   gateway,
+  bildsuche,
   entscheider,
   fundstellen = null,
   mitschreiber = null,
@@ -795,6 +832,8 @@ export function schrittRouten({
 }: {
   db: Datenbank;
   gateway: Gateway;
+  /** Ticket 769: sucht ein echtes Bild zur offenen Frage. */
+  bildsuche: Bildsuche;
   entscheider: Entscheider;
   /** Ticket 86: schreibt nach jedem Turn die nächste fällige Abfrage als Zwischenfrage voraus. null: nie. */
   vorschreiber?: Vorschreiber | null;
@@ -837,7 +876,12 @@ export function schrittRouten({
       const lesezeichen = await lesezeichenAn(tx, abfragen);
       return {
         nachrichten: eintraege
-          .map(sichtbar)
+          .map((e) => {
+            const n = sichtbar(e);
+            if (!n || !e.bildangaben || !bildAufgeloest(eintraege, e, aktuell !== null)) return n;
+            const { zeigt, quelle, url, lizenz, urheber, suchbegriff } = e.bildangaben;
+            return { ...n, bildangaben: { zeigt, quelle, url, lizenz, urheber: urheber ?? null, suchbegriff } };
+          })
           .filter((n) => n !== null)
           .map((n) => (uebersprungen.has(n.id) ? { ...n, uebersprungen: true } : n))
           // Ticket 37: Antworten nach Ablauf des Countdowns tragen den Vermerk.
@@ -1539,6 +1583,24 @@ export function schrittRouten({
         const pause = `${PAUSE[lage.sprache]}\n\n${wieder}`;
         return { vomCode: await turnySpeichern(tx, { personId, sessionId, schrittId: aktuell.id, text: pause, art: offen.art }) };
       }
+      if (weg === "bildfrage") {
+        const { ersatz, grundlage } = await ersatzLesen(tx, lage, aktuell.id, offen.art, dokumente);
+        return {
+          bildfrage: {
+            sprache: lage.sprache,
+            offen,
+            wieder,
+            schrittId: aktuell.id,
+            punkte: (await offenerVersuchKurz(tx, aktuell.id))?.punkte ?? [],
+            ersatz,
+            // Der Gründer erlaubt die Bildfrage bei jeder Materialtreue: Ihre Punkte stehen oft nur im Bild.
+            grundlage: { ...grundlage, materialtreue: "flexibel" as const },
+            dokumente,
+            ort: { personId, themaId: lage.thema?.id ?? null, sessionId },
+            gesehen: eintraege.flatMap((e) => e.bildangaben?.bild ?? []),
+          },
+        };
+      }
       const chatMachart = d?.machart ?? (eingabe.machart === "hochwertig" ? "hochwertig" : "schnell");
       // Ticket 612: Will die Person es leichter oder ist sie müde, darf Turny die offene Frage durch eine leichtere ersetzen.
       const leichter = weg === "sonstiges" ? await ersatzLesen(tx, lage, aktuell.id, offen.art, dokumente) : null;
@@ -1677,6 +1739,62 @@ export function schrittRouten({
         const neueFassung = neuGestellt ? /<frage>([^]*?)<\/frage>/.exec(antwort)?.[1]?.trim() : undefined;
         const turnyText = mitOffenerFrage(antwort, neueFassung ? `<frage>${neueFassung}</frage>` : wieder);
         return alsPerson(db, personId, (tx) => turnySpeichern(tx, { personId, sessionId, schrittId: imSchritt, text: turnyText, art: offenArt, arbeitsschritte: arbeitsschritte() }));
+      },
+    });
+  };
+
+  /**
+   * Phase 5, Ticket 769: Turny sucht ein echtes Bild und zeigt es mit der offenen Frage oder mit einer Bildfrage, die sie
+   * ersetzt. Ohne zuverlässiges Bild sagt er das, und die offene Frage bleibt. Bis zur Antwort darf die Person nur Bild und
+   * Frage bekommen. Darum läuft hier kein Text des Modells durch den Stream, und gespeichert wird von ihm nur die Frage.
+   */
+  const bildfrageAntworten = (c: Context<Angemeldet>, sessionId: string, b: NonNullable<Extract<Vorbereitet, { bildfrage: unknown }>["bildfrage"]>) => {
+    const { personId } = c.var;
+    const { offen, wieder, schrittId, ersatz, grundlage, dokumente, ort } = b;
+    const satz = BILD_TEXT[b.sprache];
+    const speichern = (text: string, fund: Bildfund | null = null, neu: { antwort: string; geprueft: Pruefung | null } | null = null) =>
+      alsPerson(db, personId, async (tx) => {
+        const [bild] = fund ? await tx.insert(skizze).values({ personId, szene: { elements: [], files: {} }, vorschau: new Uint8Array(fund.png) }).returning({ id: skizze.id }) : [];
+        const n = await turnySpeichern(tx, { personId, sessionId, schrittId, text, art: offen.art, skizzeId: bild?.id ?? null, bildangaben: fund?.angaben ?? null });
+        if (neu) await leichtereFrageFesthalten(tx, ort, schrittId, neu.antwort, neu.geprueft, dokumente);
+        return n;
+      });
+
+    /** Turnys Bildfrage, wenn sie die Prüfung besteht, sonst nach zwei Anläufen null. */
+    const bildfrageStellen = async (fund: Bildfund, abbruch: AbortSignal) => {
+      const auftrag = await alsPerson(db, personId, async (tx) => {
+        const lage = await lageLesen(tx, personId, sessionId);
+        const aktuell = lage && (await laufenderSchritt(tx, lage));
+        if (!lage || aktuell?.id !== schrittId) return null;
+        const turn = await turnBeginnen({ db, tx, bedeutung }, lage, { personId, sessionId }, aktuell, { nachtragen: false });
+        return turn.auftrag(
+          { wechselnd: { sitzung: await turn.sitzung(BILDFRAGE_VORGABE, [`Offene Frage: ${offen.text}`, ERSATZ_ZEILE(ersatz, "Bildfrage")]) }, mitWerkzeugen: true },
+          { zusatz: [bildEintrag(fund.png, fund.angaben.zeigt)] },
+        );
+      });
+      if (!auftrag) return null;
+      let maengel: string[] = [];
+      for (let anlauf = 1; anlauf <= 2; anlauf++) {
+        const sitzung = [auftrag.wechselnd?.sitzung ?? "", ...maengel].join("\n");
+        const antwort = await gateway.antworten({ ...auftrag, abbruch, wechselnd: { ...auftrag.wechselnd, sitzung } }, () => Promise.resolve());
+        if (abbruch.aborted) throw new Abgebrochen();
+        const geprueft = await leichtereFragePruefen(ersatz, antwort, grundlage, { personId, sessionId });
+        if (ersetztOffene(ersatz, antwort, geprueft)) return { antwort, geprueft };
+        maengel = maengelZeile("Frage", geprueft?.maengel ?? [{ art: "datensatz_fehlt" }]);
+      }
+      return null;
+    };
+
+    return turnyAntwort(c, gateway, {
+      fehlerText: "Turny konnte kein Bild zur Frage suchen",
+      arbeit: async ({ abbruch }) => {
+        if (!(await gateway.liestBilder(personId))) return speichern(`${satz.modellLiestKeine}\n\n${wieder}`);
+        const fund = await bildsuche({ personId, sessionId, sprache: b.sprache, frage: offen.text, punkte: b.punkte, ersetzbar: ersatz.art !== "keiner", gesehen: b.gesehen, abbruch });
+        if (fund?.fragePasst) return speichern(`${satz.da}\n\n${wieder}`, fund);
+        const neu = fund && (await bildfrageStellen(fund, abbruch));
+        if (!neu) return speichern(`${satz.keines}\n\n${wieder}`);
+        const daten = /<fragedaten>[\s\S]*?<\/fragedaten>/.exec(neu.antwort)?.[0] ?? "";
+        return speichern(`${satz.da}\n\n${daten}<frage>${leichtereFrage(neu.antwort)}</frage>`, fund, neu);
       },
     });
   };
@@ -1912,6 +2030,7 @@ export function schrittRouten({
     if ("nurVerworfen" in vorbereitet) return streamSSE(c, async () => {});
     if (vorbereitet.grobfrage !== undefined) return einEreignis(c, { art: "grobfrage", nachrichtId: vorbereitet.grobfrage });
     if (vorbereitet.vomCode !== undefined) return einEreignis(c, { art: "fertig", nachricht: vorbereitet.vomCode });
+    if (vorbereitet.bildfrage !== undefined) return bildfrageAntworten(c, sessionId, vorbereitet.bildfrage);
     if (vorbereitet.nebenbei !== undefined) return nebenDerFrageAntworten(c, sessionId, vorbereitet.nebenbei);
     return aufAntwortAntworten(c, sessionId, eingabe, einordnung, vorbereitet);
   };
@@ -2046,7 +2165,7 @@ export function schrittRouten({
     const { personId } = c.var;
     const sessionId = idPflicht(c);
     const eingabe = await eingabeLesen(c, nebenfrageEingabeSchema);
-    const { zitate, skizzeId, weitereSkizzen, diagramm: bitte } = eingabe;
+    const { zitate, skizzeId, weitereSkizzen, diagramm: bitte, einfacher } = eingabe;
     let { text } = eingabe;
     if (skizzeId !== null && !(await gateway.liestBilder(personId))) return c.json<Fehler>({ code: "modell_ohne_bilder" }, 409);
     const vorbereitet = await alsPerson(db, personId, async (tx) => {
@@ -2067,7 +2186,7 @@ export function schrittRouten({
         .orderBy(desc(nachricht.nr))
         .limit(1);
       const erledigt = letzte?.zeitpunkt !== undefined && weiter !== undefined && weiter.zeitpunkt > new Date(letzte.zeitpunkt);
-      if (!bitte && letzte && !erledigt && letzte.rueckfrage !== null && letzte.gedanke === null) {
+      if (!bitte && !einfacher && letzte && !erledigt && letzte.rueckfrage !== null && letzte.gedanke === null) {
         await tx.update(nebenfrage).set({ gedanke: text, gedankeZitate: zitate, gedankeSkizzeId: skizzeId, gedankeWeitereSkizzen: weitereSkizzen }).where(eq(nebenfrage.id, letzte.id));
         neben = { ...letzte, gedanke: text, gedankeZitate: zitate, gedankeSkizzeId: skizzeId, gedankeWeitereSkizzen: weitereSkizzen };
       } else {
@@ -2075,14 +2194,23 @@ export function schrittRouten({
         if (!n) throw new Error("Nebenfrage nicht gespeichert");
         neben = { id: n.id, frage: text, rueckfrage: null, gedanke: null, antwort: null, zitate, skizzeId, weitereSkizzen };
       }
-      const schritt = neben.gedanke === null && !bitte ? ("rueckfrage" as const) : ("antwort" as const);
+      const schritt = neben.gedanke === null && !bitte && !einfacher ? ("rueckfrage" as const) : ("antwort" as const);
       const turn = await turnBeginnen({ db, tx, bedeutung }, lage, { personId, sessionId }, aktuell);
       // Ticket 263: Turny liest die Zitate vor dem Text, mit dem sie kamen.
       // Ticket 264: Ihr Bild steht wie eine Skizze in derselben Nachricht.
       // Ticket 278: ebenso jedes weitere Bild.
       const bilderVon = async (id: string | null | undefined, weitere: string[] = []) =>
         bilderImEintrag((await skizzenPngs(tx, [...(id ? [id] : []), ...weitere])).map(({ png }) => ({ png })));
+      // Ticket 763: In der Karte meint "einfacher" Turnys letzten Text dort. Gibt es keinen, meint es den Hauptchat.
+      const davor: VerlaufsEintrag[] = [];
+      if (einfacher === "nebenfrage" && letzte && !erledigt) {
+        for (const [rolle, teil] of [["person", letzte.frage], ["turny", letzte.rueckfrage], ["person", letzte.gedanke], ["turny", letzte.antwort]] as const) {
+          if (teil !== null) davor.push({ rolle, text: teil });
+        }
+      }
+      const inDerKarte = davor.some((e) => e.rolle === "turny");
       const zusatz: VerlaufsEintrag[] = [
+        ...(inDerKarte ? davor : []),
         { rolle: "person", text: mitZitaten(neben.frage, neben.zitate ?? []), ...(await bilderVon(neben.skizzeId, neben.weitereSkizzen)) },
       ];
       if (neben.rueckfrage !== null && neben.gedanke !== null) {
@@ -2094,7 +2222,11 @@ export function schrittRouten({
       const auftrag: Auftrag = await turn.auftrag({
         wechselnd: {
           sitzung: await turn.sitzung(
-            bitte ? diagrammVorgabe(bitte, diagrammWorueber(uebersetzer("de"), bitte, aktuell.plan.name)) : NEBENFRAGE_VORGABE[schritt],
+            bitte
+              ? diagrammVorgabe(bitte, diagrammWorueber(uebersetzer("de"), bitte, aktuell.plan.name))
+              : einfacher
+                ? einfacherVorgabe(inDerKarte ? "nebenfrage" : "hauptchat")
+                : NEBENFRAGE_VORGABE[schritt],
             [],
           ),
         },

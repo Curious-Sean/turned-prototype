@@ -83,7 +83,7 @@ const ANTWORT_REITER = '.schritt-reiter > [role="tab"]:nth-of-type(1)';
 const ABGESCHLOSSEN = ".schritt[data-abschliessen], .zug-form.abschluss, .abschluss-fertig";
 
 /** Womit die Person in der Session antwortet: "Weiss nicht", Regler, Antwortoptionen, Textfeld, Senden. */
-const ANTWORT_KLICKBAR = [".schritt .zug-weiss", ".schritt .zug-regler", ".schritt .zug-option", ".schritt .zug-form textarea", ".schritt .zug .senden-knopf", ANTWORT_REITER, ".planabruf", WEITERMACHEN];
+const ANTWORT_KLICKBAR = [".schritt .zug-weiss", ".schritt .zug-regler", ".schritt .zug-option", ".schritt .zug-form .zitatfeld", ".schritt .zug .senden-knopf", ANTWORT_REITER, ".planabruf", WEITERMACHEN];
 const BELEG_KLICKBAR = [".schritt button.beleg", ".beleg-ausschnitt", WEITERMACHEN];
 const POMODORO_KLICKBAR = [".pomodoro-abschliessen", "body:has(.schritt) .pomodoro-kopf", WEITERMACHEN];
 

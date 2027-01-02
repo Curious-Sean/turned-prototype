@@ -113,21 +113,21 @@ describe("Über Gateway und Warteschlange", () => {
     ]);
   });
 
-  test("ist das Kostenlimit erreicht, fragt der Worker für die übrigen Seiten nicht mehr", async () => {
+  test("ist das Kostenlimit erreicht, enden nur die acht begonnenen Aufrufe, für die übrigen Seiten fragt der Worker nicht mehr", async () => {
     // Ein Aufruf aus der Aufnahme kostet zum Testpreis rund 0.007 Dollar und überschreitet so das Limit.
-    u = await umgebungErstellen(["bildseite-beschreibung.sse", "bildseite-beschreibung.sse"], undefined, { wochenlimit: 0.005 });
+    u = await umgebungErstellen(Array.from({ length: 12 }, () => "bildseite-beschreibung.sse"), undefined, { wochenlimit: 0.005 });
 
     const { personId, dokumentId } = await pdfHochladen(
       "limit",
-      pdfBauen([{ zeilen: ["Vorlast"], bild: true }, { zeilen: ["Nachlast"], bild: true }]),
+      pdfBauen(Array.from({ length: 12 }, (_, i) => ({ zeilen: [`Vorlast ${String(i)}`], bild: true }))),
     );
 
-    const seiten = await seitenLesen(u.db, personId, dokumentId, [1, 2]);
-    expect(seiten.map((s) => [s.text, s.bildbeschreibung?.text ?? null])).toEqual([
-      ["Vorlast", FRANK_STARLING],
-      ["Nachlast", null],
-    ]);
-    expect(u.api.anfragen).toHaveLength(1);
+    // Welche Seiten vor dem Limit ans Modell gehen, hängt davon ab, welcher der acht Leser zuerst fragt (Ticket 801).
+    const seiten = await seitenLesen(u.db, personId, dokumentId, Array.from({ length: 12 }, (_, i) => i + 1));
+    const angefragt = seiten.map((s) => u.api.anfragen.some((a) => JSON.stringify(a).includes(JSON.stringify(`Text der Seite:\n${s.text}`))));
+    expect(seiten.map((s) => s.bildbeschreibung?.text ?? null)).toEqual(angefragt.map((ja) => (ja ? FRANK_STARLING : null)));
+    expect(u.api.anfragen.length).toBeGreaterThanOrEqual(1);
+    expect(u.api.anfragen.length).toBeLessThanOrEqual(8);
   });
 });
 
@@ -144,6 +144,7 @@ describe("Ohne Fundstelle im Wortlaut", () => {
         zeitmarken: [],
         text: "Frank-Starling",
         bildbeschreibung: { art: "beschreibung", text: FRANK_STARLING, fundstelleImWortlaut: false },
+        bildFehlt: false,
       },
     ]);
   });
@@ -173,7 +174,7 @@ describe("Antwort in fester Form", () => {
     const { personId, dokumentId } = await pdfHochladen("deko", pdfBauen([{ zeilen: ["Schwerhörigkeit"], bild: true }]));
 
     expect(await seitenLesen(u.db, personId, dokumentId, [1])).toEqual([
-      { nr: 1, zeitmarke: null, zeitmarken: [], text: "Schwerhörigkeit", bildbeschreibung: null },
+      { nr: 1, zeitmarke: null, zeitmarken: [], text: "Schwerhörigkeit", bildbeschreibung: null, bildFehlt: false },
     ]);
   });
 
@@ -200,11 +201,17 @@ describe("Scheitert der Aufruf", () => {
 
     const inhalt = dokumentInhaltSchema.parse(await (await u.anfrage(`/api/dokumente/${dokumentId}`, { cookie })).json());
     expect(inhalt.dokument.status).toBe("bereit");
+    // Die Seiten lesen mehrere Leser gleichzeitig. Die Überlastung trifft die Seite, nach der das Modell zuerst gefragt wird (Ticket 801).
+    const zuerst = JSON.stringify(u.api.anfragen[0]).includes(JSON.stringify("Text der Seite:\nVorlast")) ? "Vorlast" : "Nachlast";
     const seiten = await seitenLesen(u.db, personId, dokumentId, [1, 2]);
     expect(seiten.map((s) => [s.text, s.bildbeschreibung?.text ?? null])).toEqual([
-      ["Vorlast", null],
-      ["Nachlast", FRANK_STARLING],
+      ["Vorlast", zuerst === "Vorlast" ? null : FRANK_STARLING],
+      ["Nachlast", zuerst === "Nachlast" ? null : FRANK_STARLING],
     ]);
+    expect(u.api.anfragen).toHaveLength(2);
+    // Ticket 800: Die Liste des Themas nennt die ungelesene Seite, denn Turned liest sie nicht mehr.
+    const liste = z.array(dokumentSchema).parse(await (await u.anfrage(`/api/themen/${themaId}/dokumente`, { cookie })).json());
+    expect(liste[0]?.bilder).toEqual({ seiten: 2, gelesen: 1, fertig: true });
   });
 
   test("ohne erreichbaren Anbieter ist das Dokument bereit, mit Text und ohne Beschreibung", async () => {

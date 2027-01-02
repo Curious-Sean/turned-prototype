@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { alsVerweis, dokumenteAlsText, dokumenteIm, gelesenAlsText, gelesenIm, nurDokumenteIm, suchtrefferAlsText } from "../src/server/materialtext";
+import { alsVerweis, bilderAlsText, dokumenteAlsText, fehlendeBilderIm, dokumenteIm, gelesenAlsText, gelesenIm, nurDokumenteIm, suchtrefferAlsText } from "../src/server/materialtext";
 
 // Was das Modul schreibt, muss es selbst wieder lesen. Die Texte hier entstehen darum mit dem Modul, nicht von Hand.
 
@@ -54,4 +54,18 @@ test("Dokumente und gelesene Seiten liest das Modul so zurück, wie es sie schri
   const gelesen = gelesenAlsText({ kurz: "D2", von: 3, bis: 4 }, ["[D2 S. 3]\nZ1 x"]);
   expect(gelesenIm(gelesen)).toEqual({ kurz: "D2", von: 3, bis: 4 });
   expect(nurDokumenteIm(gelesen, nur("D1"))).toBeNull();
+});
+
+test("ein ungelesenes Bild steht als Vermerk, bis eine spätere Nachricht seine Beschreibung bringt (Ticket 800)", () => {
+  const seiten = [
+    { nr: 1, text: "Vorlast", zeitmarken: [], bild: null, bildFehlt: true },
+    { nr: 2, text: "Nachlast", zeitmarken: [], bild: null, bildFehlt: true },
+  ];
+  const text = dokumenteAlsText([{ kurz: "D1", dateiname: "a.pdf", art: "pdf", seiten }]);
+  expect(text).toContain("[D1 S. 1]\nZ1 Vorlast\nBildbeschreibung fehlt: Dieses Bild ist noch nicht gelesen.");
+  expect(fehlendeBilderIm([text])).toEqual(new Map([["D1", new Set([1, 2])]]));
+  const nachtrag = bilderAlsText("D1", [{ nr: 2, text: "Schema" }]);
+  expect(fehlendeBilderIm([text, nachtrag])).toEqual(new Map([["D1", new Set([1])]]));
+  expect(nurDokumenteIm(nachtrag, nur("D1"))).toBe(nachtrag);
+  expect(nurDokumenteIm(nachtrag, nur("D2"))).toBeNull();
 });

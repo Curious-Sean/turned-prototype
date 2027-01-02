@@ -1881,6 +1881,37 @@ describe("Nebenfrage über „Turny fragen“ (Ticket 120)", () => {
   });
 });
 
+describe("Einfacher erklären über „Turny fragen“ (Ticket 763)", () => {
+  test("Turny erklärt seine letzte Nachricht ohne Rückfrage neu, in der Karte die der Nebenfrage, die Frage bleibt offen", async () => {
+    u = await umgebungErstellen([
+      "plan.sse",
+      "schritt-vermutung.sse",
+      "schritt-erklaerung.sse",
+      "schritt-frage.sse",
+      "nebenfrage-antwort.sse",
+      "nebenfrage-antwort.sse",
+    ]);
+    const cookie = await personAnmelden(u, "lena");
+    const { id } = await sessionMitPlan(u, cookie);
+    await bisZurFrage(u, cookie, id);
+    const vorher = await gespraech(u, cookie, id);
+    const bitten = async (einfacher: string) =>
+      alleEreignisse(await (u ?? expect.fail()).anfrage(`/api/sessions/${id}/nebenfragen`, { cookie, body: { text: "Erklär mir das einfacher.", einfacher } }));
+
+    // Ohne Nebenfrage meint auch die Karte den Hauptchat.
+    await bitten("nebenfrage");
+    expect(anfrage(u, 4)).toContain("deine letzte Nachricht im Lerngespräch nicht verstanden");
+    await bitten("nebenfrage");
+    expect(anfrage(u, 5)).toContain("deine letzte Nachricht in der Nebenfrage nicht verstanden");
+    expect(anfrage(u, 5)).toContain("Die Nachlast ist der Druck");
+
+    const danach = await gespraech(u, cookie, id);
+    expect(danach.nebenfragen?.map((n) => [n.rueckfrage, n.antwort !== null])).toEqual([[null, true], [null, true]]);
+    expect(danach.offen).toEqual(vorher.offen);
+    expect(danach.bewertungen).toEqual([]);
+  });
+});
+
 describe("Nebenfrage ohne Antwort auf Turnys Rückfrage (Ticket 475)", () => {
   test("schreibt die Person im Lerngespräch weiter, beginnt die nächste Eingabe eine neue Nebenfrage", async () => {
     const umgebung = await umgebungErstellen([

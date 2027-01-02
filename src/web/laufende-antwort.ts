@@ -8,6 +8,8 @@ export interface LaufendeAntwort {
   eigene: SessionNachricht | null;
   /** Turnys Text bis hierher. */
   turny: string;
+  /** Ticket 766: Die Antwort gilt und steht im Gespräch. Vorher steht Turnys Text nur eingeklappt unter "Turny schreibt …". */
+  fertig?: boolean;
   /** Ticket 77: Turnys Arbeitsschritte bis hierher. */
   schritte: Arbeitsschritt[];
   /** Ticket 554: Turny antwortet im Block im Verlauf, zum Plan oder nach einer Abweichung. */
@@ -35,6 +37,8 @@ export function antwortNach(bisher: LaufendeAntwort | null, ereignis: TurnyEreig
     case "neu":
       // Der Server hat den bisherigen Anlauf verworfen, etwa weil die Frage die Prüfung nicht bestand.
       return { ...bisher, turny: "" };
+    case "fertig":
+      return { ...bisher, fertig: true };
     case "planwunsch":
       // Ticket 554: Wunsch und Antwort stehen als Block im Verlauf. Die Sicherheit galt der Lernfrage.
       return { ...bisher, neben: true, eigene: bisher.eigene && { ...bisher.eigene, sicherheit: null, neben: "plan" } };

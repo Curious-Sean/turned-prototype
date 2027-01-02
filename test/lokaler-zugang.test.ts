@@ -22,6 +22,8 @@ class Modellserver {
   kann = { text: true, form: true, werkzeuge: true, bild: true };
   laeuft = true;
   verlangt: string | null = null;
+  /** Falsch: Der Server lehnt jede Anfrage mit Denkstufe ab. */
+  kenntDenkstufen = true;
 
   fetch: typeof globalThis.fetch = (ziel, init) => {
     if (!this.laeuft) return Promise.reject(new TypeError("fetch failed", { cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }) }));
@@ -38,6 +40,7 @@ class Modellserver {
     const letzte = k.messages?.at(-1);
     const inhalt = JSON.stringify(letzte?.content ?? "");
     if (!this.kann.text) return Response.json({ error: { message: `model not loaded, key ${SCHLUESSEL}` } }, { status: 404 });
+    if (!this.kenntDenkstufen && "reasoning_effort" in k) return Response.json({ error: { message: "unknown field reasoning_effort" } }, { status: 400 });
     if (k.response_format) return this.kann.form ? strom({ content: '{"tage":7}' }) : Response.json({ error: { message: "response_format unsupported" } }, { status: 400 });
     if (JSON.stringify(k.tools ?? "").includes("raumnummer") && letzte?.role !== "tool" && this.kann.werkzeuge) {
       return strom({ tool_calls: [{ index: 0, id: "a1", type: "function", function: { name: "raumnummer", arguments: '{"vorlesung":"Anatomie"}' } }] }, "tool_calls");
@@ -121,6 +124,19 @@ describe("Lokale KI", () => {
     expect(server.aufrufe.map((a) => a.adresse)).toEqual(["http://127.0.0.1:8080/v1/chat/completions"]);
     // Kein Anbieter von Turned bekam etwas.
     expect(u.api.anfragen).toHaveLength(0);
+  });
+
+  test("die tiefste Denkstufe geht mit, und lehnt der Server sie ab, geht die Anfrage ohne sie, Ticket 798", async () => {
+    await starten();
+    await einschalten();
+    server.aufrufe = [];
+    await u.gateway.antworten(auftrag({ denktiefe: "tiefste" }), nichts);
+    expect(server.aufrufe.map((a) => a.koerper)).toEqual([expect.objectContaining({ reasoning_effort: "none" })]);
+
+    server.kenntDenkstufen = false;
+    server.aufrufe = [];
+    expect(await u.gateway.antworten(auftrag({ denktiefe: "tiefste" }), nichts)).toBe("Hallo aus dem Modellserver");
+    expect(server.aufrufe.map((a) => "reasoning_effort" in a.koerper)).toEqual([true, false]);
   });
 
   test("der Schlüssel liegt verschlüsselt, gilt nur für seine Adresse und steht nicht im Export", async () => {

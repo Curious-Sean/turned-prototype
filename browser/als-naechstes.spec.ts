@@ -75,7 +75,7 @@ test("ein Klick wechselt sofort, der Text im Feld bleibt, während Turny schreib
   const zug = page.getByRole("tabpanel");
   await expect(zug.getByText(de["turny.sprung_gescheitert"])).toBeVisible();
   const feld = zug.getByRole("textbox", { name: de["schritt.eingabe"] });
-  await expect(feld).toHaveValue("Den Kreislauf grob.");
+  await expect(feld).toHaveText("Den Kreislauf grob.");
   await page.screenshot({ path: `${BILDER}/2-gescheitert.png` });
 
   // Turny schreibt: Der Sprung wartet und lässt sich so lange zurücknehmen.

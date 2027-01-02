@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { Ergebnis, Nebenfrage, Zitat, ZwischenfrageRueckblick } from "../shared/schemas";
 import { Zitate } from "./Anstreichen";
+import { Zitattext } from "./Zitatfeld";
 import { skizzeBildAdresse } from "./api";
 import { Eckgriff } from "./Eckgriff";
 import { Icon } from "./Icon";
@@ -104,13 +105,13 @@ export function Nebenzeile(props: { wer: "du" | "turny"; text: ReactNode; zitate
   const t = useT();
   return (
     <div className={`nebenfrage-zeile nebenfrage-${props.wer}`} {...(props.laeuft ? {} : { "data-anstreichbar": props.wer })}>
-      <Zitate zitate={props.zitate} />
+      {typeof props.text === "string" && <Zitate text={props.text} zitate={props.zitate} />}
       {props.bilder?.map((id) => (
         <span key={id} className="skizze-bild">
           <img src={skizzeBildAdresse(id)} alt={t("bild.karte")} />
         </span>
       ))}
-      {props.text}
+      {typeof props.text === "string" ? <Zitattext text={props.text} zitate={props.zitate} /> : props.text}
     </div>
   );
 }

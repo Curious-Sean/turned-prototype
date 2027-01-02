@@ -139,10 +139,10 @@ test("Tippen in der Nebenfrage zählt nicht als Stille, und der Text bleibt beim
   await karte.getByRole("button", { name: de["karte.schliessen"] }).click();
   await expect(feld).toHaveCount(0);
   await oeffnen();
-  await expect(feld).toHaveValue("Was ist die Nach");
+  await expect(feld).toHaveText("Was ist die Nach");
   await karte.getByRole("button", { name: de["karte.anheften"] }).click();
   await expect(karte).toHaveCount(0);
-  await expect(feld).toHaveValue("Was ist die Nach");
+  await expect(feld).toHaveText("Was ist die Nach");
 });
 
 test("ist die Nachfrage aus, pausiert die Session ohne Nachfrage nach 12 Minuten", async ({ person: { page } }) => {

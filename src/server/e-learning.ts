@@ -1,7 +1,8 @@
+import { belegteNummern, freieNummern } from "./lernziel-nummern";
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import { Hono } from "hono";
-import { and, asc, desc, eq, inArray, isNotNull, isNull, max, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import { bewertungspunkt, dokument, eLearning, eLearningKopie, karteikarte, lernziel, notiz, notizBild, person, session, sessionDokument, thema, versuch } from "./db/schema";
 import type { Ablage } from "./dokumente/ablage";
@@ -15,7 +16,6 @@ import { alleEintraegeLesen } from "./mitschrift";
 import { ausMarkdown } from "./mitschrift-inhalt";
 import { notizFuerObsidian } from "./notiz-export";
 import { inhaltSpeichern } from "./notizen";
-import { mitPapierkorb } from "./papierkorb";
 import { personSetzt, themenplanLesen, turnyPlantEin } from "./themenplan";
 import { ABSCHNITT_NAMEN } from "../shared/mitschrift-inhalt";
 import {
@@ -339,13 +339,13 @@ async function lernzieleEinsetzen(
   personId: string,
   themaId: string,
   liste: ELearningFassung["lernziele"],
-  erste: number,
+  nummern: number[],
 ): Promise<KopieInhalt[]> {
   const neu = liste.map((l, i) => ({
     id: randomUUID(),
     personId,
     themaId,
-    nr: erste + i,
+    nr: nummern[i] ?? 0,
     wortlaut: l.wortlaut,
     denkstufe: l.denkstufe,
     erkennbarAn: l.erkennbarAn,
@@ -494,7 +494,7 @@ async function kopieAnlegen(
     f.pfeile,
   );
   const geordnet = reihenfolge.flatMap((s) => f.lernziele.filter((l) => l.schluessel === s));
-  const lernziele = await lernzieleEinsetzen(tx, personId, themaId, geordnet, 1);
+  const lernziele = await lernzieleEinsetzen(tx, personId, themaId, geordnet, freieNummern(new Set(), geordnet.length));
   const neueId = new Map(lernziele.map((l) => [l.schluessel, l.id]));
   if (lernziele.length > 0) {
     const schritte = Object.fromEntries(lernziele.map((l, i) => [l.id, i + 1]));
@@ -576,8 +576,8 @@ async function neuerungUebernehmen(tx: AppDb, personId: string, themaId: string,
   ).flatMap((s) => (istNeu.has(`lernziel:${s}`) ? fassung.lernziele.filter((l) => l.schluessel === s) : []));
 
   await tx.select({ id: thema.id }).from(thema).where(eq(thema.id, themaId)).for("update");
-  const [hoechste] = await mitPapierkorb(tx, () => tx.select({ nr: max(lernziel.nr) }).from(lernziel).where(eq(lernziel.themaId, themaId)));
-  const dazu = await lernzieleEinsetzen(tx, personId, themaId, neueZiele, (hoechste?.nr ?? 0) + 1);
+  const nummern = freieNummern(await belegteNummern(tx, { themaId }), neueZiele.length);
+  const dazu = await lernzieleEinsetzen(tx, personId, themaId, neueZiele, nummern);
   const da = await tx.select({ id: lernziel.id }).from(lernziel).where(eq(lernziel.themaId, themaId));
   const daIds = new Set(da.map((l) => l.id));
   const zielIds = new Map(

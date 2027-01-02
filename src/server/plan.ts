@@ -1,5 +1,6 @@
+import { belegteNummern, freieNummern } from "./lernziel-nummern";
 import { Hono } from "hono";
-import { and, eq, isNotNull, max } from "drizzle-orm";
+import { and, eq, isNotNull } from "drizzle-orm";
 import { z } from "zod";
 import type { Anweisungen } from "./anweisungen";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
@@ -7,7 +8,6 @@ import { konzept, lernziel, person, schritt, schrittLernziel, session, thema, ve
 import type { Auftrag, Gateway } from "./gateway";
 import { fehlvorstellungZuerst } from "./hinweise";
 import { type Angemeldet, idPflicht } from "./http";
-import { mitPapierkorb } from "./papierkorb";
 import { lernzieleLesen } from "./lernziele";
 import { besitzerInSession, besitzerSpalten, gehoert } from "./lernziel-besitz";
 import { modellFehler } from "./modellfehler";
@@ -473,34 +473,28 @@ export async function grundlagenAnlegen(
   // Sperrt Thema oder Session: Gleichzeitiges Speichern vergibt die Kurznummern nacheinander.
   if (themaId === null) await tx.select({ id: session.id }).from(session).where(eq(session.id, sessionId)).for("update");
   else await tx.select({ id: thema.id }).from(thema).where(eq(thema.id, themaId)).for("update");
-  // Ticket 304: auch Nummern von Lernzielen im Papierkorb sind belegt.
-  const [hoechste] = await mitPapierkorb(tx, () =>
-    tx
-      .select({ nr: max(lernziel.nr) })
-      .from(lernziel)
-      .where(gehoert(lernziel, besitzer)),
-  );
-  const erste = (hoechste?.nr ?? 0) + 1;
-  const angelegt = await tx
+  const nummern = freieNummern(await belegteNummern(tx, besitzer), neueGrundlagen.length);
+  const ids = neueGrundlagen.map(() => crypto.randomUUID());
+  await tx
     .insert(lernziel)
     .values(
       neueGrundlagen.map((g, stelle) => ({
+        id: ids[stelle],
         personId,
         ...besitzerSpalten(besitzer),
-        nr: erste + stelle,
+        nr: nummern[stelle] ?? 0,
         wortlaut: g.wortlaut,
         denkstufe: g.denkstufe,
         erkennbarAn: g.erkennbarAn,
       })),
-    )
-    .returning({ id: lernziel.id, nr: lernziel.nr });
-  for (const a of angelegt) idVon.set(neueGrundlagen[a.nr - erste]?.kurz ?? "", a.id);
+    );
+  ids.forEach((id, stelle) => idVon.set(neueGrundlagen[stelle]?.kurz ?? "", id));
   const pfeile = neueGrundlagen.flatMap((g) => g.fuer.map((f) => ({ von: idVon.get(g.kurz) ?? "", nach: idVon.get(f) ?? "" })));
   await neueGrundlagenEintragen(
     tx,
     personId,
     besitzer,
-    [...angelegt].sort((a, b) => a.nr - b.nr).map((a) => a.id),
+    ids,
     pfeile.filter((p) => p.nach !== "" && p.nach !== p.von),
   );
   return idVon;

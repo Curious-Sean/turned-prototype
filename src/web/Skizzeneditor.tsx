@@ -45,6 +45,8 @@ export function Skizzeneditor(props: {
    * die Skizze als Antwort beim Wiederholen im Mockup. `gesendet` kommt dann nicht.
    */
   lokal?: (bild: Blob) => void;
+  /** Öffnet im Vollbild, so im Hauptchat der Session (entschieden am 01.01.2027 vom Gründer). */
+  gross?: boolean;
 }) {
   const t = useT();
   const { seiteOeffnen } = useContext(VerlinktKontext);
@@ -56,6 +58,8 @@ export function Skizzeneditor(props: {
   const [laeuft, setLaeuft] = useState(false);
   const [wahlOffen, setWahlOffen] = useState(false);
   const fruehere = props.vorlage === null && props.fruehere && props.fruehere.skizzen.length > 0 ? props.fruehere : null;
+  /** Ticket 764: Der Editor füllt das ganze Fenster. */
+  const [vollbild, setVollbild] = useState(props.gross ?? false);
   const holen = useRef<(() => Promise<Zeichnung>) | null>(null);
 
   async function senden() {
@@ -84,9 +88,20 @@ export function Skizzeneditor(props: {
 
   return (
     <DialogHintergrund>
-      <div className="dialog skizze-dialog" role="dialog" aria-modal="true" aria-labelledby="skizze-titel">
+      <div className={`dialog skizze-dialog${vollbild ? " vollbild" : ""}`} role="dialog" aria-modal="true" aria-labelledby="skizze-titel">
         <div className="dialog-kopf">
           <h3 id="skizze-titel">{t(props.vorlage && !props.neu ? "skizze.titel_bearbeiten" : "skizze.titel")}</h3>
+          <button
+            type="button"
+            className="symbol"
+            title={t(vollbild ? "viewer.vollbild_verlassen" : "viewer.vollbild")}
+            aria-label={t(vollbild ? "viewer.vollbild_verlassen" : "viewer.vollbild")}
+            onClick={() => {
+              setVollbild(!vollbild);
+            }}
+          >
+            <Icon name={vollbild ? "close_fullscreen" : "open_in_full"} groesse={18} />
+          </button>
           <button type="button" className="symbol" onClick={props.abbrechen} aria-label={t("skizze.abbrechen")}>
             <Icon name="close" groesse={18} />
           </button>

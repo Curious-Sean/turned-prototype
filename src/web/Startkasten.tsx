@@ -3,7 +3,7 @@ import { useStand } from "./aenderungen";
 import type { Kartenthema, Lernziel, Ordner, Themenkarte, UebersichtKasten, Weitermachen, WiederholSessionEintrag } from "../shared/schemas";
 import { abstandAb, heuteIso, tageBis } from "../shared/termine";
 import { KARTEN_NACH_UHR, MINUTEN_JE_KARTE, uebersichtZeilen } from "../shared/wiederhol-filter";
-import { kartenLaden, kartenthemenLaden, themenkartenLaden, themenSessionsLaden, weitermachenLaden, wiederholSessionsLaden } from "./api";
+import { kartenLaden, kartenthemenLaden, offeneSessionsLaden, themenkartenLaden, themenSessionsLaden, weitermachenLaden, wiederholSessionsLaden } from "./api";
 import { useEinstellungen } from "./Einstellungen";
 import { useFilterwahl } from "./Filterwahl";
 import { Icon, type IconName } from "./Icon";
@@ -79,9 +79,14 @@ function Kaesten(
   const [karten, setKarten] = useState<Themenkarte[] | null>(null);
   const [abgeschlossen, setAbgeschlossen] = useState<WiederholSessionEintrag[] | null>(null);
   const [kartenthemen, setKartenthemen] = useState<Kartenthema[] | null>(null);
+  /** Ticket 778: Keine Session ist offen. Auch eine laufende zählt, `weitermachenLaden` liefert nur die unterbrochenen. */
+  const [keineOffen, setKeineOffen] = useState<boolean | null>(null);
   useEffect(() => {
     void weitermachenLaden().then((ergebnis) => {
       setSessions(ergebnis.ok ? ergebnis.wert : []);
+    });
+    void offeneSessionsLaden().then((ergebnis) => {
+      setKeineOffen(ergebnis.ok && ergebnis.wert.length === 0);
     });
     void wiederholSessionsLaden().then((ergebnis) => {
       setAbgeschlossen(ergebnis.ok ? ergebnis.wert : []);
@@ -97,7 +102,7 @@ function Kaesten(
       setKarten(ergebnis.ok ? ergebnis.wert : []);
     });
   }, [themen]);
-  const geladen = sessions !== null && karten !== null && abgeschlossen !== null && kartenthemen !== null;
+  const geladen = sessions !== null && karten !== null && abgeschlossen !== null && kartenthemen !== null && keineOffen !== null;
   /** Die Person hat noch kein Thema, keine Session und keine Karte. Bis das feststeht, erscheint kein leerer Kasten. */
   const nochNichts = !geladen || (sessions.length === 0 && karten.length === 0 && abgeschlossen.length === 0 && kartenthemen.length === 0);
   /** Ticket 494: Der Hinweis zum E-Learning erscheint nach der ersten abgeschlossenen Session in einem eigenen Thema. */
@@ -110,6 +115,7 @@ function Kaesten(
             {...props}
             bereit={geladen}
             neu={nochNichts}
+            nochKeineSession={keineOffen === true && abgeschlossen?.length === 0}
             sessions={sessions ?? []}
             nacherzaehlungen={abgeschlossen ?? []}
             kartenthemen={kartenthemen ?? []}
@@ -144,7 +150,7 @@ export function StartkastenImThema(
   },
 ) {
   const { themaId } = props;
-  const [geladen, setGeladen] = useState<{ sessions: Weitermachen; nacherzaehlungen: WiederholSessionEintrag[]; kartenthemen: Kartenthema[]; leer: boolean } | null>(null);
+  const [geladen, setGeladen] = useState<{ sessions: Weitermachen; nacherzaehlungen: WiederholSessionEintrag[]; kartenthemen: Kartenthema[]; keineSession: boolean; leer: boolean } | null>(null);
   const kartenstand = useStand("karten");
   useEffect(() => {
     let aktuell = true;
@@ -155,6 +161,7 @@ export function StartkastenImThema(
           sessions: weiter.ok ? weiter.wert.filter((s) => s.themaId === themaId) : [],
           nacherzaehlungen: abgeschlossen.ok ? abgeschlossen.wert.filter((s) => s.themaId === themaId) : [],
           kartenthemen: kartenthemen.ok ? kartenthemen.wert.filter((k) => k.themaId === themaId) : [],
+          keineSession: sessions.ok && sessions.wert.length === 0,
           // Auch gesperrte Karten zählen, sie stehen in "Gross öffnen".
           leer: sessions.ok && sessions.wert.length === 0 && karten.ok && karten.wert.length === 0,
         });
@@ -169,6 +176,7 @@ export function StartkastenImThema(
       {...props}
       bereit={geladen !== null && props.thema !== null}
       neu={geladen?.leer ?? false}
+      nochKeineSession={geladen?.keineSession ?? false}
       sessions={geladen?.sessions ?? []}
       nacherzaehlungen={geladen?.nacherzaehlungen ?? []}
       kartenthemen={geladen?.kartenthemen ?? []}
@@ -210,6 +218,8 @@ function Startkasten(
     bereit: boolean;
     /** Noch kein Thema, keine Session und keine Karte. */
     neu: boolean;
+    /** Ticket 778: noch nie eine Session gestartet, auf der Themenseite keine in diesem Thema. */
+    nochKeineSession: boolean;
     sessions: Weitermachen;
     nacherzaehlungen: WiederholSessionEintrag[];
     kartenthemen: Kartenthema[];
@@ -243,7 +253,10 @@ function Startkasten(
   /** Die fälligen Karten beim Öffnen der Übersicht. Umstellen des Filters tauscht so nicht aus, was gross steht. */
   const [zuerstFaellig, setZuerstFaellig] = useState<number | null>(null);
   if (props.bereit && zuerstFaellig === null) setZuerstFaellig(kartenzahl);
-  const schritt = props.bereit ? naechsterSchritt({ sessions, faelligeKarten: zuerstFaellig ?? kartenzahl, themen: props.themenkarten, termine, heute }) : null;
+  const schritt = props.bereit ? naechsterSchritt({ sessions, faelligeKarten: zuerstFaellig ?? kartenzahl, nochKeineSession: props.nochKeineSession, themen: props.themenkarten, termine, heute }) : null;
+
+  /** "Neue Session" steht schon als grosser Knopf da, der Link unten entfällt. */
+  const neueSessionGross = schritt?.art === "neu" || schritt?.art === "erste";
 
   const plus: Neu = {
     session: () => {
@@ -259,13 +272,6 @@ function Startkasten(
   );
   const gross = () => {
     if (!schritt) return null;
-    // Im Thema geht eine nahe Prüfung auch der ersten Session vor, wie auf der Übersicht.
-    if (props.neu && (!imThema || schritt.art === "neu"))
-      return (
-        <Gross davor={imThema && t("start.thema_anfang")} titel={t("start.erste_titel")} knopf={neueSession}>
-          {!imThema ? t("start.erste_text") : naechstes ? t("start.thema_beginnt", { ziel: naechstes.wortlaut }) : t("start.thema_ohne_ziel")}
-        </Gross>
-      );
     switch (schritt.art) {
       case "session": {
         const s = schritt.session;
@@ -291,6 +297,12 @@ function Startkasten(
           </Gross>
         );
       }
+      case "erste":
+        return (
+          <Gross davor={imThema && t("start.thema_anfang")} titel={t("start.erste_titel")} knopf={neueSession}>
+            {!imThema ? t(props.neu ? "start.erste_text" : "start.erste_mit_thema") : naechstes ? t("start.thema_beginnt", { ziel: naechstes.wortlaut }) : t("start.thema_ohne_ziel")}
+          </Gross>
+        );
       case "thema": {
         const { thema, pruefung, unsicher } = schritt;
         const tage = tageBis(abstandAb(pruefung, heute), heute);
@@ -337,13 +349,13 @@ function Startkasten(
             neu={plus}
           />
           {/* Ticket 569: Mit Liste steht das Plus am Reiter. Ohne Liste stehen hier beide Wege (Vorschlag von Claude). */}
-          {(schritt.art !== "neu" || imThema) && nichtsOffen && (
+          {(!neueSessionGross || imThema) && nichtsOffen && (
             <div className="start-unten">
               <button type="button" className="link start-neue-karte" onClick={props.neueKarte}>
                 <Icon name="add" groesse={18} />
                 {t("karten.erstellen")}
               </button>
-              {schritt.art !== "neu" && (
+              {!neueSessionGross && (
                 <button type="button" className="link start-neue-session" onClick={plus.session}>
                   <Icon name="add" groesse={18} />
                   {t("kopf.neu.session")}

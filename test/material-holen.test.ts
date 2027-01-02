@@ -261,6 +261,25 @@ describe(`Bis ${String(ZEICHEN_GANZ)} Zeichen geht das Material ganz mit`, () =>
     expect(anfrage).toMatchObject({ tool_choice: { type: "none" } });
   });
 
+  test("ein Bild, das beim Start fehlt, steht als Vermerk und kommt vor der nächsten Antwort nach (Ticket 800)", async () => {
+    // Das Lesen des Bildes auf Seite 34 scheitert beim Upload.
+    u = await umgebungErstellen(["ueberlastet.sse", "plan.sse", "schritt-probe-1.sse", "schritt-probe-2.sse"]);
+    const cookie = await personAnmelden(u, "ida");
+    const id = await sessionMit(u, cookie, { name: "folien.pdf", daten: pdfBauen(skript(false), GLIEDERUNG) });
+
+    await antworten(u, cookie, id, { text: "Wenig.", sicherheit: 30 });
+    expect(JSON.stringify(u.api.anfragen.at(-1))).toContain("[D1 S. 34]\\nZ1 EKG\\nBildbeschreibung fehlt");
+
+    const { dokumentId, personId } = u.auftraege.at(-1) ?? { dokumentId: "", personId: "" };
+    await alsPerson(u.db, personId, (tx) =>
+      tx.execute(sql`INSERT INTO bildbeschreibung (person_id, dokument_id, nr, art, text) VALUES (${personId}, ${dokumentId}, 34, 'beschreibung', ${FRANK_STARLING})`),
+    );
+    await antworten(u, cookie, id, { text: "Sie hemmt eine Pumpe.", sicherheit: 70 });
+    const naechste = JSON.stringify(u.api.anfragen.at(-1));
+    expect(naechste).toContain(`Jetzt gelesene Bilder: D1\\n\\n[D1 S. 34]\\nBildbeschreibung: ${FRANK_STARLING}`);
+    expect(naechste.indexOf("Jetzt gelesene Bilder")).toBeLessThan(naechste.indexOf("Sie hemmt eine Pumpe."));
+  });
+
   test("die Werkzeuge stehen in der Anfrage, gesperrt", async () => {
     u = await umgebungErstellen(["plan.sse", "schritt-probe-1.sse"]);
     const cookie = await personAnmelden(u, "nina");

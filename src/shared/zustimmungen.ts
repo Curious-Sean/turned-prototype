@@ -9,8 +9,12 @@ import { uebersetzen } from "./woerterbuch";
 export const ZUSTIMMUNGSFASSUNG: Record<Zustimmungsart, string> = {
   // Ticket 644: Seither lassen sich beide Dokumente vor dem Zustimmen öffnen, der Wortlaut der Bedingungen ist neu.
   nutzungsbedingungen: "2026-12-29",
-  // "c": Ticket 724, die Websuche nennt Jina Reader.
-  datenschutz: "2026-12-30c",
+  // Ticket 769: Die Seite nennt die Bildsuche und ihre Empfänger.
+  // "b": Ticket 776 trennt, was immer gilt, von dem, was ein verbundener Dienst auslöst.
+  // "c": Ticket 783 führt die Downloads bei den Diensten.
+  // "d": Ticket 792 nennt bei der Bildsuche Wikipedia statt Openverse.
+  // "e": Ticket 786 nennt, was die Suche auf Übersicht und Themenseite ans Sprachmodell schickt.
+  datenschutz: "2027-01-01e",
   // "b": Am 22.12.2026 gab es zwei Wortlaute, der zweite ohne den Satz zu Jev und Mistral (Ticket 370).
   nicht_vertraulich: "2026-12-22b",
   // Ticket 42: Häkchen beim Erstellen eines E-Learnings mit Dokumenten.

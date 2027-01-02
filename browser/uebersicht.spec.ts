@@ -367,11 +367,15 @@ test("Play öffnet die angefangene Session", async ({ person: { page } }) => {
   await expect(page.getByRole("heading", { name: "Herzinsuffizienz verstehen", level: 1 })).toBeVisible();
 });
 
-test("ohne angefangene Session stehen die Karten gross, sonst das Thema mit naher Prüfung, sonst Neue Session", async ({ person: { page } }) => {
+test("ohne angefangene Session stehen die Karten gross, vor der ersten Session immer diese, danach das Thema mit naher Prüfung", async ({ person: { page } }) => {
   await themaVorbereiten(page, "Kardiologie");
   const themaId = themenUebersichtSchema.parse(await (await page.request.get("/api/themen")).json()).themen[0]?.id ?? "";
-  // Nur ein Thema ohne Prüfung.
-  await expect(start(page).getByRole("heading", { level: 2 })).toHaveText(de["start.neu_titel"]);
+  // Ticket 778: Nur ein Thema, mit und ohne Prüfung steht dasselbe da.
+  const ersteSession = async () => {
+    await expect(start(page).getByRole("heading", { level: 2 })).toHaveText(de["start.erste_titel"]);
+    await expect(start(page)).toContainText(de["start.erste_mit_thema"]);
+  };
+  await ersteSession();
   await expect(start(page).getByRole("button", { name: de["kopf.neu.session"] })).toHaveCount(1);
   await bilder(page, "nur-thema");
 
@@ -382,6 +386,25 @@ test("ohne angefangene Session stehen die Karten gross, sonst das Thema mit nahe
   });
   expect(termin.ok()).toBe(true);
   await fuellen(page, [{ id: themaId, name: "Kardiologie", staende: { unaided: 5, hinted: 2 }, lernzeitFaktor: null }], [], 185);
+  await ersteSession();
+  await expect(start(page).getByRole("button", { name: de["kopf.neu.session"] })).toHaveCount(1);
+  await bilder(page, "nur-thema-mit-pruefung");
+  await page.getByRole("button", { name: /^Kardiologie/ }).last().click();
+  await expect(start(page).getByRole("heading", { level: 2 })).toHaveText(de["start.erste_titel"]);
+  await bilder(page, "themenseite-mit-pruefung");
+
+  // Eine laufende Session fehlt unter "Weitermachen", zählt aber als gestartet. Abgeschlossen ebenso.
+  const gestartet = await page.request.post("/api/sessions", {
+    headers: { origin: new URL(page.url()).origin },
+    data: { themaId: null, schwerpunkt: "Vorlast", dokumentIds: [] },
+  });
+  expect(gestartet.ok()).toBe(true);
+  await page.reload();
+  await expect(start(page).getByRole("heading", { level: 2 })).toHaveText("Session zu Kardiologie");
+  await sessionstatusSetzen(sessionSchema.parse(await gestartet.json()).id, "abgeschlossen");
+  // Die fällige Nacherzählung stünde in der Liste, hier geht es um den Stand ohne offene Zeilen.
+  await page.route("**/api/wiederholen/sessions", (route) => route.fulfill({ json: [{ ...NACHERZAEHLUNG, faellig: VOR(-14), zuletztNacherzaehlt: VOR(2) }] }));
+  await page.reload();
   await expect(start(page).getByRole("heading", { level: 2 })).toHaveText("Session zu Kardiologie");
   await expect(start(page)).toContainText("2 Lernziele noch nicht sicher");
   await expect(start(page)).toContainText(de["start.nichts_offen"]);
@@ -805,4 +828,57 @@ test("an den Grenzen der beiden Griffe überlappt nichts, auch mit langen Themen
   }
   await page.setViewportSize({ width: 390, height: 900 });
   await pruefen("390");
+});
+
+// Ticket 786: Mit verbundenem Sprachmodell wählt Turny und fragt bei einer mehrdeutigen Eingabe zurück.
+test("mit Sprachmodell stellt die Suche Rückfragen, die Antwort geht in die zweite Anfrage", async ({ person: { page } }) => {
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  const thema = (await (await page.request.post("/api/themen", { headers: { origin: new URL(page.url()).origin }, data: { name: "Geschichte" } })).json()) as { id: string };
+  await page.route("**/api/modellzugang", async (route) => {
+    const echt = (await (await route.fetch()).json()) as object;
+    await route.fulfill({ json: { ...echt, stand: { modus: "claudeCode", gut: "opus", guenstig: "haiku" } } });
+  });
+  const anfragen: unknown[] = [];
+  let ausgefallen = false;
+  await page.route("**/api/lernsuche", async (route) => {
+    const anfrage = route.request().postDataJSON() as { antworten?: unknown };
+    anfragen.push(anfrage);
+    const treffer: Lernsuche["treffer"] = [{ art: "session", id: ID(3), name: "Hyperinflation 1923", thema: "Geschichte", status: "laeuft", karten: 0 }];
+    await route.fulfill({
+      json: (ausgefallen ? { treffer, turnyAusgefallen: true } : anfrage.antworten ? { treffer } : { treffer: [], rueckfragen: [{ frage: "Welche Inflation meinst du?", antworten: ["Geldpolitik", "Weimarer Republik"] }] }) satisfies Lernsuche,
+    });
+  });
+  await page.reload();
+  const feld = page.getByRole("searchbox", { name: de["lernsuche.feld_bedeutung"] });
+  await expect(feld).toHaveAccessibleDescription(de["lernsuche.hinweis_turny"]);
+  await feld.fill("Inflation");
+  await feld.press("Enter");
+
+  const frage = page.getByRole("group", { name: "Welche Inflation meinst du?" });
+  await expect(frage.getByRole("button", { name: "Geldpolitik" })).toHaveAttribute("aria-pressed", "true");
+  await page.screenshot({ path: "browser/ergebnisse/bilder-786/rueckfrage.png" });
+  await frage.getByRole("button", { name: "Weimarer Republik" }).click();
+  await page.getByRole("button", { name: de["evidenz.rueckfragen.suchen"] }).click();
+  const liste = kasten(page, de["lernsuche.titel"]);
+  await expect(liste.getByRole("listitem")).toContainText("Hyperinflation 1923");
+  await expect(frage).toHaveCount(0);
+  expect(anfragen).toEqual([{ eingabe: "Inflation" }, { eingabe: "Inflation", antworten: [{ frage: "Welche Inflation meinst du?", antwort: "Weimarer Republik" }] }]);
+  await page.screenshot({ path: "browser/ergebnisse/bilder-786/treffer.png" });
+
+  ausgefallen = true;
+  await feld.press("Enter");
+  await expect(liste).toContainText(de["lernsuche.turny_ausgefallen"]);
+
+  // Auf der Themenseite sucht Turny nur in diesem Thema.
+  ausgefallen = false;
+  await kasten(page, de["start.themen"]).getByRole("button", { name: /^Geschichte/ }).first().click();
+  const imThema = page.getByRole("searchbox", { name: de["lernsuche.feld_thema"] });
+  await expect(imThema).toHaveAccessibleDescription(de["lernsuche.hinweis_thema_turny"]);
+  await imThema.fill("Inflation");
+  await imThema.press("Enter");
+  await expect(frage).toBeVisible();
+  await page.screenshot({ path: "browser/ergebnisse/bilder-786/thema.png" });
+  await page.getByRole("button", { name: de["evidenz.rueckfragen.ueberspringen"] }).click();
+  await expect(liste.getByRole("listitem")).toContainText("Hyperinflation 1923");
+  expect(anfragen.slice(-2)).toEqual([{ eingabe: "Inflation", themaId: thema.id }, { eingabe: "Inflation", themaId: thema.id, antworten: [] }]);
 });

@@ -15,6 +15,8 @@ export interface Aufgabe {
   setzen: (uhrzeit: string) => Promise<void>;
   entfernen: () => Promise<void>;
   vorhanden: () => Promise<boolean>;
+  /** Nur auf dem Mac: ob sie eine andere Kopie von Turned startet (Ticket 795). */
+  zeigtWoanders?: () => boolean;
 }
 
 /** Für einen Pfad in der XML-Datei einer Aufgabe. */

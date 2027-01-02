@@ -18,8 +18,8 @@
 import { Arch, build as packen, Platform, type Configuration } from "electron-builder";
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, delimiter, dirname, join, resolve } from "node:path";
-import { build } from "vite";
+import { basename, delimiter, dirname, join, relative, resolve } from "node:path";
+import { build, type Plugin } from "vite";
 import { cloudflaredBeilegen, type DATEIEN } from "./cloudflared.ts";
 import { angabenDatei, OEFFENTLICHE, schluesselVerlangen, systemName, unsignierteDatei, type Angaben } from "./fenster/unterschrift.ts";
 import { architekturBehalten, programmLesen } from "./mac/macho.ts";
@@ -91,14 +91,34 @@ function mitAbhaengigkeiten(namen: Iterable<string>): Set<string> {
   return gefunden;
 }
 
-/** Übersetzt den Dienst mit dem ganzen Server nach JavaScript, eine Datei je Modul. Gibt die Pakete zurück, die er lädt. */
-async function dienstBauen(): Promise<Set<string>> {
-  const ergebnis = await build({
+/** Diese Pakete lesen eigene Dateien, etwa Programme, WebAssembly und Schriften. Sie bleiben, wie npm sie liefert. */
+const EINZELN = ["@llamaindex/liteparse", "@resvg/resvg-wasm", "node-tikzjax", "pdfjs-dist", "transcribe-cpp"];
+
+/**
+ * Im Bündel liegt der Code nicht mehr dort, wo er im Repository liegt. Damit `import.meta.url` weiter auf den alten Ort
+ * zeigt, rechnet dieses Plugin ihn aus. Jede Datei des Ergebnisses liegt dafür zwei Ordner tief.
+ */
+const orteBehalten: Plugin = {
+  name: "orte-behalten",
+  transform(code, id) {
+    const pfad = relative(WURZEL, id).replaceAll("\\", "/");
+    if (!/^(src|desktop)\/.+\.ts$/.test(pfad) || !code.includes("import.meta.url")) return null;
+    return { code: code.replaceAll("import.meta.url", `new URL("../../${pfad.replace(/\.ts$/, ".js")}", import.meta.url).href`), map: null };
+  },
+};
+
+/**
+ * Übersetzt den Dienst mit dem ganzen Server und seinen Paketen in wenige Dateien. Einzeln lüde Node beim Start über 700
+ * (Ticket 744). Gibt die Pakete zurück, die er trotzdem einzeln lädt.
+ */
+async function dienstBauen(): Promise<string[]> {
+  await build({
     configFile: false,
     root: WURZEL,
     logLevel: "warn",
-    // Nur eigene Dateien übersetzen, Pakete bleiben, wie npm sie liefert.
-    ssr: { external: true, target: "node" },
+    plugins: [orteBehalten],
+    // `pg` lädt `pg-native` nur, wenn es jemand installiert hat.
+    ssr: { noExternal: true, external: [...EINZELN, "pg-native"], target: "node" },
     build: {
       ssr: true,
       target: "node22",
@@ -108,27 +128,16 @@ async function dienstBauen(): Promise<Set<string>> {
       copyPublicDir: false,
       rolldownOptions: {
         input: [join(HIER, "dienst", "dienst.ts"), join(HIER, "dienst", "sicherung-prozess.ts"), join(WURZEL, "src", "server", "schaltplan-programm.ts"), join(WURZEL, "src", "server", "umschrift-prozess.ts"), join(WURZEL, "src", "server", "tunnel-prozess.ts")],
-        output: { format: "es", preserveModules: true, preserveModulesRoot: WURZEL, entryFileNames: "[name].js" },
+        output: { format: "es", entryFileNames: ({ facadeModuleId }) => relative(WURZEL, facadeModuleId ?? "").replaceAll("\\", "/").replace(/\.ts$/, ".js"), chunkFileNames: "src/server/[name]-[hash].js" },
       },
     },
   });
-  // Diese drei lädt der Server über require oder in einem eigenen Prozess.
-  const pakete = new Set(["node-tikzjax", "@resvg/resvg-wasm", "pdfjs-dist"]);
-  const teile = (Array.isArray(ergebnis) ? ergebnis : [ergebnis]).flatMap((r) => ("output" in r ? r.output : []));
-  const eigene = new Set(teile.map((t) => t.fileName));
-  for (const teil of teile) {
-    if (teil.type !== "chunk") continue;
-    for (const name of [...teil.imports, ...teil.dynamicImports]) {
-      if (eigene.has(name) || name.startsWith("node:") || name.startsWith(".")) continue;
-      pakete.add(name.split("/").slice(0, name.startsWith("@") ? 2 : 1).join("/"));
-    }
-  }
   for (const pfad of ["drizzle", "src/server/probe-pdfs", "src/server/gateway/katalog-kopie.json", "src/server/svg-png-arbeiter.js", "dist/web"]) {
     // Die Zwischenstände des Schemas braucht nur, wer neue Migrationen erzeugt.
     cpSync(join(WURZEL, pfad), join(TURNED, pfad), { recursive: true, filter: (datei) => !datei.endsWith("_snapshot.json") });
   }
   writeFileSync(join(TURNED, "package.json"), JSON.stringify({ name: "turned", version: paket.version, type: "module" }));
-  return pakete;
+  return EINZELN;
 }
 
 /** Postgres ohne die Teile, die Turned nicht nutzt, etwa Perl, Python und die Oberfläche von StackBuilder. */

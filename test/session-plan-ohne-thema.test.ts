@@ -78,4 +78,17 @@ describe("Pfeile im Plan einer Session ohne Thema", () => {
     const mitThema = await u.anfrage(`/api/sessions/${imThema}/lernzielplan`, { cookie: lena });
     expect(mitThema.status).toBe(404);
   });
+
+  test("Ticket 750: Beim Erstellen des Plans liest Turny, worauf ein Lernziel aufbaut", async () => {
+    u = await umgebungErstellen(["plan.sse"]);
+    const lena = await personAnmelden(u, "lena");
+    const ziel = (wortlaut: string, grundlagen: number[] = []) => ({ wortlaut, denkstufe: "understand", erkennbarAn: "", grundlagen });
+    const gestartet = await u.anfrage("/api/sessions", {
+      cookie: lena,
+      body: { themaId: null, schwerpunkt: "", neueLernziele: [ziel("Klappenfehler einteilen"), ziel("eine Aortenstenose erkennen", [0])] },
+    });
+    const { id } = sessionSchema.parse(await gestartet.json());
+    expect((await u.anfrage(`/api/sessions/${id}/plan`, { cookie: lena, methode: "POST" })).status).toBe(201);
+    expect(JSON.stringify(u.api.anfragen[0])).toContain("L2 (understand, Stand open, baut auf L1): eine Aortenstenose erkennen");
+  });
 });

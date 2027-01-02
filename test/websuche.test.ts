@@ -3,7 +3,7 @@ import { verbrauchLesen } from "../src/server/gateway";
 import { dienstschluesselSchema, ichSchema, websucheVorschlagSchema } from "../src/shared/schemas";
 import { idAus, personAnmelden, umgebungErstellen, type Umgebung } from "./umgebung";
 
-// Tickets 291 und 303: der Schlüssel für den Suchdienst, die Websites für "Leitlinien & Behörden" und die Frage zu einem
+// Tickets 291 und 303: der Schlüssel für den Suchdienst, die häufigen Quellen und die Frage zu einem
 // Widerspruch. Die Suche selbst prüft evidenz.test.ts. Tavily antwortet hier nur als Attrappe, das Modell aus Aufnahmen.
 
 let u: Umgebung;
@@ -43,7 +43,7 @@ describe("Schlüssel eintragen", () => {
   test("als Person: die Suche läuft über den eigenen Schlüssel; ein abgelehnter bleibt ungespeichert", async () => {
     const tavily = tavilyAttrappe(["tvly-falsch-geheim-0000"]);
     u = await umgebungErstellen(
-      [sagt({ suchen: [{ text: SUCHTEXT, websites: [] }], lesen: [], quellen: [], bericht: null }), sagt({ suchen: [], lesen: [], quellen: [], bericht: null })],
+      [sagt({ suchen: [{ text: SUCHTEXT, websites: [] }], lesen: [], quellen: [], bericht: false }), sagt({ suchen: [], lesen: [], quellen: [], bericht: false })],
       undefined,
       { tavily: tavily.fetch },
     );
@@ -63,33 +63,24 @@ describe("Schlüssel eintragen", () => {
   });
 });
 
-describe("Leitlinien und Widerspruch (Tickets 303 und 305)", () => {
-  test("Websites für Leitlinien stehen ohne www, Pfad und Doppel in den Einstellungen", async () => {
+describe("Häufige Quellen und Widerspruch (Tickets 303 und 790)", () => {
+  test("häufige Quellen: eine Website steht als Hostname da, Worte bleiben, Doppel fallen weg", async () => {
     u = await umgebungErstellen();
     const eintragen = await u.anfrage("/api/ich", {
       cookie: await personAnmelden(u, "mia"),
       methode: "PATCH",
-      body: { leitlinienWebsites: ["https://www.AWMF.org/leitlinien", "bag.admin.ch", "awmf.org"] },
+      body: { haeufigeQuellen: ["https://www.Example.org/brot", " Lehrbücher ", "example.org"] },
     });
-    expect(ichSchema.parse(await eintragen.json()).leitlinienWebsites).toEqual(["awmf.org", "bag.admin.ch"]);
+    expect(ichSchema.parse(await eintragen.json()).haeufigeQuellen).toEqual(["example.org", "Lehrbücher"]);
   });
 
-  test("eine Website ohne Punkt, mit Leerzeichen oder als IP-Adresse lehnt der Server ab", async () => {
-    u = await umgebungErstellen();
-    const cookie = await personAnmelden(u, "mia");
-    for (const falsch of ["localhost", "awmf org", "192.168.1.1"]) {
-      const antwort = await u.anfrage("/api/ich", { cookie, methode: "PATCH", body: { leitlinienWebsites: [falsch] } });
-      expect(antwort.status).toBe(400);
-    }
-  });
-
-  test("an einem Widerspruch schreibt das günstige Modell die Frage und wählt nur bekannte Quellenarten vor", async () => {
-    u = await umgebungErstellen([sagt({ frage: FRAGE, quellen: ["leitlinien", "erfunden", "pubmed", "cochrane"] })], undefined, { tavily: tavilyAttrappe().fetch });
+  test("an einem Widerspruch schreibt das günstige Modell die Frage", async () => {
+    u = await umgebungErstellen([sagt({ frage: FRAGE })], undefined, { tavily: tavilyAttrappe().fetch });
     const cookie = await personAnmelden(u, "mia");
 
     const antwort = await u.anfrage("/api/websuche/vorschlag", { cookie, body: { stellen: STELLEN, vorschlag: "Die Leitlinie prüfen." } });
 
     expect(antwort.status).toBe(200);
-    expect(websucheVorschlagSchema.parse(await antwort.json())).toEqual({ frage: FRAGE, quellen: ["leitlinien", "pubmed"] });
+    expect(websucheVorschlagSchema.parse(await antwort.json())).toEqual({ frage: FRAGE });
   });
 });

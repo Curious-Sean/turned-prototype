@@ -91,7 +91,7 @@ describe("Häkchen in Anpassen", () => {
     });
 
     expect(geaendert).toMatchObject({ weglassen: "Kinderkardiologie", tiefenfilter: "wenn es die Behandlung ändert" });
-    expect(await startwerte(u, cookie, thema.themaId)).toEqual({ weglassen: "Kinderkardiologie", tiefenfilter: "", materialtreue: "strikt" });
+    expect(await startwerte(u, cookie, thema.themaId)).toEqual({ weglassen: "Kinderkardiologie", tiefenfilter: "", materialtreue: "normal" });
   });
 
   test("ein Feld, das die Person nicht ändert, überschreibt den Startwert nicht, den eine andere Session gesetzt hat", async () => {

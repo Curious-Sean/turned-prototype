@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { Arbeitsschritt, BelegDokument } from "../shared/schemas";
 import { useT } from "./sprache";
 import { Icon } from "./Icon";
@@ -14,13 +14,15 @@ export function Arbeitsschritte(props: {
   laufend: boolean;
   /** Für den Namen hinter einem Kürzel wie D1. Ohne Treffer steht das Kürzel. */
   dokumente: BelegDokument[];
+  /** Ticket 766: was Turny bis hierher geschrieben hat. Es gilt erst, wenn er fertig ist, und steht darum nur aufgeklappt da. */
+  entwurf?: ReactNode;
 }) {
   const t = useT();
   const [offen, setOffen] = useState(false);
   const zeile = props.laufend ? t("turny.schreibt") : t("arbeitsschritte.zeile", { n: String(props.schritte.length) });
-  if (props.schritte.length === 0) return props.laufend ? <p className="leise">{zeile}</p> : null;
+  if (props.schritte.length === 0 && !props.laufend) return null;
   return (
-    <div className="arbeitsschritte">
+    <div className={props.laufend ? "arbeitsschritte laufend" : "arbeitsschritte"}>
       <button
         type="button"
         className="arbeitsschritte-zeile"
@@ -32,12 +34,18 @@ export function Arbeitsschritte(props: {
         <Icon name={offen ? "expand_more" : "chevron_right"} groesse={16} />
         {zeile}
       </button>
-      {offen && (
+      {offen && props.schritte.length > 0 && (
         <ol className="arbeitsschritte-liste">
           {props.schritte.map((s, i) => (
             <li key={i}>{schrittText(s)}</li>
           ))}
         </ol>
+      )}
+      {offen && props.entwurf && (
+        <div className="arbeitsschritte-entwurf">
+          <span className="leise klein">{t("schritt.entwurf")}</span>
+          {props.entwurf}
+        </div>
       )}
     </div>
   );

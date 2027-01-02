@@ -108,7 +108,8 @@ export interface Evidenzort {
   themaId: string | null;
   sessionId?: string;
 }
-let letzterAuftrag: { auftrag: string; ort: Evidenzort } | null = null;
+/** `teilfragen` und die Auswahl der Quellen bleiben, wenn die Person das Fenster schliesst und wieder öffnet (Ticket 772). */
+let letzterAuftrag: { auftrag: string; ort: Evidenzort; quellen: string[]; andere: string; teilfragen: string[] } | null = null;
 /** Der Auftrag der letzten Suche und wo die Person sie begann. null nach dem Neuladen der Seite. */
 export const evidenzauftrag = () => letzterAuftrag;
 export function evidenzauftragMerken(auftrag: NonNullable<typeof letzterAuftrag>): void {
@@ -192,7 +193,7 @@ export function hintergrundMelder(melden: Melder): () => void {
 export interface ImHintergrund<T> {
   /** Bei Erfolg statt der Meldung `fertig`. Ein Fehler meldet immer `fehler`. */
   zuEnde?: (wert: T) => void;
-  fertig: Schluessel;
+  fertig: Schluessel | ((wert: T) => Schluessel);
   fehler: Schluessel;
   /** Das Ergebnis erscheint beim nächsten Öffnen. */
   aufheben: boolean;
@@ -325,7 +326,8 @@ export function useImHintergrund<T>(weg: string | null, schema: z.ZodType<T>, an
       beendet.set(ziel, e.ok ? "fertig" : "fehler");
       neuZeigen();
       if (e.ok && danach.zuEnde) danach.zuEnde(e.wert);
-      else melder?.(e.ok ? danach.fertig : danach.fehler, !e.ok);
+      else if (!e.ok) melder?.(danach.fehler, true);
+      else melder?.(typeof danach.fertig === "function" ? danach.fertig(e.wert) : danach.fertig, false);
       return null;
     },
     [weg],

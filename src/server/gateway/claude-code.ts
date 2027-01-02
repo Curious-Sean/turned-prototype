@@ -8,7 +8,7 @@ import { createInterface } from "node:readline";
 import { APICallError, type LanguageModel } from "ai";
 import { z } from "zod";
 import { programmUmgebung } from "./claude-code-cli";
-import type { Modellkatalog } from "./katalog";
+import type { Gatewaykatalog } from "./selbsttest";
 
 // Claude Code als Sprachmodell hinter dem Gateway (Ticket 466, ADR 0012). Jeder Aufruf startet das unveränderte Programm
 // `claude` einmal, mit eigenem Prompt, ohne dessen Werkzeuge, und liest seine Antwort als Stream. Der Verlauf kommt immer
@@ -33,7 +33,7 @@ const VORSILBE = `mcp__${MCP_NAME}__`;
  * Was das Gateway über die Modelle der CLI wissen muss. Die Kurznamen wie "opus" stehen in keinem Katalog, und die CLI
  * nennt keinen Preis. `kontext` und `ausgabe`: vorsichtige Werte, die CLI setzt ihre Grenzen selbst.
  */
-export const CLAUDE_CODE_KATALOG: Pick<Modellkatalog, "preis" | "strukturiert" | "werkzeuge" | "grenzen" | "ton" | "bilder"> = {
+export const CLAUDE_CODE_KATALOG: Gatewaykatalog = {
   preis: () => undefined,
   strukturiert: () => false,
   werkzeuge: () => true,

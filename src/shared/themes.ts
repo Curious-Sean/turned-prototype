@@ -1,4 +1,6 @@
 import { OBSIDIAN_HEX } from "./hervorheben";
+import { glasfenster, holzschnittwelle, knetklumpen, lichtflecken, papierhuegel, seerosenteich, strahlenfaecher } from "./themebilder";
+
 /**
  * Ticket 748, entschieden am 31.12.2026 vom Gründer: Themes, die Lernende in Turnys Laden mit Socken kaufen. Jedes Theme
  * nennt wenige Grundfarben, `themeVariablen` leitet daraus die Farben aus `stil.css` ab. "Turned" ist `stil.css` selbst.
@@ -6,11 +8,12 @@ import { OBSIDIAN_HEX } from "./hervorheben";
  * `akzent` heisst in Turned auch "richtig" und "Fortschritt". Er ist darum nie rot oder orange, das prüft
  * test/themes.test.ts, ebenso den Kontrast der Schrift.
  */
-export const THEME_GRUPPEN = ["ruhig", "gemuetlich", "verspielt", "gaming", "technik", "sport", "hobbys", "klassisch"] as const;
+export const THEME_GRUPPEN = ["ruhig", "kunst", "gemuetlich", "verspielt", "gaming", "technik", "sport", "hobbys", "klassisch"] as const;
 export type ThemeGruppe = (typeof THEME_GRUPPEN)[number];
 
 export const THEME_IDS = [
   "turned", "nacht", "weiss", "elfenbein", "salbei", "pflaume", "bergsee",
+  "impressionismus", "holzschnitt", "papierschnitt", "artdeco", "buntglas", "milchglas", "knete", "plakat",
   "schnee", "rosengarten", "norwegerpulli", "herbstlaub", "abendrot", "waldhuette", "nordlicht", "kaminfeuer", "mitternachtstee",
   "lavendel", "kaugummi", "limonade", "pfefferminz", "tiefsee", "konfetti",
   "taschenkonsole", "arcade", "pixelwelt", "verlies", "drachenhort", "neonstadt",
@@ -20,6 +23,21 @@ export const THEME_IDS = [
   "zeitung", "klartext", "schreibmaschine", "porzellan",
 ] as const;
 export type ThemeId = (typeof THEME_IDS)[number];
+
+/**
+ * Ticket 762: Form von Kästen, Knöpfen und Titeln. Ohne sie gelten die Formen von "Turned". Alle Werte sind CSS, `ecken`
+ * gilt der Reihe nach für kleine Teile, für Knöpfe und Felder und für Kästen.
+ */
+export interface Form {
+  ecken: [klein: string, mittel: string, kasten: string];
+  /** Rand der Kästen und Fenster. */
+  rahmen: string;
+  schatten: string;
+  schattenKnopf: string;
+  titel: { schrift?: string; staerke: number; weite?: string; gross?: true };
+  /** So deckend sind Kästen in Prozent, dahinter scheint das Bild durch. */
+  deckend?: number;
+}
 
 export interface Theme {
   gruppe: ThemeGruppe;
@@ -44,6 +62,9 @@ export interface Theme {
   wolle: string;
   /** CSS-Hintergrund über `grund`. Fehlt er, ist der Hintergrund einfarbig. */
   muster?: string;
+  /** `muster` ist ein Bild über die ganze Seite. Es bleibt beim Rollen stehen. */
+  bild?: true;
+  form?: Form;
   /** Titel in der Schrift mit fester Breite. */
   mono?: true;
 }
@@ -105,6 +126,39 @@ export const THEMES: Record<ThemeId, Theme> = {
   // Nach Rosé Pine, der Grund röter als dort.
   pflaume: { gruppe: "ruhig", preis: 25, dunkel: true, grund: "#26192b", flaeche: "#312138", feld: "#3c2a45", rand: "#5b4366", text: "#e0def4", leise: "#908caa", akzent: "#9ccfd8", kopf: "#6b3f5c", warnung: "#f6c177", fehler: "#eb6f92", orange: "#ea9a97", blau: "#7fb4dc", lila: "#c4a7e7", wolle: "#ebbcba" },
   bergsee: { gruppe: "ruhig", preis: 25, grund: "#cfe9ea", flaeche: "#eef8f8", feld: "#ffffff", rand: "#a9cfd2", text: "#173238", leise: "#4d6a70", akzent: "#1f8a5b", kopf: "#14505c", warnung: "#a86a0a", fehler: "#bf3a30", orange: "#cc5f1f", blau: "#2463a8", lila: "#85509c", wolle: "#3c9aa8", muster: wellen("#bcdfe1") },
+
+  impressionismus: {
+    gruppe: "kunst", preis: 60, grund: "#bcd8d6", flaeche: "#fbf8f1", feld: "#fffefb", rand: "#cdd3c6", text: "#23303a", leise: "#56646b", akzent: "#2f7f6a", kopf: "#3d4f86", warnung: "#9a6408", fehler: "#b3323f", orange: "#c4581f", blau: "#3a64a8", lila: "#8a5298", wolle: "#e79ab4", muster: seerosenteich(), bild: true,
+    form: { ecken: ["5px", "9px", "16px 20px 15px 22px"], rahmen: "0 solid transparent", schatten: "0 2px 3px #3a4f6b2e, 0 10px 26px #3a4f6b30", schattenKnopf: "0 1px 3px #3a4f6b3d", titel: { schrift: '"Caveat"', staerke: 600 } },
+  },
+  holzschnitt: {
+    gruppe: "kunst", preis: 60, grund: "#efe4cb", flaeche: "#fbf4e2", feld: "#fffbf0", rand: "#b9b29a", text: "#14263c", leise: "#4c5a68", akzent: "#2b7a72", kopf: "#1f3d63", warnung: "#8f5c00", fehler: "#ab2f24", orange: "#bb4c1a", blau: "#28589a", lila: "#7a4782", wolle: "#d8573f", muster: holzschnittwelle(), bild: true,
+    form: { ecken: ["1px", "2px", "2px"], rahmen: "2px solid #1f3d63", schatten: "inset 0 0 0 3px #fbf4e2, inset 0 0 0 4px #1f3d6355", schattenKnopf: "none", titel: { staerke: 700, weite: ".03em" } },
+  },
+  papierschnitt: {
+    gruppe: "kunst", preis: 60, grund: "#fdebd6", flaeche: "#fffaf3", feld: "#ffffff", rand: "#e2cdbd", text: "#35263a", leise: "#6a5768", akzent: "#24806f", kopf: "#5a3f73", warnung: "#9a6000", fehler: "#b52f3a", orange: "#c5541c", blau: "#3462a4", lila: "#8b4b93", wolle: "#f08a6c", muster: papierhuegel(), bild: true,
+    form: { ecken: ["6px", "10px", "14px"], rahmen: "0 solid transparent", schatten: "0 1px 1px #5b3f5a33, 0 4px 5px #5b3f5a29, 0 12px 14px #5b3f5a26", schattenKnopf: "0 1px 1px #5b3f5a33, 0 3px 4px #5b3f5a2b", titel: { staerke: 800, weite: "-.01em" } },
+  },
+  artdeco: {
+    gruppe: "kunst", preis: 60, dunkel: true, grund: "#111827", flaeche: "#182034", feld: "#202a42", rand: "#5d5233", text: "#f6ecd2", leise: "#c9bd9c", akzent: "#6fd3b4", kopf: "#6d5214", warnung: "#f2c75c", fehler: "#ff958c", orange: "#f5a262", blau: "#90bbf0", lila: "#d9a5e2", wolle: "#d9b04c", muster: strahlenfaecher(), bild: true,
+    form: { ecken: ["0", "0", "0"], rahmen: "4px double #c9a24a", schatten: "none", schattenKnopf: "0 0 0 1px #c9a24a", titel: { schrift: '"Josefin Sans"', staerke: 400, weite: ".1em", gross: true } },
+  },
+  buntglas: {
+    gruppe: "kunst", preis: 60, dunkel: true, grund: "#15172a", flaeche: "#1b1d30", feld: "#26293f", rand: "#4f5374", text: "#f5f1e6", leise: "#bdbad0", akzent: "#63dcae", kopf: "#7a2744", warnung: "#ffd166", fehler: "#ff9a94", orange: "#ffab70", blau: "#8fc0ff", lila: "#e0a8f0", wolle: "#ffc145", muster: glasfenster(), bild: true,
+    form: { ecken: ["3px", "5px", "26px 26px 4px 4px"], rahmen: "3px solid #0a0b10", schatten: "0 0 0 2px #7d7f97, 0 0 0 5px #0a0b10", schattenKnopf: "0 0 0 2px #0a0b10", titel: { staerke: 600, weite: ".02em" } },
+  },
+  milchglas: {
+    gruppe: "kunst", preis: 60, grund: "#e6ebfb", flaeche: "#f7f8fe", feld: "#ffffff", rand: "#c6cbe6", text: "#1f2140", leise: "#555a7c", akzent: "#14807c", kopf: "#4338a0", warnung: "#956000", fehler: "#b92c48", orange: "#c2511f", blau: "#2c5fc0", lila: "#8a44a8", wolle: "#b79cff", muster: lichtflecken("#c9b8ff", "#a8dcff", "#ffc2de", "#b6f0dc"), bild: true,
+    form: { ecken: ["8px", "12px", "22px"], rahmen: "1px solid #ffffff", schatten: "0 10px 34px #4338a026", schattenKnopf: "0 2px 8px #4338a01f", titel: { staerke: 300, weite: "-.02em" }, deckend: 58 },
+  },
+  knete: {
+    gruppe: "kunst", preis: 40, grund: "#e3e6fb", flaeche: "#fafaff", feld: "#ffffff", rand: "#cfd2ee", text: "#2d2a4a", leise: "#615e82", akzent: "#1a8467", kopf: "#5a45b0", warnung: "#9a6200", fehler: "#bd2f4c", orange: "#c8561f", blau: "#2f62bd", lila: "#9046a8", wolle: "#ff9db8", muster: knetklumpen(), bild: true,
+    form: { ecken: ["10px", "16px", "30px"], rahmen: "0 solid transparent", schatten: "inset 0 -7px 10px #8f93d433, inset 0 7px 8px #ffffff, 0 12px 22px #6a6fb833", schattenKnopf: "inset 0 -4px 5px #5a5fa82e, inset 0 3px 4px #ffffffb3, 0 4px 7px #6a6fb838", titel: { staerke: 800, weite: "-.02em" } },
+  },
+  plakat: {
+    gruppe: "kunst", preis: 40, grund: "#ffd43b", flaeche: "#ffffff", feld: "#ffffff", rand: "#9a937c", text: "#111111", leise: "#4a4535", akzent: "#0b7a4b", kopf: "#111111", warnung: "#8a5200", fehler: "#b3141c", orange: "#b8430a", blau: "#1c4fc4", lila: "#7a2f9a", wolle: "#ff5a36",
+    form: { ecken: ["0", "0", "0"], rahmen: "3px solid #111111", schatten: "7px 7px 0 #111111", schattenKnopf: "3px 3px 0 #111111", titel: { staerke: 800, weite: "-.01em", gross: true } },
+  },
 
   schnee: { gruppe: "gemuetlich", preis: 15, grund: "#eef1f4", flaeche: "#fbfcfd", feld: "#ffffff", rand: "#ccd3da", text: "#22262b", leise: "#626a73", akzent: "#3f7fb5", kopf: "#33414f", warnung: "#a8680f", fehler: "#c03a3a", orange: "#d2601a", blau: "#2f6db5", lila: "#87509e", wolle: "#8fb8d8", muster: flocken("#d8dfe6") },
   // Rosé Pine Dawn.
@@ -214,9 +268,12 @@ function markerFarben(text: string, gruende: string[], dunkel: boolean): Record<
   };
 }
 
-/** Die Farben aus `stil.css` für ein Theme, ohne "--". */
+/** Die Formen aus `stil.css`. */
+const FORM: Form = { ecken: ["3px", "4px", "6px"], rahmen: "1px solid var(--rand-karte)", schatten: "0 2px 0 var(--kante)", schattenKnopf: "0 2px 0 var(--kante)", titel: { staerke: 400 } };
+
+/** Farben und Formen aus `stil.css` für ein Theme, ohne "--". */
 export function themeVariablen(th: Theme): Record<string, string> {
-  const { flaeche, text, dunkel } = th;
+  const { flaeche, text, dunkel, form = FORM } = th;
   const tief = dunkel ? mischen(flaeche, text, 0.92) : mischen(flaeche, th.rand, 0.6);
   /** Getönte Fläche, so blass, dass der Text darauf lesbar bleibt. */
   const ton = (c: string, anteil: number): string => {
@@ -288,6 +345,16 @@ export function themeVariablen(th: Theme): Record<string, string> {
     wolle: th.wolle,
     "wolle-dunkel": mischen(th.wolle, "#000000", 0.75),
     "wolle-hell": mischen(th.wolle, "#ffffff", 0.3),
-    "schrift-titel": th.mono ? "var(--schrift-marke)" : "var(--schrift)",
+    "schrift-titel": th.mono ? "var(--schrift-marke)" : form.titel.schrift ? `${form.titel.schrift}, var(--schrift)` : "var(--schrift)",
+    "ecke-klein": form.ecken[0],
+    ecke: form.ecken[1],
+    "ecke-kasten": form.ecken[2],
+    rahmen: form.rahmen,
+    schatten: form.schatten,
+    "schatten-knopf": form.schattenKnopf,
+    kasten: form.deckend === undefined ? "var(--flaeche)" : `color-mix(in srgb, var(--flaeche) ${String(form.deckend)}%, transparent)`,
+    "titel-staerke": String(form.titel.staerke),
+    "titel-weite": form.titel.weite ?? "normal",
+    "titel-fall": form.titel.gross ? "uppercase" : "none",
   };
 }

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { LEISTENNAME_MAX, LERNZIELE_MAX, lernzielVorschlagListeSchema, rahmenSchema, zweckSchema, type Dokument, type DokumentHochgeladen, type Ordner, type Rahmen, type Zweck, type LernzielVorschlag, type Thema } from "../shared/schemas";
-import { einlesestand } from "../shared/einlesestand";
+import { LEISTENNAME_MAX, LERNZIELE_MAX, lernzielVorschlagListeSchema, rahmenSchema, zweckSchema, type Dokument, type DokumentHochgeladen, type DokumentMitOrt, type Ordner, type Rahmen, type Zweck, type LernzielVorschlag, type Thema } from "../shared/schemas";
+import { bilderOffen, einlesestand } from "../shared/einlesestand";
 import type { Schluessel } from "../shared/woerterbuch";
 import {
   dokumenteLaden,
+  dokumentEinordnen,
   dokumentHochladen,
   fundHinzufuegen,
   kurzbeschreibungSchreiben,
@@ -28,6 +29,7 @@ import { Info, Rahmenfelder } from "./Rahmenfelder";
 import { FachzeichenWahl } from "./FachzeichenWahl";
 import { ExaktVorschlaege } from "./ExaktVorschlaege";
 import { useT } from "./sprache";
+import { BereitsInTurned } from "./BereitsInTurned";
 import { AusDemWeb, Dokumentreiterzeile, fundschluessel, useEvidenzSuche, type Fund } from "./ExterneEvidenz";
 import { ABGEBROCHEN, useHochladen, useImHintergrund } from "./hintergrund";
 import { abstandText, heuteIso, tageBis } from "../shared/termine";
@@ -61,6 +63,16 @@ export const ZWECK: Record<Zweck, Schluessel> = {
   praxis: "neues_thema.zweck.praxis",
   beides: "neues_thema.zweck.beides",
 };
+
+/**
+ * Ticket 760: gibt gewählte Dokumente dem neuen Thema. Eines aus einem anderen Thema gehört danach zu beiden (ADR 0018).
+ * Liefert die, die jetzt im Thema stehen, wie die Liste des Themas sie zeigt.
+ */
+async function bereitsInsThema(themaId: string, gewaehlt: Dokument[]): Promise<Dokument[]> {
+  for (const d of gewaehlt) await dokumentEinordnen(d.id, { themaId });
+  const liste = await dokumenteLaden(themaId);
+  return liste.ok ? liste.wert.filter((d) => gewaehlt.some((g) => g.id === d.id)) : [];
+}
 
 /**
  * "Neues Thema": Schritt 1 Name, Ordner, erster Termin und Zweck, Schritt 2 der Rahmen, Schritt 3 optional ein Dokument,
@@ -120,6 +132,8 @@ export function NeuesThema(props: {
   const [nichtVertraulich, setNichtVertraulich] = useState(false);
   /** Ticket 709: gewählte Funde aus dem Web. Das Thema gibt es noch nicht, sie kommen wie die Dateien bei "Weiter" dazu. */
   const [funde, setFunde] = useState<Fund[]>([]);
+  /** Ticket 760: gewählte Dokumente aus Turned, sie kommen ebenso bei "Weiter" ins Thema. */
+  const [bereits, setBereits] = useState<DokumentMitOrt[]>([]);
   const suche = useEvidenzSuche({ aktiv: schritt === MATERIAL, ort: { themaId: null } });
   const imWeb = suche.reiter === "web";
   /** Ticket 515: In der Demo sind die Probe-PDFs vorgewählt. */
@@ -156,7 +170,7 @@ export function NeuesThema(props: {
   }, []);
   // Ticket 704: Die Warnung vor dem Vorschlag braucht den Stand des Einlesens. Läuft der Vorschlag, fragt er selbst.
   const themaId = thema?.id;
-  const nachfragen = schritt === LERNZIELE && vorschlag.art !== "laedt" && dokumente.some((d) => einlesestand(d.status) === "wartet");
+  const nachfragen = schritt === LERNZIELE && vorschlag.art !== "laedt" && dokumente.some((d) => einlesestand(d.status) === "wartet" || bilderOffen([d]) > 0);
   useEffect(() => {
     if (!nachfragen || themaId === undefined) return;
     const takt = setInterval(() => {
@@ -335,6 +349,8 @@ export function NeuesThema(props: {
       } else uploads.push(probePdfs);
     }
     const { id } = jetzt;
+    const ausTurned = bereits.length > 0 ? await bereitsInsThema(id, bereits) : [];
+    const bereitsFehlt = ausTurned.length < bereits.length;
     const dateien = auswahl?.dateien ?? [];
     const laden: ((signal: AbortSignal) => Promise<Ergebnis<DokumentHochgeladen>>)[] = [
       ...(geschnitten
@@ -345,15 +361,16 @@ export function NeuesThema(props: {
     if (laden.length > 0) uploads.push(...(await upload.starten(id, laden.length, (i, signal) => (laden[i] as (typeof laden)[number])(signal))));
     setSendet(false);
     // Ticket 707: Abgebrochen, bevor etwas oben war. Die Person bleibt beim Material, ihre Wahl steht noch da.
-    if (uploads.includes(ABGEBROCHEN) && hochgeladen(uploads).length === 0) return;
+    if (uploads.includes(ABGEBROCHEN) && hochgeladen(uploads).length + ausTurned.length === 0) return;
     // Was hochgeladen ist, steht jetzt in der Liste. Das Häkchen gilt für den nächsten Upload neu.
     dateiWaehlen(null);
     setFunde([]);
+    setBereits([]);
     setNichtVertraulich(false);
-    setHinweise({ termin: terminOk ? "" : t("neues_thema.termin_fehler"), upload: uploads.length > 0 ? hochladenMeldungen(uploads, t).text : "" });
+    setHinweise({ termin: terminOk ? "" : t("neues_thema.termin_fehler"), upload: [uploads.length > 0 ? hochladenMeldungen(uploads, t).text : "", bereitsFehlt ? t("bereits.nicht_alle") : ""].filter((h) => h !== "").join(" ") });
     setMeldung(null);
     setSchritt(LERNZIELE);
-    materialDazu(jetzt.id, hochgeladen(uploads));
+    materialDazu(jetzt.id, [...ausTurned, ...hochgeladen(uploads)]);
   }
 
   function materialDazu(themaId: string, dazu: Dokument[]) {
@@ -589,6 +606,8 @@ export function NeuesThema(props: {
                       <DokumentLoeschen
                         id={d.id}
                         dateiname={d.dateiname}
+                        themaId={thema.id}
+                        auchIn={d.auchIn}
                         geloescht={(ok) => {
                           setMeldung(ok ? null : "fehler.allgemein");
                           if (ok) materialWeg(thema.id, d.id);
@@ -628,7 +647,31 @@ export function NeuesThema(props: {
                 ))}
               </ul>
             )}
-            {suche.zugang && <Dokumentreiterzeile reiter={suche.reiter} waehlen={suche.setReiter} />}
+            {bereits.length > 0 && (
+              <ul className="dokumente" aria-label={t("bereits.ausgewaehlt")}>
+                {bereits.map((d) => (
+                  <li key={d.id}>
+                    <div className="dokument-zeile">
+                      <Icon name={dokumentIcon(d)} groesse={17} className="dokument-art" />
+                      <span className="dokument-name">{d.dateiname}</span>
+                      <button
+                        type="button"
+                        className="symbol"
+                        title={t("evidenz.entfernen")}
+                        aria-label={`${t("evidenz.entfernen")}: ${d.dateiname}`}
+                        onClick={() => {
+                          setBereits((alt) => alt.filter((x) => x.id !== d.id));
+                        }}
+                      >
+                        <Icon name="close" groesse={16} />
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <Dokumentreiterzeile reiter={suche.reiter} waehlen={suche.setReiter} bereits />
+            {suche.reiter === "bereits" && <BereitsInTurned drin={dokumente.map((d) => d.id)} wahl={bereits} setWahl={setBereits} />}
             {imWeb && (
               <AusDemWeb
                 suche={suche}
@@ -641,7 +684,7 @@ export function NeuesThema(props: {
             )}
           </>
         )}
-        {schritt === 2 && !upload.zahl && !imWeb && (
+        {schritt === 2 && !upload.zahl && suche.reiter === "geraet" && (
           <>
             {demo && probeWahl && (
               <>
@@ -684,6 +727,8 @@ export function NeuesThema(props: {
         {schritt === LERNZIELE && thema && thema.rahmen.exaktWerte.trim() !== "" && (
           <section>
             <h3>{t("rahmen.exaktWerte")}</h3>
+            {/* Ticket 797: Die Umschreibung stammt aus dem Schritt Rahmen. Hier steht sie, damit der Knopf einen Bezug hat. */}
+            <p className="klein leise">{t("rahmen.exakt_angabe", { text: thema.rahmen.exaktWerte.trim() })}</p>
             <ExaktVorschlaege thema={thema} umschreibung={thema.rahmen.exaktWerte} vorher={() => Promise.resolve()} geaendert={setThema} />
           </section>
         )}
@@ -724,6 +769,14 @@ export function NeuesThema(props: {
       {hochladenOffen && thema && (
         <HochladenDialog
           themaId={thema.id}
+          bereits={{
+            drin: dokumente.map((d) => d.id),
+            hinzufuegen: async (gewaehlt) => {
+              const dazu = await bereitsInsThema(thema.id, gewaehlt);
+              setHinweise((alt) => ({ ...alt, upload: dazu.length < gewaehlt.length ? t("bereits.nicht_alle") : "" }));
+              materialDazu(thema.id, dazu);
+            },
+          }}
           schliessen={() => {
             setHochladenOffen(false);
           }}

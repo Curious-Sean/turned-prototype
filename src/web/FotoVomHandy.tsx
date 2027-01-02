@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import qrcode from "qrcode-generator";
 import { HANDYFOTOS_JE_CODE, type Handykanal } from "../shared/schemas";
-import { handyfotosAbholen, handykanalOeffnen, handykanalSchliessen } from "./api";
+import { handyfotosAbholen, handykanalOeffnen, handykanalSchliessen, wlankanalOeffnen } from "./api";
 import { DialogHintergrund } from "./DialogHintergrund";
 import { Icon } from "./Icon";
 import { Fehlermeldung } from "./Meldefenster";
@@ -46,6 +46,54 @@ function QrCode(props: { inhalt: string; name: string }) {
 }
 
 /**
+ * Holt die Fotos eines QR-Codes ab, bis er abläuft oder voll ist, dann ruft sie `zuEnde`. Gibt die Funktion zurück, die
+ * ihn beendet: Sie holt noch einmal ab, denn seit der letzten Runde kann ein Foto angekommen sein.
+ */
+function kanalHalten(id: string, angekommen: (fotos: Blob[]) => void, zuEnde: () => void): () => void {
+  let beendet = false;
+  let wecken: () => void = () => undefined;
+  let uhr: number | undefined;
+  const seiteZu = () => void handykanalSchliessen(id);
+  window.addEventListener("pagehide", seiteZu);
+
+  async function lauf() {
+    let erhalten: string[] = [];
+    let empfangen = 0;
+    for (;;) {
+      await new Promise<void>((weiter) => {
+        wecken = weiter;
+        uhr = window.setTimeout(weiter, beendet ? 0 : ABFRAGE_MS);
+      });
+      const ergebnis = await handyfotosAbholen(id, erhalten);
+      if (ergebnis.ok) {
+        const neue = ergebnis.wert.filter((f) => !erhalten.includes(f.id));
+        erhalten = ergebnis.wert.map((f) => f.id);
+        empfangen += neue.length;
+        if (neue.length > 0) angekommen(neue.map((f) => new Blob([Uint8Array.from(atob(f.jpeg), (z) => z.charCodeAt(0))], { type: "image/jpeg" })));
+      } else if (ergebnis.status === 404 || ergebnis.status === 401) {
+        if (!beendet) zuEnde();
+        return;
+      }
+      // Ohne Netz oder bei einem Fehler des Servers fragt die nächste Runde noch einmal.
+      if (beendet) break;
+      if (empfangen >= HANDYFOTOS_JE_CODE) {
+        zuEnde();
+        break;
+      }
+    }
+    await handykanalSchliessen(id);
+  }
+  void lauf().finally(() => {
+    window.removeEventListener("pagehide", seiteZu);
+  });
+  return () => {
+    beendet = true;
+    window.clearTimeout(uhr);
+    wecken();
+  };
+}
+
+/**
  * Ticket 505, entschieden am 25.12.2026 vom Gründer: Der QR-Code öffnet am Handy eine Seite zum Hochladen. Jedes Foto
  * erscheint gleich über dem Eingabefeld. Ticket 702, entschieden am 30.12.2026 vom Gründer: Der QR-Code gilt, bis die
  * Session pausiert oder die Person sie verlässt. Darum bleibt die Komponente nach dem Schliessen des Fensters stehen,
@@ -59,90 +107,77 @@ export function FotoVomHandy(props: { sessionId: string; offen: boolean; angekom
   const [anzahl, setAnzahl] = useState(0);
   /** Zählt hoch für jeden neuen QR-Code. */
   const [runde, setRunde] = useState(0);
+  const [wlan, setWlan] = useState<Handykanal | null>(null);
+  const [wlanStand, setWlanStand] = useState<"aus" | "oeffnet" | "fehlt" | "fehler">("aus");
+  /** Zählt hoch für jeden QR-Code im WLAN. 0: nicht gewählt. */
+  const [wlanRunde, setWlanRunde] = useState(0);
   const angekommen = useRef(props.angekommen);
   useEffect(() => {
     angekommen.current = props.angekommen;
   });
 
+  const empfangen = (fotos: Blob[]) => {
+    setAnzahl((alt) => alt + fotos.length);
+    angekommen.current(fotos);
+  };
+
   useEffect(() => {
-    let beendet = false;
-    let offen: string | null = null;
-    let uhr: number | undefined;
-    let erhalten: string[] = [];
-    let empfangen = 0;
+    let halten: (() => void) | null = null;
     const abbruch = new AbortController();
-
-    /** Holt die wartenden Fotos. Falsch: Der QR-Code gilt nicht mehr. */
-    async function abholen(id: string): Promise<boolean> {
-      const ergebnis = await handyfotosAbholen(id, erhalten);
-      // Ohne Netz oder bei einem Fehler des Servers fragt die nächste Runde noch einmal.
-      if (!ergebnis.ok) return ergebnis.status !== 404 && ergebnis.status !== 401;
-      const neue = ergebnis.wert.filter((f) => !erhalten.includes(f.id));
-      erhalten = ergebnis.wert.map((f) => f.id);
-      if (neue.length > 0) {
-        empfangen += neue.length;
-        setAnzahl((alt) => alt + neue.length);
-        angekommen.current(neue.map((f) => new Blob([Uint8Array.from(atob(f.jpeg), (z) => z.charCodeAt(0))], { type: "image/jpeg" })));
-      }
-      return true;
-    }
-
     async function lauf() {
       let ergebnis = await handykanalOeffnen(sessionId, abbruch.signal);
       // In der App dauert der Aufbau der Verbindung Minuten (Ticket 694). Der Dialog wartet, solange er offen ist.
       while (!ergebnis.ok && ergebnis.code === "tunnel_verbindet") ergebnis = await handykanalOeffnen(sessionId, abbruch.signal);
       if (!ergebnis.ok) {
-        if (!beendet) setStand(ergebnis.code === "tunnel_nicht_bereit" ? "nicht_bereit" : "fehler");
+        setStand(ergebnis.code === "tunnel_nicht_bereit" ? "nicht_bereit" : "fehler");
         return;
       }
-      const { id } = ergebnis.wert;
-      offen = id;
-      if (!beendet) setKanal(ergebnis.wert);
-      for (;;) {
-        await new Promise<void>((weiter) => {
-          wecken = weiter;
-          uhr = window.setTimeout(weiter, beendet ? 0 : ABFRAGE_MS);
-        });
-        // Auch nach dem Schliessen noch einmal: Ein Foto kann seit der letzten Runde angekommen sein.
-        if (!(await abholen(id))) {
-          offen = null;
-          setKanal(null);
-          if (!beendet) setStand("abgelaufen");
-          return;
-        }
-        if (beendet) break;
-        if (empfangen >= HANDYFOTOS_JE_CODE) {
-          setKanal(null);
-          setStand("abgelaufen");
-          break;
-        }
-      }
-      await handykanalSchliessen(id);
-      offen = null;
+      setKanal(ergebnis.wert);
+      halten = kanalHalten(ergebnis.wert.id, empfangen, () => {
+        setKanal(null);
+        setStand("abgelaufen");
+      });
     }
-    let wecken: () => void = () => undefined;
     // Ohne Fang: Abbrechen lässt sich nur die erste Anfrage, danach ist der Dialog schon zu.
     lauf().catch((fehler: unknown) => {
       if (!abbruch.signal.aborted) throw fehler;
     });
-
-    const seiteZu = () => {
-      if (offen !== null) void handykanalSchliessen(offen);
-    };
-    window.addEventListener("pagehide", seiteZu);
     return () => {
-      beendet = true;
       // Der Server baut die Verbindung trotzdem fertig auf, das nächste Öffnen findet sie vor.
-      if (offen === null) abbruch.abort();
-      window.clearTimeout(uhr);
-      wecken();
-      window.removeEventListener("pagehide", seiteZu);
+      if (halten) halten();
+      else abbruch.abort();
     };
   }, [sessionId, runde]);
+
+  // Ticket 761: Der Port im WLAN öffnet erst mit dem Klick. Der QR-Code gilt weiter, wenn Cloudflare bereit ist.
+  useEffect(() => {
+    if (wlanRunde === 0) return;
+    let beendet = false;
+    let halten: (() => void) | null = null;
+    void wlankanalOeffnen(sessionId).then((ergebnis) => {
+      if (!ergebnis.ok) {
+        if (!beendet) setWlanStand(ergebnis.code === "wlan_fehlt" ? "fehlt" : "fehler");
+        return;
+      }
+      halten = kanalHalten(ergebnis.wert.id, empfangen, () => {
+        setWlan(null);
+        setWlanStand("aus");
+      });
+      if (beendet) halten();
+      else setWlan(ergebnis.wert);
+    });
+    return () => {
+      beendet = true;
+      halten?.();
+    };
+  }, [sessionId, wlanRunde]);
 
   if (!props.offen) return null;
   const eigene = window.location.origin;
   const basis = kanal?.adresse && !nurHier(kanal.adresse) ? kanal.adresse : eigene;
+  /** Token und Schlüssel stehen hinter dem #: Diesen Teil schickt der Browser nie an einen Server. */
+  const inhalt = (k: Handykanal, adresse: string) => `${new URL("/foto", adresse).href}#${k.token}.${k.schluessel}`;
+  const ohneTunnel = !kanal && (stand === "offen" || stand === "nicht_bereit");
   return (
     <DialogHintergrund beiEscape={props.schliessen}>
       <div className="dialog schmal" role="dialog" aria-modal="true" aria-labelledby="handyfoto-titel">
@@ -152,18 +187,42 @@ export function FotoVomHandy(props: { sessionId: string; offen: boolean; angekom
             <Icon name="close" groesse={18} />
           </button>
         </div>
-        {stand === "offen" && !kanal && <span className="handy-qr verbindet" role="status">{t("handyfoto.verbindet")}</span>}
+        {stand === "offen" && !kanal && !wlan && <span className="handy-qr verbindet" role="status">{t("handyfoto.verbindet")}</span>}
         {stand === "offen" && kanal && (
           <>
             <span className="erklaerung">{t("handyfoto.anleitung")}</span>
-            {/* Token und Schlüssel stehen hinter dem #: Diesen Teil schickt der Browser nie an einen Server. */}
-            <QrCode inhalt={`${new URL("/foto", basis).href}#${kanal.token}.${kanal.schluessel}`} name={t("handyfoto.qr")} />
+            <QrCode inhalt={inhalt(kanal, basis)} name={t("handyfoto.qr")} />
             {kanal.ueberCloudflare && <span className="erklaerung" role="note">{t("handyfoto.cloudflare")}</span>}
             {nurHier(basis) && <span className="erklaerung" role="note">{t("handyfoto.nur_hier")}</span>}
           </>
         )}
         {stand === "abgelaufen" && <span className="erklaerung" role="status">{t("handyfoto.abgelaufen")}</span>}
         {stand === "nicht_bereit" && <span className="erklaerung" role="status">{t("handyfoto.nicht_bereit")}</span>}
+        {ohneTunnel && wlan?.adresse && (
+          <>
+            <span className="erklaerung">{t("handyfoto.anleitung")}</span>
+            <QrCode inhalt={inhalt(wlan, wlan.adresse)} name={t("handyfoto.qr")} />
+            {stand === "offen" && <span className="erklaerung" role="note">{t("handyfoto.wlan_bis")}</span>}
+            <span className="erklaerung" role="note">{t("handyfoto.wlan_laedt_nicht")}</span>
+          </>
+        )}
+        {ohneTunnel && !wlan && (
+          <div className="handy-wlan">
+            <span className="erklaerung">{t(wlanStand === "fehlt" ? "handyfoto.wlan_fehlt" : "handyfoto.wlan_hinweis")}</span>
+            <button
+              type="button"
+              className="neben"
+              disabled={wlanStand === "oeffnet"}
+              onClick={() => {
+                setWlanStand("oeffnet");
+                setWlanRunde((alt) => alt + 1);
+              }}
+            >
+              {t("handyfoto.wlan")}
+            </button>
+            {wlanStand === "fehler" && <Fehlermeldung text={t("fehler.allgemein")} />}
+          </div>
+        )}
         {stand === "fehler" && <Fehlermeldung text={t("fehler.allgemein")} />}
         {anzahl > 0 && (
           <span role="status">{anzahl === 1 ? t("handyfoto.angekommen_eins") : t("handyfoto.angekommen", { n: String(anzahl) })}</span>

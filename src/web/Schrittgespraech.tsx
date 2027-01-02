@@ -35,7 +35,6 @@ import {
   ueberspringGrundSchema,
   type Kontext,
   type Zitat,
-  ZITATE_HOECHSTENS,
 } from "../shared/schemas";
 import type { Schluessel } from "../shared/woerterbuch";
 import { kuerzelGrund } from "../shared/hervorheben";
@@ -87,7 +86,9 @@ import { Arbeitsschritte } from "./Arbeitsschritte";
 import { useEinstellungen } from "./Einstellungen";
 import { useNachfrageBeiStille } from "./stille";
 import { MitschriftWege } from "./MitschriftWege";
-import { AnstreichKontext, Anstreichleiste, Zitate, Zitatkarten, type Anstreichaktionen, type Herkunft, type Zitatziel } from "./Anstreichen";
+import { mitAltenNummern, zitateAusgeschrieben, zitateFuerSenden, zitatmarke } from "../shared/zitat";
+import { Zitatfeld, zitatfeldFokussieren, Zitattext } from "./Zitatfeld";
+import { AnstreichKontext, Anstreichleiste, Zitate, type Anstreichaktionen, type Herkunft, type Zitatziel } from "./Anstreichen";
 import type { Handyfotoablage } from "./FotoVomHandy";
 import { alsAnhang, anhangText, bildEinfuegen, Bildkarte, bilderSpeichern, bildstandNachModell, nurEingefuegtMitText, ohneGesendete, OHNE_BILDER, useHandyfotos, type Anhang, type Bildstand } from "./Bildanhang";
 import { machartLesen } from "./machart";
@@ -290,15 +291,16 @@ export function Schrittgespraech(props: {
     zeichnen: DiagrammWahl | undefined;
     nr: number;
   } | null>(null);
-  /** Ticket 263: die Zitate über dem Eingabefeld des Hauptchats und über dem der Nebenfrage, und die Meldung nach "Zitieren". */
-  const [zitate, setZitate] = useState<Record<Zitatziel, Zitat[]>>({ hauptchat: [], nebenfrage: [] });
-  const [zitatMeldung, setZitatMeldung] = useState<string | null>(null);
+  /** Ticket 763: "einfacher erklären" ist gewählt, das Feld der Nebenfrage schickt die Bitte ab, sobald es da ist. */
+  const [einfacher, setEinfacher] = useState(false);
+  /** Ticket 766: der Wortlaut aller Zitate seit dem Öffnen. In den Eingabefeldern steht jedes als Marke mit seiner Nummer. */
+  const [zitate, setZitate] = useState<Zitat[]>([]);
   /** Tickets 264 und 278: die eingefügten Bilder je Eingabefeld. Sie gehen mit der nächsten Nachricht mit. */
   const [bilder, setBilder] = useState<Record<Zitatziel, Bildstand>>({ hauptchat: OHNE_BILDER, nebenfrage: OHNE_BILDER });
   /** Der Block der Mitschrift, zu dem der Viewer nach "In die Mitschrift" einmal springt. */
   const [mitschriftStelle, setMitschriftStelle] = useState<string | null>(null);
   const stand = nebenstand(lage, gespraech, { planmodus: props.planmodus === true, frei: props.frei === true, zwischenfrage: zwischen.wartet });
-  /** Das Fach für Zitate und Anhänge der nächsten Eingabe. Der Block und die Nebenfrage teilen sich eines. */
+  /** Das Fach für Anhänge der nächsten Eingabe. Der Block und die Nebenfrage teilen sich eines. */
   const eingabeziel: Zitatziel = stand.feld ? "nebenfrage" : "hauptchat";
   const hauptbild = bildstandNachModell(bilder.hauptchat, gespraech?.ohneBilder === true);
   const nebenbild = bildstandNachModell(bilder.nebenfrage, gespraech?.ohneBilder === true);
@@ -443,12 +445,15 @@ export function Schrittgespraech(props: {
     else if (stand.imBlock) verlaufAnsEnde();
     // Ticket 321: Das Feld für die Nebenfrage steht in der Karte, ausser die Person hat rechts angedockt.
     else lageAendern({ art: "nebenfrage", gespraech });
-    if (zitate[ziel].length >= ZITATE_HOECHSTENS) {
-      setZitatMeldung(t("zitat.voll", { n: String(ZITATE_HOECHSTENS) }));
-      return;
-    }
-    setZitate((alt) => ({ ...alt, [ziel]: [...alt[ziel], zitat] }));
-    setZitatMeldung(t(`zitat.liegt.${stand.imBlock && ziel === "nebenfrage" ? "block" : ziel}`));
+    // Ticket 766: Das Zitat steht als Kärtchen im Text des Felds, auf eigener Zeile, und die Person schreibt dahinter weiter.
+    setZitate((alt) => [...alt, zitat]);
+    const marke = `${zitatmarke(zitate.length + 1)} `;
+    const setzen = ziel === "hauptchat" ? setEingabe : stand.imBlock ? setBlockEingabe : setNebenfrageText;
+    setzen((bisher) => (bisher.trim() === "" ? marke : `${bisher.trimEnd()}\n${marke}`));
+    // Das Feld zeichnet erst, wenn sein Reiter oder seine Karte offen ist.
+    requestAnimationFrame(() => {
+      zitatfeldFokussieren(ziel);
+    });
   }
 
   /** Ticket 201: "Neu ordnen". Bei einem Fehler der Schlüssel der Meldung, sie steht in der Leiste. */
@@ -463,17 +468,6 @@ export function Schrittgespraech(props: {
     if (neu.ok) setMitschrift(neu.wert);
     return "mitschrift.ordnen.veraltet";
   }
-
-  // Ticket 263: Die Meldung nach "Zitieren" geht von selbst.
-  useEffect(() => {
-    if (zitatMeldung === null) return;
-    const uhr = window.setTimeout(() => {
-      setZitatMeldung(null);
-    }, 2500);
-    return () => {
-      window.clearTimeout(uhr);
-    };
-  }, [zitatMeldung]);
 
   // Ticket 263: Der Editor der Mitschrift zeichnet erst nach dem Öffnen. Darum sucht der Sprung den Block ein paar Mal.
   useEffect(() => {
@@ -591,7 +585,7 @@ export function Schrittgespraech(props: {
    * die Skizze, die mit der Antwort geht.
    */
   async function antworten(
-    text: string,
+    roh: string,
     sicherheit: Sicherheit | null,
     option?: number | null,
     /** Tickets 366 und 504: die schon gespeicherten Anhänge der vorgemerkten Antwort. Dann bleiben die Anhänge im Feld liegen. */
@@ -599,7 +593,8 @@ export function Schrittgespraech(props: {
     /** Ticket 110: ein Klick im Gespräch zur Abweichung, auf eine Vermutung der Feinfrage oder auf "Weiter lernen". */
     klick: { vermutung: number } | { weiterLernen: true } | null = null,
   ) {
-    if (text === "" || laufend !== null) return;
+    if (roh === "" || laufend !== null) return;
+    const { text, zitate: gesendet, nummern } = zitateFuerSenden(roh, zitate);
     // Ticket 554: Im Planmodus und nach einer Abweichung schreibt die Person im Block im Verlauf. Zitate und Bilder liegen
     // dort über dem Eingabefeld, im selben Fach wie die der Nebenfrage.
     const imNeben: Neben | null = stand.feld ?? (klick === null ? null : "abweichung");
@@ -615,10 +610,10 @@ export function Schrittgespraech(props: {
       id: crypto.randomUUID(),
       rolle: "person",
       text,
+      zitate: gesendet,
       sicherheit,
       zeitpunkt: new Date().toISOString(),
       ...alsAnhang(vorgemerkt),
-      ...(zitate[ziel].length > 0 ? { zitate: zitate[ziel] } : {}),
       ...(imNeben ? { neben: imNeben } : {}),
     } as const;
     beginnen({ eigene, neben: imNeben !== null });
@@ -633,10 +628,10 @@ export function Schrittgespraech(props: {
     const machart = machartLesen();
     const { planwunsch } = await strom((beiEreignis, signal) => schrittAntworten(
           props.sessionId,
-          { text, sicherheit, ...(zitate[ziel].length > 0 ? { zitate: zitate[ziel] } : {}), ...(option === undefined ? {} : { option }), ...anhang, ...(nurEingefuegtMitText(mitBildern, text, t) ? { eingefuegt: true } : {}), ...(machart === "schnell" ? {} : { machart }), ...klick },
+          { text, ...(gesendet.length > 0 ? { zitate: gesendet } : {}), sicherheit, ...(option === undefined ? {} : { option }), ...anhang, ...(nurEingefuegtMitText(mitBildern, text, t) ? { eingefuegt: true } : {}), ...(machart === "schnell" ? {} : { machart }), ...klick },
           beiEreignis,
           signal,
-        ), true, { mitBildern, ziel });
+        ), true, { mitBildern, ziel, nummern });
     if (props.planmodus || planwunsch) await props.planGeaendert?.();
   }
 
@@ -719,23 +714,23 @@ export function Schrittgespraech(props: {
       mitBildern = [],
       ziel = "hauptchat",
       still = false,
+      nummern = [],
     }: {
       mitBildern?: Anhang[];
       /** Ticket 222: das Eingabefeld, aus dem die Nachricht kam. "nebenfrage" steht für das Feld im Nebenfenster oder im Block. */
       ziel?: Zitatziel;
       still?: boolean;
+      /** Ticket 766: die Nummern der mitgeschickten Zitate in `zitate`. */
+      nummern?: number[];
     } = {},
   ): Promise<{ planwunsch: boolean }> {
     let planwunsch = false;
     let geleert = false;
     setNachgefragt(false);
-    // Ticket 263: Was die Person zitiert, während Turny schreibt, bleibt für die nächste Nachricht liegen.
-    const gesendet = zitate[ziel];
     const eingabeLeeren = () => {
       if (ziel === "hauptchat") setEingabe("");
       else setBlockEingabe("");
       setBilder((alt) => ({ ...alt, [ziel]: ohneGesendete(alt[ziel], mitBildern) }));
-      setZitate((alt) => ({ ...alt, [ziel]: alt[ziel].filter((z) => !gesendet.includes(z)) }));
     };
     // Ticket 379: Das Viereck und Escape brechen die Anfrage ab. Turnys Text bis dahin bleibt, der Server hält ihn fest.
     const abbruch = new AbortController();
@@ -788,25 +783,19 @@ export function Schrittgespraech(props: {
             break;
           }
           setEingabe("");
-          evidenzOeffnen({ frage: ereignis.text });
+          evidenzOeffnen({ frage: zitateAusgeschrieben(mitAltenNummern(ereignis.text, nummern), zitate) });
           break;
         case "turny_fragen":
           // Ticket 120: Der Server öffnet Nebenfrage oder "Visualisieren als …" mit dem Text der Eingabe.
           setEingabe("");
-          // Ticket 263: Die Zitate ziehen mit der Eingabe in die Nebenfrage um. Ein Diagramm nimmt keine Zitate.
-          setZitate((alt) =>
-            ereignis.weg === "nebenfrage"
-              ? { hauptchat: [], nebenfrage: [...alt.nebenfrage, ...alt.hauptchat].slice(0, ZITATE_HOECHSTENS) }
-              : { ...alt, hauptchat: [] },
-          );
-          // Ticket 264: Ebenso die Bilder. Vor einem Diagramm bleiben sie für die nächste Nachricht liegen.
+          // Ticket 264: Die Bilder ziehen mit der Eingabe in die Nebenfrage um. Vor einem Diagramm bleiben sie für die nächste Nachricht liegen.
           if (mitBildern.length > 0 && ereignis.weg === "nebenfrage") {
             setBilder((alt) => ({
               hauptchat: ohneGesendete(alt.hauptchat, mitBildern),
               nebenfrage: { ...alt.nebenfrage, bilder: [...alt.nebenfrage.bilder, ...mitBildern] },
             }));
           }
-          turnyFragen(ereignis.weg, ereignis.text, ereignis.zeichnen);
+          turnyFragen(ereignis.weg, ereignis.weg === "diagramm" ? zitateAusgeschrieben(mitAltenNummern(ereignis.text, nummern), zitate) : mitAltenNummern(ereignis.text, nummern), ereignis.zeichnen);
           break;
       }
     }, abbruch.signal).catch(() => {
@@ -893,6 +882,13 @@ export function Schrittgespraech(props: {
   }
 
   function turnyFragen(weg: TurnyFragenWeg, text = "", zeichnen?: DiagrammWahl) {
+    if (weg === "einfacher") {
+      if (nebenLaufend) return;
+      lageAendern({ art: "nebenfrage", gespraech });
+      setTurnyWeg(null);
+      setEinfacher(true);
+      return;
+    }
     // Ticket 321: Die Nebenfrage steht in der Karte unter der Nachricht, ausser die Person hat rechts angedockt.
     if (weg === "nebenfrage") {
       lageAendern({ art: "nebenfrage", gespraech });
@@ -1001,14 +997,7 @@ export function Schrittgespraech(props: {
     inMitschrift: mitschrift ? angestrichenInMitschrift : null,
     neuOrdnen: mitschrift && !mitschrift.gesperrt && !mitschrift.schreibt ? () => ordnenOeffnen.current?.() : null,
   };
-  const zitatkarten = (
-    <>
-    <Zitatkarten
-      zitate={zitate.hauptchat}
-      entfernen={(stelle) => {
-        setZitate((alt) => ({ ...alt, hauptchat: alt.hauptchat.filter((_, i) => i !== stelle) }));
-      }}
-    />
+  const bildkarte = (
     <Bildkarte
       stand={hauptbild}
       entfernen={(stelle) => {
@@ -1018,7 +1007,6 @@ export function Schrittgespraech(props: {
         setBilder((alt) => ({ ...alt, hauptchat: { ...alt.hauptchat, grund: null } }));
       }}
     />
-    </>
   );
   const bildHineinkopieren = (e: ClipboardEvent) => {
     bildEinfuegen(e, gespraech.ohneBilder === true, (neu) => {
@@ -1145,12 +1133,6 @@ export function Schrittgespraech(props: {
         void antworten(nebenText, null);
       }}
     >
-      <Zitatkarten
-        zitate={zitate.nebenfrage}
-        entfernen={(stelle) => {
-          setZitate((alt) => ({ ...alt, nebenfrage: alt.nebenfrage.filter((_, i) => i !== stelle) }));
-        }}
-      />
       <Bildkarte
         stand={nebenbild}
         entfernen={(stelle) => {
@@ -1160,18 +1142,17 @@ export function Schrittgespraech(props: {
           setBilder((alt) => ({ ...alt, nebenfrage: { ...alt.nebenfrage, grund: null } }));
         }}
       />
-      <textarea
-        aria-label={t(`${art}.eingabe`)}
-        placeholder={t(`${art}.text`)}
-        rows={2}
+      <Zitatfeld
+        ziel="nebenfrage"
+        text={blockEingabe}
+        setzen={setBlockEingabe}
+        zitate={zitate}
+        name={t(`${art}.eingabe`)}
+        platzhalter={t(`${art}.text`)}
         onPaste={(e) => {
           bildEinfuegen(e, gespraech.ohneBilder === true, (neu) => {
             setBilder((alt) => ({ ...alt, nebenfrage: neu(alt.nebenfrage) }));
           });
-        }}
-        value={blockEingabe}
-        onChange={(e) => {
-          setBlockEingabe(e.target.value);
         }}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey) {
@@ -1199,10 +1180,7 @@ export function Schrittgespraech(props: {
       sessionId={props.sessionId}
       text={nebenfrageText}
       textSetzen={setNebenfrageText}
-      zitate={zitate.nebenfrage}
-      zitateSetzen={(neu) => {
-        setZitate((alt) => ({ ...alt, nebenfrage: neu(alt.nebenfrage) }));
-      }}
+      zitate={zitate}
       bild={nebenbild}
       bildSetzen={(neu) => {
         setBilder((alt) => ({ ...alt, nebenfrage: neu(alt.nebenfrage) }));
@@ -1213,20 +1191,30 @@ export function Schrittgespraech(props: {
       geschickt={laden}
       abbruch={nebenAbbruch}
       abgebrochen={ladenNachAbbruch}
+      einfacher={einfacher}
+      einfacherBegonnen={() => {
+        setEinfacher(false);
+      }}
     />
   ) : null;
   // Ticket 321: der Inhalt der Karte. Sie zeigt, was seit der Nachricht an dieser Stelle geschah.
   const seit = gespraech.nachrichten.find((n) => n.id === lage.karte?.anker)?.zeitpunkt ?? "";
+  const laufenderText = laufend && (
+    <Turnytext text={laufend.turny} kategorie={null} fundstellen={[]} dokumente={gespraech.dokumente} oeffnen={belegOeffnen} />
+  );
   const turnyLaeuft = laufend && (
     <div aria-live="polite">
       {/* Ticket 77: "Turny schreibt …" klappt die Arbeitsschritte auf, solange Turny antwortet, auch neben seinem Text. */}
-      {laufend.zeichnet && !sichtbarerTeil(laufend.turny) && <Zeichnetkarte />}
-      {(laufend.schritte.length > 0 || (!laufend.zeichnet && !sichtbarerTeil(laufend.turny))) && (
-        <Arbeitsschritte schritte={laufend.schritte} laufend dokumente={gespraech.dokumente} />
+      {laufend.zeichnet && !laufend.fertig && <Zeichnetkarte />}
+      {(laufend.schritte.length > 0 || (!laufend.zeichnet && !laufend.fertig)) && (
+        <Arbeitsschritte
+          schritte={laufend.schritte}
+          laufend={!laufend.fertig}
+          dokumente={gespraech.dokumente}
+          entwurf={!laufend.fertig && !laufend.zeichnet && sichtbarerTeil(laufend.turny) ? laufenderText : null}
+        />
       )}
-      {sichtbarerTeil(laufend.turny) && (
-        <Turnytext text={laufend.turny} kategorie={null} fundstellen={[]} dokumente={gespraech.dokumente} oeffnen={belegOeffnen} />
-      )}
+      {laufend.fertig && sichtbarerTeil(laufend.turny) && laufenderText}
     </div>
   );
   const karteninhalt = (
@@ -1239,7 +1227,7 @@ export function Schrittgespraech(props: {
       {nebenLaufend && (
         <>
           <Nebenzeile wer="du" text={nebenLaufend.eigene} zitate={nebenLaufend.zitate} bilder={nebenLaufend.bilder} />
-          <Nebenzeile wer="turny" text={sichtbarerTeil(nebenLaufend.turny) ? nebenTurnytext(nebenLaufend.turny) : t(nebenLaufend.zeichnet ? "diagramm.zeichnet_gerade" : "schritt.schreibt")} laeuft />
+          <Nebenzeile wer="turny" text={nebenLaufend.fertig ? nebenTurnytext(nebenLaufend.turny) : nebenLaufend.zeichnet ? t("diagramm.zeichnet_gerade") : <Arbeitsschritte schritte={[]} laufend dokumente={gespraech.dokumente} entwurf={sichtbarerTeil(nebenLaufend.turny) ? nebenTurnytext(nebenLaufend.turny) : null} />} laeuft />
         </>
       )}
       {nebenfrageform}
@@ -1400,11 +1388,6 @@ export function Schrittgespraech(props: {
           <span className="wachsen" />
           {kontext && <Fuellstand tokens={kontext.tokens} grenze={kontext.grenze} />}
         </div>
-        {zitatMeldung !== null && (
-          <p className="zitat-meldung klein" role="status">
-            {zitatMeldung}
-          </p>
-        )}
         <Nebenfenster
           groesse={lage.fenster}
           setzen={(groesse) => {
@@ -1430,7 +1413,7 @@ export function Schrittgespraech(props: {
             <>
               {letzteNebenart !== "nebenfrage" && <Nebenmarke art="nebenfrage" />}
               <Nebenzeile wer="du" text={nebenLaufend.eigene} zitate={nebenLaufend.zitate} bilder={nebenLaufend.bilder} />
-              <Nebenzeile wer="turny" text={sichtbarerTeil(nebenLaufend.turny) ? nebenTurnytext(nebenLaufend.turny) : t(nebenLaufend.zeichnet ? "diagramm.zeichnet_gerade" : "schritt.schreibt")} laeuft />
+              <Nebenzeile wer="turny" text={nebenLaufend.fertig ? nebenTurnytext(nebenLaufend.turny) : nebenLaufend.zeichnet ? t("diagramm.zeichnet_gerade") : <Arbeitsschritte schritte={[]} laufend dokumente={gespraech.dokumente} entwurf={sichtbarerTeil(nebenLaufend.turny) ? nebenTurnytext(nebenLaufend.turny) : null} />} laeuft />
             </>
           )}
           <Zwischenfragekarte sessionId={props.sessionId} wartet={laufend !== null} melden={setZwischen} />
@@ -1462,16 +1445,15 @@ export function Schrittgespraech(props: {
                   }}
                 >
                   <p className="zug-frage">{t("frei.text")}</p>
-                  {zitatkarten}
-                  <textarea
-                    aria-label={t("frei.eingabe")}
-                    placeholder={t("frei.eingabe")}
-                    rows={3}
+                  {bildkarte}
+                  <Zitatfeld
+                    ziel="hauptchat"
+                    text={eingabe}
+                    setzen={setEingabe}
+                    zitate={zitate}
+                    name={t("frei.eingabe")}
+                    platzhalter={t("frei.eingabe")}
                     onPaste={bildHineinkopieren}
-                    value={eingabe}
-                    onChange={(e) => {
-                      setEingabe(e.target.value);
-                    }}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" && !e.shiftKey) {
                         e.preventDefault();
@@ -1479,6 +1461,7 @@ export function Schrittgespraech(props: {
                       }
                     }}
                   />
+                  <span className="klein leise">{t("schritt.neue_zeile")}</span>
                   <div className="zug-knoepfe">
                     {zugKnoepfe}
                     <span className="wachsen" />
@@ -1503,7 +1486,7 @@ export function Schrittgespraech(props: {
                 {mitXp && !laufend && !gesperrt && props.countdown != null && (
                   <Sanduhr key={frage.text} sekunden={props.countdown} />
                 )}
-                <p className="zug-frage">{laufend ? "" : frage.text}</p>
+                <p className="zug-frage">{laufend ? "" : <Fetttext text={frage.text} />}</p>
                 {optionen && !laufend && !gesperrt && (
                   <div className="zug-optionen" role="group" aria-label={t("schritt.optionen")}>
                     {optionen.map((o, i) => (
@@ -1517,7 +1500,7 @@ export function Schrittgespraech(props: {
                           setDenkwegFehlt(false);
                         }}
                       >
-                        <span className="zug-option-buchstabe">{optionBuchstabe(i)}</span> <span className="wachsen">{o}</span>
+                        <span className="zug-option-buchstabe">{optionBuchstabe(i)}</span> <span className="wachsen"><Fetttext text={o} /></span>
                       </button>
                     ))}
                   </div>
@@ -1560,22 +1543,21 @@ export function Schrittgespraech(props: {
                         </button>
                       }
                     />
-                    {zitatkarten}
+                    {bildkarte}
                     {/* Ticket 313: Ein Rahmen um Textfeld und Knöpfe, wie bei Claude. */}
                     <div className="eingabe-rahmen">
-                    <textarea
-                      aria-label={t(optionen ? "schritt.denkweg" : "schritt.eingabe")}
-                      placeholder={t(
-                        optionen ? (option === null ? "schritt.option_pflicht" : "schritt.denkweg") : "schritt.eingabe",
-                      )}
-                      disabled={optionen !== null && option === null}
-                      rows={4}
-                      onPaste={bildHineinkopieren}
-                      value={eingabe}
-                      onChange={(e) => {
-                        setEingabe(e.target.value);
+                    <Zitatfeld
+                      ziel="hauptchat"
+                      text={eingabe}
+                      setzen={(text) => {
+                        setEingabe(text);
                         setDenkwegFehlt(false);
                       }}
+                      zitate={zitate}
+                      name={t(optionen ? "schritt.denkweg" : "schritt.eingabe")}
+                      platzhalter={t(optionen ? (option === null ? "schritt.option_pflicht" : "schritt.denkweg") : "schritt.eingabe")}
+                      gesperrt={optionen !== null && option === null}
+                      onPaste={bildHineinkopieren}
                       onKeyDown={(e) => {
                         if (e.key === "Enter" && !e.shiftKey) absenden(e);
                       }}
@@ -1661,6 +1643,7 @@ export function Schrittgespraech(props: {
                       </span>
                     </div>
                     </div>
+                    <span className="klein leise">{t("schritt.neue_zeile")}</span>
                     {/* Ticket 335, entschieden am 21.12.2026 vom Gründer: Im Rahmen stehen nur Plus, Mikrofon und Senden.
                         "Session anpassen" und "Im Kontext der Session" stehen darunter. */}
                     <div className="zug-knoepfe zug-knoepfe-aussen">{zugKnoepfe}</div>
@@ -1755,6 +1738,7 @@ export function Schrittgespraech(props: {
         <Skizzeneditor
           // Ticket 135: Wählt die Person eine frühere Skizze, beginnt der Editor neu mit ihr als Vorlage.
           key={editor.vorlage ? "vorlage" : "leer"}
+          gross
           vorlage={editor.vorlage}
           fruehere={{ skizzen: fruehere, waehlen: (id) => void skizzeBearbeiten(id) }}
           gesendet={skizzeAnhaengen}
@@ -1811,6 +1795,42 @@ function Sanduhr(props: { sekunden: number }) {
  * unter Inhalte, Skizzen ab; nur die Kopie erscheint nach "/" in Notizen. Die Skizze der Antwort bleibt unverändert.
  * Ticket 157: Ein Klick auf "Unter Skizzen gespeichert" entfernt die Kopie wieder.
  */
+/** Ticket 769: das Bild einer Bildfrage. Was es zeigt und woher es kommt, schickt der Server erst nach der Antwort. */
+function Bildfrage(props: { skizzeId: string; angaben: NonNullable<SessionNachricht["bildangaben"]> | null }) {
+  const t = useT();
+  const a = props.angaben;
+  return (
+    <figure className="bildfrage">
+      <img src={skizzeBildAdresse(props.skizzeId)} alt={a?.zeigt ?? t("bildfrage.bild")} />
+      {a && (
+        <figcaption>
+          <span>{a.zeigt}</span>
+          <details className="bildfrage-angaben">
+            <summary>
+              <Icon name="info" groesse={16} />
+              {t("bildfrage.angaben")}
+            </summary>
+            <dl>
+              <dt>{t("bildfrage.urheber")}</dt>
+              <dd>{a.urheber ?? t("bildfrage.unbekannt")}</dd>
+              <dt>{t("bildfrage.quelle")}</dt>
+              <dd>
+                <a href={a.url} target="_blank" rel="noopener noreferrer">
+                  {a.quelle}
+                </a>
+              </dd>
+              <dt>{t("bildfrage.lizenz")}</dt>
+              <dd>{a.lizenz ?? t("bildfrage.unbekannt")}</dd>
+              <dt>{t("bildfrage.suchbegriff")}</dt>
+              <dd>{a.suchbegriff}</dd>
+            </dl>
+          </details>
+        </figcaption>
+      )}
+    </figure>
+  );
+}
+
 function UnterSkizzenSpeichern(props: { skizzeId: string; gespeichert: boolean }) {
   const t = useT();
   const u = useSpeicherUmschalter<true>(
@@ -1911,8 +1931,8 @@ function Nachricht(props: {
             <img src={skizzeBildAdresse(id)} alt={t("skizze.bild")} />
           </button>
         ))}
-        <Zitate zitate={n.zitate} />
-        <p data-anstreichbar="du">{n.text}</p>
+        <Zitate text={n.text} zitate={n.zitate} />
+        <p data-anstreichbar="du"><Zitattext text={n.text} zitate={n.zitate} /></p>
         {n.skizzeId && (
           <div className="skizze-knoepfe">
             {bearbeiten && (
@@ -1950,6 +1970,7 @@ function Nachricht(props: {
         dokumente={props.dokumente}
         oeffnen={props.oeffnen}
       />
+      {n.skizzeId && <Bildfrage skizzeId={n.skizzeId} angaben={n.bildangaben ?? null} />}
       {schritte}
       <div className="schritt-turny-knoepfe">
         {m &&
@@ -2222,8 +2243,8 @@ function Grobfragekarte(props: {
   const [wahl, setWahl] = useState<Grobgruppe | null>(null);
   const [leer, setLeer] = useState(false);
   const [fehler, setFehler] = useState(false);
-  /** Turnys Feinfrage, während er sie schreibt. null: Er schreibt nicht. */
-  const [schreibt, setSchreibt] = useState<string | null>(null);
+  /** Turny schreibt die Feinfrage. Ticket 766: Sie steht erst da, wenn sie gilt. */
+  const [schreibt, setSchreibt] = useState(false);
   const [eigene, setEigene] = useState("");
   const { gewaehlt, feinfrage, nachrichtId } = props.grobfrage;
 
@@ -2233,16 +2254,14 @@ function Grobfragekarte(props: {
       return;
     }
     setFehler(false);
-    setSchreibt("");
+    setSchreibt(true);
     await gruppeWaehlen(props.sessionId, nachrichtId, { gruppe: wahl }, (ereignis) => {
-      if (ereignis.art === "stueck") setSchreibt((bisher) => (bisher ?? "") + ereignis.text);
-      else if (ereignis.art === "neu") setSchreibt("");
-      else if (ereignis.art === "fehler" || ereignis.art === "pausiert") setFehler(true);
+      if (ereignis.art === "fehler" || ereignis.art === "pausiert") setFehler(true);
     }).catch(() => {
       setFehler(true);
     });
     await props.weiter();
-    setSchreibt(null);
+    setSchreibt(false);
   }
 
   async function zurueck() {
@@ -2252,10 +2271,10 @@ function Grobfragekarte(props: {
     await props.weiter();
   }
 
-  if (schreibt !== null) {
+  if (schreibt) {
     return (
       <div className="grobfrage" role="group" aria-label={t("feinfrage.titel")}>
-        <span className="grobfrage-frage">{schreibt === "" ? t("schritt.schreibt") : schreibt}</span>
+        <span className="leise">{t("schritt.schreibt")}</span>
       </div>
     );
   }
@@ -2476,6 +2495,13 @@ function Turnytext(props: {
   );
 }
 
+/** Ticket 765: Turnys Text mit **Wort** in fetter Schrift. Ein Sternchenpaar ohne Gegenstück, etwa mitten im Stream, fällt weg. */
+function Fetttext(props: { text: string }) {
+  return props.text
+    .split(/\*\*(?=\S)([^\n]*?\S)\*\*/)
+    .map((teil, i) => (i % 2 === 1 ? <strong key={i}>{teil}</strong> : teil.replaceAll("**", "")));
+}
+
 function Abschnitte(props: {
   abschnitte: Abschnitt[];
   /** Das Urteil der Quellenprüfung pro Abschnitt mit Beleg. Fehlt es, steht nur der Beleg da. */
@@ -2494,7 +2520,7 @@ function Abschnitte(props: {
           <span key={i}>
             {/* Ticket 139: Der Zeilenumbruch aus Turnys Text vor diesem Abschnitt. Der Absatz zeigt ihn, weil er Leerraum erhält. */}
             {"\n".repeat(a.umbruch ?? 0)}
-            {a.text}{" "}
+            <Fetttext text={a.text} />{" "}
             {a.beleg?.dokument === "" && <UnklareStelle />}
             {a.beleg && a.beleg.dokument !== "" && !dokument && <FehlendesDokument />}
             {a.beleg && dokument && (
@@ -2736,18 +2762,26 @@ export function Belegknopf(props: {
     </button>
   );
   if (!offen) return knopf;
+  const oeffnen = () => {
+    props.oeffnen(props.dokument, props.beleg, ausschnitt?.bereich);
+  };
   return (
     <span className="beleg offen" style={grund}>
       {knopf}
       {" · "}
       <span>{name}</span>
       {" · "}
-      <button
-        type="button"
+      {/* Ticket 765: kein <button>. Der bricht nicht um wie Text, und ab der zweiten Zeile fehlte der Grund. */}
+      <span
+        role="button"
+        tabIndex={0}
         className="beleg-ausschnitt"
         title={t("schritt.beleg.ausschnitt")}
-        onClick={() => {
-          props.oeffnen(props.dokument, props.beleg, ausschnitt?.bereich);
+        onClick={oeffnen}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" && e.key !== " ") return;
+          e.preventDefault();
+          oeffnen();
         }}
       >
         {ausschnitt === undefined
@@ -2755,7 +2789,7 @@ export function Belegknopf(props: {
           : ausschnitt === null || ausschnitt.ausschnitt === ""
             ? t("schritt.beleg.ausschnitt.fehlt")
             : t("schritt.beleg.ausschnitt.text", { text: ausschnitt.ausschnitt })}
-      </button>
+      </span>
     </span>
   );
 }

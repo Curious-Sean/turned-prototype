@@ -15,6 +15,7 @@ import { PLUS_ARTEN } from "./Seitenleiste";
 import { useSprache, useT } from "./sprache";
 import { DokumentLoeschen } from "./DokumentLoeschen";
 import { Loeschen } from "./Loeschen";
+import { AuswahlBereich, Auswahlleiste, Kaestchen } from "./Mehrfachauswahl";
 import { SessionLoeschen } from "./SessionLoeschen";
 import { Fehlermeldung } from "./Meldefenster";
 import { Icon } from "./Icon";
@@ -93,6 +94,12 @@ export function Inhaltsseite(props: {
     aenderungMelden(art);
   };
 
+  // Ticket 793: die angekreuzten Einträge, null ausserhalb von "Auswählen". Was inzwischen fehlt, zählt nicht mehr. Ein
+  // Diagramm, das nur im Chat oder in einer Mitschrift steht, hat keinen eigenen Eintrag zum Löschen.
+  const [angekreuzt, setAngekreuzt] = useState<string[] | null>(null);
+  const loeschbar = new Set(eintraege?.filter((e) => e.diagramm?.gespeichert !== false).map((e) => e.id));
+  const gewaehlt = angekreuzt?.filter((id) => loeschbar.has(id)) ?? null;
+
   const [filter, setFilter] = useState<Filter>("alle");
   const name = t(`leiste.inhalte.${art}`);
   const gefunden = eintraege ? inhalteFiltern(eintraege, anfrage) : [];
@@ -111,6 +118,19 @@ export function Inhaltsseite(props: {
               </span>
             )}
           </div>
+          {(loeschbar.size > 0 || angekreuzt) && (
+            <button
+              type="button"
+              className="inhalte-knopf"
+              aria-pressed={angekreuzt !== null}
+              onClick={() => {
+                setAngekreuzt(angekreuzt ? null : []);
+              }}
+            >
+              <Icon name={angekreuzt ? "check" : "checklist"} groesse={17} />
+              {t(angekreuzt ? "start.liste.fertig" : "inhalte.auswahl.auswaehlen")}
+            </button>
+          )}
           {art === "diagramme" && <EigenesDiagramm oeffnen={props.diagrammOeffnen} />}
           {art === "skizzen" && <NeueSkizze offen={props.neu} gespeichert={() => void laden()} />}
           {art === "todos" && (
@@ -173,6 +193,20 @@ export function Inhaltsseite(props: {
           )}
         </div>
       </div>
+      {gewaehlt && (
+        <Auswahlleiste
+          art={art}
+          gewaehlt={gewaehlt}
+          setGewaehlt={setAngekreuzt}
+          teilweise={() => {
+            aenderungMelden(art);
+          }}
+          geloescht={() => {
+            setAngekreuzt(null);
+            geloescht();
+          }}
+        />
+      )}
       {fehler && <Fehlermeldung text={t("fehler.allgemein")} />}
       {art === "todos" && neuesTodo && (
         <TodoFormular
@@ -188,6 +222,7 @@ export function Inhaltsseite(props: {
         />
       )}
       {art === "todos" && <TagesTodosAbschnitt neu={geladen} themen={orte.themen} ordner={orte.ordner} />}
+      <AuswahlBereich gewaehlt={gewaehlt} setGewaehlt={setAngekreuzt}>
       {art === "karten" ? (
         eintraege && <Kartentabelle name={name} eintraege={gefunden} abfragen={props.abfragen} geloescht={geloescht} />
       ) : art === "lernziele" ? (
@@ -229,7 +264,7 @@ export function Inhaltsseite(props: {
       ) : art === "mitschriften" ? (
         <ul className="skizzen-raster mitschriften-raster" aria-label={name}>
           {gefunden.map((e) => (
-            <Mitschriftkarte key={e.id} eintrag={e} oeffnen={props.oeffnen} />
+            <Mitschriftkarte key={e.id} eintrag={e} oeffnen={props.oeffnen} geloescht={geloescht} />
           ))}
         </ul>
       ) : art === "skizzen" ? (
@@ -242,6 +277,7 @@ export function Inhaltsseite(props: {
         <ul className="inhalte-liste" aria-label={name}>
           {gefunden.map((e) => (
             <li key={e.id}>
+              <Kaestchen id={e.id} name={e.titel || t("notiz.unbenannt")} />
               <button
                 type="button"
                 onClick={() => {
@@ -257,6 +293,7 @@ export function Inhaltsseite(props: {
           ))}
         </ul>
       )}
+      </AuswahlBereich>
     </main>
   );
 }
@@ -285,6 +322,8 @@ function Kartentabelle(props: { name: string; eintraege: InhaltEintrag[]; abfrag
             return (
               <tr key={k.id}>
                 <td>
+                  <div className="auswahl-zeile">
+                  <Kaestchen id={k.id} name={k.frage} />
                   <button
                     type="button"
                     className="karten-frage"
@@ -303,6 +342,7 @@ function Kartentabelle(props: { name: string; eintraege: InhaltEintrag[]; abfrag
                       )}
                     </span>
                   </button>
+                  </div>
                 </td>
                 <td>
                   <span className={`stand stand-${k.stand}`}>{t(`stand.${k.stand}`)}</span>
@@ -422,6 +462,7 @@ function Lernzielgruppen(props: { eintraege: InhaltEintrag[]; oeffnen: (eintrag:
             const drin = l.mitschriften.length > 0;
             return (
               <div key={e.id} className="lernziel-zeile-mit">
+                <Kaestchen id={e.id} name={e.titel} />
                 <button
                   type="button"
                   className="lernziel-zeile"
@@ -462,7 +503,7 @@ function Lernzielgruppen(props: { eintraege: InhaltEintrag[]; oeffnen: (eintrag:
  * Eine Mitschrift als Karte wie auf der Mockup-Seite "Mitschriften": Name der Session, Status, Thema, Datum, Zahl der
  * Lernziele und Konzepte, bis zu vier Konzepte und "Öffnen". "Öffnen" zeigt die Session im Reiter "Mitschrift".
  */
-function Mitschriftkarte(props: { eintrag: InhaltEintrag; oeffnen: (eintrag: InhaltEintrag) => void }) {
+function Mitschriftkarte(props: { eintrag: InhaltEintrag; oeffnen: (eintrag: InhaltEintrag) => void; geloescht: () => void }) {
   const t = useT();
   const { sprache } = useSprache();
   const m = props.eintrag.mitschrift;
@@ -478,6 +519,7 @@ function Mitschriftkarte(props: { eintrag: InhaltEintrag; oeffnen: (eintrag: Inh
   return (
     <li className="skizzen-karte mitschrift-karte">
       <div className="mitschrift-karte-kopf">
+        <Kaestchen id={props.eintrag.id} name={props.eintrag.titel} />
         <span className="skizzen-karte-titel">{props.eintrag.titel}</span>
         <span className={`mitschrift-status ${m.status}`}>{t(`inhalte.mitschriften.status.${m.status}`)}</span>
       </div>
@@ -496,6 +538,7 @@ function Mitschriftkarte(props: { eintrag: InhaltEintrag; oeffnen: (eintrag: Inh
         >
           {t("inhalte.oeffnen")}
         </button>
+        <Loeschen nurIcon frage="mitschrift.loeschen_frage" loeschen={() => inPapierkorbLegen("mitschrift", props.eintrag.id)} geloescht={props.geloescht} />
       </div>
     </li>
   );
@@ -531,6 +574,8 @@ function Quellentabelle(props: {
             e.quelle ? (
               <tr key={e.id}>
                 <td>
+                  <div className="auswahl-zeile">
+                  <Kaestchen id={e.id} name={e.titel} />
                   <button
                     type="button"
                     className="karten-frage"
@@ -541,6 +586,7 @@ function Quellentabelle(props: {
                     <span className="karten-frage-text">{e.titel}</span>
                     <span className="karten-frage-ort">{e.ort || t("leiste.nicht_zugeordnet")}</span>
                   </button>
+                  </div>
                 </td>
                 <td>{t(`upload.art.${e.quelle.art}`)}</td>
                 <td className="karten-faellig">{tag.format(new Date(e.quelle.hochgeladen))}</td>
@@ -570,6 +616,7 @@ function Sessionkarte(props: { eintrag: InhaltEintrag; oeffnen: (eintrag: Inhalt
   return (
     <li className="skizzen-karte mitschrift-karte">
       <div className="mitschrift-karte-kopf">
+        <Kaestchen id={props.eintrag.id} name={props.eintrag.titel} />
         <span className="skizzen-karte-titel">{props.eintrag.titel}</span>
         <span className={`mitschrift-status ${s.status}`}>{t(`inhalte.mitschriften.status.${s.status}`)}</span>
       </div>
@@ -641,6 +688,7 @@ function Diagrammraster(props: {
         return (
           <li key={`${e.id}-${String(i)}`} className="skizzen-karte diagramm-karte">
             <div className="mitschrift-karte-kopf">
+              {d.gespeichert && <Kaestchen id={e.id} name={e.titel || t("inhalte.diagramme.ohne_titel")} />}
               <span className="skizzen-karte-titel">{e.titel || t("inhalte.diagramme.ohne_titel")}</span>
               <span className={`diagramm-marke ${marke}`}>{t(`inhalte.diagramme.badge.${marke}`)}</span>
             </div>
@@ -747,7 +795,10 @@ function Skizzenkarte(props: { eintrag: InhaltEintrag; gespeichert: () => void }
 
   return (
     <li className="skizzen-karte">
-      <span className="skizzen-karte-titel">{props.eintrag.titel || t("skizze.unbenannt")}</span>
+      <div className="auswahl-zeile">
+        <Kaestchen id={id} name={props.eintrag.titel || t("skizze.unbenannt")} />
+        <span className="skizzen-karte-titel">{props.eintrag.titel || t("skizze.unbenannt")}</span>
+      </div>
       <button type="button" className="skizze-bild" title={t("skizze.klicken")} onClick={() => void oeffnen()}>
         <img src={skizzeBildAdresse(id)} alt={t("skizze.bild")} />
       </button>

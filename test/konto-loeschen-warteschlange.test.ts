@@ -40,7 +40,7 @@ afterEach(async () => {
 });
 
 async function starten(arbeit: Arbeit, wiederholungSekunden = 1) {
-  const w = await warteschlangeStarten(appUrl, arbeit, { abfrageSekunden: 0.5, wiederholungSekunden });
+  const w = await warteschlangeStarten(appUrl, { text: (a) => arbeit(a).then(() => false), bilder: arbeit }, { abfrageSekunden: 0.5, wiederholungSekunden });
   stoppen.push(w.stoppen);
   return w;
 }

@@ -59,6 +59,29 @@ test("mit API-Schlüssel: Ein abgelehnter zeigt den Grund, ein gültiger führt 
   await expect(dialog).toHaveCount(0);
 });
 
+// Ticket 751: Der Weg ohne Abo öffnet die Anleitung und wählt Anbieter und Gratis-Modell.
+test("ohne Abo: Die Anleitung zu OpenRouter ist offen, das Gratis-Modell gewählt und kommt so zum Server", async ({ neuePerson: { page } }) => {
+  await ohneModell(page);
+  const dialog = schritt(page);
+  await dialog.getByRole("button", { name: de["openrouter.kurz"] }).click();
+  await expect(dialog.getByRole("link", { name: de["openrouter.seite_link"] })).toHaveAttribute("href", "https://openrouter.ai/settings/keys");
+  await expect(dialog.getByRole("combobox", { name: de["modelle.anbieter"] })).toHaveValue("openrouter");
+  await page.screenshot({ path: test.info().outputPath("anleitung-oben.png") });
+  await dialog.getByText(de["openrouter.stand"]).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: test.info().outputPath("anleitung-unten.png") });
+
+  let gesendet: unknown = null;
+  await page.route("**/api/modellzugang", (route) => {
+    if (route.request().method() !== "PUT") return route.fallback();
+    gesendet = route.request().postDataJSON();
+    return route.fulfill({ status: 400, json: { code: "schluessel_abgelehnt", meldung: "invalid" } });
+  });
+  await dialog.getByLabel(de["modellzugang.schluessel"], { exact: true }).fill("sk-or-1234");
+  await dialog.getByRole("button", { name: de["modellzugang.speichern"], exact: true }).click();
+  await expect(dialog.getByText("invalid")).toBeVisible();
+  expect(gesendet).toEqual({ anbieter: "openrouter", gut: "nvidia/nemotron-3.5-super-vl:free", guenstig: null, schluessel: "sk-or-1234" });
+});
+
 test("Später führt zum Film ohne Demo und zurück zum Verbinden, mit der Tastatur und mit dem Finger", async ({ neuePerson: { page } }) => {
   await ohneModell(page);
   await expect(schritt(page)).toBeFocused();

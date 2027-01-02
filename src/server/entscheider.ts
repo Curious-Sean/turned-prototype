@@ -110,15 +110,16 @@ const ABSICHTEN: Record<Absicht, string> = {
  * Aussagen am Ende ist mit Opus 5.5 gemessen (Ticket 692, ADR 0016).
  */
 export const REGELN_ENTSCHEIDER = `Auftrag: eine Eingabe einordnen.
-Wozu: Eine Person lernt mit Turny, einem Lernbegleiter. Turny hat ihr eine Frage gestellt, und sie hat etwas eingegeben. Deine Einordnung bestimmt, was der Code damit tut: Eine Antwort bewertet Turny, eine Nebenfrage öffnet ein Feld neben dem Gespräch, die Bitte um eine Websuche öffnet das Fenster für die Suche, ein Wunsch zum Plan öffnet den Planmodus, und bei einer Abweichung fragt der Code, was die Person bremst. Die Lernhandlung misst, wer bei der Eingabe denkt, die Person oder Turny.
+Wozu: Eine Person lernt mit Turny, einem Lernbegleiter. Turny hat ihr eine Frage gestellt, und sie hat etwas eingegeben. Deine Einordnung bestimmt, was der Code damit tut: Eine Antwort bewertet Turny, eine Nebenfrage öffnet ein Feld neben dem Gespräch, die Bitte um ein Bild startet sofort eine Bildsuche, die Bitte um eine Websuche öffnet das Fenster für die Suche, ein Wunsch zum Plan öffnet den Planmodus, und bei einer Abweichung fragt der Code, was die Person bremst. Die Lernhandlung misst, wer bei der Eingabe denkt, die Person oder Turny.
 
 Die Nachricht nennt Turnys offene Frage und die Eingabe der Person. Wähle in jedem der acht Felder genau einen Wert.
 
 "weiterleitung", was die Eingabe ist:
 - "antwort": Sie geht auf die offene Frage ein, auch kurz, falsch oder an der Frage vorbei. Dazu zählen "weiss nicht", die Bitte um einen Hinweis und die Bitte, die Lösung der offenen Frage zu sagen oder zu erklären.
 - "nebenfrage": eine Frage zum Stoff neben der offenen Frage.
-- "visualisierung": die Bitte, etwas als Diagramm oder Bild zu zeigen.
-- "websuche": die Bitte, etwas im Web, im Internet, in Studien oder in einer Datenbank wie PubMed nachzuschlagen. Die Bitte, im eigenen Skript oder Material nachzusehen, ist keine Websuche.
+- "visualisierung": die Bitte, etwas zu zeichnen oder als Diagramm, Schema oder Skizze darzustellen.
+- "bildfrage": die Bitte, ein Bild von etwas zu sehen, das es wirklich gibt, etwa ein Foto, einen Befund, eine Röntgenaufnahme oder ein Präparat. Hierher gehören auch die Bitte als Frage formuliert, ob es ein solches Bild gibt, die Bitte um ein Bild ohne nähere Angabe und die Bitte, ein anderes oder ein weiteres zu zeigen, selbst wenn sie das Wort Bild nicht nennt.
+- "websuche": die Bitte, etwas im Web, im Internet, in Studien oder in einer Datenbank wie PubMed nachzuschlagen, ausser einem Bild. Die Bitte, im eigenen Skript oder Material nachzusehen, ist keine Websuche.
 - "frage_unklar": Sie versteht nicht, wonach die offene Frage fragt.
 - "plan": ein Wunsch, was sie lernt oder in welcher Reihenfolge, etwa ein anderes Thema zuerst, etwas weglassen oder etwas genauer. Auch der Wunsch, gerade anderen Stoff zu lernen, gehört hierher.
 - "pause": der Wunsch, aufzuhören oder Pause zu machen.

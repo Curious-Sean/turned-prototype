@@ -28,6 +28,12 @@ function sitzung(): Electron.Session {
 }
 let vorbereitet = false;
 
+/**
+ * Ticket 755: Dieses Fenster folgt Weiterleitungen selbst. Die Regel für fremde Adressen in haupt.ts gilt hier nicht, sie
+ * öffnete den Browser der Person, ohne dass sie etwas angeklickt hat.
+ */
+export const imUnsichtbarenFenster = (inhalt: Electron.WebContents): boolean => inhalt.session === sitzung();
+
 function erlaubt(url: string): boolean {
   const { protocol, hostname } = new URL(url);
   if (protocol === "data:" || protocol === "blob:") return true;
@@ -45,7 +51,7 @@ export async function seiteAlsPdf(adresse: string): Promise<{ html: string; pdf:
     skipTaskbar: true,
     width: 1280,
     height: 900,
-    webPreferences: { session: sitzung(), sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
+    webPreferences: { session: sitzung(), sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, disableDialogs: true },
   });
   fenster.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   const uhr = setTimeout(() => { fenster.webContents.stop(); }, LADEN_MS);

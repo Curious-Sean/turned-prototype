@@ -22,8 +22,9 @@ test("PDF hochladen: erst mit Datei und Häkchen, danach in der Liste", async ({
   await hochladen.click();
 
   await expect(dialog).toBeHidden();
-  await expect(page.getByRole("status")).toHaveText("PDF hinzugefügt · 2 S. · geht ganz in den Kontext");
   await expect(dokumente.getByText("skript.pdf")).toBeVisible();
+  // Ticket 777: Ein gelungenes Hochladen meldet nichts, auch keine leere Einblendung.
+  await expect(page.locator(".meldung")).toHaveCount(0);
   // Bis der Worker fertig ist, steht "wird eingelesen" dahinter. Die Liste fragt alle 2 s nach.
   await expect(dokumente.getByText("PDF · 2 S.", { exact: true })).toBeVisible({ timeout: 15_000 });
 });

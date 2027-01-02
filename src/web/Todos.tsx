@@ -4,6 +4,7 @@ import { naechsterZustand, PRIORITAET_FARBE, PRIORITAET_TEXT, TODO_PRIORITAETEN,
 import type { Schluessel } from "../shared/woerterbuch";
 import { inPapierkorbLegen, todoAendern, todoAnlegen, type Ergebnis } from "./api";
 import { Loeschen } from "./Loeschen";
+import { Kaestchen } from "./Mehrfachauswahl";
 import { Fehlermeldung } from "./Meldefenster";
 import { useSprache, useT } from "./sprache";
 import { Icon } from "./Icon";
@@ -166,6 +167,7 @@ export function Todoliste(props: {
           return (
             <li key={e.id} className={`todo-zeile todo-rand ${todo.zustand}`} {...rand(todo.todoPrioritaet)}>
               <div className="todo-kopf">
+                <Kaestchen id={e.id} name={e.titel} />
                 <ZustandKnopf todo={e} geaendert={props.geaendert} fehler={() => { setFehler(true); }} />
                 <span
                   className="todo-punkt"

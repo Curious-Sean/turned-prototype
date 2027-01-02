@@ -23,6 +23,18 @@ test("einen Artikel bei PubMed Central holt der Server über E-Utilities; fehlt 
   expect(await seiteLesen("https://www.ncbi.nlm.nih.gov/pmc/articles/PMC123/", antwortet(artikel("")))).toBe("gesperrt");
 });
 
+test("von PubMed holt der Server das Abstract über E-Utilities, es gilt nicht als ganzer Text", async () => {
+  const gerufen: string[] = [];
+  const xml = '<PubmedArticle><ArticleTitle>DIG</ArticleTitle><Abstract><AbstractText Label="RESULTS" NlmCategory="RESULTS">Mortality p&lt;0.05 was <i>unaffected</i>.</AbstractText></Abstract></PubmedArticle>';
+  const inhalt = await seiteLesen("https://pubmed.ncbi.nlm.nih.gov/9036306/", (adresse) => {
+    gerufen.push(adresse);
+    return Promise.resolve({ daten: Buffer.from(xml), typ: "text/xml" });
+  });
+
+  expect(gerufen).toEqual(["https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pubmed&retmode=xml&id=9036306"]);
+  expect(inhalt).toEqual({ art: "abstract", text: expect.stringMatching(/DIG\s+RESULTS: Mortality p<0\.05 was unaffected\./) as string });
+});
+
 // Ticket 723: Was Turned ohne Fenster nicht lesen kann, liest die App in einem eigenen Fenster und speichert es als PDF.
 
 test("lehnt eine Seite den Abruf ab, liest die App sie im Fenster, und das PDF der Seite wird der Inhalt", async () => {

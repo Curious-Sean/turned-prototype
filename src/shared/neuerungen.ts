@@ -11,6 +11,25 @@ export interface Neuerung {
 
 export const NEUERUNGEN: Neuerung[] = [
   {
+    version: "0.11.0",
+    datum: "2027-01-02",
+    punkte: [
+      { de: "Turny sucht dir auf Bitte ein echtes Bild zur offenen Frage und fragt dich dazu ab. Woher das Bild stammt, siehst du nach deiner Antwort.", en: "Ask Turny for a real image about the open question, and it finds one and asks you about it. You see where the image comes from after your answer." },
+      { de: "Die Recherche im Web stellt bei einem mehrdeutigen Auftrag zuerst Rückfragen, liest lange Seiten gezielter und prüft die Aussagen im Bericht an der Quelle. Ein Bericht dauert dafür länger und kostet mehr.", en: "When a request is ambiguous, web research first asks you questions. It reads the relevant parts of long pages and checks the statements in the report against the source. In return, a report takes longer and costs more." },
+      { de: "Deine häufigen Quellen für die Websuche legst du in den Einstellungen selbst fest, etwa eine Website oder \"Lehrbücher\".", en: "You set your own frequent sources for the web search in the settings, for example a website or \"textbooks\"." },
+      { de: "Die Suche auf der Übersicht und der Themenseite versteht mit deinem Sprachmodell, was du lernen willst, und fragt nach, wenn es unklar ist.", en: "With your language model, the search on the overview and the topic page understands what you want to study and asks when it is unclear." },
+      { de: "Grosse Ordner sind viel schneller bereit. Turned liest die Bilder darin im Hintergrund weiter und zeigt, wie viele Seiten schon gelesen sind.", en: "Large folders are ready much sooner. Turned keeps reading the images in the background and shows how many pages are done." },
+      { de: "Ein Dokument kann zu mehreren Themen gehören. Unter \"Bereits in Turned\" wählst du eines, das du schon hochgeladen hast.", en: "A document can belong to several topics. Under \"Already in Turned\", you choose one you have already uploaded." },
+      { de: "In der Session erklärt Turny auf Klick einfacher, und du zitierst eine Stelle direkt im Textfeld. Skizzen öffnen sich im Hauptchat im Vollbild.", en: "In a session, one click gets you a simpler explanation from Turny, and you can quote a passage right in the text field. Sketches in the main chat open in full screen." },
+      { de: "In \"Neue Session\" wählst du ganze Lernzielgruppen an oder ab.", en: "In \"New session\", you can select or deselect whole groups of learning goals." },
+      { de: "Unter \"Inhalte\" löschst du mehrere Einträge zusammen, und auch Mitschriften lassen sich löschen.", en: "Under \"Content\", you can delete several entries at once, and handouts can be deleted too." },
+      { de: "Turnys Laden hat acht neue Themes, etwa Impressionismus, Buntglas und Knete.", en: "Turny's shop has eight new themes, for example Impressionism, stained glass and modelling clay." },
+      { de: "Eine Anleitung führt dich Schritt für Schritt zu einem kostenlosen Zugang über OpenRouter.", en: "A guide leads you step by step to free access through OpenRouter." },
+      { de: "Foto vom Handy: Bis der QR-Code über das Internet bereit ist, verbindest du das Handy auf Wunsch über dein WLAN.", en: "Photo from your phone: until the QR code over the internet is ready, you can connect your phone through your Wi-Fi." },
+      { de: "Auf dem Mac verschiebt sich Turned auf Wunsch selbst nach \"Programme\" und ersetzt dort die alte Version.", en: "On a Mac, Turned can move itself to \"Applications\" and replace the old version there." },
+    ],
+  },
+  {
     version: "0.10.0",
     datum: "2026-12-31",
     punkte: [

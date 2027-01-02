@@ -1,5 +1,6 @@
 import type { LokaleUmschrift } from "../src/server/umschrift-lokal";
 import type { Handyfotos, Handyweg } from "../src/server/handyfoto";
+import type { Wlanweg } from "../src/server/wlan-weg";
 import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 import pg from "pg";
@@ -14,6 +15,7 @@ import { verbindungenAbleiten, type Verbindungen } from "../src/server/db/rollen
 import { poolOeffnen } from "../src/server/db/pool";
 import { MERKMAL_KOPF } from "../src/server/zugang";
 import { appErstellen } from "../src/server/app";
+import type { Bildabruf } from "../src/server/bildsuche";
 import { KalenderAbrufFehler } from "../src/server/kalender-abruf";
 import { ablageImOrdner, type Ablage } from "../src/server/dokumente/ablage";
 import { einleserErstellen, textseitenNachholen } from "../src/server/dokumente/einleser";
@@ -163,6 +165,7 @@ export interface LimitWahl {
   /** Ticket 508: die offenen QR-Codes und der Weg des Handys zum Server. */
   handyfotos?: Handyfotos;
   handyweg?: Handyweg;
+  wlanweg?: Wlanweg;
   /** Ticket 393: Attrappe für den Abruf eines iCal-Links. Ohne Angabe ist kein Link erreichbar. */
   kalenderAbruf?: (link: string) => Promise<string>;
   /** Ticket 663: Attrappe für Meldungen an die Entwicklung. Ohne Angabe ist turned.ch nicht erreichbar. */
@@ -226,6 +229,8 @@ export interface LimitWahl {
   jina?: typeof globalThis.fetch;
   /** Ticket 708: nachgestelltes Web für den Abruf ganzer Seiten. Ohne Angabe lehnt jede Seite den Abruf ab. */
   webabruf?: Webabruf;
+  /** Ticket 769: nachgestellte Dienste der Bildsuche. Ohne Angabe ist keiner erreichbar. */
+  bildabruf?: Bildabruf;
   /**
    * Ticket 344: Attrappe der API von Mistral OCR, mit dem Schlüssel der Person, und für den Prüfaufruf eines
    * Schlüssels. Ohne Angabe scheitert jeder Aufruf.
@@ -389,9 +394,12 @@ function umgebungAuf(
   });
   const entfernt: { personId: string; nachAuftraegen: number }[] = [];
   const warteschlange = {
-    ...warteschlangeSofort(async (auftrag) => {
-      auftraege.push(auftrag);
-      await einleser(auftrag);
+    ...warteschlangeSofort({
+      text: (auftrag) => {
+        auftraege.push(auftrag);
+        return einleser.text(auftrag);
+      },
+      bilder: einleser.bilder,
     }),
     personEntfernen: (personId: string) => {
       entfernt.push({ personId, nachAuftraegen: auftraege.length });
@@ -416,6 +424,7 @@ function umgebungAuf(
     umschreiber,
     lokaleUmschrift: limit.lokaleUmschrift ?? null,
     websuche,
+    bildwahl: { abrufen: limit.bildabruf ?? (() => Promise.reject(new KalenderAbrufFehler("nicht_erreichbar"))) },
     webabruf: limit.webabruf ?? (() => Promise.reject(new KalenderAbrufFehler("nicht_erreichbar"))),
     jina: async (personId) => {
       const schluessel = await dienstSchluesselVon(personId, "jina");
@@ -427,6 +436,7 @@ function umgebungAuf(
     ...(limit.fundstellen === "ohne_angabe" ? {} : { fundstellen: limit.fundstellen ?? null }),
     ...(limit.handyfotos ? { handyfotos: limit.handyfotos } : {}),
     ...(limit.handyweg ? { handyweg: limit.handyweg } : {}),
+    ...(limit.wlanweg ? { wlanweg: limit.wlanweg } : {}),
     ...(limit.jetzt ? { jetzt: limit.jetzt } : {}),
     kalenderAbruf: limit.kalenderAbruf ?? (() => Promise.reject(new KalenderAbrufFehler("nicht_erreichbar"))),
     anEntwicklung: limit.anEntwicklung ?? (() => Promise.resolve(false)),

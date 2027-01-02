@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { alsPerson, type AppDb, type Datenbank } from "../db/client";
 import { bildbeschreibung, seite } from "../db/schema";
 import type { Bildart } from "../../shared/schemas";
@@ -23,7 +23,12 @@ export interface GeleseneSeite {
   text: string;
   /** Leer bei Seiten ohne eigenes Bild, bei "nichts nötig" und wenn der Aufruf scheiterte. */
   bildbeschreibung: Bildbeschreibung | null;
+  /** Ob die Seite ein Bild hat, das kein Modell gelesen hat, noch nicht oder weil es scheiterte (Ticket 800). */
+  bildFehlt: boolean;
 }
+
+/** `bildFehlt` in einer Abfrage von `seite` mit LEFT JOIN auf `bildbeschreibung`. */
+export const BILD_FEHLT = sql<boolean>`(jsonb_array_length(${seite.meldegruende}) > 0 AND ${bildbeschreibung.nr} IS NULL)`;
 
 /**
  * Die Seiten `nummern` eines Dokuments der Person, aufsteigend. Nummern ohne Seite fehlen in der Liste.
@@ -48,6 +53,7 @@ export async function seitenLesenIn(tx: AppDb, dokumentId: string, nummern: numb
       text: seite.text,
       art: bildbeschreibung.art,
       beschreibung: bildbeschreibung.text,
+      bildFehlt: BILD_FEHLT,
     })
     .from(seite)
     .leftJoin(bildbeschreibung, and(eq(bildbeschreibung.dokumentId, seite.dokumentId), eq(bildbeschreibung.nr, seite.nr)))

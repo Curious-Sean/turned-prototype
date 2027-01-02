@@ -61,6 +61,8 @@ function Verbinden(props: { zugang: Modellzugang; geaendert: (neu: Modellzugang)
   const wege = verbindungswege(zugang);
   const { modus } = zugang.stand;
   const [gewaehlt, setGewaehlt] = useState<Verbindungsweg | null>(() => wege.find((w) => w === modus) ?? null);
+  /** Ticket 751: "Kein bezahltes Abo?" öffnet beim API-Schlüssel gleich die Anleitung zu OpenRouter. */
+  const [gratis, setGratis] = useState(false);
   const weg = wege.length === 1 ? wege[0] : gewaehlt;
   const fenster = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -85,6 +87,7 @@ function Verbinden(props: { zugang: Modellzugang; geaendert: (neu: Modellzugang)
                 aria-pressed={w === weg}
                 onClick={() => {
                   setGewaehlt(w);
+                  setGratis(false);
                 }}
               >
                 {name[w]}
@@ -92,9 +95,21 @@ function Verbinden(props: { zugang: Modellzugang; geaendert: (neu: Modellzugang)
             ))}
           </div>
         )}
+        {wege.length > 1 && wege.includes("eigenerSchluessel") && !gratis && (
+          <button
+            type="button"
+            className="begruessung-selbst"
+            onClick={() => {
+              setGewaehlt("eigenerSchluessel");
+              setGratis(true);
+            }}
+          >
+            {t("openrouter.kurz")}
+          </button>
+        )}
         {weg && (
           <div className="admin-tafel einstellungen-tafel">
-            <Zugangsbereich weg={weg} zugang={zugang} kurz geaendert={props.geaendert} />
+            <Zugangsbereich key={String(gratis)} weg={weg} zugang={zugang} kurz gratis={gratis} geaendert={props.geaendert} />
           </div>
         )}
         <div className="begruessung-fuss">

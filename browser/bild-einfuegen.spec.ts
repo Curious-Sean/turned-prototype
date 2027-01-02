@@ -162,7 +162,7 @@ test("mehrere eingefügte Bilder liegen je mit Kreuz über dem Feld und gehen zu
   await page.getByRole("slider", { name: de["schritt.sicherheit"] }).click();
   await page.getByRole("button", { name: de["schritt.senden"] }).click();
   await expect(page.getByText(de["turny.bilder_abgelehnt"])).toBeVisible();
-  await expect(feld).toHaveValue(ZU_VIELE);
+  await expect(feld).toHaveText(ZU_VIELE);
   await expect(karte).toHaveCount(2);
   if (BILDER_278) await page.screenshot({ path: `${BILDER_278}/app-bilder-abgelehnt.png` });
 

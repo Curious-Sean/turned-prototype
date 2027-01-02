@@ -30,11 +30,11 @@ export function SessionUmzugFrage(props: {
 
   useEffect(() => {
     abbrechenKnopf.current?.focus();
-    void sessionUmzugLaden(props.session.id, nachOben).then((e) => {
+    void sessionUmzugLaden(props.session.id).then((e) => {
       if (e.ok) setUmzug(e.wert);
       else setFehler(true);
     });
-  }, [props.session.id, nachOben]);
+  }, [props.session.id]);
 
   async function bestaetigen() {
     setLaeuft(true);

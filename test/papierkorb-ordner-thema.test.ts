@@ -120,7 +120,7 @@ describe("Thema", () => {
 
     const umfang = themaUmfangSchema.parse(await (await u.anfrage(`/api/themen/${thema.id}/umfang`, { cookie })).json());
 
-    expect(umfang).toEqual({ sessions: 1, dokumente: 1, notizen: 1, lernziele: 1, termine: 1, karteikarten: 0 });
+    expect(umfang).toEqual({ sessions: 1, dokumente: 1, geteilteDokumente: 0, notizen: 1, lernziele: 1, termine: 1, karteikarten: 0 });
   });
 
   test("ohne Wahl gehen nur Lernziele und Termine mit; Session, Dokument und Notiz kommen unter Nicht zugeordnet", async () => {

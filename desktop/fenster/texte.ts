@@ -17,6 +17,8 @@ interface Texte {
   laufzeitTitel: string;
   laufzeit: string;
   laufzeitHolen: string;
+  /** Ticket 795. */
+  umzug: Record<"frage" | "frageText" | "ja" | "nein" | "laeuft" | "laeuftText" | "weiter" | "abbrechen" | "schonDa" | "schonDaText" | "oeffnen" | "fehler" | "fehlerText", string>;
   /** Ticket 710. */
   laedtHoch: Record<"message" | "detail" | "trotzdem" | "bleiben", string>;
   /** Ticket 660. */
@@ -57,6 +59,21 @@ const de: Texte = {
   laufzeitTitel: "Ein Baustein von Microsoft fehlt",
   laufzeit: "Turned braucht die \"Visual C++ Redistributable\" (x64) von Microsoft. Lade sie herunter, installiere sie und starte Turned noch einmal.",
   laufzeitHolen: "Bei Microsoft herunterladen",
+  umzug: {
+    frage: "Turned in den Ordner „Programme“ verschieben?",
+    frageText: "Liegt dort schon ein älteres Turned, kommt es in den Papierkorb. Deine Lerndaten bleiben.",
+    ja: "Ja, verschieben",
+    nein: "Nein",
+    laeuft: "Beende zuerst das andere Turned",
+    laeuftText: "Es läuft noch. Beende es mit Cmd+Q und klick dann hier auf „Weiter“. Das Beenden kann einige Sekunden dauern.",
+    weiter: "Weiter",
+    abbrechen: "Abbrechen",
+    schonDa: "Turned ist schon in „Programme“",
+    schonDaText: "Dort liegt dieselbe oder eine neuere Version. Dieses Turned hier brauchst du nicht mehr, du kannst es löschen.",
+    oeffnen: "Turned öffnen",
+    fehler: "Das Verschieben hat nicht geklappt",
+    fehlerText: "Zieh dieses Turned selbst in den Ordner „Programme“. Fragt macOS, wähl „Ersetzen“. Deine Lerndaten bleiben.",
+  },
   laedtHoch: {
     message: "Turned lädt noch Dateien hoch",
     detail: "Schliesst du Turned oder lädst es neu, bricht das Hochladen ab. Fertig hochgeladene Dateien bleiben.",
@@ -131,6 +148,21 @@ const en: Texte = {
   laufzeitTitel: "A component from Microsoft is missing",
   laufzeit: "Turned needs the \"Visual C++ Redistributable\" (x64) from Microsoft. Download and install it, then start Turned again.",
   laufzeitHolen: "Download from Microsoft",
+  umzug: {
+    frage: "Move Turned to the “Applications” folder?",
+    frageText: "If there is an older Turned in it, this one replaces it, and the old one goes to the Trash. Your study data stays.",
+    ja: "Yes, move",
+    nein: "No",
+    laeuft: "Quit the other Turned first",
+    laeuftText: "It is still running. Quit it with Cmd+Q, then click “Continue” here. Quitting can take a few seconds.",
+    weiter: "Continue",
+    abbrechen: "Cancel",
+    schonDa: "Turned is already in “Applications”",
+    schonDaText: "The version there is the same or newer. You no longer need this Turned here and can delete it.",
+    oeffnen: "Open Turned",
+    fehler: "Turned could not be moved",
+    fehlerText: "Drag this Turned to the “Applications” folder yourself. If macOS asks, choose “Replace”. Your study data stays.",
+  },
   laedtHoch: {
     message: "Turned is still uploading files",
     detail: "If you close or reload Turned now, the upload stops. Files already uploaded stay.",

@@ -1,6 +1,7 @@
 import { useId, useRef, useState, type SyntheticEvent } from "react";
-import type { Lernsuche as Ergebnis, Lerntreffer } from "../shared/schemas";
-import { lernsucheLaden } from "./api";
+import type { Lernsuche as Ergebnis, Lerntreffer, Suchantwort } from "../shared/schemas";
+import { lernsucheLaden, lernsucheMitTurny } from "./api";
+import { Suchrueckfragen } from "./ExterneEvidenz";
 import { Icon } from "./Icon";
 import { SESSION_SYMBOL } from "./inhalt-symbole";
 import { Info } from "./Rahmenfelder";
@@ -9,7 +10,8 @@ import { useT } from "./sprache";
 
 /**
  * Ticket 289, entschieden am 20.12.2026 vom Gründer: das Suchfeld zuoberst auf der Übersicht. Kein Chat: Sichtbar sind nur
- * die aktuelle Eingabe, sie bleibt im Feld stehen, und ihr Ergebnis. An Turny geht nichts.
+ * die aktuelle Eingabe, sie bleibt im Feld stehen, und ihr Ergebnis.
+ * Ticket 786: Ist ein Sprachmodell verbunden, wählt es die Treffer und fragt zurück, wenn die Eingabe mehrdeutig ist.
  * Ticket 272: Die Anfrage geht erst mit Enter oder dem Knopf hinaus, nicht beim Tippen. Jedes Abschicken löst genau eine
  * Anfrage aus, auch mit derselben Eingabe. Scheitert sie, steht eine Zeile unter dem Feld.
  */
@@ -24,13 +26,15 @@ export function Lernsuche(props: {
   themaId?: string;
   /** Ticket 697: Cohere ist eingerichtet, die Suche findet auch nach Bedeutung. Feld und "i" sagen es. */
   nachBedeutung: boolean;
+  /** Ticket 786: Turny sucht, nur mit verbundenem Sprachmodell. */
+  mitTurny: boolean;
 }) {
   const t = useT();
-  const feld = t(props.themaId !== undefined ? "lernsuche.feld_thema" : props.nachBedeutung ? "lernsuche.feld_bedeutung" : "lernsuche.feld");
+  const feld = t(props.themaId !== undefined ? "lernsuche.feld_thema" : props.mitTurny || props.nachBedeutung ? "lernsuche.feld_bedeutung" : "lernsuche.feld");
   const hinweis = t(
     props.themaId === undefined
-      ? props.nachBedeutung ? "lernsuche.hinweis_bedeutung" : "lernsuche.hinweis"
-      : props.nachBedeutung ? "lernsuche.hinweis_thema_bedeutung" : "lernsuche.hinweis_thema",
+      ? props.mitTurny ? "lernsuche.hinweis_turny" : props.nachBedeutung ? "lernsuche.hinweis_bedeutung" : "lernsuche.hinweis"
+      : props.mitTurny ? "lernsuche.hinweis_thema_turny" : props.nachBedeutung ? "lernsuche.hinweis_thema_bedeutung" : "lernsuche.hinweis_thema",
   );
   const hinweisId = useId();
   const [eingabe, setEingabe] = useState("");
@@ -41,14 +45,17 @@ export function Lernsuche(props: {
   // Solange die Antwort zur neuen Eingabe aussteht, bleibt die letzte Liste stehen, damit nichts springt.
   const [stand, setStand] = useState<{ anfrage: string; ergebnis: Ergebnis } | null>(null);
 
-  async function absenden(e: SyntheticEvent) {
+  function absenden(e: SyntheticEvent) {
     e.preventDefault();
     const anfrage = eingabe.trim();
-    if (anfrage === "") return;
+    if (anfrage !== "") void suchen(anfrage);
+  }
+
+  async function suchen(anfrage: string, antworten?: Suchantwort[]) {
     const nr = ++laufend.current;
     setSucht(true);
     setFehler(false);
-    const antwort = await lernsucheLaden(anfrage, props.themaId);
+    const antwort = props.mitTurny ? await lernsucheMitTurny(anfrage, props.themaId, antworten) : await lernsucheLaden(anfrage, props.themaId);
     if (nr !== laufend.current) return;
     setSucht(false);
     if (antwort.ok) setStand({ anfrage, ergebnis: antwort.wert });
@@ -68,7 +75,7 @@ export function Lernsuche(props: {
 
   return (
     <div className="lernfeld">
-      <form role="search" className="lernfeld-zeile" onSubmit={(e) => void absenden(e)} aria-busy={sucht}>
+      <form role="search" className="lernfeld-zeile" onSubmit={absenden} aria-busy={sucht}>
         <input
           type="search"
           aria-label={feld}
@@ -90,7 +97,18 @@ export function Lernsuche(props: {
         </button>
       </form>
       {fehler && <Fehlermeldung text={t("lernsuche.fehler")} klasse="lernfeld-fehler" />}
-      {stand && <Treffer stand={stand} oeffnen={props.oeffnen} neuesThema={props.neuesThema} inAllemSuchen={props.inAllemSuchen} />}
+      {sucht && props.mitTurny && <span className="leise klein" role="status">{t("lernsuche.turny_sucht")}</span>}
+      {stand?.ergebnis.rueckfragen && !sucht && (
+        <section className="lernsuche" aria-label={t("lernsuche.rueckfragen_titel")}>
+          <Suchrueckfragen
+            key={stand.anfrage}
+            einleitung={t("lernsuche.rueckfragen")}
+            fragen={stand.ergebnis.rueckfragen}
+            antworten={(liste) => void suchen(stand.anfrage, liste)}
+          />
+        </section>
+      )}
+      {stand && !stand.ergebnis.rueckfragen && <Treffer stand={stand} oeffnen={props.oeffnen} neuesThema={props.neuesThema} inAllemSuchen={props.inAllemSuchen} />}
     </div>
   );
 }
@@ -115,6 +133,7 @@ function Treffer(props: {
   return (
     <section className="lernsuche" aria-label={t("lernsuche.titel")}>
       <span className="lernsuche-titel">{t("lernsuche.titel")}</span>
+      {stand.ergebnis.turnyAusgefallen && <span className="leise klein" role="status">{t("lernsuche.turny_ausgefallen")}</span>}
       {treffer.length === 0 && (
         <span className="leise klein" role="status">
           {t(props.neuesThema ? "lernsuche.nichts" : "lernsuche.nichts_thema")}{" "}

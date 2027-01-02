@@ -6,7 +6,7 @@ import type { Aufnahme } from "../scripts/aufnahme";
 import { cliSuchen } from "../src/server/gateway/claude-code-cli";
 import { KalenderAbrufFehler } from "../src/server/kalender-abruf";
 import type { Webabruf } from "../src/server/webseite";
-import { chatgptAdresseSchema, evidenzDokumentSchema, evidenzSchema, evidenzStandSchema, fehlerSchema, modellzugangSchema } from "../src/shared/schemas";
+import { chatgptAdresseSchema, evidenzDokumentSchema, evidenzSchema, evidenzStandSchema, suchplanSchema, fehlerSchema, modellzugangSchema } from "../src/shared/schemas";
 import { kannAlles, OpenAiAttrappe, websuchen, werkzeugAntwort } from "./openai-attrappe";
 import { pdfBauen } from "./pdf";
 import { hochladen, personAnmelden, themaAnlegen, umgebungErstellen, type Umgebung } from "./umgebung";
@@ -34,7 +34,8 @@ const web: Webabruf = (adresse) => {
 };
 
 const quelle = (url: string, titel = "DIG Trial") => ({ titel, url, auszug: "No effect on overall mortality.", art: "Studie", jahr: 1997 });
-const nichts = { quellen: [], bericht: null };
+const nichts = { teilfragen: [], quellen: [], bericht: false };
+const leer = { teilfragen: [], quellen: [], bericht: null };
 
 /** Eine Antwort des Modells mit diesem Inhalt. */
 const sagt = (inhalt: object): Aufnahme => ({
@@ -63,7 +64,8 @@ describe("über Tavily", () => {
         sagt({ suchen: [{ text: "digoxin mortality", websites: [] }], lesen: [], ...nichts }),
         sagt({ suchen: [{ text: "digoxin guideline", websites: ["escardio.org"] }], lesen: [DIG], ...nichts }),
         // Die letzte Adresse stand in keinem Treffer, das Modell hat sie erfunden.
-        sagt({ suchen: [], lesen: [], quellen: [quelle(DIG), quelle(LEITLINIE, "ESC"), quelle(GESPERRT, "NEJM"), quelle("https://example.org/erfunden")], bericht: { titel: "Digoxin", text: `Kein Effekt (DIG 1997, ${DIG}).` } }),
+        sagt({ suchen: [], lesen: [], quellen: [quelle(DIG), quelle(LEITLINIE, "ESC"), quelle(GESPERRT, "NEJM"), quelle("https://example.org/erfunden")], bericht: true }),
+        sagt({ titel: "Digoxin", text: `Kein Effekt (DIG 1997, ${DIG}).`, belege: [] }),
       ],
       undefined,
       { tavily: tavily.fetch, webabruf: web },
@@ -81,7 +83,7 @@ describe("über Tavily", () => {
     expect(bericht).toEqual({ titel: "Digoxin", text: `Kein Effekt (DIG 1997, ${DIG}).` });
     expect(tavily.anfragen.map((a) => [a.query, a.include_domains])).toEqual([["digoxin mortality", undefined], ["digoxin guideline", ["escardio.org"]]]);
     // Die gelesene Seite geht als Daten im Tag an das Modell.
-    const letzte = u.api.roh.at(-1) ?? "";
+    const letzte = u.api.roh.at(-2) ?? "";
     expect(letzte).toContain("<suchtreffer>");
     expect(letzte).toContain("reduced hospitalisation");
     expect(letzte).not.toContain("Menü");
@@ -93,10 +95,94 @@ describe("über Tavily", () => {
     u = await umgebungErstellen([sagt({ suchen: viele, lesen: [], ...nichts }), sagt({ suchen: [], lesen: [], ...nichts })], undefined, { tavily: tavily.fetch, webabruf: web });
     cookie = await personAnmelden(u, "mia");
 
-    expect(evidenzSchema.parse(await (await suchen("Digoxin")).json())).toEqual(nichts);
+    expect(evidenzSchema.parse(await (await suchen("Digoxin")).json())).toEqual(leer);
     expect(tavily.anfragen).toHaveLength(8);
     expect(u.api.roh.at(-1)).toContain("die Suchen sind verbraucht");
   });
+});
+
+// Ticket 770
+test("offene Teilfragen schickt der Code einmal zurück, eine erfundene Quelle belegt keine", async () => {
+  const fragen = (zweite: string[]) => [{ frage: "Sterblichkeit?", quellen: [DIG] }, { frage: "Dosis?", quellen: zweite }];
+  u = await umgebungErstellen(
+    [
+      sagt({ suchen: [{ text: "digoxin", websites: [] }], lesen: [], ...nichts }),
+      sagt({ suchen: [], lesen: [], teilfragen: fragen([]), quellen: [quelle(DIG)], bericht: false }),
+      sagt({ suchen: [], lesen: [], teilfragen: fragen(["https://example.org/erfunden"]), quellen: [quelle(DIG)], bericht: false }),
+    ],
+    undefined,
+    { tavily: tavilyAttrappe().fetch, webabruf: web },
+  );
+  cookie = await personAnmelden(u, "mia");
+
+  const { teilfragen } = evidenzSchema.parse(await (await suchen("Digoxin")).json());
+
+  expect(teilfragen).toEqual([{ frage: "Sterblichkeit?", begriffe: [], belegt: true }, { frage: "Dosis?", begriffe: [], belegt: false }]);
+  expect(u.api.roh.at(-1)).toContain("Ohne Quelle sind noch:\\n- Dosis?");
+});
+
+// Ticket 772
+test("der Plan sieht Thema und Lernziele und stellt höchstens drei Rückfragen; nach den Antworten fragt er nicht mehr, die Suche sieht die Lernziele nicht", async () => {
+  const frage = (n: number) => ({ frage: `Frage ${String(n)}?`, antworten: ["akut", "chronisch"] });
+  const plan = { teilfragen: ["Dosis akut?"], rueckfragen: [1, 2, 3, 4].map(frage) };
+  u = await umgebungErstellen([sagt(plan), sagt(plan), sagt({ suchen: [], lesen: [], ...nichts })], undefined, { tavily: tavilyAttrappe().fetch, webabruf: web });
+  cookie = await personAnmelden(u, "mia");
+  const themaId = await themaAnlegen(u, cookie);
+  await u.anfrage(`/api/themen/${themaId}/lernziele`, { cookie, body: { lernziele: [{ wortlaut: "Digoxin sicher dosieren", denkstufe: "understand", erkennbarAn: "", grundlagen: [] }] } });
+  const planen = async (mehr: object) => suchplanSchema.parse(await (await u.anfrage("/api/evidenz/plan", { cookie, body: { auftrag: "Digoxin", themaId, ...mehr } })).json());
+
+  expect((await planen({})).rueckfragen).toEqual([1, 2, 3].map(frage));
+  expect(u.api.roh.at(-1)).toContain("Digoxin sicher dosieren");
+  const antworten = [{ frage: "Frage 1?", antwort: "akut" }];
+  expect(await planen({ antworten })).toEqual({ teilfragen: ["Dosis akut?"], rueckfragen: [] });
+  await u.anfrage("/api/evidenz/suche", { cookie, body: { auftrag: "Digoxin", teilfragen: ["Dosis akut?"], antworten } });
+
+  const suche = u.api.roh.at(-1) ?? "";
+  expect(suche).toContain("Frage 1? akut");
+  expect(suche).toContain("Dosis akut?");
+  expect(suche).not.toContain("Digoxin sicher dosieren");
+});
+
+test("der Bericht trägt eine Marke, wo das Zitat nicht auf der Seite steht oder die Seite nicht lesbar ist", async () => {
+  const belege = [
+    { nr: 1, url: DIG, zitat: "Digoxin did not reduce\noverall mor-\ntality" },
+    { nr: 2, url: DIG, zitat: "Digoxin reduced overall mortality" },
+    { nr: 3, url: GESPERRT, zitat: "Digoxin did not reduce overall mortality" },
+    { nr: 4, url: DIG, zitat: "Digoxin did not reduce […] it reduced hospitalisation" },
+  ];
+  u = await umgebungErstellen([sagt({ titel: "Digoxin", text: "Eins (a) [B1]. Zwei (b) [B2]. Drei (c) [B3]. Vier (d) [B4]. Fünf (e) [B9].", belege }), sagt({ korrekturen: [] })], undefined, { webabruf: web });
+  cookie = await personAnmelden(u, "mia");
+
+  const antwort = await u.anfrage("/api/evidenz/bericht", { cookie, body: { auftrag: "Digoxin", quellen: [{ titel: "DIG", url: DIG, auszug: "" }, { titel: "NEJM", url: GESPERRT, auszug: "Auszug" }] } });
+
+  expect(await antwort.json()).toEqual({
+    titel: "Digoxin",
+    text: "Eins (a). Zwei (b) **[Beleg nicht gefunden]**. Drei (c) **[nicht prüfbar]**. Vier (d). Fünf (e) **[Beleg nicht gefunden]**.",
+  });
+});
+
+// Ticket 773
+test("eine Aussage, die die Quelle nicht stützt, wird einmal korrigiert, sonst markiert", async () => {
+  const belege = [1, 2].map((nr) => ({ nr, url: DIG, zitat: "Digoxin did not reduce overall mortality" }));
+  const korrekturen = [{ nr: 1, alt: "senkt die Sterblichkeit", neu: "senkt die Sterblichkeit nicht" }, { nr: 2, alt: "Es heilt", neu: "" }];
+  u = await umgebungErstellen([sagt({ titel: "Digoxin", text: "Digoxin senkt die Sterblichkeit (a) [B1]. Es heilt (b) [B2].", belege }), sagt({ korrekturen })], undefined, { webabruf: web });
+  cookie = await personAnmelden(u, "mia");
+
+  const antwort = await u.anfrage("/api/evidenz/bericht", { cookie, body: { auftrag: "Digoxin", quellen: [{ titel: "DIG", url: DIG, auszug: "" }] } });
+
+  expect(await antwort.json()).toMatchObject({ text: "Digoxin senkt die Sterblichkeit nicht (a). Es heilt (b) **[Quelle stützt das nicht]**." });
+  expect(u.api.roh.at(-1)).toContain("it reduced hospitalisation");
+});
+
+test("von einer langen Seite liest der Bericht die Abschnitte zu den Teilfragen, auch weit hinten", async () => {
+  const lang = `<main><h1>Lang</h1>${"<p>Allgemeines ohne Bezug zur Frage steht hier.</p>".repeat(3000)}<p>Die Zieldosis Zyxomab beträgt 5 mg.</p></main>`;
+  u = await umgebungErstellen([sagt({ titel: "T", text: "Offen.", belege: [] })], undefined, { webabruf: () => Promise.resolve({ daten: Buffer.from(lang), typ: "text/html" }) });
+  cookie = await personAnmelden(u, "mia");
+
+  await u.anfrage("/api/evidenz/bericht", { cookie, body: { auftrag: "Dosis", teilfragen: [{ frage: "Dosis?", begriffe: ["Zyxomab"] }], quellen: [{ titel: "Lang", url: DIG, auszug: "" }] } });
+
+  expect(u.api.roh.at(-1)).toContain("Die Zieldosis Zyxomab beträgt 5 mg.");
+  expect((u.api.roh.at(-1) ?? "").length).toBeLessThan(60_000);
 });
 
 test("ohne Zugang, der suchen kann, meldet der Server keinen und sucht nicht", async () => {
@@ -115,7 +201,7 @@ describe("über den Modellzugang", () => {
   copyFileSync(new URL("claude-code-attrappe.js", import.meta.url), programm);
   chmodSync(programm, 0o755);
   beforeEach(() => {
-    writeFileSync(path.join(ordner, "evidenz.json"), JSON.stringify({ quellen: [quelle(DIG), quelle("https://example.org/erfunden")], bericht: null }));
+    writeFileSync(path.join(ordner, "evidenz.json"), JSON.stringify({ quellen: [quelle(DIG), quelle("https://example.org/erfunden")], bericht: false }));
   });
   afterEach(() => {
     rmSync(path.join(ordner, "aufrufe.jsonl"), { force: true });
@@ -129,7 +215,7 @@ describe("über den Modellzugang", () => {
 
     expect(await stand()).toBe("claudeCode");
     const antwort = await suchen("Digoxin");
-    expect(evidenzSchema.parse(await antwort.json())).toEqual({ quellen: [{ ...quelle(DIG), umfang: "ganz", seiten: null }], bericht: null });
+    expect(evidenzSchema.parse(await antwort.json())).toEqual({ teilfragen: [], quellen: [{ ...quelle(DIG), umfang: "ganz", seiten: null }], bericht: null });
 
     await u.anfrage("/api/dienstschluessel/tavily", { cookie, methode: "PUT", body: { schluessel: "tvly-von-mia-eigen-9876" } });
     expect(await stand()).toBe("tavily");
@@ -137,7 +223,7 @@ describe("über den Modellzugang", () => {
 
   test("kann Turned eine Seite nicht lesen und fehlt der Wortlaut, gilt die Wiedergabe des Modells, gekennzeichnet (Ticket 725)", async () => {
     const wiedergabe = "Laut der Seite senkt Digoxin die Sterblichkeit nicht.";
-    writeFileSync(path.join(ordner, "evidenz.json"), JSON.stringify({ quellen: [{ ...quelle(GESPERRT), auszug: "", wiedergabe }, { ...quelle(DIG), wiedergabe: "anders" }], bericht: null }));
+    writeFileSync(path.join(ordner, "evidenz.json"), JSON.stringify({ quellen: [{ ...quelle(GESPERRT), auszug: "", wiedergabe }, { ...quelle(DIG), wiedergabe: "anders" }], bericht: false }));
     u = await umgebungErstellen([], undefined, { claudeCode: () => cliSuchen([programm]), webabruf: web });
     cookie = await personAnmelden(u, "mia");
     await u.anfrage("/api/modellzugang/claude-code", { cookie, methode: "PUT", body: { gut: "opus", guenstig: "haiku" } });
@@ -172,7 +258,7 @@ describe("über den Modellzugang", () => {
     expect(openai.anfragen.flatMap((a) => a.tools ?? []).map((t) => t.type)).not.toContain("web_search");
 
     expect(await stand()).toBe("chatgpt");
-    openai.antworten = (a) => (a.tools?.some((t) => t.type === "web_search") ? werkzeugAntwort(a.model, "antwort_abgeben", { quellen: [quelle(DIG)], bericht: null }) : kannAlles(a));
+    openai.antworten = (a) => (a.tools?.some((t) => t.type === "web_search") ? werkzeugAntwort(a.model, "antwort_abgeben", { quellen: [quelle(DIG)], bericht: false }) : kannAlles(a));
     const antwort = await suchen("Digoxin");
 
     expect(evidenzSchema.parse(await antwort.json()).quellen.map((q) => q.url)).toEqual([DIG]);

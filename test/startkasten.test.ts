@@ -12,7 +12,7 @@ const session = (id: string): Weitermachen[number] => ({
 const thema = (id: string, staende: Themenkarte["staende"]): Themenkarte => ({ id, name: id, staende, lernzeitFaktor: null });
 const pruefung = (themaId: string, datum: string) =>
   ({ id: `${themaId}-p`, themaId, name: "Prüfung", art: "pruefung", datum, endeDatum: null, erledigt: false }) as unknown as Termin;
-const leer = { sessions: [], faelligeKarten: 0, themen: [], termine: [], heute: HEUTE };
+const leer = { sessions: [], faelligeKarten: 0, nochKeineSession: false, themen: [], termine: [], heute: HEUTE };
 
 describe("Was im Startkasten gross steht", () => {
   test("die neuste angefangene Session geht vor Karten und naher Prüfung", () => {
@@ -30,6 +30,13 @@ describe("Was im Startkasten gross steht", () => {
     const themen = [thema("sitzt", { retained: 3 }), thema("spaeter", { open: 1 }), thema("bald", { hinted: 2, unaided: 1 }), thema("ohne", { open: 5 })];
     const termine = [pruefung("sitzt", "2026-12-25"), pruefung("spaeter", "2027-02-01"), pruefung("bald", "2027-01-02")];
     expect(naechsterSchritt({ ...leer, themen, termine })).toMatchObject({ art: "thema", thema: { id: "bald" }, unsicher: 2, pruefung: { datum: "2027-01-02" } });
+  });
+
+  // Ticket 778, entschieden am 01.01.2027 vom Gründer.
+  test("vor der ersten Session geht sie der nahen Prüfung vor, fällige Karten bleiben zuoberst", () => {
+    const lage = { ...leer, nochKeineSession: true, themen: [thema("brot", { open: 2 })], termine: [pruefung("brot", "2026-12-25")] };
+    expect(naechsterSchritt(lage)).toEqual({ art: "erste" });
+    expect(naechsterSchritt({ ...lage, faelligeKarten: 1 })).toEqual({ art: "karten" });
   });
 
   test("sonst eine neue Session, auch wenn ein Thema ohne Prüfung da ist", () => {

@@ -20,7 +20,11 @@ describe("die laufende Antwort", () => {
     const schritt = { art: "reasoning", text: "Ich prüfe die Antwort." } as const;
     const text = nach(antwortBeginnt({ eigene }), { art: "arbeitsschritt", schritt }, { art: "stueck", text: "Gut" }, { art: "stueck", text: ", weiter." });
     expect(text).toMatchObject({ eigene, turny: "Gut, weiter.", schritte: [schritt] });
-    expect(antwortNach(text, { art: "neu" })).toMatchObject({ eigene, turny: "", schritte: [schritt] });
+    const neu = nach(text ?? antwortBeginnt(), { art: "neu" }, { art: "stueck", text: "Bes" });
+    expect(neu).toMatchObject({ eigene, turny: "Bes", schritte: [schritt] });
+    expect(neu?.fertig).toBeUndefined();
+    const fertig = nach(neu ?? antwortBeginnt(), { art: "fertig", nachricht: { ...eigene, rolle: "turny" } });
+    expect(fertig).toMatchObject({ turny: "Bes", fertig: true });
   });
 
   test("ein Wunsch zum Plan zieht in den Block und verliert die Sicherheit", () => {

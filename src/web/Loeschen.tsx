@@ -15,6 +15,8 @@ export function Loeschen(props: {
   werte?: Record<string, string>;
   /** Ticket 190: steht in der Rückfrage unter dem Text, etwa die Wahl, was mit einem Thema mitgeht. */
   children?: ReactNode;
+  /** Ticket 793: der Text, wenn das Löschen scheitert, sonst "Nicht gelöscht". */
+  fehler?: Schluessel;
   /** Ticket 190: Die Rückfrage geht auf, etwa um ihren Inhalt zu laden. */
   geoeffnet?: () => void;
   /** Ticket 249: nur der Papierkorb, der Name steht im Tooltip und für Bildschirmleser. */
@@ -45,6 +47,7 @@ export function Loeschen(props: {
           klasse="loeschen-rueckfrage"
           frage={props.frage}
           {...(props.werte ? { werte: props.werte } : {})}
+          {...(props.fehler ? { fehler: props.fehler } : {})}
           abbrechen={() => {
             setOffen(false);
           }}
@@ -63,6 +66,7 @@ export function LoeschenRueckfrage(props: {
   klasse?: string;
   frage: Schluessel;
   werte?: Record<string, string>;
+  fehler?: Schluessel;
   children?: ReactNode;
   abbrechen: () => void;
   loeschen: () => Promise<Ergebnis<null>>;
@@ -82,7 +86,7 @@ export function LoeschenRueckfrage(props: {
 
   return (
     <div className={props.klasse ? `rueckfrage ${props.klasse}` : "rueckfrage"} role="alertdialog" aria-label={t("loeschen")}>
-      <span className="klein">{fehler ? t("loeschen.fehler") : t(props.frage, props.werte)}</span>
+      <span className="klein">{fehler ? t(props.fehler ?? "loeschen.fehler") : t(props.frage, props.werte)}</span>
       {props.children}
       <div className="rueckfrage-knoepfe">
         <button type="button" className="neben klein-knopf" onClick={props.abbrechen}>

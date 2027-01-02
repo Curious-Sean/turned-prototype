@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { Lernziel, LernzielAendern, Lernzielplan, Prioritaet, Themenplan, VerlinktVonNachZiel } from "../shared/schemas";
+import { standSchema, type Lernziel, type LernzielAendern, type Lernzielplan, type Prioritaet, type Themenplan, type VerlinktVonNachZiel } from "../shared/schemas";
 import {
   lernzieleLaden,
   lernzielAendern,
@@ -16,6 +16,7 @@ import { Netz } from "./Netz";
 import { gruppeSetzen, pfadSetzen } from "./netzgesten";
 import { useRueckgaengig } from "./rueckgaengig";
 import { useT } from "./sprache";
+import { MitTipp } from "./Filterwahl";
 import { Fehlermeldung } from "./Meldefenster";
 import { Icon } from "./Icon";
 import { LernzieleErgaenzen } from "./LernzieleErgaenzen";
@@ -178,14 +179,26 @@ export function Lernziele(props: {
       )}
       {ziele && ziele.length > 0 && (
         <div className="lernziel-tabelle">
-          <div className="lernziel-reihe lernziel-spalten" aria-hidden="true">
+          <div className="lernziel-reihe lernziel-spalten">
             <span />
-            <span>{t("lernziele.spalte.lernziel")}</span>
-            <span>{t("lernziele.spalte.stand")}</span>
-            <span className="hilfe" title={t("lernziele.wichtig_hilfe")}>
+            <span aria-hidden="true">{t("lernziele.spalte.lernziel")}</span>
+            <MitTipp
+              knopf="liste-erklaert"
+              dunkel
+              erklaerung={standSchema.options.map((s) => (
+                <span key={s}>
+                  <span className={`stand stand-${s}`}>{t(`stand.${s}`)}</span>
+                  {" "}
+                  {t(`stand.${s}_hilfe`)}
+                </span>
+              ))}
+            >
+              {t("lernziele.spalte.stand")}
+            </MitTipp>
+            <span aria-hidden="true" className="hilfe" title={t("lernziele.wichtig_hilfe")}>
               {t("lernziele.wichtig")}
             </span>
-            <span title={t("lernziele.kann_ich_hilfe")}>{t("lernziele.kann_ich")}</span>
+            <span aria-hidden="true" title={t("lernziele.kann_ich_hilfe")}>{t("lernziele.kann_ich")}</span>
           </div>
           <ol className="lernziel-liste">
             {(alleZeigen ? ziele : gekuerzt).map((l) => (

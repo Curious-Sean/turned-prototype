@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "./Icon";
 import { useT } from "./sprache";
@@ -33,8 +33,7 @@ const zwischen = (klein: number, wert: number, gross: number) => Math.round(Math
  * entschieden am 22.12.2026 vom Gründer): Der Verlauf rollt und schneidet sonst ab, was die Person über den Plan zieht.
  * Ein verstecktes Element im Verlauf zeigt, wo er liegt.
  * `anker`: die Nachricht, unter der sie steht; null: oben im Verlauf. `anheften` dockt sie rechts im Nebenfenster an.
- * Escape und ein Klick daneben schliessen sie. Ein Klick, der Text auswählt, oder einer in der Leiste zum Anstreichen
- * zählt nicht als Klick daneben, damit die Person aus dem Verlauf in die Karte zitieren kann.
+ * Kreuz und Escape schliessen sie. Ein Klick daneben lässt sie offen (Ticket 767, entschieden am 01.01.2027 vom Gründer).
  */
 export function Nebenkarte(props: {
   titel: string;
@@ -111,23 +110,6 @@ export function Nebenkarte(props: {
   useEscape(true, () => {
     if (!props.beiEscape?.()) schliessen();
   });
-  useEffect(() => {
-    const klick = (e: MouseEvent) => {
-      const ziel = e.target;
-      if (!(ziel instanceof Element) || !ziel.isConnected) return;
-      if (karte.current?.contains(ziel) || ziel.closest(".anstreichleiste")) return;
-      if (window.getSelection()?.isCollapsed === false) return;
-      schliessen();
-    };
-    // Erst nach dem Klick, der die Karte öffnete, sonst schlösse sie derselbe Klick gleich wieder.
-    const uhr = window.setTimeout(() => {
-      document.addEventListener("click", klick);
-    }, 0);
-    return () => {
-      window.clearTimeout(uhr);
-      document.removeEventListener("click", klick);
-    };
-  }, [schliessen]);
 
   return (
     <>

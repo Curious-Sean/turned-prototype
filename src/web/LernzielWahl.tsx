@@ -1,7 +1,7 @@
 import { Wartehinweis } from "./Atemuebung";
 import type { Dispatch, SetStateAction } from "react";
 import { dokumentGrund } from "../shared/hervorheben";
-import { einlesestand } from "../shared/einlesestand";
+import { bilderOffen, einlesestand } from "../shared/einlesestand";
 import type { Dokument, LernzieleSpeichern, LernzielVorschlag, Prioritaet } from "../shared/schemas";
 import type { Schluessel } from "../shared/woerterbuch";
 import { Icon } from "./Icon";
@@ -131,6 +131,7 @@ export function DokumentAuswahl(props: {
   const lesbar = dokumente.filter((d) => einlesestand(d.status) !== "gescheitert");
   const gewaehlt = gewaehlteDokumente(dokumente, abgewaehlt);
   const wartet = gewaehlt.filter((d) => einlesestand(d.status) === "wartet").length;
+  const ohneBilder = bilderOffen(gewaehlt);
   const alle = gewaehlt.length === lesbar.length;
   return (
     <>
@@ -187,6 +188,7 @@ export function DokumentAuswahl(props: {
           {wartet < gewaehlt.length && ` ${t("lernziele.warnung_abwaehlen")}`}
         </p>
       )}
+      {ohneBilder > 0 && <p className="leise klein">{t("dokumente.bilder_offen", { n: String(ohneBilder) })}</p>}
     </>
   );
 }

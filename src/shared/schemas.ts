@@ -127,8 +127,8 @@ export const ichSchema = z.object({
   turnyEigenerText: z.string(),
   /** Ticket 290: die Kästen der Übersicht, die die Person ausgeblendet hat. */
   uebersichtAusgeblendet: z.array(uebersichtKastenSchema),
-  /** Ticket 305: die Websites der Person für "Leitlinien & Behörden", als Hostnamen. */
-  leitlinienWebsites: z.array(z.string()),
+  /** Die häufigen Quellen der Person für die Websuche: Hostnamen oder Worte. */
+  haeufigeQuellen: z.array(z.string()),
   /** Ticket 205: was der Person guttut und wie sie einen Lernerfolg feiert. */
   ressourcen: z.array(z.string()),
   feiern: z.array(z.string()),
@@ -234,8 +234,9 @@ export type Lernzeitziel = z.infer<typeof lernzeitzielSchema>;
 export const zielWahlSchema = z.enum(["routine", "plan"]);
 export type ZielWahl = z.infer<typeof zielWahlSchema>;
 
-/** Ticket 305: höchstens so viele Websites für "Leitlinien & Behörden". */
-export const LEITLINIEN_WEBSITES_MAX = 20;
+/** So viele häufige Quellen für die Websuche, und so lang darf eine sein. */
+export const HAEUFIGE_QUELLEN_MAX = 20;
+export const QUELLE_LAENGE_MAX = 300;
 /** Ticket 205: höchstens vier Einträge je Liste, entschieden am 16.12.2026 vom Gründer. */
 export const GUTTUN_MAX = 4;
 export const GUTTUN_LAENGE_MAX = 100;
@@ -257,14 +258,9 @@ export function websiteNormalisieren(eingabe: string): string | null {
   return host;
 }
 
-const websiteSchema = z.string().max(300).transform((eingabe, ctx) => {
-  const host = websiteNormalisieren(eingabe);
-  if (host === null) {
-    ctx.addIssue({ code: "custom", message: "keine Website" });
-    return z.NEVER;
-  }
-  return host;
-});
+/** Ticket 790: eine häufige Quelle, wie Turned sie speichert: eine Website als Hostname, sonst die Worte der Person. */
+export const quelleNormalisieren = (eingabe: string) => websiteNormalisieren(eingabe) ?? eingabe.trim();
+const haeufigeQuelleSchema = z.string().trim().min(1).max(QUELLE_LAENGE_MAX).transform(quelleNormalisieren);
 
 const guttunEintraegeSchema = z
   .array(z.string().trim().min(1).max(GUTTUN_LAENGE_MAX).transform((e) => e.replace(/\s+/g, " ")))
@@ -299,9 +295,9 @@ export const ichAendernSchema = z.object({
   turnyErmutigend: z.boolean().optional(),
   turnyEigenerText: z.string().trim().max(TURNY_EIGENER_TEXT_MAX).optional(),
   uebersichtAusgeblendet: z.array(uebersichtKastenSchema).max(UEBERSICHT_KAESTEN.length).optional(),
-  leitlinienWebsites: z
-    .array(websiteSchema)
-    .max(LEITLINIEN_WEBSITES_MAX)
+  haeufigeQuellen: z
+    .array(haeufigeQuelleSchema)
+    .max(HAEUFIGE_QUELLEN_MAX)
     .transform((liste) => [...new Set(liste)])
     .optional(),
   mistralOcr: z.boolean().optional(),
@@ -583,6 +579,8 @@ export type TurnyEreignis = z.infer<typeof turnyEreignisSchema>;
 
 /** Materialtreue: wie weit Turny Modellwissen ohne Beleg einbringen darf, siehe 03-lernablauf.md. Standard strikt. */
 export const materialtreueSchema = z.enum(["strikt", "normal", "flexibel"]);
+/** Startwert einer neuen Session mit Material (Ticket 775, entschieden am 01.01.2027 vom Gründer). */
+export const MATERIALTREUE_STANDARD = "normal" satisfies z.infer<typeof materialtreueSchema>;
 export type Materialtreue = z.infer<typeof materialtreueSchema>;
 
 /**
@@ -646,7 +644,7 @@ export function proTextfeld<T>(wert: (feld: RahmenTextfeld) => T): Record<Rahmen
 /**
  * Rahmen eines Themas, siehe 02-datenmodell.md. Alles optional. Weglassen, Tiefenfilter und Materialtreue sind die
  * Startwerte neuer Sessions des Themas, gesetzt von Sessions mit Häkchen "Für alle Sessions dieses Themas" (Ticket 87).
- * Materialtreue null heisst: noch nicht gesetzt, eine neue Session startet dann mit "strikt".
+ * Materialtreue null heisst: noch nicht gesetzt, eine neue Session startet dann mit `MATERIALTREUE_STANDARD`.
  */
 export const rahmenSchema = z.object({
   ...proTextfeld(() => freierText.default("")),
@@ -1135,10 +1133,21 @@ export const dokumentSchema = z.object({
   originalseiten: z.array(z.number().int()).nullish(),
   woerter: z.number().int().nonnegative().nullable(),
   status: einlesestatusSchema,
+  /**
+   * Ticket 800: wie viele Seiten mit Bild das Dokument hat und wie viele davon ein Modell gelesen hat. `fertig`: Turned liest
+   * keine weiteren, was fehlt, blieb ungelesen. null ohne solche Seiten.
+   */
+  bilder: z.object({ seiten: z.number().int(), gelesen: z.number().int(), fertig: z.boolean() }).nullish(),
   /** Ticket 303: die Adresse eines Funds aus dem Web. Fehlt oder null bei hochgeladenen Dokumenten. */
   webadresse: z.string().nullable().optional(),
+  /** Ticket 759: die Namen der anderen Themen, in denen es steht. Nur in der Liste eines Themas. */
+  auchIn: z.array(z.string()).optional(),
 });
 export type Dokument = z.infer<typeof dokumentSchema>;
+
+/** Ticket 760: ein Dokument im Reiter "Bereits in Turned". `ort`: Themen, Session oder Ordner, leer unter "Nicht zugeordnet". */
+export const dokumentMitOrtSchema = dokumentSchema.extend({ ort: z.string() });
+export type DokumentMitOrt = z.infer<typeof dokumentMitOrtSchema>;
 
 /**
  * Antwort auf einen Upload: das Dokument, dazu `ohneZeitmarken`, wenn der Code in einem Transkript keinen Stempel fand,
@@ -1476,10 +1485,12 @@ export const tiefeSchema = z.enum(["ueberblick", "standard", "detail"]);
 export type Tiefe = z.infer<typeof tiefeSchema>;
 
 /**
- * Abfrage-Abstand, siehe GLOSSARY.md: Abfrage nach jedem Denkschritt, nach jedem Schritt oder nach mehreren. Ticket 86:
+ * Abfrage-Abstand, siehe GLOSSARY.md: Abfrage nach jedem Lernziel, gespeichert als "denkschritt" (Ticket 775), nach jedem Schritt oder nach mehreren. Ticket 86:
  * "nie" heisst keine Abfragen, auch keine als Zwischenfrage. Jeder Schritt wird am Stück geübt (03-lernablauf.md).
  */
 export const abfrageAbstandSchema = z.enum(["denkschritt", "schritt", "mehrere_schritte", "nie"]);
+/** Startwert einer neuen Session und eines E-Learnings (Ticket 775, entschieden am 01.01.2027 vom Gründer). */
+export const ABFRAGE_STANDARD = "denkschritt" satisfies z.infer<typeof abfrageAbstandSchema>;
 export type AbfrageAbstand = z.infer<typeof abfrageAbstandSchema>;
 
 /** Die neun Regler der Feineinstellung in der Reihenfolge des Mockups: sechs Denkstufen, Integrativ, Transfer, Freie Antwort. */
@@ -1539,7 +1550,7 @@ export const sessionStartenSchema = z
     vorwissen: vorwissenSchema.default("erstes_lernen"),
     fokus: fokusSchema.default("verstehen"),
     tiefe: tiefeSchema.default("standard"),
-    abfrageAbstand: abfrageAbstandSchema.default("schritt"),
+    abfrageAbstand: abfrageAbstandSchema.default(ABFRAGE_STANDARD),
     weglassen: freierText.optional(),
     tiefenfilter: freierText.optional(),
     materialtreue: materialtreueSchema.optional(),
@@ -1845,7 +1856,7 @@ export const zitatSchema = z.object({ text: z.string().trim().min(1).max(5000), 
 export type Zitat = z.infer<typeof zitatSchema>;
 
 /** Höchstens so viele Zitate gehen mit einer Nachricht. */
-export const ZITATE_HOECHSTENS = 5;
+export const ZITATE_HOECHSTENS = 50;
 const zitateSchema = z.array(zitatSchema).max(ZITATE_HOECHSTENS);
 
 /**
@@ -1862,6 +1873,21 @@ export type Neben = z.infer<typeof nebenSchema>;
 export const planGeaendertSchema = z.enum(["rueckgaengig_moeglich", "zurueckgenommen", "fest"]);
 export type PlanGeaendert = z.infer<typeof planGeaendertSchema>;
 
+/** Ticket 769: was die Person nach ihrer Antwort am Bild einer Bildfrage liest. `lizenz` null: unbekannt. */
+export const bildangabenSchema = z.object({
+  zeigt: z.string(),
+  quelle: z.string(),
+  /** Die Seite, auf der das Bild steht. */
+  url: z.string(),
+  /** Die Adresse des Bilds, für "Zeig mir ein anderes". */
+  bild: z.string(),
+  lizenz: z.string().nullable(),
+  /** Ticket 776: null: unbekannt, etwa bei Bildern aus dem übrigen Web. */
+  urheber: z.string().nullable().default(null),
+  suchbegriff: z.string(),
+});
+export type Bildangaben = z.infer<typeof bildangabenSchema>;
+
 /** Eine Nachricht im Gespräch einer Session. Turnys Text enthält Belege wie [D1 S. 3] und am Ende die Frage im Tag <frage>. */
 export const sessionNachrichtSchema = z.object({
   id: z.uuid(),
@@ -1874,8 +1900,10 @@ export const sessionNachrichtSchema = z.object({
   fundstellen: z.array(fundstellenpruefungSchema).optional(),
   /** Nur bei der Person: Die Nachricht hält fest, dass sie die Frage übersprungen hat (Ticket 23). */
   uebersprungen: z.boolean().optional(),
-  /** Nur bei der Person: die Skizze, die sie mit der Nachricht schickte (Ticket 24). */
+  /** Bei der Person die Skizze, die sie mit der Nachricht schickte (Ticket 24). Bei Turny das Bild einer Bildfrage (Ticket 769). */
   skizzeId: z.uuid().optional(),
+  /** Nur bei Turny (Ticket 769): die Angaben zum Bild, erst nachdem die Person geantwortet hat. */
+  bildangaben: bildangabenSchema.omit({ bild: true }).optional(),
   /** Nur bei der Person (Ticket 278): die weiteren eingefügten Bilder der Nachricht, je unter /api/skizzen/:id. */
   weitereSkizzen: z.array(z.uuid()).optional(),
   /** Nur bei der Person (Ticket 263): die Zitate, die sie mit der Nachricht schickte. */
@@ -1995,6 +2023,8 @@ export const weiterleitungSchema = z.enum([
   "antwort",
   "nebenfrage",
   "visualisierung",
+  // Ticket 769: die Bitte um ein echtes Bild.
+  "bildfrage",
   "websuche",
   "frage_unklar",
   "plan",
@@ -2159,6 +2189,8 @@ export const nebenfrageEingabeSchema = z.object({
   weitereSkizzen: weitereSkizzenSchema,
   /** Ticket 374: Turny erklärt als Diagramm, in der Karte der Nebenfrage. `text` ist dann die Bitte, ohne Rückfrage. */
   diagramm: diagrammEingabeSchema.optional(),
+  /** Ticket 763: Turny erklärt seine letzte Nachricht einfacher, ohne Rückfrage: die im Hauptchat oder die in der Nebenfrage. */
+  einfacher: z.enum(["hauptchat", "nebenfrage"]).optional(),
 });
 export type NebenfrageEingabe = z.input<typeof nebenfrageEingabeSchema>;
 
@@ -2369,12 +2401,38 @@ export const lerntrefferSchema = z.object({
 });
 export type Lerntreffer = z.infer<typeof lerntrefferSchema>;
 
+/** Ticket 772, entschieden am 01.01.2027 vom Gründer: höchstens so viele Suchrückfragen, alle in einer Runde. */
+export const RUECKFRAGEN_HOECHSTENS = 3;
+const rueckfrageSchema = z.object({ frage: z.string(), antworten: z.array(z.string()) });
+/** Eine Rückfrage vor einer Suche. Die erste Antwort ist die empfohlene. */
+export type Rueckfrage = z.infer<typeof rueckfrageSchema>;
+const suchantwortSchema = z.object({ frage: z.string().max(500), antwort: z.string().max(500) });
+/** Was die Person auf eine Rückfrage gewählt hat. */
+export type Suchantwort = z.infer<typeof suchantwortSchema>;
+
 /**
  * Antwort von GET /api/lernsuche: höchstens fünf Treffer, der passendste zuerst. `nurBedeutung`: Kein
  * Treffer enthält das Stichwort, dann empfiehlt die Liste keinen (Ticket 712).
  */
-export const lernsucheSchema = z.object({ treffer: z.array(lerntrefferSchema).max(5), nurBedeutung: z.literal(true).optional() });
+export const lernsucheSchema = z.object({
+  treffer: z.array(lerntrefferSchema).max(5),
+  nurBedeutung: z.literal(true).optional(),
+  /** Nur von POST (Ticket 786): Turny fragt zurück, `treffer` ist dann leer. */
+  rueckfragen: z.array(rueckfrageSchema).optional(),
+  /** Nur von POST: Das Sprachmodell hat nicht geantwortet, gesucht hat der Ersatz. */
+  turnyAusgefallen: z.literal(true).optional(),
+});
 export type Lernsuche = z.infer<typeof lernsucheSchema>;
+
+/**
+ * Anfrage an POST /api/lernsuche (Ticket 786): Das Sprachmodell wählt, mit `themaId` nur in diesem Thema. Mit `antworten`, auch leeren nach
+ * "Überspringen", fragt Turny nicht noch einmal.
+ */
+export const lernsucheAnfrageSchema = z.object({
+  eingabe: z.string().trim().min(1).max(500),
+  themaId: z.uuid().optional(),
+  antworten: z.array(suchantwortSchema).max(RUECKFRAGEN_HOECHSTENS).optional(),
+});
 
 /**
  * Ticket 241: eine Themenkarte der Übersicht, wie GET /api/themenkarten sie liefert, älteste Themen zuerst. `staende`: wie
@@ -2769,6 +2827,8 @@ export const fehlerSchema = z.object({
     // Ticket 508: Der Tunnel für das Handy läuft nicht oder ist noch nicht verbunden.
     "tunnel_nicht_bereit",
     "tunnel_verbindet",
+    // Ticket 761: Dieser Computer hat keine Adresse im WLAN.
+    "wlan_fehlt",
     /** Ticket 333: ein Fehler, den keine Route abfängt. */
     "unerwartet",
   ]),
@@ -3012,15 +3072,8 @@ export const webquelleSchema = z.object({ titel: z.string(), url: z.url(), auszu
 export type Webquelle = z.infer<typeof webquelleSchema>;
 
 /**
- * Ticket 303: die Quellenarten im Reiter "Aus dem Web", wie im Mockup. Der Server
- * schränkt die Suche bei Arten mit eigener Website auf diese ein, die übrigen ergänzen den Suchtext, siehe websuche.ts.
- */
-export const quellenartSchema = z.enum(["leitlinien", "peer_review", "fachbuecher", "google_scholar", "pubmed", "cochrane", "statista"]);
-export type Quellenart = z.infer<typeof quellenartSchema>;
-
-/**
  * Anfrage an POST /api/websuche/vorschlag (Ticket 303): die Stellen eines Widerspruchs im Material und Turnys Vorschlag.
- * Daraus schreibt das günstige Modell die Frage für das Feld der Suche und wählt Quellenarten vor.
+ * Daraus schreibt das günstige Modell die Frage für das Feld der Suche.
  */
 export const websucheVorschlagAnfrageSchema = z.object({
   stellen: z.array(z.string().trim().min(1).max(2000)).min(1).max(4),
@@ -3029,8 +3082,8 @@ export const websucheVorschlagAnfrageSchema = z.object({
 });
 export type WebsucheVorschlagAnfrage = z.input<typeof websucheVorschlagAnfrageSchema>;
 
-/** Antwort von POST /api/websuche/vorschlag: Frage für das Feld der Suche und vorgewählte Quellenarten. */
-export const websucheVorschlagSchema = z.object({ frage: z.string(), quellen: z.array(quellenartSchema) });
+/** Antwort von POST /api/websuche/vorschlag: die Frage für das Feld der Suche. */
+export const websucheVorschlagSchema = z.object({ frage: z.string() });
 export type WebsucheVorschlag = z.infer<typeof websucheVorschlagSchema>;
 
 /** Längster Auszug einer Quelle. */
@@ -3042,16 +3095,36 @@ export type EvidenzStand = z.infer<typeof evidenzStandSchema>;
 
 /**
  * Anfrage an POST /api/evidenz/suche (Ticket 708): Thema, Frage oder Website der Person im Wortlaut, dazu die gewählten
- * Quellenarten und "Andere Datenbank". Die Suche läuft weiter, wenn das Fenster zugeht: Stand und Abbruch über
+ * häufigen Quellen und eine andere. Die Suche läuft weiter, wenn das Fenster zugeht: Stand und Abbruch über
  * GET und DELETE /api/vorgaenge?weg=/evidenz/suche.
  */
 export const evidenzAnfrageSchema = z.object({
   auftrag: z.string().trim().min(1).max(2000),
-  quellen: z.array(quellenartSchema).max(quellenartSchema.options.length).default([]),
+  quellen: z.array(z.string().trim().min(1).max(QUELLE_LAENGE_MAX)).max(HAEUFIGE_QUELLEN_MAX).default([]),
   andere: z.string().trim().max(200).default(""),
   sessionId: z.uuid().optional(),
+  /** Aus dem Suchplan (Ticket 772), leer ohne Plan. */
+  teilfragen: z.array(z.string().max(500)).max(50).default([]),
+  antworten: z.array(suchantwortSchema).max(RUECKFRAGEN_HOECHSTENS).default([]),
 });
 export type EvidenzAnfrage = z.input<typeof evidenzAnfrageSchema>;
+
+/**
+ * Anfrage an POST /api/evidenz/plan (Ticket 772), der Schritt vor der Suche. Thema und Lernziele liest der Server selbst.
+ * Mit `antworten`, auch leeren nach "Überspringen", fragt Turny nicht noch einmal.
+ */
+export const suchplanAnfrageSchema = evidenzAnfrageSchema.omit({ teilfragen: true }).extend({
+  themaId: z.uuid().nullable().default(null),
+  antworten: z.array(suchantwortSchema).max(RUECKFRAGEN_HOECHSTENS).optional(),
+});
+export type SuchplanAnfrage = z.input<typeof suchplanAnfrageSchema>;
+
+/** Antwort von POST /api/evidenz/plan. Mit Rückfragen wartet die Suche auf die Person. Die erste Antwort ist die empfohlene. */
+export const suchplanSchema = z.object({
+  teilfragen: z.array(z.string()),
+  rueckfragen: z.array(rueckfrageSchema),
+});
+export type Suchplan = z.infer<typeof suchplanSchema>;
 
 /**
  * "ganz": Der ganze Text der Seite ist frei zugänglich. "auszug": Marke "nur Auszug". "ki" (Ticket 725): Turned kann die
@@ -3073,8 +3146,15 @@ export type EvidenzQuelle = z.infer<typeof evidenzQuelleSchema>;
 export const rechercheberichtSchema = z.object({ titel: z.string().trim().min(1).max(300), text: z.string().trim().min(1).max(100_000) });
 export type Recherchebericht = z.infer<typeof rechercheberichtSchema>;
 
+/**
+ * Ticket 770: ein Teil des Auftrags. `belegt`: Mindestens eine der gefundenen Quellen beantwortet ihn. `begriffe` (Ticket
+ * 773): Fachbegriffe, an denen der Server in einer langen Seite die passenden Abschnitte erkennt.
+ */
+export const teilfrageSchema = z.object({ frage: z.string(), begriffe: z.array(z.string()), belegt: z.boolean() });
+export type Teilfrage = z.infer<typeof teilfrageSchema>;
+
 /** Antwort von POST /api/evidenz/suche. `bericht` null: Der Auftrag verlangte keinen Text. Nichts davon ist schon gespeichert. */
-export const evidenzSchema = z.object({ quellen: z.array(evidenzQuelleSchema), bericht: rechercheberichtSchema.nullable() });
+export const evidenzSchema = z.object({ teilfragen: z.array(teilfrageSchema), quellen: z.array(evidenzQuelleSchema), bericht: rechercheberichtSchema.nullable() });
 export type Evidenz = z.infer<typeof evidenzSchema>;
 
 /**
@@ -3083,6 +3163,7 @@ export type Evidenz = z.infer<typeof evidenzSchema>;
  */
 export const evidenzBerichtAnfrageSchema = z.object({
   auftrag: z.string().trim().min(1).max(2000),
+  teilfragen: z.array(teilfrageSchema.pick({ frage: true, begriffe: true })).max(50).default([]),
   // `ki` (Ticket 734): Die Quelle ist ein KI-erzeugtes Dokument, der Bericht kennzeichnet Aussagen, die nur darauf beruhen.
   quellen: z.array(webquelleSchema.extend({ ki: z.boolean().default(false) })).min(1).max(12),
   sessionId: z.uuid().optional(),
@@ -3955,7 +4036,7 @@ export type Challenge = z.infer<typeof challengeSchema>;
  * Ticket 99: Was die Person löschen kann und darum im Papierkorb liegen kann. In dieser Reihenfolge löscht das Aufräumen
  * endgültig: Ordner und Themen zuletzt, nach ihrem Inhalt (Ticket 190).
  */
-export const PAPIERKORB_ARTEN = ["notiz", "skizze", "diagramm", "karteikarte", "todo", "tagebuch", "planung", "dokument", "thema", "ordner", "session", "lernziel"] as const;
+export const PAPIERKORB_ARTEN = ["notiz", "mitschrift", "skizze", "diagramm", "karteikarte", "todo", "tagebuch", "planung", "dokument", "thema", "ordner", "session", "lernziel"] as const;
 export type PapierkorbArt = (typeof PAPIERKORB_ARTEN)[number];
 
 /**
@@ -4003,6 +4084,8 @@ export type SessionUmfang = z.infer<typeof sessionUmfangSchema>;
 export const themaUmfangSchema = z.object({
   sessions: z.number().int(),
   dokumente: z.number().int(),
+  /** Ticket 759: die Dokumente, die auch in einem anderen Thema stehen und dort bleiben. Fehlt in älteren Aufnahmen des Schaufensters. */
+  geteilteDokumente: z.number().int().default(0),
   notizen: z.number().int(),
   lernziele: z.number().int(),
   termine: z.number().int(),
@@ -4104,7 +4187,7 @@ export const eLearningErstellenSchema = z.object({
   rechte: z.boolean().default(false),
   fokus: fokusSchema.default("verstehen"),
   tiefe: tiefeSchema.default("standard"),
-  abfrageAbstand: abfrageAbstandSchema.default("schritt"),
+  abfrageAbstand: abfrageAbstandSchema.default(ABFRAGE_STANDARD),
   weglassen: freierText.default(""),
   tiefenfilter: freierText.default(""),
   passwort: z.string().min(1).max(200).nullable().default(null),

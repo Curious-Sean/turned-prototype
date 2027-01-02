@@ -31,7 +31,7 @@ import {
   wiederholenLaden,
   themenLaden,
   dienstschluesselLaden,
-  evidenzStandLaden,
+  evidenzStandLaden, modellzugangLaden,
 } from "./api";
 import { useGeoeffnet } from "./TagesTodos";
 import { KaestenWahl } from "./Uebersicht";
@@ -90,6 +90,7 @@ import { Transparenzseite } from "./Transparenz";
 import { Impressum } from "./Impressum";
 import { hintergrundMelder } from "./hintergrund";
 import { EvidenzZugangKontext } from "./ExterneEvidenz";
+import { turnyVerbunden } from "./Modellzugang";
 import { Hintergrundarbeit } from "./Hintergrundarbeit";
 import { useT } from "./sprache";
 import { TermineAnbieter } from "./Termine";
@@ -345,10 +346,15 @@ export function Start(props: {
   }, [ansicht.art, einstellungenOffen, profilNeuLaden]);
   /** Ticket 697: ob Cohere eingerichtet ist. Neu gefragt, wenn "Einstellungen" schliesst: Dort trägt die Person den Schlüssel ein. */
   const [nachBedeutung, setNachBedeutung] = useState(false);
+  /** Ticket 786: Mit einem Sprachmodell sucht auf der Übersicht und der Themenseite Turny. */
+  const [mitTurny, setMitTurny] = useState(false);
   useEffect(() => {
     if (einstellungenOffen) return;
     void dienstschluesselLaden().then((antwort) => {
       if (antwort.ok) setNachBedeutung(antwort.wert.cohere !== null);
+    });
+    void modellzugangLaden().then((antwort) => {
+      if (antwort.ok) setMitTurny(turnyVerbunden(antwort.wert));
     });
     void evidenzStandLaden().then((antwort) => {
       if (antwort.ok) setEvidenzZugang(antwort.wert.weg !== null);
@@ -382,6 +388,8 @@ export function Start(props: {
   // bleibt (KI-Entscheid, Ticket 72).
   const melden = useCallback(
     (text: string, stoerung = false, zurueck?: () => void) => {
+      // Ticket 777: Ein gelungenes Hochladen hat keinen Text.
+      if (text === "") return;
       setMeldung({ text, stoerung, zurueck });
       ausblenden(stoerung || zurueck ? 8000 : 3000);
     },
@@ -1193,6 +1201,7 @@ export function Start(props: {
                   <div className="start-spalten">
                     <Lernsuche
                       nachBedeutung={nachBedeutung}
+                      mitTurny={mitTurny}
                       neuesThema={() => {
                         setNeuOffen(true);
                       }}
@@ -1308,6 +1317,7 @@ export function Start(props: {
                   suche={
                     <Lernsuche
                       nachBedeutung={nachBedeutung}
+                      mitTurny={mitTurny}
                       themaId={ansicht.id}
                       oeffnen={(treffer) => void trefferOeffnen(treffer, { art: "thema", id: ansicht.id })}
                       inAllemSuchen={allesDurchsuchen}

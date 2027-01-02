@@ -3,7 +3,7 @@ import { and, eq, isNull } from "drizzle-orm";
 import { alsPerson, type AppDb, type Datenbank } from "./db/client";
 import { dokument, session } from "./db/schema";
 import { type Angemeldet, eingabeLesen } from "./http";
-import { besitzerSpalten, besitzerVorhanden, type Besitzer } from "./dokumente/besitz";
+import { besitzerSpalten, besitzerVorhanden, vonBesitzer, type Besitzer } from "./dokumente/besitz";
 import type { Ablage } from "./dokumente/ablage";
 import { dateienSchreiben } from "./dokumente/dateisperre";
 import { vorpruefen, type Vorpruefung } from "./dokumente/material";
@@ -88,7 +88,7 @@ async function anlegen({ db, ablage, warteschlange }: Teile, personId: string, n
           .where(
             and(
               eq(dokument.webadresse, neu.webadresse),
-              spalten.themaId === null ? isNull(dokument.themaId) : eq(dokument.themaId, spalten.themaId),
+              spalten.themaId === null ? isNull(dokument.themaId) : vonBesitzer({ art: "thema", themaId: spalten.themaId }),
               spalten.sessionId === null ? isNull(dokument.sessionId) : eq(dokument.sessionId, spalten.sessionId),
               isNull(dokument.geloeschtAm),
             ),
@@ -155,11 +155,13 @@ export function webfundRouten({ lesen, ...teile }: Teile & { lesen: Seitenlesen 
       if (typeof inhalt === "object" && inhalt.art === "pdf") {
         neu = { ...gemeinsam, pruefname: "webfund.pdf", daten: inhalt.daten };
       } else {
-        const ganz = typeof inhalt === "object" && inhalt.text.trim() !== "" ? inhalt.text : null;
+        const ganz = typeof inhalt === "object" && inhalt.art === "text" && inhalt.text.trim() !== "" ? inhalt.text : null;
+        // Ticket 773: Ein Abstract bleibt ein Auszug, steht aber ganz im Dokument.
+        const auszug = typeof inhalt === "object" && inhalt.art === "abstract" ? { ...fund, auszug: inhalt.text, ki: false } : fund;
         // Ticket 722: Ohne Text der Seite und ohne Auszug entstünde ein leeres Dokument.
-        if (ganz === null && fund.auszug.trim() === "") return ablehnen(c, "datei_unlesbar");
-        if (ganz === null) umfang = fund.ki ? "ki" : "auszug";
-        neu = { ...gemeinsam, pruefname: "webfund.txt", daten: kodieren(quelleText(fund, ganz, new Date())) };
+        if (ganz === null && auszug.auszug.trim() === "") return ablehnen(c, "datei_unlesbar");
+        if (ganz === null) umfang = auszug.ki ? "ki" : "auszug";
+        neu = { ...gemeinsam, pruefname: "webfund.txt", daten: kodieren(quelleText(auszug, ganz, new Date())) };
       }
     }
     const ergebnis = await anlegen(teile, c.var.personId, neu, (tx) => besitzerAus(tx, ziel));

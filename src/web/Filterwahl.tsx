@@ -216,7 +216,9 @@ function tippStellen(knopf: HTMLElement, tipp: HTMLElement) {
   const k = knopf.getBoundingClientRect();
   const { width, height } = tipp.getBoundingClientRect();
   const unten = window.innerHeight - TIPP_RAND - height;
-  const oben = k.bottom <= unten ? k.bottom : k.top - height >= TIPP_RAND ? k.top - height : Math.max(TIPP_RAND, unten);
+  // Der Abstand aus dem Stil schiebt den Tipp nach unten. Über dem Knopf zählt er doppelt, sonst verdeckt der Tipp den Knopf.
+  const darueber = k.top - height - 2 * parseFloat(getComputedStyle(tipp).marginTop);
+  const oben = k.bottom <= unten ? k.bottom : darueber >= TIPP_RAND ? darueber : Math.max(TIPP_RAND, unten);
   tipp.style.top = `${String(oben)}px`;
   tipp.style.left = `${String(Math.max(TIPP_RAND, Math.min(k.left, document.documentElement.clientWidth - TIPP_RAND - width)))}px`;
 }

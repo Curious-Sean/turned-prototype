@@ -159,9 +159,6 @@ test("niemand zieht eine Session in ein fremdes Thema oder die Session einer and
 
 // Ticket 268, ADR 0011: Auf der obersten Ebene liegt die Session ohne Thema und behält ihre Lernziele samt Stand. Zurück
 // in einem Thema gehen sie ins Thema.
-const vorschauOben = async (cookie: string, id: string) =>
-  sessionUmzugSchema.parse(await (await u.anfrage(`/api/sessions/${id}/umzug?nach=oben`, { cookie })).json());
-
 test("eine Session geht mit ihren Lernzielen auf die oberste Ebene, geteilte bleiben im Thema", async () => {
   const cookie = await personAnmelden(u, "rosa");
   const alt = await themaAnlegen(u, cookie, "Herz");
@@ -174,7 +171,7 @@ test("eine Session geht mit ihren Lernzielen auf die oberste Ebene, geteilte ble
   const gezogen = await starten(cookie, alt, "Druck im Herz", [eigen.id, geteilt.id], [nurHier, beide]);
   await starten(cookie, alt, "Klappenfehler", [geteilt.id, fremd.id], [beide]);
 
-  expect(await vorschauOben(cookie, gezogen)).toEqual({
+  expect(await vorschau(cookie, gezogen)).toEqual({
     wandern: [{ kurznummer: "L1", wortlaut: "Nachlast" }],
     bleiben: [{ kurznummer: "L2", wortlaut: "Vorlast", sessions: [{ name: "Klappenfehler", imPapierkorb: false }] }],
     dokumente: ["nur.pdf"],
@@ -192,6 +189,8 @@ test("eine Session geht mit ihren Lernzielen auf die oberste Ebene, geteilte ble
     { nr: 1, wortlaut: "Nachlast", stand: "selbst" },
     { nr: 2, wortlaut: "Vorlast", stand: "selbst" },
   ]);
+  // Ticket 750: Der Pfeil zwischen den beiden gehört jetzt der Session, auch mit der Kopie. Der zu "Klappen" fällt weg.
+  expect(await lesen(`SELECT lernziel_pfeile AS p FROM session WHERE id = '${gezogen}'`)).toEqual([{ p: [{ von: eigen.id, nach: eigene[1]?.id }] }]);
   const s = await session(cookie, gezogen);
   expect(s.themaId).toBeNull();
   expect([...s.lernzielIds].sort()).toEqual(eigene.map((z) => z.id).sort());
@@ -255,6 +254,7 @@ test("eine Session ohne Thema bringt ihre Lernziele und Konzepte ins Thema mit",
     { nr: 2, wortlaut: "B" },
     { nr: 3, wortlaut: "A" },
   ]);
+  expect(await lesen(`SELECT lernziel_pfeile AS p FROM session WHERE id = '${gezogen}'`)).toEqual([{ p: [{ von: a?.id, nach: b?.id }] }]);
 });
 
 test("Ticket 340: Session geht aus dem Thema in einen Ordner, ins Thema wieder hinaus und mit dem Ordner in den Papierkorb", async () => {

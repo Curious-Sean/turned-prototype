@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { asc, eq, inArray } from "drizzle-orm";
 import { AUSZUEGE, auszugDateiname } from "../shared/probe-pdfs";
 import {
   denkstufeSchema,
@@ -61,7 +61,7 @@ export function auszuegeIm(tx: AppDb, themaId: string, nur?: string[]): Promise<
   return tx
     .select({ id: dokument.id, probeAuszug: dokument.probeAuszug })
     .from(dokument)
-    .where(and(vonBesitzer({ art: "thema", themaId }), nur && inArray(dokument.id, nur)))
+    .where(nur ? inArray(dokument.id, nur) : vonBesitzer({ art: "thema", themaId }))
     .orderBy(asc(dokument.hochgeladenAm), asc(dokument.id));
 }
 
@@ -144,6 +144,7 @@ export function probePdfRouten({ db, ablage, bedeutung }: { db: Datenbank; ablag
               seitenzahl: seiten.length,
               inhaltsverzeichnis,
               status: "bereit",
+              bilderFertigAm: new Date(jetzt),
               nichtVertraulichAm: new Date(jetzt),
               nichtVertraulichFassung: PROBE_FASSUNG,
               // Je 1 ms später: Listen ordnen nach dem Zeitpunkt, so bleibt die Reihenfolge der Auszüge.

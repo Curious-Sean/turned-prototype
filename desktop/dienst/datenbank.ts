@@ -3,7 +3,7 @@
 // wenn das Konto in Windows Administratorrechte hat.
 import { spawn, spawnSync } from "node:child_process";
 import { cp, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { Startfehler } from "./nachrichten";
 
@@ -70,7 +70,8 @@ export async function datenbankAnlegen(ort: Ort, passwort: string): Promise<void
 /** Startet Postgres, erreichbar nur von diesem Rechner. Nach einem Absturz stellt Postgres dabei den letzten Stand her. */
 export async function datenbankStarten(ort: Ort, port: number): Promise<void> {
   const protokoll = join(ort.daten, "protokoll", "datenbank.log");
-  await rm(protokoll, { force: true });
+  // Ohne `await`: So läuft `pg_ctl` schon, wenn der Aufrufer danach etwas anderes rechnet (Ticket 754).
+  rmSync(protokoll, { force: true });
   try {
     await ausfuehren(
       ort,

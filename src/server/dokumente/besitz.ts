@@ -1,11 +1,15 @@
 import { and, asc, eq, exists, inArray, isNotNull, isNull, ne, not, notExists, or, sql, type SQL } from "drizzle-orm";
 import type { AppDb } from "../db/client";
-import { dokument, session, sessionDokument, thema } from "../db/schema";
+import { dokument, dokumentThema, session, sessionDokument, thema } from "../db/schema";
 import { startlage } from "../../shared/einlesestand";
 import { sessionOffen, type DokumentZustand, type Einlesestatus } from "../../shared/schemas";
 
 // Wem ein Dokument gehört, siehe 02-datenmodell.md, "Ordnung" (Ticket 68). Nur dieses Modul liest und setzt die Spalten
-// thema_id und session_id von dokument. Routen, Sessions und Viewer fragen hier.
+// thema_id und session_id von dokument und die Tabelle dokument_thema. Routen, Sessions und Viewer fragen hier.
+//
+// Ticket 759, ADR 0018: Ein Dokument kann zu mehreren Themen gehören. Das erste steht in thema_id, die weiteren in
+// dokument_thema. Solange eines sichtbar ist, also nicht im Papierkorb, ist das erste sichtbar; dafür sorgt
+// `geteilteOrdnen`. Ein Dokument geht darum nur mit einem Thema in den Papierkorb, wenn es in keinem anderen mehr steht.
 
 /**
  * Der Besitzer eines Dokuments: ein Thema oder eine Session ohne Thema. `nichtZugeordnet`: hochgeladen bei Thema "Keine" und
@@ -25,6 +29,102 @@ export function besitzerSpalten(b: Besitzer): { themaId: string | null; sessionI
   };
 }
 
+/** Bedingung auf dokument: gehört auch zu einem weiteren Thema, das `bedingung` erfüllt und nicht im Papierkorb liegt. */
+function inWeiteremThema(tx: AppDb, bedingung?: SQL): SQL {
+  return exists(
+    tx
+      .select({ id: dokumentThema.themaId })
+      .from(dokumentThema)
+      .innerJoin(thema, eq(thema.id, dokumentThema.themaId))
+      .where(and(eq(dokumentThema.dokumentId, dokument.id), isNull(thema.geloeschtAm), bedingung)),
+  );
+}
+
+/**
+ * Nach dem Löschen oder Wiederherstellen eines Themas, mit sichtbarem Papierkorb: Liegt das erste Thema eines geteilten
+ * Dokuments im Papierkorb, tauscht es den Platz mit einem sichtbaren. So hat das gelöschte Thema es nach dem
+ * Wiederherstellen wieder. Ging ein Dokument mit seinem letzten Thema in den Papierkorb und ist nun ein früher gelöschtes
+ * zurück, kommt es mit diesem. Gibt die IDs dieser Dokumente zurück.
+ */
+export async function geteilteOrdnen(tx: AppDb): Promise<string[]> {
+  const zurueck = await tx
+    .update(dokument)
+    .set({ geloeschtAm: null, geloeschtMit: null })
+    .where(and(isNotNull(dokument.geloeschtMit), inWeiteremThema(tx)))
+    .returning({ id: dokument.id });
+  const ohneErstes = await tx
+    .select({ id: dokument.id, personId: dokument.personId, themaId: dokument.themaId })
+    .from(dokument)
+    .leftJoin(thema, eq(thema.id, dokument.themaId))
+    .where(and(or(isNull(dokument.themaId), isNotNull(thema.geloeschtAm)), inWeiteremThema(tx)));
+  for (const d of ohneErstes) {
+    await naechstesThemaZuerst(tx, d.id);
+    if (d.themaId) await tx.insert(dokumentThema).values({ personId: d.personId, dokumentId: d.id, themaId: d.themaId });
+  }
+  return zurueck.map((d) => d.id);
+}
+
+/** Macht ein sichtbares weiteres Thema zum ersten. False, wenn es keines gibt. */
+async function naechstesThemaZuerst(tx: AppDb, dokumentId: string): Promise<boolean> {
+  const [naechstes] = await tx
+    .select({ themaId: dokumentThema.themaId })
+    .from(dokumentThema)
+    .innerJoin(thema, eq(thema.id, dokumentThema.themaId))
+    .where(and(eq(dokumentThema.dokumentId, dokumentId), isNull(thema.geloeschtAm)))
+    .orderBy(asc(thema.angelegtAm), asc(thema.id))
+    .limit(1);
+  if (!naechstes) return false;
+  await tx.update(dokument).set(besitzerSpalten({ art: "thema", themaId: naechstes.themaId })).where(eq(dokument.id, dokumentId));
+  await tx.delete(dokumentThema).where(and(eq(dokumentThema.dokumentId, dokumentId), eq(dokumentThema.themaId, naechstes.themaId)));
+  return true;
+}
+
+/**
+ * Nimmt ein Dokument nur aus diesem Thema (ADR 0018). False, wenn es dort nicht steht oder in keinem anderen Thema mehr:
+ * Dann legt der Aufrufer es in den Papierkorb.
+ */
+export async function ausThemaNehmen(tx: AppDb, dokumentId: string, themaId: string): Promise<boolean> {
+  const [d] = await tx.select({ themaId: dokument.themaId }).from(dokument).where(eq(dokument.id, dokumentId)).for("update");
+  if (!d) return false;
+  if (d.themaId === themaId) return naechstesThemaZuerst(tx, dokumentId);
+  const weg = await tx
+    .delete(dokumentThema)
+    .where(and(eq(dokumentThema.dokumentId, dokumentId), eq(dokumentThema.themaId, themaId)))
+    .returning({ id: dokumentThema.dokumentId });
+  return weg.length > 0;
+}
+
+/** Die Namen der Themen je Dokument, das erste zuerst. Nur Dokumente mit mehreren Themen. */
+export async function themenGeteilter(tx: AppDb): Promise<Map<string, { id: string; name: string }[]>> {
+  const weitere = await tx
+    .select({ dokumentId: dokumentThema.dokumentId, id: thema.id, name: thema.name })
+    .from(dokumentThema)
+    .innerJoin(thema, eq(thema.id, dokumentThema.themaId))
+    .orderBy(asc(thema.angelegtAm), asc(thema.id));
+  if (weitere.length === 0) return new Map();
+  const erste = await tx
+    .select({ dokumentId: dokument.id, id: thema.id, name: thema.name })
+    .from(dokument)
+    .innerJoin(thema, eq(thema.id, dokument.themaId))
+    .where(inArray(dokument.id, weitere.map((w) => w.dokumentId)));
+  return new Map(erste.map((e) => [e.dokumentId, [e, ...weitere.filter((w) => w.dokumentId === e.dokumentId)].map(({ id, name }) => ({ id, name }))]));
+}
+
+/** Bedingung auf dokument: in mindestens einem Thema des Dokuments `dokumentId`, samt ihm selbst. */
+export function imSelbenThema(tx: AppDb, dokumentId: string): SQL {
+  const themen = tx
+    .select({ id: thema.id })
+    .from(thema)
+    .where(
+      or(
+        inArray(thema.id, tx.select({ id: dokument.themaId }).from(dokument).where(eq(dokument.id, dokumentId))),
+        inArray(thema.id, tx.select({ id: dokumentThema.themaId }).from(dokumentThema).where(eq(dokumentThema.dokumentId, dokumentId))),
+      ),
+    );
+  const weitere = tx.select({ id: dokumentThema.dokumentId }).from(dokumentThema).where(inArray(dokumentThema.themaId, themen));
+  return or(inArray(dokument.themaId, themen), inArray(dokument.id, weitere)) ?? sql`false`;
+}
+
 /** Bedingung auf dokument: ohne Thema und Session, also in einem Ordner oder unter "Nicht zugeordnet" (Ticket 98). */
 export function lose(): SQL {
   return and(isNull(dokument.themaId), isNull(dokument.sessionId)) ?? sql`false`;
@@ -33,7 +133,8 @@ export function lose(): SQL {
 /**
  * Legt ein Dokument ohne Thema und Session in einen Ordner, mit `ordnerId` null unter "Nicht zugeordnet" (Ticket 98).
  * Turny liest es dort nicht. Ticket 251: Auch ein Dokument eines Themas geht dorthin, solange keine Session es nutzt, damit
- * die Person ein Ablegen im Thema zurücknehmen kann. False, wenn es kein solches Dokument der Person gibt.
+ * die Person ein Ablegen im Thema zurücknehmen kann. Eines in mehreren Themen nicht, sonst verlören die anderen es
+ * (Ticket 759). False, wenn es kein solches Dokument der Person gibt.
  * Einen fremden Ordner weist der Fremdschlüssel ab, der Aufrufer fängt den Fehler.
  */
 export async function inOrdnerLegen(tx: AppDb, dokumentId: string, ordnerId: string | null): Promise<boolean> {
@@ -43,7 +144,7 @@ export async function inOrdnerLegen(tx: AppDb, dokumentId: string, ordnerId: str
   const gelegt = await tx
     .update(dokument)
     .set({ ...besitzerSpalten({ art: "nichtZugeordnet" }), ordnerId })
-    .where(and(or(lose(), and(isNotNull(dokument.themaId), inKeinerSession)), eq(dokument.id, dokumentId)))
+    .where(and(or(lose(), and(isNotNull(dokument.themaId), inKeinerSession, not(inWeiteremThema(tx)))), eq(dokument.id, dokumentId)))
     .returning({ id: dokument.id });
   return gelegt.length > 0;
 }
@@ -51,12 +152,13 @@ export async function inOrdnerLegen(tx: AppDb, dokumentId: string, ordnerId: str
 /**
  * Ticket 190: Die Person löscht ein Thema ohne seine Dokumente. Sie kommen unter "Nicht zugeordnet", mit ihren
  * Markierungen und Notizen; Turny liest sie erst wieder, wenn die Person sie einem Thema oder einer Session gibt.
+ * Geteilte hat `geteilteOrdnen` vorher einem anderen Thema gegeben.
  */
 export async function ohneThema(tx: AppDb, themaId: string): Promise<void> {
   await tx
     .update(dokument)
     .set(besitzerSpalten({ art: "nichtZugeordnet" }))
-    .where(and(eq(dokument.themaId, themaId), isNull(dokument.geloeschtAm)));
+    .where(and(mitErstemThema(themaId), isNull(dokument.geloeschtAm)));
 }
 
 /**
@@ -73,12 +175,18 @@ export async function ohneSession(tx: AppDb, sessionId: string): Promise<void> {
 export function vonBesitzer(b: Besitzer): SQL {
   switch (b.art) {
     case "thema":
-      return eq(dokument.themaId, b.themaId);
+      return sql`(${dokument.themaId} = ${b.themaId} OR EXISTS (
+        SELECT 1 FROM ${dokumentThema} WHERE ${dokumentThema.dokumentId} = ${dokument.id} AND ${dokumentThema.themaId} = ${b.themaId}))`;
     case "session":
       return eq(dokument.sessionId, b.sessionId);
     case "nichtZugeordnet":
       return and(lose(), isNull(dokument.ordnerId)) ?? sql`false`;
   }
+}
+
+/** Bedingung auf dokument: Das Thema ist das erste. Nach `geteilteOrdnen` die, die mit diesem Thema gehen. */
+export function mitErstemThema(themaId: string): SQL {
+  return eq(dokument.themaId, themaId);
 }
 
 /** False, wenn es das Thema für diese Person nicht gibt. "Nicht zugeordnet" hat jede Person. */
@@ -90,28 +198,27 @@ export async function besitzerVorhanden(tx: AppDb, b: Besitzer): Promise<boolean
 }
 
 /**
- * Die Dokumente unter `ids`, die eine neue Session mit diesem Thema nutzen darf: die des Themas, ohne Thema die unter
- * "Nicht zugeordnet" und, seit Ticket 191, die direkt in einem Ordner. Fehlt eines, gehört es jemand anderem.
+ * Die Dokumente unter `ids`, die eine neue Session nutzen darf: seit Ticket 760 jedes der Person, auch aus einem anderen
+ * Thema. Fehlt eines, gehört es jemand anderem (Row-Level Security) oder liegt im Papierkorb.
  */
-export function waehlbareDokumente(tx: AppDb, themaId: string | null, ids: string[]) {
+export function waehlbareDokumente(tx: AppDb, ids: string[]) {
   if (ids.length === 0) return Promise.resolve([]);
   return tx
     .select({ id: dokument.id, dateiname: dokument.dateiname, status: dokument.status, seitenzahl: dokument.seitenzahl })
     .from(dokument)
-    .where(and(themaId === null ? lose() : vonBesitzer({ art: "thema", themaId }), inArray(dokument.id, ids)));
+    .where(inArray(dokument.id, ids));
 }
 
 /**
  * Ticket 705: Dokument und Stelle je neuem Lernziel, in der Reihenfolge der Eingabe. Leer, wenn die Person das Dokument
- * inzwischen entfernt hat oder es ihr hier nicht gehört: Das Lernziel zählt trotzdem.
+ * inzwischen entfernt hat oder es ihr nicht gehört: Das Lernziel zählt trotzdem.
  */
 export async function herkunftPruefen(
   tx: AppDb,
-  themaId: string | null,
   neu: { dokumentId?: string | undefined; fundstelle?: string | undefined }[],
 ): Promise<{ dokumentId?: string; fundstelle?: string | null }[]> {
   const ids = [...new Set(neu.flatMap((l) => l.dokumentId ?? []))];
-  const da = new Set((await waehlbareDokumente(tx, themaId, ids)).map((d) => d.id));
+  const da = new Set((await waehlbareDokumente(tx, ids)).map((d) => d.id));
   return neu.map((l) => (l.dokumentId && da.has(l.dokumentId) ? { dokumentId: l.dokumentId, fundstelle: l.fundstelle || null } : {}));
 }
 
@@ -130,8 +237,9 @@ async function nummernVergeben(tx: AppDb, sessionId: string, anzahl: number): Pr
 }
 
 /**
- * Gibt einer neuen Session ihr Material. Ohne Thema gehören die Dokumente unter "Nicht zugeordnet" und in Ordnern danach
- * ihr und liegen in keinem Ordner mehr, wie nach "Hinzufügen zu" (Ticket 191). `ids` hat `waehlbareDokumente` geprüft.
+ * Gibt einer neuen Session ihr Material. Dokumente unter "Nicht zugeordnet" und in Ordnern gehören danach ihr, in einer
+ * Session mit Thema dem Thema, und liegen in keinem Ordner mehr, wie nach "Hinzufügen zu" (Tickets 191 und 760). Eines
+ * aus einem anderen Thema oder einer anderen Session bleibt dort. `ids` hat `waehlbareDokumente` geprüft.
  */
 export async function materialGeben(
   tx: AppDb,
@@ -149,12 +257,10 @@ export async function materialGeben(
     .orderBy(asc(dokument.hochgeladenAm), asc(dokument.id));
   const erste = (await nummernVergeben(tx, sessionId, geordnet.length)) - geordnet.length + 1;
   await tx.insert(sessionDokument).values(geordnet.map((d, i) => ({ personId, sessionId, dokumentId: d.id, nr: erste + i })));
-  if (themaId === null) {
-    await tx
-      .update(dokument)
-      .set(besitzerSpalten({ art: "session", sessionId }))
-      .where(and(lose(), inArray(dokument.id, ids)));
-  }
+  await tx
+    .update(dokument)
+    .set(besitzerSpalten(themaId === null ? { art: "session", sessionId } : { art: "thema", themaId }))
+    .where(and(lose(), inArray(dokument.id, ids)));
 }
 
 /**
@@ -168,7 +274,8 @@ export async function insThemaUebergeben(tx: AppDb, sessionId: string, themaId: 
 
 /**
  * Die Dokumente, die mit der Session in ein anderes Thema gehen (Ticket 221): ohne Thema alle, die ihr gehören, sonst die
- * ihres Themas, die keine andere Session nutzt, auch keine im Papierkorb. Der Aufrufer macht den Papierkorb sichtbar.
+ * ihres Themas, die keine andere Session nutzt, auch keine im Papierkorb, und die in keinem weiteren Thema stehen
+ * (Ticket 759). Ein geteiltes Dokument bleibt in seinen Themen, die Session liest es weiter. Der Aufrufer macht den Papierkorb sichtbar.
  */
 export function mitSessionWandernd(tx: AppDb, s: { id: string; themaId: string | null }) {
   const genutzt = (bedingung: SQL) =>
@@ -185,6 +292,7 @@ export function mitSessionWandernd(tx: AppDb, s: { id: string; themaId: string |
               vonBesitzer({ art: "thema", themaId: s.themaId }),
               genutzt(eq(sessionDokument.sessionId, s.id)),
               not(genutzt(ne(sessionDokument.sessionId, s.id))),
+              not(inWeiteremThema(tx)),
             ),
       ),
     )
@@ -210,7 +318,7 @@ export async function laufendenUploadLoeschen(tx: AppDb, dokumentId: string): Pr
   return geloescht.length > 0;
 }
 
-/** Wohin ein Dokument unter "Nicht zugeordnet" oder in einem Ordner gehen kann (Tickets 81 und 98). */
+/** Wohin ein Dokument gehen kann (Tickets 81, 98 und 759). */
 export type Einordnung = { art: "thema"; themaId: string } | { art: "session"; sessionId: string };
 
 /** Warum ein Dokument nicht ans Ziel geht. Die Codes sind die von `Fehler`. */
@@ -231,30 +339,37 @@ export const EINORDNEN_STATUS: Record<EinordnungAbgelehnt, 400 | 404 | 409 | 422
 };
 
 /**
- * Gibt ein Dokument unter "Nicht zugeordnet" (Ticket 81) oder in einem Ordner (Ticket 98) einem Thema oder einer offenen
+ * Gibt ein Dokument einem Thema, das es neu hat (Ticket 759). Steht es schon in einem anderen, gehört es danach zu
+ * beiden. Gehört es einer Session ohne Thema, geht es ins Thema, und die Session liest es weiter.
+ */
+async function demThemaGeben(tx: AppDb, personId: string, dokumentId: string, themaId: string): Promise<"ok" | "nicht_gefunden"> {
+  const [d] = await tx.select({ themaId: dokument.themaId }).from(dokument).where(eq(dokument.id, dokumentId)).for("update");
+  if (!d || !(await besitzerVorhanden(tx, { art: "thema", themaId }))) return "nicht_gefunden";
+  if (d.themaId === null) await tx.update(dokument).set(besitzerSpalten({ art: "thema", themaId })).where(eq(dokument.id, dokumentId));
+  else if (d.themaId !== themaId) await tx.insert(dokumentThema).values({ personId, dokumentId, themaId }).onConflictDoNothing();
+  return "ok";
+}
+
+/**
+ * Gibt ein Dokument einem Thema (`demThemaGeben`) oder eines unter "Nicht zugeordnet" (Ticket 81) oder in einem Ordner (Ticket 98) einer offenen
  * Session, ohne es neu hochzuladen. Erst dann liest Turny es. Markierungen und Notizen bleiben bei ihm. In einer Session
  * mit Thema gehört es danach dem Thema, sonst der Session; im Ordner liegt es nicht mehr. Für eine Session gilt wie beim
  * Start: eingelesen und zusammen mit ihrem Material höchstens 200 Seiten (seitengrenze.ts). `nicht_gefunden`, wenn ein
  * solches Dokument oder das Ziel der Person fehlen.
  */
-export async function loseEinordnen(
+export async function einordnen(
   tx: AppDb,
   personId: string,
   dokumentId: string,
   ziel: Einordnung,
 ): Promise<"ok" | EinordnungAbgelehnt> {
+  if (ziel.art === "thema") return demThemaGeben(tx, personId, dokumentId, ziel.themaId);
   const [d] = await tx
     .select({ id: dokument.id, status: dokument.status, seitenzahl: dokument.seitenzahl })
     .from(dokument)
     .where(and(lose(), eq(dokument.id, dokumentId)))
     .for("update");
   if (!d) return "nicht_gefunden";
-
-  if (ziel.art === "thema") {
-    if (!(await besitzerVorhanden(tx, ziel))) return "nicht_gefunden";
-    await tx.update(dokument).set(besitzerSpalten(ziel)).where(eq(dokument.id, dokumentId));
-    return "ok";
-  }
 
   const stand = await inSessionAufnehmen(tx, personId, ziel.sessionId, d);
   if (stand.art === "abgelehnt") return stand.grund;
@@ -321,7 +436,7 @@ export async function sessionDokumentSetzen(
     .from(dokument)
     .where(eq(dokument.id, dokumentId));
   if (!d) return "nicht_gefunden";
-  if (d.themaId === null && d.sessionId === null) return loseEinordnen(tx, personId, dokumentId, { art: "session", sessionId });
+  if (d.themaId === null && d.sessionId === null) return einordnen(tx, personId, dokumentId, { art: "session", sessionId });
   const stand = await inSessionAufnehmen(tx, personId, sessionId, d);
   return stand.art === "ok" ? "ok" : stand.grund;
 }

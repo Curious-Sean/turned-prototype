@@ -572,6 +572,11 @@ async function testdatenAnlegen(verbindungen: Verbindungen): Promise<[string, st
         body: liegtNichtZugeordnet,
       });
       if (uploadLiegt.status !== 201) throw new Error(`Testdaten: Upload unter Nicht zugeordnet gab ${String(uploadLiegt.status)}`);
+      // Ticket 759: Das Dokument des Themas auch einem zweiten geben, füllt dokument_thema.
+      const zweitesThema = await app.request(`${ursprung}/api/themen`, { method: "POST", headers: { ...kopf, cookie }, body: JSON.stringify({ name: "Zweites Thema" }) });
+      const { id: zweitesThemaId } = z.object({ id: z.uuid() }).parse(await zweitesThema.json());
+      const geteilt = await app.request(`${ursprung}/api/dokumente/${dokumentId}`, { method: "PATCH", headers: { ...kopf, cookie }, body: JSON.stringify({ themaId: zweitesThemaId }) });
+      if (geteilt.status !== 200) throw new Error(`Testdaten: Dokument einem zweiten Thema geben gab ${String(geteilt.status)}`);
       const neuerOrdner = await app.request(`${ursprung}/api/ordner`, {
         method: "POST",
         headers: { ...kopf, cookie },

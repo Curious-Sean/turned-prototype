@@ -1,7 +1,8 @@
 import { createContext, Fragment, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { evidenzSchema, quellenartSchema, type Evidenz, type EvidenzHinzufuegen, type Fehlergrund, type Quellenart } from "../shared/schemas";
+import { z } from "zod";
+import { evidenzSchema, suchplanSchema, type Rueckfrage, type Suchplan, type Evidenz, type EvidenzHinzufuegen, type Fehlergrund } from "../shared/schemas";
 import type { Schluessel } from "../shared/woerterbuch";
-import { evidenzBerichten, evidenzSuchen, websucheVorschlagen, type Ergebnis } from "./api";
+import { evidenzBerichten, evidenzPlanen, evidenzSuchen, websucheVorschlagen, type Ergebnis } from "./api";
 import { EinstellungenOeffnenKontext, useEinstellungen } from "./Einstellungen";
 import { EVIDENZ_WEG, evidenzauftrag, evidenzauftragMerken, liegtOderLaeuft, useImHintergrund, type Evidenzort } from "./hintergrund";
 import { Icon } from "./Icon";
@@ -16,7 +17,7 @@ import { useT } from "./sprache";
 export interface EvidenzVorgabe {
   /** Steht im Feld, etwa der Text der Bitte im Chat. */
   frage?: string;
-  /** Ein Widerspruch im Material: Turny schreibt daraus die Frage und wählt Quellenarten vor. */
+  /** Ein Widerspruch im Material: Turny schreibt daraus die Frage. */
   widerspruch?: { paar: string; vorschlag: string; stellen: string[] };
 }
 
@@ -46,6 +47,11 @@ export const fundschluessel = (f: Fund) => (f.art === "quelle" ? f.url : "berich
 /** Dieselbe Erkennung wie im Prototyp: Das ganze Feld ist eine Adresse, mit oder ohne https. */
 const WEBSITE = /^\s*(https?:\/\/)?[\w-]+(\.[\w-]+)+(\/\S*)?\s*$/i;
 
+/** Ticket 772: Eine Suche endet mit Funden oder mit Rückfragen, auf die sie wartet. */
+const suchendeSchema = z.union([evidenzSchema, suchplanSchema]);
+type Suchende = Evidenz | Suchplan;
+export type Suchantworten = { frage: string; antwort: string }[];
+
 /** Der Text zu einem Fehler der Suche. */
 function fehlertext(ergebnis: Extract<Ergebnis<unknown>, { ok: false }>, t: ReturnType<typeof useT>): string {
   // Ticket 333: Mit Grund steht die Meldung des Suchdienstes darunter, nicht im ersten Satz.
@@ -61,14 +67,19 @@ function fehlertext(ergebnis: Extract<Ergebnis<unknown>, { ok: false }>, t: Retu
   );
 }
 
-export type Dokumentreiter = "geraet" | "web";
+export type Dokumentreiter = "geraet" | "bereits" | "web";
 
-/** Die beiden Reiter von "Dokument hinzufügen". */
-export function Dokumentreiterzeile(props: { reiter: Dokumentreiter; waehlen: (r: Dokumentreiter) => void }) {
+const REITER_ICON = { geraet: "upload", bereits: "folder_open", web: "travel_explore" } as const;
+
+/** Die Reiter von "Dokument hinzufügen". "Aus dem Web" nur mit Zugang, "Bereits in Turned" nur, wo es ihn gibt (Ticket 760). */
+export function Dokumentreiterzeile(props: { reiter: Dokumentreiter; waehlen: (r: Dokumentreiter) => void; bereits: boolean }) {
   const t = useT();
+  const web = useEvidenzZugang();
+  const alle = (["geraet", "bereits", "web"] as const).filter((r) => r === "geraet" || (r === "web" ? web : props.bereits));
+  if (alle.length === 1) return null;
   return (
     <div className="dokument-reiter" role="tablist">
-      {(["geraet", "web"] as const).map((r) => (
+      {alle.map((r) => (
         <button
           key={r}
           type="button"
@@ -78,7 +89,7 @@ export function Dokumentreiterzeile(props: { reiter: Dokumentreiter; waehlen: (r
             props.waehlen(r);
           }}
         >
-          <Icon name={r === "geraet" ? "upload" : "travel_explore"} groesse={16} />
+          <Icon name={REITER_ICON[r]} groesse={16} />
           {t(`evidenz.reiter.${r}`)}
         </button>
       ))}
@@ -97,9 +108,12 @@ export function useEvidenzSuche({ aktiv, ort, vorgabe }: { aktiv: boolean; ort: 
   const an = aktiv && zugang;
   const [reiter, setReiter] = useState<Dokumentreiter>(() => (vorgabe || liegtOderLaeuft(EVIDENZ_WEG) ? "web" : "geraet"));
   const [text, setText] = useState(() => (vorgabe ? (vorgabe.frage ?? "") : liegtOderLaeuft(EVIDENZ_WEG) ? (evidenzauftrag()?.auftrag ?? "") : ""));
-  const [quellen, setQuellen] = useState<Quellenart[]>([]);
+  const [quellen, setQuellen] = useState<string[]>([]);
   const [andere, setAndere] = useState("");
   const [evidenz, setEvidenz] = useState<Evidenz | null>(null);
+  const [rueckfragen, setRueckfragen] = useState<Suchplan["rueckfragen"]>([]);
+  /** Die Teilfragen der laufenden Suche. */
+  const [teilfragen, setTeilfragen] = useState<string[]>(() => evidenzauftrag()?.teilfragen ?? []);
   const [fehler, setFehler] = useState<{ text: string; grund?: Fehlergrund; stoerung: boolean } | null>(null);
   /** Turny schreibt die Frage zum Widerspruch noch. */
   const [schreibt, setSchreibt] = useState(vorgabe?.widerspruch !== undefined);
@@ -107,16 +121,17 @@ export function useEvidenzSuche({ aktiv, ort, vorgabe }: { aktiv: boolean; ort: 
   /** Je Fund, ob er gerade dazukommt oder schon da ist. Hier, damit der andere Reiter es nicht vergisst. */
   const [fundstand, setFundstand] = useState<Partial<Record<string, "laeuft" | "da">>>({});
 
-  function zeigen(e: Ergebnis<Evidenz>) {
+  function zeigen(e: Ergebnis<Suchende>) {
     if (e.ok) {
-      setEvidenz(e.wert);
+      if ("rueckfragen" in e.wert) setRueckfragen(e.wert.rueckfragen);
+      else setEvidenz(e.wert);
       return;
     }
     // Ticket 333: Kein Zugang, kein Modell und das Kostenlimit sind bekannte Zustände, kein Grund und kein "Melden".
     const stoerung = !["keine_websuche", "kein_schluessel", "kostenlimit_erreicht"].includes(e.code ?? "");
     setFehler({ text: fehlertext(e, t), ...(e.grund ? { grund: e.grund } : {}), stoerung });
   }
-  const { laeuft, starten, abbrechen } = useImHintergrund(an ? EVIDENZ_WEG : null, evidenzSchema, (e) => {
+  const { laeuft, starten, abbrechen } = useImHintergrund(an ? EVIDENZ_WEG : null, suchendeSchema, (e) => {
     // Das Ergebnis einer Suche, die ein früheres Fenster begann: Ihr Auftrag gehört ins Feld.
     getippt.current = true;
     setText(evidenzauftrag()?.auftrag ?? "");
@@ -133,10 +148,7 @@ export function useEvidenzSuche({ aktiv, ort, vorgabe }: { aktiv: boolean; ort: 
       if (!lage.aktiv) return;
       setSchreibt(false);
       if (getippt.current) return;
-      if (e.ok) {
-        setText(e.wert.frage);
-        setQuellen(e.wert.quellen);
-      } else setText(widerspruch.vorschlag);
+      setText(e.ok ? e.wert.frage : widerspruch.vorschlag);
     });
     return () => {
       lage.aktiv = false;
@@ -152,7 +164,7 @@ export function useEvidenzSuche({ aktiv, ort, vorgabe }: { aktiv: boolean; ort: 
     setBerichtFehler(null);
     setBerichtLaeuft(true);
     const quellen = evidenz.quellen.map(({ titel, url, auszug, umfang }) => ({ titel, url, auszug, ...(umfang === "ki" ? { ki: true } : {}) }));
-    const e = await evidenzBerichten({ auftrag, quellen, ...(sessionId === undefined ? {} : { sessionId }) });
+    const e = await evidenzBerichten({ auftrag, teilfragen: evidenz.teilfragen.map(({ frage, begriffe }) => ({ frage, begriffe })), quellen, ...(sessionId === undefined ? {} : { sessionId }) });
     setBerichtLaeuft(false);
     if (e.ok) setEvidenz((alt) => alt && { ...alt, bericht: e.wert });
     else setBerichtFehler(fehlertext(e, t));
@@ -171,23 +183,55 @@ export function useEvidenzSuche({ aktiv, ort, vorgabe }: { aktiv: boolean; ort: 
       setFehler({ text: t("evidenz.leer"), stoerung: false });
       return;
     }
+    await suchenMit({ auftrag, ort, quellen, andere: andere.trim(), teilfragen: [] });
+  }
+
+  /**
+   * Ticket 772: Zuerst der Plan, dann die Suche. Hat der Plan Rückfragen, endet der Lauf mit ihnen, und `antworten` startet
+   * ihn neu. Scheitert der Plan, sucht Turny ohne ihn. Eine Website braucht keinen.
+   */
+  async function suchenMit(auftrag: NonNullable<ReturnType<typeof evidenzauftrag>>, antworten?: Suchantworten) {
+    setFehler(null);
     setEvidenz(null);
+    setRueckfragen([]);
+    setTeilfragen([]);
     setBerichtFehler(null);
     setFundstand({});
-    evidenzauftragMerken({ auftrag, ort });
+    evidenzauftragMerken(auftrag);
+    const anfrage = { auftrag: auftrag.auftrag, quellen: auftrag.quellen, andere: auftrag.andere, ...(auftrag.ort.sessionId === undefined ? {} : { sessionId: auftrag.ort.sessionId }) };
     const e = await starten(
-      (signal) => evidenzSuchen({ auftrag, quellen, andere: andere.trim(), ...(sessionId === undefined ? {} : { sessionId }) }, signal),
-      { fertig: "hintergrund.evidenz_da", fehler: "hintergrund.evidenz_fehler", aufheben: true },
+      async (signal): Promise<Ergebnis<Suchende>> => {
+        let geplant: string[] = [];
+        if (!WEBSITE.test(auftrag.auftrag)) {
+          const plan = await evidenzPlanen({ ...anfrage, themaId: auftrag.ort.themaId, ...(antworten ? { antworten } : {}) }, signal);
+          if (plan.ok && plan.wert.rueckfragen.length > 0) return plan;
+          if (plan.ok && !signal.aborted) {
+            geplant = plan.wert.teilfragen;
+            evidenzauftragMerken({ ...auftrag, teilfragen: geplant });
+            setTeilfragen(geplant);
+          }
+        }
+        return evidenzSuchen({ ...anfrage, teilfragen: geplant, antworten: antworten ?? [] }, signal);
+      },
+      { fertig: (wert) => ("rueckfragen" in wert ? "hintergrund.evidenz_rueckfragen" : "hintergrund.evidenz_da"), fehler: "hintergrund.evidenz_fehler", aufheben: true },
     );
     if (e) zeigen(e);
   }
 
+  /** Leere Antworten heissen "Überspringen". */
+  function antworten(liste: Suchantworten) {
+    void suchenMit(evidenzauftrag() ?? { auftrag: text.trim(), ort, quellen, andere: andere.trim(), teilfragen: [] }, liste);
+  }
+
   return {
-    /** Der offene Reiter, ohne Zugang immer "geraet". */
-    reiter: zugang ? reiter : ("geraet" as const),
+    /** Der offene Reiter, ohne Zugang nie "web". */
+    reiter: zugang || reiter !== "web" ? reiter : ("geraet" as const),
     setReiter,
     zugang,
     laeuft,
+    rueckfragen,
+    antworten,
+    teilfragen,
     /** Während der Suche steht ihr Auftrag im Feld, auch in einem Fenster mit anderer Vorgabe. */
     text: laeuft ? (evidenzauftrag()?.auftrag ?? text) : text,
     tippen: (neu: string) => {
@@ -195,7 +239,7 @@ export function useEvidenzSuche({ aktiv, ort, vorgabe }: { aktiv: boolean; ort: 
       setText(neu);
     },
     quellen,
-    quellenWaehlen: (neu: Quellenart[]) => {
+    quellenWaehlen: (neu: string[]) => {
       getippt.current = true;
       setQuellen(neu);
     },
@@ -224,12 +268,10 @@ export type EvidenzSuche = ReturnType<typeof useEvidenzSuche>;
 export function AusDemWeb(props: { suche: EvidenzSuche; hinzufuegen: (fund: Fund) => Promise<string | null>; drin?: readonly Fund[] }) {
   const t = useT();
   const { suche } = props;
-  const { leitlinienWebsites } = useEinstellungen();
+  const { haeufigeQuellen } = useEinstellungen();
   const einstellungenOeffnen = useContext(EinstellungenOeffnenKontext);
   const { laeuft, evidenz, widerspruch, quellen } = suche;
   const website = WEBSITE.test(suche.text);
-  /** Ticket 305: "Leitlinien & Behörden" gewählt, aber keine Website eingetragen. */
-  const ohneLeitlinien = quellen.includes("leitlinien") && leitlinienWebsites.length === 0;
 
   return (
     <>
@@ -284,11 +326,19 @@ export function AusDemWeb(props: { suche: EvidenzSuche; hinzufuegen: (fund: Fund
           <span className="klein leise">{t("evidenz.fenster_schliessen")}</span>
         </>
       )}
-      {!laeuft && !evidenz && (
+      {laeuft && suche.teilfragen.length > 0 && (
+        <ul className="evidenz-teilfragen" aria-label={t("evidenz.teilfragen")}>
+          {suche.teilfragen.map((f) => (
+            <li key={f}>{f}</li>
+          ))}
+        </ul>
+      )}
+      {!laeuft && suche.rueckfragen.length > 0 && <Suchrueckfragen einleitung={t("evidenz.rueckfragen")} fragen={suche.rueckfragen} antworten={suche.antworten} />}
+      {!laeuft && !evidenz && suche.rueckfragen.length === 0 && (
         <>
           <span className="klein leise">{t(website ? "evidenz.website_erkannt" : "evidenz.hilfe")}</span>
           <div className="evidenz-arten" role="group" aria-label={t("evidenz.quellen")}>
-            {quellenartSchema.options.map((q) => {
+            {haeufigeQuellen.map((q) => {
               const an = quellen.includes(q);
               return (
                 <button
@@ -300,7 +350,7 @@ export function AusDemWeb(props: { suche: EvidenzSuche; hinzufuegen: (fund: Fund
                     suche.quellenWaehlen(an ? quellen.filter((x) => x !== q) : [...quellen, q]);
                   }}
                 >
-                  {t(`evidenz.quelle.${q}`)}
+                  {q}
                 </button>
               );
             })}
@@ -315,23 +365,17 @@ export function AusDemWeb(props: { suche: EvidenzSuche; hinzufuegen: (fund: Fund
               }}
             />
           </div>
-          {ohneLeitlinien && (
-            <span className="klein leise">
-              {t("evidenz.leitlinien_ohne")}
-              {einstellungenOeffnen && (
-                <>
-                  {" "}
-                  <button
-                    type="button"
-                    className="link"
-                    onClick={() => {
-                      einstellungenOeffnen({ bereich: "lernen", anker: "einstellungen-evidenz" });
-                    }}
-                  >
-                    {t("evidenz.leitlinien_eintragen")}
-                  </button>
-                </>
-              )}
+          {haeufigeQuellen.length === 0 && einstellungenOeffnen && (
+            <span className="klein">
+              <button
+                type="button"
+                className="link"
+                onClick={() => {
+                  einstellungenOeffnen({ bereich: "lernen", anker: "einstellungen-evidenz" });
+                }}
+              >
+                {t("evidenz.quellen_eintragen")}
+              </button>
             </span>
           )}
         </>
@@ -354,6 +398,57 @@ export function AusDemWeb(props: { suche: EvidenzSuche; hinzufuegen: (fund: Fund
         </>
       )}
     </>
+  );
+}
+
+/** Ticket 772: Turnys Rückfragen vor der Suche, die empfohlene Antwort ist vorgewählt. Auch auf der Übersicht (Ticket 786). */
+export function Suchrueckfragen({ einleitung, fragen, antworten }: { einleitung: string; fragen: Rueckfrage[]; antworten: (liste: Suchantworten) => void }) {
+  const t = useT();
+  const [wahl, setWahl] = useState(() => fragen.map((f) => f.antworten[0] ?? ""));
+  return (
+    <div className="evidenz-rueckfragen">
+      <span className="klein leise">{einleitung}</span>
+      {fragen.map((f, i) => (
+        <div key={f.frage} role="group" aria-label={f.frage}>
+          <span>{f.frage}</span>
+          <div className="evidenz-arten">
+            {f.antworten.map((a, j) => (
+              <button
+                key={a}
+                type="button"
+                className="evidenz-art"
+                aria-pressed={wahl[i] === a}
+                onClick={() => {
+                  setWahl(wahl.map((alt, k) => (k === i ? a : alt)));
+                }}
+              >
+                {j === 0 ? t("evidenz.rueckfrage.empfohlen", { antwort: a }) : a}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+      <div className="evidenz-rueckfragen-knoepfe">
+        <button
+          type="button"
+          className="haupt"
+          onClick={() => {
+            antworten(fragen.map((f, i) => ({ frage: f.frage, antwort: wahl[i] ?? "" })));
+          }}
+        >
+          {t("evidenz.rueckfragen.suchen")}
+        </button>
+        <button
+          type="button"
+          className="link"
+          onClick={() => {
+            antworten([]);
+          }}
+        >
+          {t("evidenz.rueckfragen.ueberspringen")}
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -446,6 +541,17 @@ function Fundliste(props: {
 
   return (
     <>
+      {props.evidenz.teilfragen.length > 0 && (
+        <ul className="evidenz-teilfragen" aria-label={t("evidenz.teilfragen")}>
+          {props.evidenz.teilfragen.map((f) => (
+            <li key={f.frage} className={f.belegt ? "belegt" : "offen"}>
+              <Icon name={f.belegt ? "check_circle" : "help"} groesse={17} />
+              <span>{f.frage}</span>
+              <span className="klein leise">{t(f.belegt ? "evidenz.teilfrage.belegt" : "evidenz.teilfrage.offen")}</span>
+            </li>
+          ))}
+        </ul>
+      )}
       {fehler && <Fehlermeldung als="span" klasse="klein" text={fehler} meldbar={false} />}
       {zeilen.length > 0 ? (
         <ul className="evidenz-liste" aria-label={t("evidenz.gefunden")}>

@@ -195,7 +195,7 @@ async function neueSessionOeffnen(page: Page) {
 /** Lädt in "Neue Session" bei Thema "Keine" eine Textdatei hoch und gibt das Dokument zurück. */
 async function imDialogHochladen(page: Page) {
   const dialog = await neueSessionOeffnen(page);
-  await dialog.getByRole("button", { name: de["neue_session.hochladen"] }).click();
+  await dialog.getByRole("button", { name: de["upload.titel"] }).click();
   const upload = page.getByRole("dialog", { name: de["upload.titel"] });
   await upload.getByLabel(de["upload.datei_waehlen"]).setInputFiles({
     name: "notizen.txt",

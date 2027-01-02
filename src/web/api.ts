@@ -39,6 +39,9 @@ import {
   evidenzDokumentSchema,
   evidenzSchema,
   rechercheberichtSchema,
+  suchplanSchema,
+  type Suchplan,
+  type SuchplanAnfrage,
   type EvidenzBerichtAnfrage,
   type Recherchebericht,
   evidenzStandSchema,
@@ -82,7 +85,9 @@ import {
   type DokumentHochgeladen,
   belegAusschnittSchema,
   dokumentInhaltSchema,
+  dokumentMitOrtSchema,
   dokumentSchema,
+  type DokumentMitOrt,
   type BelegAusschnitt,
   type DokumentInhalt,
   handyfotoSchema,
@@ -99,6 +104,7 @@ import {
   abschlussSchema,
   lernsucheSchema,
   type Lernsuche,
+  type Suchantwort,
   themenkarteSchema,
   type Themenkarte,
   weitermachenSchema,
@@ -393,6 +399,11 @@ function senden(
  * ohne ab: Sie kommt an, solange die App offen bleibt, und beim Schliessen der Seite nur vielleicht.
  */
 const KEEPALIVE_BYTES = 60_000;
+
+/** Ticket 761: öffnet einen QR-Code für das WLAN, bis Cloudflare bereit ist. */
+export async function wlankanalOeffnen(sessionId: string): Promise<Ergebnis<Handykanal>> {
+  return lesen(await senden(`/api/sessions/${encodeURIComponent(sessionId)}/handykanal/wlan`, {}), handykanalSchema);
+}
 
 /** Ticket 505: öffnet einen QR-Code für Fotos vom Handy. */
 export async function handykanalOeffnen(sessionId: string, signal: AbortSignal): Promise<Ergebnis<Handykanal>> {
@@ -793,6 +804,11 @@ export async function evidenzSuchen(anfrage: EvidenzAnfrage, signal: AbortSignal
   return lesen(await senden("/api/evidenz/suche", anfrage, "POST", signal), evidenzSchema);
 }
 
+/** Ticket 772: Teilfragen und Rückfragen vor der Suche. */
+export async function evidenzPlanen(anfrage: SuchplanAnfrage, signal: AbortSignal): Promise<Ergebnis<Suchplan>> {
+  return lesen(await senden("/api/evidenz/plan", anfrage, "POST", signal), suchplanSchema);
+}
+
 /** Ticket 726: Turny schreibt einen Bericht aus den Quellen einer Suche. Speichert nichts. */
 export async function evidenzBerichten(anfrage: EvidenzBerichtAnfrage): Promise<Ergebnis<Recherchebericht>> {
   return lesen(await senden("/api/evidenz/bericht", anfrage, "POST"), rechercheberichtSchema);
@@ -809,7 +825,7 @@ export async function fundHinzufuegen(themaId: string | null, fund: EvidenzHinzu
   return neu ? { ok: true, wert: { ...neu, ohneZeitmarken: false } } : { ok: false, status: 404, code: null };
 }
 
-/** Ticket 303: die Frage für das Feld der Suche und vorgewählte Quellenarten zu einem Widerspruch im Material. */
+/** Ticket 303: die Frage für das Feld der Suche zu einem Widerspruch im Material. */
 export async function websucheVorschlagen(stellen: string[], vorschlag: string, sessionId: string | undefined): Promise<Ergebnis<WebsucheVorschlag>> {
   return lesen(await senden("/api/websuche/vorschlag", { stellen, vorschlag, sessionId }), websucheVorschlagSchema);
 }
@@ -896,6 +912,11 @@ export async function ordnerAnlegen(name: string, oberordnerId: string | null = 
 /** Benennt einen Ordner um, verschiebt ihn oder beides (Ticket 98). `oberordnerId` null: auf die oberste Ebene. */
 export async function ordnerAendern(id: string, aenderung: OrdnerAendern): Promise<Ergebnis<Ordner>> {
   return lesen(await senden(`/api/ordner/${encodeURIComponent(id)}`, aenderung, "PATCH"), ordnerSchema);
+}
+
+/** Ticket 760: alle eingelesenen Dokumente der Person mit Thema, Session oder Ordner. */
+export async function eingeleseneDokumenteLaden(): Promise<Ergebnis<DokumentMitOrt[]>> {
+  return lesen(await holen("/api/dokumente/eingelesen"), dokumentMitOrtSchema.array());
 }
 
 /** Ticket 98: die Dokumente, die direkt in einem Ordner liegen. */
@@ -1045,9 +1066,9 @@ function entfernen(pfad: string): Promise<Response> {
   return abrufen(pfad, { method: "DELETE", credentials: "same-origin" });
 }
 
-/** Ticket 99: "Löschen" an einer Notiz, Skizze, einem Diagramm oder Todo legt den Eintrag in den Papierkorb. */
-export async function inPapierkorbLegen(art: "notiz" | "skizze" | "diagramm" | "todo" | "tagebuch", id: string): Promise<Ergebnis<null>> {
-  const pfad = { notiz: "notizen", skizze: "skizzen", diagramm: "diagramme", todo: "todos", tagebuch: "tagebuch" }[art];
+/** Ticket 99: "Löschen" an einer Notiz, Skizze, Mitschrift, einem Diagramm oder Todo legt den Eintrag in den Papierkorb. */
+export async function inPapierkorbLegen(art: "notiz" | "skizze" | "diagramm" | "todo" | "tagebuch" | "mitschrift", id: string): Promise<Ergebnis<null>> {
+  const pfad = { notiz: "notizen", skizze: "skizzen", diagramm: "diagramme", todo: "todos", tagebuch: "tagebuch", mitschrift: "mitschriften" }[art];
   return ohneInhalt(await entfernen(`/api/${pfad}/${encodeURIComponent(id)}`));
 }
 
@@ -1071,9 +1092,9 @@ export async function sessionUmfangLaden(id: string): Promise<Ergebnis<SessionUm
   return lesen(await holen(`/api/sessions/${encodeURIComponent(id)}/umfang`), sessionUmfangSchema);
 }
 
-/** Ticket 221: was mit der Session in ein anderes Thema geht, für die Meldung davor. */
-export async function sessionUmzugLaden(id: string, nachOben = false): Promise<Ergebnis<SessionUmzug>> {
-  return lesen(await holen(`/api/sessions/${encodeURIComponent(id)}/umzug${nachOben ? "?nach=oben" : ""}`), sessionUmzugSchema);
+/** Ticket 221: was mit der Session in ein anderes Thema oder auf die oberste Ebene geht, für die Meldung davor. */
+export async function sessionUmzugLaden(id: string): Promise<Ergebnis<SessionUmzug>> {
+  return lesen(await holen(`/api/sessions/${encodeURIComponent(id)}/umzug`), sessionUmzugSchema);
 }
 
 /** Ticket 198: legt die Session mit dem Gewählten in den Papierkorb. */
@@ -1109,11 +1130,13 @@ export async function dokumenteLaden(themaId: string | null): Promise<Ergebnis<D
   return lesen(await holen(dokumentePfad(themaId)), dokumentSchema.array());
 }
 
-/** Legt ein Dokument unter "Nicht zugeordnet" oder in einem Ordner in den Papierkorb (Tickets 81 und 189). */
-export async function dokumentLoeschen(id: string): Promise<Ergebnis<null>> {
-  return ohneInhalt(
-    await abrufen(`/api/dokumente/${encodeURIComponent(id)}`, { method: "DELETE", credentials: "same-origin" }),
-  );
+/**
+ * Legt ein Dokument in den Papierkorb (Tickets 81 und 189). Mit `themaId` verlässt es nur dieses Thema, wenn es noch in
+ * einem anderen steht (Ticket 759).
+ */
+export async function dokumentLoeschen(id: string, themaId?: string): Promise<Ergebnis<null>> {
+  const pfad = `/api/dokumente/${encodeURIComponent(id)}`;
+  return ohneInhalt(await abrufen(`${pfad}${themaId ? `?themaId=${encodeURIComponent(themaId)}` : ""}`, { method: "DELETE", credentials: "same-origin" }));
 }
 
 /** Ticket 189: bricht einen Upload ab, der noch eingelesen wird, und löscht das Dokument sofort endgültig. */
@@ -1435,6 +1458,12 @@ let verlassen: Promise<void> = Promise.resolve();
 export async function lernsucheLaden(anfrage: string, themaId?: string): Promise<Ergebnis<Lernsuche>> {
   await verlassen;
   return lesen(await holen(`/api/lernsuche?${new URLSearchParams({ q: anfrage, ...(themaId === undefined ? {} : { thema: themaId }) }).toString()}`), lernsucheSchema);
+}
+
+/** Ticket 786: dieselbe Suche, das Sprachmodell wählt oder fragt zurück. Leere `antworten`: "Überspringen". */
+export async function lernsucheMitTurny(eingabe: string, themaId?: string, antworten?: Suchantwort[]): Promise<Ergebnis<Lernsuche>> {
+  await verlassen;
+  return lesen(await senden("/api/lernsuche", { eingabe, ...(themaId === undefined ? {} : { themaId }), ...(antworten ? { antworten } : {}) }, "POST"), lernsucheSchema);
 }
 
 /** Ticket 241: die Themenkarten der Übersicht mit den Ständen der Lernziele je Thema. */

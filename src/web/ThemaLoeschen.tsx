@@ -37,6 +37,7 @@ function useRueckfrage(id: string) {
   const [umfang, setUmfang] = useState<ThemaUmfang | null>(null);
   const [wahl, setWahl] = useState<ThemaLoeschenWahl>({ sessions: false, dokumente: false, notizen: false });
   const zurWahl = WAEHLBAR.filter((art) => (umfang?.[art] ?? 0) > 0);
+  const geteilte = umfang?.geteilteDokumente ?? 0;
   return {
     werte: {
       lernziele: String(umfang?.lernziele ?? "…"),
@@ -49,22 +50,27 @@ function useRueckfrage(id: string) {
       });
     },
     loeschen: () => themaLoeschen(id, wahl),
-    auswahl: zurWahl.length > 0 && (
-      <fieldset className="loeschen-wahl klein">
-        <legend>{t("thema.loeschen_mit")}</legend>
-        {zurWahl.map((art) => (
-          <label key={art}>
-            <input
-              type="checkbox"
-              checked={wahl[art]}
-              onChange={(e) => {
-                setWahl((w) => ({ ...w, [art]: e.target.checked }));
-              }}
-            />
-            {t(`thema.loeschen_${art}`, { n: String(umfang?.[art] ?? 0) })}
-          </label>
-        ))}
-      </fieldset>
+    auswahl: (
+      <>
+        {geteilte > 0 && <p className="klein">{t("thema.loeschen_geteilt", { n: String(geteilte) })}</p>}
+        {zurWahl.length > 0 && (
+          <fieldset className="loeschen-wahl klein">
+            <legend>{t("thema.loeschen_mit")}</legend>
+            {zurWahl.map((art) => (
+              <label key={art}>
+                <input
+                  type="checkbox"
+                  checked={wahl[art]}
+                  onChange={(e) => {
+                    setWahl((w) => ({ ...w, [art]: e.target.checked }));
+                  }}
+                />
+                {t(`thema.loeschen_${art}`, { n: String(umfang?.[art] ?? 0) })}
+              </label>
+            ))}
+          </fieldset>
+        )}
+      </>
     ),
   };
 }

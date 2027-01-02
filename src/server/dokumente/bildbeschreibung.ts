@@ -1,4 +1,5 @@
 import { dateiseite, originalseite, type Seitenlage } from "../../shared/seitenbereich";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { alsPerson, type Datenbank } from "../db/client";
 import { bildbeschreibung } from "../db/schema";
@@ -60,6 +61,12 @@ Halte dich an das, was sichtbar ist. Was du nicht lesen kannst, nennst du unlese
 
 Schreib in der Sprache der Seite, höchstens 250 Wörter, als Fliesstext ohne Überschrift.`;
 
+/**
+ * So viele Bildseiten liest das Modell gleichzeitig, entschieden am 02.01.2027 vom Gründer (Ticket 798). Messungen mit 4, 8
+ * und 12 über Claude Code schwankten stärker, als sie sich unterschieden.
+ */
+const GLEICHZEITIG = 8;
+
 /** Was der Worker zum Beschreiben eines eingelesenen PDFs braucht. */
 export interface Beschreibauftrag {
   personId: string;
@@ -67,7 +74,7 @@ export interface Beschreibauftrag {
   /** Die PDF-Datei. */
   daten: Uint8Array;
   /** Alle eingelesenen Seiten. Das Modell sieht nur die gemeldeten (`meldegruende`, Ticket 342). */
-  seiten: EingeleseneSeite[];
+  seiten: Pick<EingeleseneSeite, "nr" | "text" | "meldegruende">[];
   /**
    * Welche Seiten des Originals die Datei enthält (Tickets 66 und 629). `seiten` zählen wie das Original, die Datei ab 1.
    * Ohne Angabe das ganze PDF.
@@ -83,8 +90,9 @@ export interface Beschreibauftrag {
  * Ticket 693: Hat die Person "Mistral liest Bildseiten" eingeschaltet, liest zuerst Mistral alle diese Seiten in einem
  * Aufruf, ihr Markdown mit den Annotationen der Bilder steht als Abschrift. Fällt Mistral aus oder liefert zu einer Seite
  * keinen Text, liest sie das günstige Modell.
+ * Seiten, die schon eine Zeile haben, liest sie nicht nochmals: So setzt ein Auftrag nach einem Neustart fort.
  * Scheitert eine Seite, bleibt sie ohne Zeile, die übrigen laufen weiter. Ist das Kostenlimit der Person erreicht, ist kein
- * Schlüssel eingerichtet oder liest das Modell keine Bilder (Ticket 264), hört sie auf. Wirft nie: Der Seitentext ist schon
+ * Schlüssel eingerichtet oder liest das Modell keine Bilder (Ticket 264), hört sie auf, bis zu `GLEICHZEITIG` begonnene Aufrufe enden noch. Wirft nie: Der Seitentext ist schon
  * gespeichert und bleibt nutzbar.
  */
 export async function bilderBeschreiben(
@@ -94,6 +102,11 @@ export async function bilderBeschreiben(
   /** Die Seite der Datei zu einer Seite im Original. `seiten` hat eine Zeile je Seite der Datei. */
   const inDateiZu = (nr: number) => dateiseite({ ...lage, seitenzahl: seiten.length }, nr) ?? 0;
   const markiert = new Map(seiten.filter((s) => s.meldegruende.length > 0).map((s) => [s.nr, s]));
+  if (markiert.size === 0) return;
+  const gelesen = await alsPerson(db, personId, (tx) =>
+    tx.select({ nr: bildbeschreibung.nr }).from(bildbeschreibung).where(eq(bildbeschreibung.dokumentId, dokumentId)),
+  );
+  for (const { nr } of gelesen) markiert.delete(nr);
   if (markiert.size === 0) return;
   const speichern = (nr: number, gelesen: { art: Bildart; text: string | null }) =>
     alsPerson(db, personId, (tx) => tx.insert(bildbeschreibung).values({ personId, dokumentId, nr, ...gelesen }));
@@ -112,8 +125,10 @@ export async function bilderBeschreiben(
   }
   if (offen.size === 0) return;
 
-  try {
-    for await (const { nr: inDatei, png } of seitenAlsBilder(daten, [...offen].map(inDateiZu))) {
+  // Alle Leser holen ihre Seiten aus demselben Strom. Hört einer auf, endet der Strom auch für die anderen.
+  const bilder = seitenAlsBilder(daten, [...offen].map(inDateiZu));
+  const leser = async () => {
+    for await (const { nr: inDatei, png } of bilder) {
       const nr = originalseite(lage, inDatei);
       try {
         const gelesen = await bildseiteLesen(gateway, personId, markiert.get(nr)?.text ?? "", png);
@@ -126,8 +141,9 @@ export async function bilderBeschreiben(
         console.error(`Bildbeschreibung für Seite ${String(nr)} von Dokument ${dokumentId} gescheitert:`, fehler);
       }
     }
-  } catch (fehler) {
-    console.error(`Seiten von Dokument ${dokumentId} nicht gerendert:`, fehler);
+  };
+  for (const ergebnis of await Promise.allSettled(Array.from({ length: GLEICHZEITIG }, leser))) {
+    if (ergebnis.status === "rejected") console.error(`Seiten von Dokument ${dokumentId} nicht gerendert:`, ergebnis.reason);
   }
 }
 
@@ -156,6 +172,7 @@ function auftrag(personId: string, seitentext: string, png: Uint8Array, regeln: 
   return {
     personId,
     zweck: "bildbeschreibung",
+    denktiefe: "tiefste",
     regeln,
     rahmen: "",
     verlauf: [{ rolle: "person", text, bild: { png } }],

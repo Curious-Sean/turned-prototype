@@ -14,7 +14,7 @@ import { lernzieleImLaufendenSchritt, sitzungText, type Lernziel } from "./sitzu
 import { skizzenPngs } from "./skizzen";
 import { REGELN_FUER_ALLE } from "./turny";
 import { versucheIn } from "./versuch";
-import type { Arbeitsschritt, FrageArt, Fundstellenpruefung, Neben, PlanSchritt, VerlaufRolle, Zitat } from "../shared/schemas";
+import type { Arbeitsschritt, Bildangaben, FrageArt, Fundstellenpruefung, Neben, PlanSchritt, VerlaufRolle, Zitat } from "../shared/schemas";
 import { mitZitaten } from "../shared/zitat";
 
 // Ticket 739: Jeder Weg, auf dem Turny im Gespräch einer Session antwortet, bereitet seinen Turn hier vor. `turnBeginnen`
@@ -34,7 +34,7 @@ export interface Eintrag {
   fundstellen: Fundstellenpruefung[];
   /** Ticket 77: was Turny tat, während er die Nachricht schrieb. Nur für die Person, nie für das Modell. */
   arbeitsschritte: Arbeitsschritt[];
-  /** Ticket 24: die Skizze der Person mit ihrem PNG. null: keine. */
+  /** Ticket 24: die Skizze der Person mit ihrem PNG, bei Turny das Bild einer Bildfrage (Ticket 769). null: keine. */
   skizze: { id: string; png: Uint8Array } | null;
   /** Ticket 278: die weiteren eingefügten Bilder der Nachricht, in ihrer Reihenfolge. */
   weitere: { id: string; png: Uint8Array }[];
@@ -42,6 +42,8 @@ export interface Eintrag {
   zitate: Zitat[];
   /** Ticket 554: Die Nachricht gehört zum Nebenkontext. */
   neben: Neben | null;
+  /** Ticket 769: was Turnys Bild zeigt. Die Oberfläche bekommt es erst nach der Antwort der Person. */
+  bildangaben: Bildangaben | null;
 }
 
 export async function eintraegeLesen(tx: AppDb, sessionId: string): Promise<Eintrag[]> {
@@ -59,6 +61,7 @@ export async function eintraegeLesen(tx: AppDb, sessionId: string): Promise<Eint
       arbeitsschritte: nachricht.arbeitsschritte,
       zitate: nachricht.zitate,
       neben: nachricht.neben,
+      bildangaben: nachricht.bildangaben,
       skizzeId: skizze.id,
       skizzePng: skizze.vorschau,
       abweichung: lernhandlung.abweichung,
@@ -89,9 +92,12 @@ export async function eintraegeLesen(tx: AppDb, sessionId: string): Promise<Eint
 /**
  * Der Verlauf für das Modell. Eine Skizze steht als Bild in der Nachricht der Person, mit der sie kam (Ticket 24).
  * Ticket 263: Ihre Zitate stehen vor ihrem Text, jedes mit seiner Quelle.
+ * Ticket 769: Das Bild einer Bildfrage steht als eigener Eintrag hinter Turnys Nachricht, denn Bilder nimmt ein Modell nur
+ * in der Rolle der Person an.
  */
 function alsVerlauf(eintraege: Eintrag[]): Gespraechseintrag[] {
-  return eintraege.map(({ id, nr, rolle, text: roh, skizze: s, weitere, zitate }) => {
+  return eintraege.flatMap(({ id, nr, rolle, text: roh, skizze: s, weitere, zitate, bildangaben }) => {
+    if (bildangaben) return [{ id, nr, eintrag: { rolle, text: roh } }, ...(s ? [{ id, nr, eintrag: bildEintrag(s.png, bildangaben.zeigt) }] : [])];
     const text = mitZitaten(roh, zitate);
     const bilder = [...(s ? [s] : []), ...weitere].map(({ png }) => ({ png }));
     return { id, nr, eintrag: { rolle, text, ...bilderImEintrag(bilder) } };
@@ -109,6 +115,15 @@ function hauptkontext(eintraege: Eintrag[]): Eintrag[] {
     const start = /<(?:fragedaten|frage)>/.exec(e.text)?.index;
     return start === undefined ? [] : [{ ...e, text: e.text.slice(start) }];
   });
+}
+
+/** Ticket 769: das Bild einer Bildfrage für Turny, mit dem, was es zeigt. */
+export function bildEintrag(png: Uint8Array, zeigt: string): VerlaufsEintrag {
+  return {
+    rolle: "person",
+    text: `<bild_zur_frage>Der Code zeigt der Person dieses Bild zu deiner Frage, es ist nicht von ihr. Es zeigt: ${zeigt} Das liest sie erst, nachdem sie geantwortet hat.</bild_zur_frage>`,
+    bild: { png },
+  };
 }
 
 /** Die Bilder einer Nachricht der Person, wie das Gateway sie erwartet: das erste als `bild`, die übrigen dahinter. */

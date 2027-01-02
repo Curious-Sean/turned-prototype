@@ -35,8 +35,8 @@ export function webAbrufen(adresse: string, o: AbrufOptionen = {}): Promise<Abru
   );
 }
 
-/** Eine frei zugängliche Seite: ein PDF, wie es im Web liegt, oder der Text einer Webseite. */
-export type Seiteninhalt = { art: "pdf"; daten: Uint8Array; seiten: number } | { art: "text"; text: string };
+/** Eine frei zugängliche Seite: ein PDF, wie es im Web liegt, oder der Text einer Webseite. "abstract": nur die Zusammenfassung eines Artikels. */
+export type Seiteninhalt = { art: "pdf"; daten: Uint8Array; seiten: number } | { art: "text" | "abstract"; text: string };
 
 /**
  * Der ganze Inhalt hinter einer Adresse. "gesperrt": Es gibt die Seite, ihr Text ist nicht frei zugänglich oder nicht
@@ -61,8 +61,11 @@ export async function seiteLesen(
 /** "fenster": Turned kann die Seite so nicht lesen, ein Browser vielleicht schon. */
 async function ohneFenster(adresse: string, abrufen: Webabruf): Promise<Seiteninhalt | "gesperrt" | "weg" | "fenster"> {
   const pmc = pmcNummer(adresse);
+  const pubmed = /^https?:\/\/pubmed\.ncbi\.nlm\.nih\.gov\/(\d+)\/?(?:[?#]|$)/i.exec(adresse)?.[1];
   try {
-    const { daten, typ } = await abrufen(pmc === null ? adresse : PMC_DIENST + pmc);
+    if (pubmed !== undefined || pmc !== null) await ncbiPlatz();
+    const { daten, typ } = await abrufen(pubmed !== undefined ? PUBMED_DIENST + pubmed : pmc === null ? adresse : PMC_DIENST + pmc);
+    if (pubmed !== undefined) return pubmedAbstract(daten.toString("utf8"));
     if (pmc !== null) return pmcText(daten.toString("utf8"));
     if (daten.subarray(0, 5).toString("latin1") === "%PDF-") return await pdfInhalt(new Uint8Array(daten));
     if (/^text\/plain/i.test(typ)) return alsText(dekodieren(daten, typ));
@@ -85,7 +88,7 @@ async function pdfInhalt(daten: Uint8Array): Promise<Seiteninhalt | "gesperrt"> 
 
 /** Der Text eines Inhalts für das Modell. */
 export async function inhaltAlsText(inhalt: Seiteninhalt): Promise<string> {
-  if (inhalt.art === "text") return inhalt.text;
+  if (inhalt.art !== "pdf") return inhalt.text;
   const { seiten } = await einlesen("seite.pdf", inhalt.daten, PDF, undefined, GANZ);
   return seiten.map((s) => `[S. ${String(s.nr)}]\n${s.text}`).join("\n\n");
 }
@@ -108,6 +111,32 @@ function pmcText(xml: string): Seiteninhalt | "gesperrt" {
   // Als HTML gelesen, damit ein einziger Leser genügt. `<body>` und `<title>` haben dort eine eigene Bedeutung.
   const html = (teil("article-title") + teil("abstract") + text).replace(/<(\/?)(?:body|title|article-title)(?=[ >])/g, "<$1p").replace(/<([\w-]+)([^<>]*)\/>/g, "<$1$2></$1>");
   return text === "" ? "gesperrt" : htmlText(html);
+}
+
+/**
+ * Ticket 773: Ohne Schlüssel nimmt E-Utilities drei Anfragen pro Sekunde an und lehnt weitere ab. Die Seiten einer Suche
+ * liest Turned gleichzeitig, darum gehen die Anfragen dorthin mit Abstand hinaus.
+ */
+const NCBI_ABSTAND_MS = 500;
+let ncbiFreiAb = 0;
+async function ncbiPlatz(): Promise<void> {
+  const jetzt = Date.now();
+  const start = Math.max(jetzt, ncbiFreiAb);
+  ncbiFreiAb = start + NCBI_ABSTAND_MS;
+  if (start > jetzt) await new Promise((fertig) => setTimeout(fertig, start - jetzt));
+}
+
+/** Ticket 773: PubMed lehnt den Abruf seiner Seiten ab. Das Abstract gibt es über denselben Dienst. */
+const PUBMED_DIENST = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pubmed&retmode=xml&id=";
+
+function pubmedAbstract(xml: string): Seiteninhalt | "gesperrt" {
+  const titel = /<ArticleTitle[^>]*>[\s\S]*?<\/ArticleTitle>/.exec(xml)?.[0] ?? "";
+  const abschnitte = [...xml.matchAll(/<AbstractText([^>]*)>([\s\S]*?)<\/AbstractText>/g)].map(([, attribute = "", text = ""]) => {
+    const name = /\bLabel="([^"]*)"/.exec(attribute)?.[1];
+    return `<p>${name === undefined ? "" : `${name}: `}${text}</p>`;
+  });
+  if (abschnitte.length === 0) return "gesperrt";
+  return { art: "abstract", text: textGlaetten(htmlLesen(titel.replace(/ArticleTitle/g, "p") + abschnitte.join(""))) };
 }
 
 /** Das Zeichen, mit dem Verlage Google eine Bezahlschranke melden (schema.org, "isAccessibleForFree"). */

@@ -17,14 +17,16 @@ export type NebenDerFrage = "visualisierung" | "frage_unklar" | "sonstiges";
  * wird bewertet. Bei einer Abweichung zeigt der Code die Grobfrage, bei der Pause sagt er selbst etwas, beides ohne das
  * Lehrmodell. Eine Nebenfrage öffnet das Feld der Nebenfrage, eine Visualisierung ohne genannte Art die Auswahl
  * "Visualisieren als …", ein Wunsch zum Plan ändert ihn sofort (Ticket 554). Nach der Wahl in der
- * Grobfrage stellt Turny die Feinfrage (Ticket 110). Auf alles andere antwortet Turny eigens.
+ * Grobfrage stellt Turny die Feinfrage (Ticket 110). Zur Bitte um ein Bild sucht Turny sofort eines, ohne Fenster und
+ * ohne Bestätigung (Ticket 769, entschieden am 01.01.2027 vom Gründer). Auf alles andere antwortet Turny eigens.
  */
 export function wegDerEingabe(
   e: Einordnung,
-): "antwort" | "grobfrage" | "pause" | "nebenfrage_feld" | "auswahl" | "websuche_fenster" | "planwunsch" | NebenDerFrage {
+): "antwort" | "grobfrage" | "pause" | "nebenfrage_feld" | "auswahl" | "websuche_fenster" | "planwunsch" | "bildfrage" | NebenDerFrage {
   switch (e.weiterleitung) {
     case "antwort":
     case "pause":
+    case "bildfrage":
     case "frage_unklar":
     case "sonstiges":
       return e.weiterleitung;

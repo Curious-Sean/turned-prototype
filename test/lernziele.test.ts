@@ -732,7 +732,8 @@ describe("Lernziele nur aus gewählten Dokumenten, Ticket 704", () => {
     expect((await vorschlag([skript]))?.status).toBe(200);
     expect(JSON.stringify(u.api.anfragen[0])).not.toContain("digitalis.txt");
 
-    const fremd = await id(await hochladen(u, cookie, await themaAnlegen(u, cookie, "Niere"), SKRIPT));
+    const andere = await personAnmelden(u, "ruth");
+    const fremd = await id(await hochladen(u, andere, await themaAnlegen(u, andere, "Niere"), SKRIPT));
     expect((await vorschlag([fremd]))?.status).toBe(404);
 
     await u.alsVerwaltung(`UPDATE dokument SET status = 'fehlgeschlagen' WHERE id = '${digitalis}'`);
@@ -750,7 +751,8 @@ describe("Fundstelle am Lernziel, Ticket 705", () => {
     const themaId = await themaAnlegen(u, cookie, "Herzinsuffizienz");
     const id = async (antwort: Response) => ((await antwort.json()) as { id: string }).id;
     const skript = await id(await hochladen(u, cookie, themaId, SKRIPT));
-    const fremd = await id(await hochladen(u, cookie, await themaAnlegen(u, cookie, "Niere"), SKRIPT));
+    const andere = await personAnmelden(u, "sven");
+    const fremd = await id(await hochladen(u, andere, await themaAnlegen(u, andere, "Niere"), SKRIPT));
     const ziel = (wortlaut: string, dokumentId: string) => ({ wortlaut, denkstufe: "understand", erkennbarAn: "", dokumentId, fundstelle: "S. 1" });
 
     const antwort = await u.anfrage(`/api/themen/${themaId}/lernziele`, { cookie, body: { lernziele: [ziel("die Ursachen erklären", skript), ziel("die Niere erklären", fremd)] } });

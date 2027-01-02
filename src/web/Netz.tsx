@@ -377,41 +377,51 @@ export function Netz(props: {
           </button>
         )}
       </div>
+      {/* Ticket 756: Gruppenzeile und Tabelle scrollen gemeinsam, so bleibt jede Spalte unter ihrer Gruppe. */}
       {plan.gruppen.length > 0 && (
-        <div className="netz-gruppen" role="group" aria-label={t("netz.gruppen")}>
-          {plan.gruppen.map((g, i) => (
-            <button
-              key={g.id}
-              type="button"
-              className={`netz-gruppe${!alleGruppen && gerahmt.includes(i) ? " an" : ""}`}
-              style={stilVon(i)}
-              aria-pressed={tabelle === i}
-              title={gruppenTipp(i)}
-              onMouseEnter={() => {
-                zeigen(i);
-              }}
-              onMouseLeave={() => {
-                zeigen(null);
-              }}
-              onClick={() => {
-                setTabelle(tabelle === null && onGruppe ? i : null);
-                setListe(false);
-              }}
-            >
-              {g.name}
-            </button>
-          ))}
+        <div className={`netz-tafel${tabelle !== null && onGruppe ? " offen" : ""}`} style={{ "--anzahl": plan.gruppen.length } as CSSProperties}>
+          <div className="netz-gruppen" role="group" aria-label={t("netz.gruppen")}>
+            {plan.gruppen.map((g, i) => (
+              <button
+                key={g.id}
+                type="button"
+                className={`netz-gruppe${!alleGruppen && gerahmt.includes(i) ? " an" : ""}`}
+                style={stilVon(i)}
+                aria-pressed={tabelle === i}
+                title={gruppenTipp(i)}
+                onMouseEnter={() => {
+                  zeigen(i);
+                }}
+                onMouseLeave={() => {
+                  zeigen(null);
+                }}
+                onClick={() => {
+                  setTabelle(tabelle === null && onGruppe ? i : null);
+                  setListe(false);
+                }}
+              >
+                {g.name}
+              </button>
+            ))}
+          </div>
+          {tabelle !== null && onGruppe && <Zuordnung ziele={ziele} plan={plan} onGruppe={onGruppe} />}
         </div>
       )}
       {tabelle !== null && onGruppe && (
-        <Zuordnung
-          ziele={ziele}
-          plan={plan}
-          onGruppe={onGruppe}
-          schliessen={() => {
-            setTabelle(null);
-          }}
-        />
+        <div className="netz-zuordnung-fuss">
+          <span className="netz-leise">{t("netz.zuordnung_hinweis")}</span>
+          <button
+            type="button"
+            className="netz-zu"
+            title={t("netz.schliessen")}
+            aria-label={t("netz.schliessen")}
+            onClick={() => {
+              setTabelle(null);
+            }}
+          >
+            <Icon name="close" />
+          </button>
+        </div>
       )}
       {/* Beide Sätze belegen denselben Platz. Sonst rückte das Netz beim Druck auf einen Punkt, und der Klick ginge daneben. */}
       <div className="netz-hinweis" role="status">
@@ -1063,80 +1073,73 @@ function EntfernenWahl(props: {
 }
 
 /** Zuordnung der Lernziele zu Lernzielgruppen als Tabelle. Die Gruppenzeile darüber ist ihre Kopfzeile. */
-function Zuordnung(props: { ziele: Lernziel[]; plan: Lernzielplan; onGruppe: (id: string, gruppeId: string) => void; schliessen: () => void }) {
+function Zuordnung(props: { ziele: Lernziel[]; plan: Lernzielplan; onGruppe: (id: string, gruppeId: string) => void }) {
   const t = useT();
   const { plan, onGruppe } = props;
   const [ziehen, setZiehen] = useState<string | null>(null);
   const [ablage, setAblage] = useState<string | null>(null);
   const zielVon = new Map(props.ziele.map((z) => [z.id, z]));
   return (
-    <div className="netz-zuordnung" role="group" aria-label={t("netz.zuordnung")}>
-      <div className="netz-tabelle">
-        {plan.gruppen.map((g, i) => (
-          <div
-            key={g.id}
-            className={`netz-spalte${ablage === g.id ? " ablage" : ""}`}
-            style={gruppenStil(i)}
-            role="list"
-            aria-label={g.name}
-            onDragOver={(e) => {
-              if (!ziehen) return;
-              e.preventDefault();
-              setAblage(g.id);
-            }}
-            onDragLeave={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setAblage(null);
-            }}
-            onDrop={(e) => {
-              e.preventDefault();
-              setAblage(null);
-              if (ziehen) onGruppe(ziehen, g.id);
-              setZiehen(null);
-            }}
-          >
-            {g.lernziele.map((id) => {
-              const z = zielVon.get(id);
-              if (!z) return null;
-              return (
-                <div
-                  key={id}
-                  data-eintrag={id}
-                  className="netz-eintrag"
-                  role="listitem"
-                  tabIndex={0}
-                  draggable
-                  title={t("netz.zuordnung_hinweis")}
-                  onDragStart={(e) => {
-                    setZiehen(id);
-                    e.dataTransfer.setData("text/plain", id);
-                  }}
-                  onDragEnd={() => {
-                    setZiehen(null);
-                  }}
-                  onKeyDown={(e) => {
-                    const d = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
-                    const neu = plan.gruppen[i + d];
-                    if (d === 0 || !neu) return;
-                    e.preventDefault();
-                    onGruppe(id, neu.id);
-                    window.setTimeout(() => {
-                      document.querySelector<HTMLElement>(`[data-eintrag="${id}"]`)?.focus();
-                    }, 0);
-                  }}
-                >
-                  <b>{z.kurznummer}</b> {z.wortlaut}
-                </div>
-              );
-            })}
-          </div>
-        ))}
-      </div>
-      <div className="netz-zuordnung-fuss">
-        <span className="netz-leise">{t("netz.zuordnung_hinweis")}</span>
-        <button type="button" className="netz-zu" title={t("netz.schliessen")} aria-label={t("netz.schliessen")} onClick={props.schliessen}>
-          <Icon name="close" />
-        </button>
-      </div>
+    <div className="netz-tabelle" role="group" aria-label={t("netz.zuordnung")}>
+      {plan.gruppen.map((g, i) => (
+        <div
+          key={g.id}
+          className={`netz-spalte${ablage === g.id ? " ablage" : ""}`}
+          style={gruppenStil(i)}
+          role="list"
+          aria-label={g.name}
+          onDragOver={(e) => {
+            if (!ziehen) return;
+            e.preventDefault();
+            setAblage(g.id);
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setAblage(null);
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            setAblage(null);
+            if (ziehen) onGruppe(ziehen, g.id);
+            setZiehen(null);
+          }}
+        >
+          {g.lernziele.map((id) => {
+            const z = zielVon.get(id);
+            if (!z) return null;
+            return (
+              <div
+                key={id}
+                data-eintrag={id}
+                className="netz-eintrag"
+                lang="de"
+                role="listitem"
+                tabIndex={0}
+                draggable
+                title={t("netz.zuordnung_hinweis")}
+                onDragStart={(e) => {
+                  setZiehen(id);
+                  e.dataTransfer.setData("text/plain", id);
+                }}
+                onDragEnd={() => {
+                  setZiehen(null);
+                }}
+                onKeyDown={(e) => {
+                  const d = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
+                  const neu = plan.gruppen[i + d];
+                  if (d === 0 || !neu) return;
+                  e.preventDefault();
+                  onGruppe(id, neu.id);
+                  window.setTimeout(() => {
+                    document.querySelector<HTMLElement>(`[data-eintrag="${id}"]`)?.focus();
+                  }, 0);
+                }}
+              >
+                <b>{z.kurznummer}</b> {z.wortlaut}
+              </div>
+            );
+          })}
+        </div>
+      ))}
     </div>
   );
 }

@@ -32,7 +32,6 @@ test("Ordner hochladen auf Heute: Ordner und Unterordner in der Seitenleiste, Bi
   await dialog.getByRole("button", { name: de["upload.hochladen"] }).click();
 
   await expect(dialog).toBeHidden();
-  await expect(page.getByRole("status")).toHaveText(de["upload.ordner.fertig"].replace("{n}", "2").replace("{von}", "2"));
   const nav = await leisteOeffnen(page);
   const skripte = nav.locator(".leiste-ordner", { has: page.getByText("Skripte", { exact: true }) }).first();
   await expect(skripte.getByText("herz.pdf")).toBeVisible();

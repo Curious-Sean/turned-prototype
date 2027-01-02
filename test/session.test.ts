@@ -102,7 +102,7 @@ describe("Session starten", () => {
       materialtreue: "normal",
       fokus: "verstehen",
       tiefe: "standard",
-      abfrageAbstand: "schritt",
+      abfrageAbstand: "denkschritt",
       vorwissen: "erstes_lernen",
       regler: startregler("verstehen"),
       name: "Den Kreislauf beschreiben",

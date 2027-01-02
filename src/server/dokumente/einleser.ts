@@ -9,15 +9,15 @@ import { dokumentEinbetten, type Bedeutung } from "../bedeutung";
 import { BILDREGELN, DateiUnlesbar, einlesen, PDF } from "./material";
 import { SEITENREGELN } from "../../shared/seitenumbruch";
 import type { MistralLeser } from "./mistral-ocr";
-import type { Arbeit, EinleseAuftrag } from "./warteschlange";
+import type { EinleseAuftrag, Einleser } from "./warteschlange";
 
 /**
- * Die Arbeit des Workers für einen Auftrag: Datei aus der Ablage lesen, einlesen, Seiten und Inhaltsverzeichnis
+ * Die Arbeit des Workers für einen Auftrag. `text`: Datei aus der Ablage lesen, einlesen, Seiten und Inhaltsverzeichnis
  * speichern. Läuft unter Row-Level Security als die Person des Dokuments.
  * Eine unlesbare Datei setzt den Status "fehlgeschlagen". Andere Fehler wirft sie, dann versucht die Warteschlange
  * es nochmals. Wiederholt schreibt sie dieselben Seiten, nicht doppelte.
  *
- * Ist der Text gespeichert, liest `guenstig`, das Gateway des günstigen Modells, jede gemeldete Seite (Tickets 08 und
+ * `bilder`, als eigener Auftrag danach (Ticket 796): Ist der Text gespeichert, liest `guenstig`, das Gateway des günstigen Modells, jede gemeldete Seite (Tickets 08 und
  * 69), oder `mistral`, wenn die Person es eingeschaltet hat (Ticket 693). Das Dokument ist dann schon "bereit": Die
  * Session kann starten, auch wenn eine Beschreibung scheitert. Bei einem PDF ohne Textschicht beschreibt sie nichts, sonst ginge das ganze Dokument ans Modell.
  *
@@ -38,8 +38,8 @@ export function einleserErstellen({
   guenstig: Gateway;
   bedeutung?: Bedeutung | null;
   mistral?: MistralLeser | null;
-}): Arbeit {
-  return async ({ dokumentId, personId }) => {
+}): Einleser {
+  const text: Einleser["text"] = async ({ dokumentId, personId }) => {
     const [d] = await alsPerson(db, personId, (tx) =>
       tx
         .select({
@@ -56,7 +56,7 @@ export function einleserErstellen({
         .where(eq(dokument.id, dokumentId)),
     );
     // Inzwischen gelöscht: nichts zu tun.
-    if (!d) return;
+    if (!d) return false;
 
     const daten = await ablage.lesen(personId, dokumentId);
     let ergebnis;
@@ -69,7 +69,7 @@ export function einleserErstellen({
       await alsPerson(db, personId, (tx) =>
         tx.update(dokument).set({ status: "fehlgeschlagen" }).where(eq(dokument.id, dokumentId)),
       );
-      return;
+      return false;
     }
 
     const { status, seiten, inhaltsverzeichnis } = ergebnis;
@@ -84,8 +84,31 @@ export function einleserErstellen({
       await tx.update(dokument).set({ status, inhaltsverzeichnis, ...seitenregeln }).where(eq(dokument.id, dokumentId));
     });
 
-    if (status !== "bereit") return;
-    await bilderBeschreiben({ db, gateway: guenstig, mistral }, { personId, dokumentId, daten, seiten, lage: d });
+    return status === "bereit";
+  };
+
+  const bilder: Einleser["bilder"] = async ({ dokumentId, personId }) => {
+    const { d, seiten } = await alsPerson(db, personId, async (tx) => {
+      const [d] = await tx
+        .select({ ersteSeite: dokument.ersteSeite, originalseiten: dokument.originalseiten })
+        .from(dokument)
+        .where(eq(dokument.id, dokumentId));
+      const seiten = await tx
+        .select({ nr: seite.nr, text: seite.text, meldegruende: seite.meldegruende })
+        .from(seite)
+        .where(eq(seite.dokumentId, dokumentId))
+        .orderBy(seite.nr);
+      return { d, seiten };
+    });
+    // Inzwischen gelöscht: nichts zu tun.
+    if (!d) return;
+    try {
+      const daten = await ablage.lesen(personId, dokumentId);
+      await bilderBeschreiben({ db, gateway: guenstig, mistral }, { personId, dokumentId, daten, seiten, lage: d });
+    } finally {
+      // Auch wenn die Datei fehlt: Sonst stünde für immer da, dass Turned die Bilder liest (Ticket 800).
+      await alsPerson(db, personId, (tx) => tx.update(dokument).set({ bilderFertigAm: new Date() }).where(eq(dokument.id, dokumentId)));
+    }
     if (bedeutung === null || !(await bedeutung.eingerichtet(personId))) return;
     try {
       await dokumentEinbetten(db, bedeutung, { dokumentId, personId });
@@ -93,6 +116,7 @@ export function einleserErstellen({
       console.error(`Dokument ${dokumentId} nicht eingebettet:`, fehler instanceof Error ? fehler.message : fehler);
     }
   };
+  return { text, bilder };
 }
 
 /**

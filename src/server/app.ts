@@ -33,6 +33,7 @@ import { inhalteRouten } from "./inhalte";
 import { mitGroessengrenze } from "./groessengrenze";
 import { skizzenRouten } from "./skizzen";
 import { handyfotoRouten, handyfotosErstellen, handykanalRouten, type Handyfotos, type Handyweg } from "./handyfoto";
+import type { Wlanweg } from "./wlan-weg";
 import { mitSicherheitskopf } from "./sicherheitskopf";
 import { themaAusZeile } from "./thema";
 import {
@@ -63,6 +64,7 @@ import { exportRouten } from "./datenexport";
 import { linkRouten } from "./notiz-links";
 import { dokumentRouten } from "./dokumente/routen";
 import { probePdfRouten } from "./probe-pdfs";
+import { bildsucheErstellen } from "./bildsuche";
 import { evidenzErstellen, evidenzRouten } from "./evidenz";
 import { webfundRouten } from "./webfunde";
 import { seiteLesen, webAbrufen, type Fremdleser, type Seitenlesen, type Webabruf } from "./webseite";
@@ -141,7 +143,7 @@ async function ichLesen(tx: AppDb, personId: string): Promise<Ich | null> {
     turnyErmutigend: p.turnyErmutigend,
     turnyEigenerText: p.turnyEigenerText,
     uebersichtAusgeblendet: uebersichtAusgeblendetLesen(p.uebersichtAusgeblendet),
-    leitlinienWebsites: p.leitlinienWebsites,
+    haeufigeQuellen: p.haeufigeQuellen,
     mistralOcr: p.mistralOcr,
     tagEndetUm: p.tagEndetUm.slice(0, 5),
     zeitfaktor: p.zeitfaktor,
@@ -200,11 +202,13 @@ export function appErstellen({
   lokaleUmschrift = null,
   websuche,
   webabruf = webAbrufen,
+  bildwahl = {},
   jina = () => Promise.resolve(null),
   fundstellen = entscheiderMitLehrmodell(gateway),
   bedeutung = null,
   vorschreiber = vorschreiberErstellen({ db, gateway, entscheider, fundstellen, bedeutung }),
   handyweg = () => Promise.resolve({ adresse: null, ueberCloudflare: false }),
+  wlanweg = () => Promise.resolve(null),
   betreiber = null,
   zeitzone = "Europe/Zurich",
   wochenkosten,
@@ -245,6 +249,8 @@ export function appErstellen({
   websuche?: WebsucheDienst;
   /** Ticket 708: ruft eine Seite aus dem Web ab. Tests setzen eine Attrappe ein. */
   webabruf?: Webabruf;
+  /** Ticket 769: der Abruf für die Bildsuche. Tests setzen eine Attrappe ein. */
+  bildwahl?: Pick<Parameters<typeof bildsucheErstellen>[0], "abrufen">;
   /** Ticket 724: Jina Reader mit dem Schlüssel der Person. null: Sie hat keinen, dann geht keine Adresse an Jina. */
   jina?: (personId: string) => Promise<Fremdleser | null>;
   /**
@@ -260,6 +266,8 @@ export function appErstellen({
   handyfotos?: Handyfotos;
   /** Ticket 505: wie das Handy den Server erreicht, für den QR-Code von "Foto vom Handy". */
   handyweg?: Handyweg;
+  /** Ticket 761: Weg über das WLAN, bis der Tunnel bereit ist. Nur in der Desktop-App. */
+  wlanweg?: Wlanweg;
   /** Ticket 542: wer die Instanz betreibt, für das Impressum. */
   betreiber?: Betreiber | null;
   /** Ticket 38: Zeitzone der Tage im Profil, dieselbe wie die Woche des Kostenlimits (KOSTENLIMIT_ZEITZONE). */
@@ -539,7 +547,7 @@ export function appErstellen({
   geschuetzt.route("/", leisteRouten(db));
   geschuetzt.route("/", exportRouten({ db, ablage: dokumente.ablage, eigenerSchluessel, dienstschluessel }));
   geschuetzt.route("/", skizzenRouten(db));
-  geschuetzt.route("/", handykanalRouten({ db, fotos: handyfotos, weg: handyweg }));
+  geschuetzt.route("/", handykanalRouten({ db, fotos: handyfotos, weg: handyweg, wlan: wlanweg }));
   geschuetzt.route("/", inhalteRouten(db, tagesuhr));
   geschuetzt.route("/", diagrammeRouten(db));
   geschuetzt.route("/", schaltplanRouten());
@@ -548,7 +556,7 @@ export function appErstellen({
   geschuetzt.route("/", planRouten({ db, gateway }));
   // Ticket 28: Die Mitschrift schreibt das günstige Modell, auf "In die Mitschrift" und nach einer Bewertung.
   const mitschreiber = mitschreiberErstellen({ db, guenstig });
-  geschuetzt.route("/", schrittRouten({ db, gateway, entscheider, fundstellen, mitschreiber, vorschreiber, bedeutung }));
+  geschuetzt.route("/", schrittRouten({ db, gateway, bildsuche: bildsucheErstellen({ gateway, websuche: websuche ?? null, ...bildwahl }), entscheider, fundstellen, mitschreiber, vorschreiber, bedeutung }));
   geschuetzt.route("/", mitschriftRouten({ db, mitschreiber }));
   geschuetzt.route("/", abschlussRouten({ db, gateway }));
   geschuetzt.route("/", umschriftRouten({ umschreiber: umschreiberNachWahl({ db, deepgram: umschreiber, gateway, lokal: lokaleUmschrift }) }));
@@ -558,7 +566,7 @@ export function appErstellen({
     geschuetzt.route("/", evidenzRouten({ evidenz: evidenzErstellen({ gateway, websuche, lesen }), db }));
   }
   geschuetzt.route("/", sucheRouten(db, bedeutung));
-  geschuetzt.route("/", lernsucheRouten(db, bedeutung));
+  geschuetzt.route("/", lernsucheRouten({ db, gateway: guenstig, bedeutung }));
   geschuetzt.route("/", zwischenfrageRouten({ db, vorschreiber }));
   geschuetzt.route("/", meldungenRouten({ anEntwicklung }));
   if (eigenerSchluessel) geschuetzt.route("/", modellzugangRouten(eigenerSchluessel, claudeCode, chatgpt, lokal));

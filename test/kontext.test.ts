@@ -342,7 +342,7 @@ describe("Was Turny in der Session liest", () => {
     await antworten(u, cookie, id, { text: "Den Kreislauf grob.", sicherheit: 50 });
     expect(anfrage(u, 1)).not.toContain("Keine Pharmakologie.");
     expect(anfrage(u, 1)).toContain("Thema: Herzinsuffizienz");
-    expect(anfrage(u, 1)).toContain("Materialtreue: strikt");
+    expect(anfrage(u, 1)).toContain("Materialtreue: normal");
   });
 
   test("Turny bekommt nur die Anleitungen der gewählten Fachzeichen, Formeln immer (Ticket 555)", async () => {

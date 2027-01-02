@@ -2,9 +2,9 @@ import { dateiseite } from "../../shared/seitenbereich";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { bodyLimit } from "hono/body-limit";
-import { and, asc, eq, isNotNull } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, sql } from "drizzle-orm";
 import { alsPerson, type Datenbank } from "../db/client";
-import { dokument, person, seite, thema } from "../db/schema";
+import { dokument, ordner, person, seite, session, thema } from "../db/schema";
 import { zustimmungenSpeichern } from "../einwilligung";
 import { idAusPfad, istFremdschluesselFehler, type Angemeldet, eingabeLesen, idPflicht } from "../http";
 import { loeschenAntwort } from "../papierkorb";
@@ -14,6 +14,7 @@ import {
   zeitstempelPositionSchema,
   type Dokument,
   type DokumentHochgeladen,
+  type DokumentMitOrt,
   type BelegAusschnitt,
   type DokumentInhalt,
   type Dokumentart,
@@ -26,12 +27,14 @@ import { textfassung } from "../../shared/zustimmungen";
 import type { Ablage } from "./ablage";
 import { dateienSchreiben } from "./dateisperre";
 import {
+  ausThemaNehmen,
   besitzerVorhanden,
   besitzerSpalten,
   EINORDNEN_STATUS,
   inOrdnerLegen,
   lose,
-  loseEinordnen,
+  einordnen,
+  themenGeteilter,
   laufendenUploadLoeschen,
   vonBesitzer,
   type Besitzer,
@@ -58,6 +61,12 @@ export const DOKUMENT_SPALTEN = {
   woerter: dokument.woerter,
   status: dokument.status,
   webadresse: dokument.webadresse,
+  /** Ticket 800, siehe `dokumentSchema`. Die Spalten stehen ausgeschrieben, denn drizzle lässt ihre Tabelle sonst je nach Abfrage weg. */
+  bilder: sql<Dokument["bilder"]>`(
+    SELECT CASE WHEN dokument.status = 'bereit' AND count(*) > 0
+      THEN json_build_object('seiten', count(*), 'gelesen', count(b.nr), 'fertig', dokument.bilder_fertig_am IS NOT NULL) END
+    FROM seite s LEFT JOIN bildbeschreibung b ON b.dokument_id = s.dokument_id AND b.nr = s.nr
+    WHERE s.dokument_id = dokument.id AND jsonb_array_length(s.meldegruende) > 0)`,
 };
 
 
@@ -177,6 +186,23 @@ export function dokumentRouten({
     return c.json<Dokument[]>(liste);
   });
 
+  // Ticket 760: alle eingelesenen Dokumente der Person für den Reiter "Bereits in Turned", neueste zuerst.
+  routen.get("/dokumente/eingelesen", async (c) => {
+    const liste = await alsPerson(db, c.var.personId, async (tx) => {
+      const zeilen = await tx
+        .select({ d: DOKUMENT_SPALTEN, thema: thema.name, session: session.name, ordner: ordner.name })
+        .from(dokument)
+        .leftJoin(thema, eq(thema.id, dokument.themaId))
+        .leftJoin(session, eq(session.id, dokument.sessionId))
+        .leftJoin(ordner, eq(ordner.id, dokument.ordnerId))
+        .where(eq(dokument.status, "bereit"))
+        .orderBy(desc(dokument.hochgeladenAm), desc(dokument.id));
+      const themen = await themenGeteilter(tx);
+      return zeilen.map((z) => ({ ...z.d, ort: themen.get(z.d.id)?.map((x) => x.name).join(", ") ?? z.thema ?? z.session ?? z.ordner ?? "" }));
+    });
+    return c.json<DokumentMitOrt[]>(liste);
+  });
+
   // Ticket 98: die Dokumente, die direkt in einem Ordner liegen, älteste zuerst. Für den Reiter "Ordner" der Seitenleiste.
   routen.get("/ordner/dokumente", async (c) => {
     const liste = await alsPerson(db, c.var.personId, (tx) =>
@@ -195,11 +221,14 @@ export function dokumentRouten({
     const liste = await alsPerson(db, c.var.personId, async (tx) => {
       const [t] = await tx.select({ id: thema.id }).from(thema).where(eq(thema.id, themaId));
       if (!t) return null;
-      return tx
+      const zeilen = await tx
         .select(DOKUMENT_SPALTEN)
         .from(dokument)
         .where(vonBesitzer({ art: "thema", themaId }))
         .orderBy(asc(dokument.hochgeladenAm), asc(dokument.id));
+      // Ticket 759: Für die Liste dieses Themas gehört auch ein geteiltes ihm, dazu stehen die Namen der anderen.
+      const themen = await themenGeteilter(tx);
+      return zeilen.map((d) => ({ ...d, themaId, auchIn: (themen.get(d.id) ?? []).filter((x) => x.id !== themaId).map((x) => x.name) }));
     });
     if (!liste) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
     return c.json<Dokument[]>(liste);
@@ -207,7 +236,16 @@ export function dokumentRouten({
 
   // Tickets 189 und 198: legt ein Dokument in den Papierkorb (papierkorb.ts), auch das eines Themas oder einer Session. Endgültig
   // löscht es erst das Aufräumen oder "Papierkorb leeren", samt Seiten, Markierungen und Datei.
-  routen.delete("/dokumente/:id", (c) => loeschenAntwort(c, db, "dokument"));
+  // Ticket 759, ADR 0018: Mit `themaId` nimmt es ein geteiltes Dokument nur aus diesem Thema. Im letzten Thema geht es in den
+  // Papierkorb.
+  routen.delete("/dokumente/:id", async (c) => {
+    const id = idAusPfad(c);
+    const themaId = c.req.query("themaId");
+    if (id && themaId && z.uuid().safeParse(themaId).success) {
+      if (await alsPerson(db, c.var.personId, (tx) => ausThemaNehmen(tx, id, themaId))) return c.body(null, 204);
+    }
+    return loeschenAntwort(c, db, "dokument");
+  });
 
   // Ticket 189: Bricht die Person in "Neue Session" einen Upload ab, der noch eingelesen wird, löscht der Server ihn sofort
   // endgültig (02-datenmodell.md, "Papierkorb"). Die Datei erst nach dem Dokument: Scheitert das Löschen der Datei, bleibt
@@ -222,8 +260,8 @@ export function dokumentRouten({
     return c.body(null, 204);
   });
 
-  // Gibt ein Dokument unter "Nicht zugeordnet" oder in einem Ordner einem Thema oder einer offenen Session (Ticket 81,
-  // besitz.ts). Ticket 98: Mit `ordnerId` legt es ein solches Dokument in einen Ordner oder zurück unter "Nicht zugeordnet".
+  // Gibt ein Dokument einem Thema, auch zusätzlich zu einem anderen (Ticket 759), oder eines unter "Nicht zugeordnet" oder in
+  // einem Ordner einer offenen Session (Ticket 81, besitz.ts). Ticket 98: Mit `ordnerId` legt es ein solches Dokument in einen Ordner oder zurück unter "Nicht zugeordnet".
   routen.patch("/dokumente/:id", async (c) => {
     const id = idPflicht(c);
     const eingabe = await eingabeLesen(c, dokumentEinordnenSchema);
@@ -241,7 +279,7 @@ export function dokumentRouten({
       return c.json<Dokument>(gelegt);
     }
     const ergebnis = await alsPerson(db, c.var.personId, async (tx): Promise<Dokument | EinordnungAbgelehnt> => {
-      const stand = await loseEinordnen(
+      const stand = await einordnen(
         tx,
         c.var.personId,
         id,

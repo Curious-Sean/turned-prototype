@@ -46,6 +46,7 @@ import {
 } from "./mitschrift-ordnen";
 import { TABELLE_VERKLEBT, tabelleVerklebt } from "./notiz-aus-antwort";
 import { inhaltSpeichern, markdownLesen as notizMarkdownLesen, schreiberLesen } from "./notizen";
+import { loeschenAntwort } from "./papierkorb";
 import { dokumenteLesen, type SessionDokument } from "./session-dokumente";
 import { antwortZerlegen, type Abschnitt, type Beleg } from "../shared/antwort";
 import { diagrammMarkdown } from "../shared/svg-diagramm";
@@ -711,6 +712,9 @@ export function mitschriftRouten({ db, mitschreiber }: { db: Datenbank; mitschre
     if (!m) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
     return c.json<Mitschrift>(m);
   });
+
+  // Ticket 793: legt die Mitschrift allein in den Papierkorb, die Session bleibt.
+  routen.delete("/mitschriften/:id", (c) => loeschenAntwort(c, db, "mitschrift"));
 
   // "In die Mitschrift" an einer Antwort von Turny, ganz oder mit markiertem Text. Schreibt das günstige Modell, wartet die Antwort darauf.
   routen.post("/sessions/:id/mitschrift/eintraege", async (c) => {

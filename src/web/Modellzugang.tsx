@@ -6,6 +6,7 @@ import { Icon } from "./Icon";
 import { LokaleKi } from "./LokaleKi";
 import { Mikrofonweg } from "./Mikrofonweg";
 import { ANBIETERNAME, Modellwahl } from "./Modellwahl";
+import { GRATIS_MODELLE, OpenRouterAnleitung } from "./OpenRouterAnleitung";
 import { useT } from "./sprache";
 import { STATION_ICON, Weg, type Station } from "./Weg";
 
@@ -51,8 +52,8 @@ export function geprueftVerbunden(zugang: Modellzugang): boolean {
   return turnyVerbunden(zugang) && (zugang.stand.modus !== "chatgpt" || chatgptText(zugang) === "ja");
 }
 
-/** Der Bereich eines Weges, in den Einstellungen und beim Einrichten (Ticket 610). `kurz` kürzt dort den Text zu ChatGPT. */
-export function Zugangsbereich(props: { weg: Verbindungsweg; zugang: Modellzugang; kurz?: boolean; geaendert: (neu: Modellzugang) => void }) {
+/** Der Bereich eines Weges, in den Einstellungen und beim Einrichten (Ticket 610). `kurz` kürzt dort den Text zu ChatGPT, `gratis` öffnet die Anleitung zu OpenRouter (Ticket 751). */
+export function Zugangsbereich(props: { weg: Verbindungsweg; zugang: Modellzugang; kurz?: boolean; gratis?: boolean; geaendert: (neu: Modellzugang) => void }) {
   const { weg, zugang, geaendert } = props;
   switch (weg) {
     case "claudeCode":
@@ -72,7 +73,7 @@ export function Zugangsbereich(props: { weg: Verbindungsweg; zugang: Modellzugan
         )
       );
     case "eigenerSchluessel":
-      return <Sprachmodelle zugang={zugang} geaendert={geaendert} />;
+      return <Sprachmodelle zugang={zugang} gratis={props.gratis} geaendert={geaendert} />;
     case "lokal":
       return (
         zugang.lokal && (
@@ -396,7 +397,7 @@ function startwahl(zugang: Modellzugang): { anbieter: Anbieter; gut: string; gue
  * Modelle im Suchfenster aus Ticket 331. Vor dem Speichern sagt ein
  * Hinweis, wohin die Inhalte gehen. Ein gespeicherter Schlüssel erscheint nur mit den letzten vier Zeichen.
  */
-function Sprachmodelle(props: { zugang: Modellzugang; geaendert: (neu: Modellzugang) => void }) {
+function Sprachmodelle(props: { zugang: Modellzugang; gratis?: boolean; geaendert: (neu: Modellzugang) => void }) {
   const geaendert = (neu: Modellzugang) => {
     props.geaendert(neu);
     window.dispatchEvent(new Event(MODELL_GEWECHSELT));
@@ -423,6 +424,16 @@ function Sprachmodelle(props: { zugang: Modellzugang; geaendert: (neu: Modellzug
   const preis = (m: { eingabe: number | null; ausgabe: number | null }) =>
     m.eingabe === null || m.ausgabe === null ? null : t("modellzugang.preis", { eingabe: String(m.eingabe), ausgabe: String(m.ausgabe) });
   const eintrag = (m: { id: string; name: string; eingabe: number | null; ausgabe: number | null }) => ({ wert: m.id, name: m.name, preis: preis(m) });
+  /** Ticket 751: Wer die Anleitung öffnet, hat Anbieter und Gratis-Modell schon gewählt. Eine Wahl bei OpenRouter bleibt. */
+  function gratisWaehlen() {
+    if (anbieter === "openrouter") return;
+    const angebot = auswahl.gut.find((a) => a.anbieter === "openrouter")?.modelle ?? [];
+    setAnbieter("openrouter");
+    // Ohne die bekannten Modelle das erste andere mit ":free". Die Liste beginnt mit denen, die Bilder lesen.
+    setGut(GRATIS_MODELLE.find((id) => angebot.some((m) => m.id === id)) ?? angebot.find((m) => m.id.endsWith(":free"))?.id ?? "");
+    setGuenstig(null);
+  }
+
   async function speichern(e: SyntheticEvent) {
     e.preventDefault();
     if (gespeichert && schluessel.trim() !== "" && !ersetzenFragen) {
@@ -472,6 +483,7 @@ function Sprachmodelle(props: { zugang: Modellzugang; geaendert: (neu: Modellzug
       <span className="klein schluessel-gilt" role="status">
         {t(gespeichert ? "schluessel.gilt_eigener" : "schluessel.gilt_keiner")}
       </span>
+      {verfuegbar && <OpenRouterAnleitung anfangsOffen={props.gratis === true} geoeffnet={gratisWaehlen} />}
       <div className="admin-zwei">
         <Modellwahl
           bezeichnung={t("modelle.sprach.gut")}

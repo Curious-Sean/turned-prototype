@@ -22,6 +22,7 @@ import { sessionInPapierkorbLegen, sessionUmfang } from "./papierkorb";
 import { turnySetztPfeile } from "./pfeile";
 import { startlage } from "../shared/einlesestand";
 import {
+  MATERIALTREUE_STANDARD,
   sessionAnpassenSchema,
   sessionLoeschenWahlSchema,
   sessionOffen,
@@ -227,7 +228,7 @@ export function sessionRouten({ db }: { db: Datenbank }) {
             .where(and(eq(lernziel.themaId, t.id), inArray(lernziel.id, lernzielIds)))
             .orderBy(asc(lernziel.nr))
         : [];
-      const dokumente = await waehlbareDokumente(tx, e.themaId, dokumentIds);
+      const dokumente = await waehlbareDokumente(tx, dokumentIds);
       if (ziele.length !== lernzielIds.length || dokumente.length !== dokumentIds.length) {
         return { code: "ungueltige_eingabe" };
       }
@@ -236,12 +237,12 @@ export function sessionRouten({ db }: { db: Datenbank }) {
       if (lage.wartet.length > 0) return { code: "material_wird_eingelesen" };
       if (lage.zuVieleSeiten) return { code: "zu_viele_seiten" };
       // Ohne Material erklärt Turny aus allgemeinem Wissen, die Materialtreue ist dann flexibel und keine Wahl der
-      // Person. Mit Material gilt die gewählte, sonst die des Themas, sonst der Standard "strikt" (Glossar, Materialtreue).
+      // Person. Mit Material gilt die gewählte, sonst die des Themas, sonst der Standard (Glossar, Materialtreue).
       const mitMaterial = dokumente.length > 0;
       const werte: { weglassen: string; tiefenfilter: string; materialtreue: Materialtreue } = {
         weglassen: e.weglassen ?? t?.weglassen ?? "",
         tiefenfilter: e.tiefenfilter ?? t?.tiefenfilter ?? "",
-        materialtreue: mitMaterial ? (e.materialtreue ?? t?.materialtreue ?? "strikt") : "flexibel",
+        materialtreue: mitMaterial ? (e.materialtreue ?? t?.materialtreue ?? MATERIALTREUE_STANDARD) : "flexibel",
       };
       const fuerThema = { ...e.fuerThema, materialtreue: e.fuerThema.materialtreue && mitMaterial };
       if (t) await startwerteSetzen(tx, t.id, werte, fuerThema);
@@ -267,7 +268,7 @@ export function sessionRouten({ db }: { db: Datenbank }) {
       if (!neu) throw new Error("Session nicht angelegt");
       // Ticket 294, ADR 0011: Ohne Thema gehören die neuen Lernziele der Session, L1 bis Ln, und sind ihre Ziele. Ticket
       // 401: Ihre Grundlagen werden Pfeile im Plan der Session (Ticket 377).
-      const herkunft = await herkunftPruefen(tx, null, e.neueLernziele);
+      const herkunft = await herkunftPruefen(tx, e.neueLernziele);
       const angelegt =
         e.neueLernziele.length === 0
           ? []
@@ -452,12 +453,11 @@ export function sessionRouten({ db }: { db: Datenbank }) {
     return gelegt ? c.body(null, 204) : c.json<Fehler>({ code: "nicht_gefunden" }, 404);
   });
 
-  // Ticket 221: was beim Verschieben in ein anderes Thema mitgeht, für die Meldung davor. Mit `?nach=oben` für die
-  // oberste Ebene (Ticket 268).
+  // Ticket 221: was beim Verschieben in ein anderes Thema mitgeht, auch auf die oberste Ebene (Ticket 268),
+  // für die Meldung davor.
   routen.get("/sessions/:id/umzug", async (c) => {
     const id = idAusPfad(c);
-    const nachOben = c.req.query("nach") === "oben";
-    const umzug = id === null ? null : await alsPerson(db, c.var.personId, (tx) => umzugLesen(tx, id, nachOben));
+    const umzug = id === null ? null : await alsPerson(db, c.var.personId, (tx) => umzugLesen(tx, id));
     return umzug ? c.json<SessionUmzug>(umzug) : c.json<Fehler>({ code: "nicht_gefunden" }, 404);
   });
 

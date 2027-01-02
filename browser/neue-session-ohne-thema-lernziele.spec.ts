@@ -118,7 +118,7 @@ test("Neue Session ohne Thema: Beispiel-PDFs hinzufügen, ihre Lernziele liegen 
   await page.getByRole("menuitem", { name: de["kopf.neu.session"] }).click();
   const dialog = page.getByRole("dialog", { name: de["neue_session.titel"] });
   await dialog.getByRole("combobox", { name: de["neue_session.thema"] }).selectOption({ label: de["neue_session.thema_keine"] });
-  await dialog.getByRole("button", { name: de["neue_session.hochladen"] }).click();
+  await dialog.getByRole("button", { name: de["upload.titel"] }).click();
   await page.getByRole("checkbox", { name: de["probe.waehlen"] }).check();
   if (process.env.TURNED_BILDER) await page.screenshot({ path: `${process.env.TURNED_BILDER}/681-session.png` });
   const angelegt = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/api/probe-pdfs"));

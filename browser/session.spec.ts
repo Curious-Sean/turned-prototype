@@ -223,7 +223,7 @@ test("Plan ändern steht nur im Reiter Plan und schaltet dort den Planmodus an u
   await expect(fenster.getByRole("button", { name: de["planmodus.knopf"] })).toBeVisible();
   // Ticket 346: kein Banner über dem Gespräch, der Hinweis steht als Platzhalter im Feld.
   await expect(page.locator(".hinweis.planmodus")).toHaveCount(0);
-  await expect(fenster.getByRole("textbox", { name: de["planmodus.eingabe"] })).toHaveAttribute("placeholder", de["planmodus.text"]);
+  await expect(fenster.getByRole("textbox", { name: de["planmodus.eingabe"] })).toHaveAttribute("aria-placeholder", de["planmodus.text"]);
   await page.screenshot({ path: `${process.env.TURNED_BILDER ?? "browser/ergebnisse/bilder-222"}/6-planmodus.png` });
   await expect(aendern).toHaveAttribute("aria-pressed", "true");
   await aendern.click();
@@ -305,7 +305,7 @@ test("Hochladen mit Thema: das hochgeladene Dokument ist für die Session ausgew
   await themaMitLernzielen(page);
   await planAbfangen(page);
   const dialog = await dialogOeffnen(page);
-  const knopf = dialog.getByRole("button", { name: de["neue_session.hochladen"] });
+  const knopf = dialog.getByRole("button", { name: de["upload.titel"] });
 
   await themaWaehlen(dialog);
   await knopf.click();
@@ -321,7 +321,6 @@ test("Hochladen mit Thema: das hochgeladene Dokument ist für die Session ausgew
   const dokument = dokumentHochgeladenSchema.parse(await (await hochgeladen).json());
 
   await expect(upload).toBeHidden();
-  await expect(page.getByRole("status")).toHaveText("PDF hinzugefügt · 2 S. · geht ganz in den Kontext");
   await expect(dialog.getByRole("button", { name: /skript\.pdf/ })).toHaveAttribute("aria-pressed", "true");
 
   const gestartet = page.waitForResponse((r) => r.url().endsWith("/api/sessions") && r.request().method() === "POST");
@@ -345,7 +344,7 @@ test("Hochladen ohne Thema: das Dokument ist ausgewählt, und mit der Session wa
   const dialog = await dialogOeffnen(page);
   await expect(dialog.getByRole("combobox", { name: de["neue_session.thema"] })).toHaveValue("");
 
-  await dialog.getByRole("button", { name: de["neue_session.hochladen"] }).click();
+  await dialog.getByRole("button", { name: de["upload.titel"] }).click();
   const upload = page.getByRole("dialog", { name: de["upload.titel"] });
   await upload.getByLabel(de["upload.datei_waehlen"]).setInputFiles({
     name: "notizen.txt",

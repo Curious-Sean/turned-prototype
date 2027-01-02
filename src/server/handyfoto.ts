@@ -6,6 +6,7 @@ import { alsPerson, type Datenbank } from "./db/client";
 import { session } from "./db/schema";
 import { eingabeLesen, idPflicht, type Angemeldet } from "./http";
 import { fotoEntschluesseln } from "../shared/fotoschluessel";
+import type { Wlanweg } from "./wlan-weg";
 import { HANDYFOTOS_JE_CODE, handyfotoAbholenSchema, type Fehler, type Handyfoto, type Handykanal } from "../shared/schemas";
 
 // Ticket 505, entschieden am 25.12.2026 vom Gründer: ein Foto vom Handy per QR-Code ins Eingabefeld am Computer. Der
@@ -36,6 +37,8 @@ interface Kanal {
   versuche: number;
   angenommen: number;
   wartend: Handyfoto[];
+  /** Ticket 761: schliesst den Port im WLAN, den nur dieser QR-Code braucht. Fehlt beim Weg über Cloudflare. */
+  portSchliessen?: () => void;
 }
 
 export type Handyfotos = ReturnType<typeof handyfotosErstellen>;
@@ -54,8 +57,12 @@ export type Handyweg = () => Promise<Handyadresse | "verbindet" | null>;
 export function handyfotosErstellen(jetzt: () => Date = () => new Date()) {
   const kanaele = new Map<string, Kanal>();
 
+  function entfernen(kanal: Kanal) {
+    clearTimeout(kanal.uhr);
+    if (kanaele.delete(kanal.id)) kanal.portSchliessen?.();
+  }
   function abgelaufeneEntfernen() {
-    for (const k of kanaele.values()) if (k.laeuftAb <= jetzt().getTime()) kanaele.delete(k.id);
+    for (const k of kanaele.values()) if (k.laeuftAb <= jetzt().getTime()) entfernen(k);
   }
   function eigener(personId: string, id: string): Kanal | null {
     abgelaufeneEntfernen();
@@ -68,18 +75,18 @@ export function handyfotosErstellen(jetzt: () => Date = () => new Date()) {
     kanal.laeuftAb = jetzt().getTime() + dauer;
     // Löscht Fotos auch dann bei Ablauf, wenn niemand mehr anfragt.
     clearTimeout(kanal.uhr);
-    kanal.uhr = setTimeout(() => kanaele.delete(kanal.id), dauer).unref();
+    kanal.uhr = setTimeout(() => { entfernen(kanal); }, dauer).unref();
   }
 
   return {
-    oeffnen(personId: string): { id: string; token: string; schluessel: string } {
+    oeffnen(personId: string, portSchliessen?: () => void): { id: string; token: string; schluessel: string } {
       abgelaufeneEntfernen();
       const eigene = [...kanaele.values()].filter((k) => k.personId === personId);
       const id = randomUUID();
       const token = randomBytes(32).toString("base64url");
       const schluessel = randomBytes(32);
-      const kanal: Kanal = { id, personId, tokenHash: hashen(token), schluessel, laeuftAb: 0, versuche: 0, angenommen: 0, wartend: [] };
-      for (const k of eigene.slice(0, Math.max(0, eigene.length - KANAELE_JE_PERSON + 1))) kanaele.delete(k.id);
+      const kanal: Kanal = { id, personId, tokenHash: hashen(token), schluessel, laeuftAb: 0, versuche: 0, angenommen: 0, wartend: [], ...(portSchliessen ? { portSchliessen } : {}) };
+      for (const k of eigene.slice(0, Math.max(0, eigene.length - KANAELE_JE_PERSON + 1))) entfernen(k);
       kanaele.set(id, kanal);
       fristSetzen(kanal);
       return { id, token, schluessel: schluessel.toString("base64url") };
@@ -99,15 +106,16 @@ export function handyfotosErstellen(jetzt: () => Date = () => new Date()) {
       return kanal.wartend;
     },
     schliessen(personId: string, id: string) {
-      if (eigener(personId, id)) kanaele.delete(id);
+      const kanal = eigener(personId, id);
+      if (kanal) entfernen(kanal);
     },
-    /** Ticket 694: Der Weg zum Handy ist weg. */
-    alleVerwerfen() {
-      kanaele.clear();
+    /** Ticket 694: Der Tunnel ist weg. QR-Codes im WLAN gelten weiter. */
+    tunnelVerwerfen() {
+      for (const k of kanaele.values()) if (!k.portSchliessen) entfernen(k);
     },
     /** Beim Abmelden und beim Löschen des Kontos. */
     alleSchliessen(personId: string) {
-      for (const k of kanaele.values()) if (k.personId === personId) kanaele.delete(k.id);
+      for (const k of kanaele.values()) if (k.personId === personId) entfernen(k);
     },
   };
 }
@@ -153,20 +161,31 @@ export function jpegOhneAngaben(daten: Uint8Array): Uint8Array<ArrayBuffer> | nu
 }
 
 /** Die Wege des Computers, hinter der Anmeldung. */
-export function handykanalRouten({ db, fotos, weg }: { db: Datenbank; fotos: Handyfotos; weg: Handyweg }) {
+export function handykanalRouten({ db, fotos, weg, wlan }: { db: Datenbank; fotos: Handyfotos; weg: Handyweg; wlan: Wlanweg }) {
   const routen = new Hono<Angemeldet>();
 
+  const sessionFehlt = async (personId: string, sessionId: string) =>
+    (await alsPerson(db, personId, (tx) => tx.select({ id: session.id }).from(session).where(eq(session.id, sessionId)))).length === 0;
+
   routen.post("/sessions/:id/handykanal", async (c) => {
-    const sessionId = idPflicht(c);
     const { personId } = c.var;
-    const [gefunden] = await alsPerson(db, personId, (tx) => tx.select({ id: session.id }).from(session).where(eq(session.id, sessionId)));
-    if (!gefunden) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    if (await sessionFehlt(personId, idPflicht(c))) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
     const erreichbar = await weg();
     if (erreichbar === null) return c.json<Fehler>({ code: "tunnel_nicht_bereit" }, 503);
     if (erreichbar === "verbindet") return c.json<Fehler>({ code: "tunnel_verbindet" }, 503);
     const kanal = fotos.oeffnen(personId);
     c.header("cache-control", "no-store");
     return c.json<Handykanal>({ ...kanal, ...erreichbar }, 201);
+  });
+
+  // Ticket 761: der Weg über das WLAN, bis Cloudflare bereit ist.
+  routen.post("/sessions/:id/handykanal/wlan", async (c) => {
+    const { personId } = c.var;
+    if (await sessionFehlt(personId, idPflicht(c))) return c.json<Fehler>({ code: "nicht_gefunden" }, 404);
+    const port = await wlan();
+    if (!port) return c.json<Fehler>({ code: "wlan_fehlt" }, 503);
+    c.header("cache-control", "no-store");
+    return c.json<Handykanal>({ ...fotos.oeffnen(personId, port.schliessen), adresse: port.adresse, ueberCloudflare: false }, 201);
   });
 
   routen.post("/handykanal/:id/abholen", async (c) => {

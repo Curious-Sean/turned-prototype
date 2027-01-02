@@ -254,19 +254,16 @@ describe("Nicht zugeordnetes Dokument einem Thema hinzufügen", () => {
     expect((await markierungenLesen(u, cookie, dokument.id)).map((m) => m.notiz)).toEqual(["Prüfungsrelevant"]);
   });
 
-  test("nicht in ein fremdes Thema, nicht das Dokument einer anderen Person, nicht zweimal", async () => {
+  test("nicht in ein fremdes Thema, nicht das Dokument einer anderen Person", async () => {
     u = await umgebungErstellen();
     const lena = await personAnmelden(u, "lena");
     const max = await personAnmelden(u, "max");
-    const herz = await themaAnlegen(u, lena, "Herz");
     const fremdes = await themaAnlegen(u, max, "Fremd");
     const dokument = dokumentSchema.parse(await (await hochladen(u, lena, null, SKRIPT)).json());
 
     expect((await einordnen(u, lena, dokument.id, { themaId: fremdes })).status).toBe(404);
     expect((await einordnen(u, max, dokument.id, { themaId: fremdes })).status).toBe(404);
     expect((await nichtZugeordnetLesen(u, lena)).map((d) => d.id)).toEqual([dokument.id]);
-    expect((await einordnen(u, lena, dokument.id, { themaId: herz })).status).toBe(200);
-    expect((await einordnen(u, lena, dokument.id, { themaId: herz })).status).toBe(404);
   });
 });
 

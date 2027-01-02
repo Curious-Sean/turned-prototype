@@ -1,4 +1,4 @@
-import type { Einlesestatus } from "./schemas";
+import type { Dokument, Einlesestatus } from "./schemas";
 import { sessionUmfang } from "./seitengrenze";
 
 // Ob ein Dokument in eine Session kann. Server und Browser fragen beide hier, damit "Plan erstellen" im Dialog
@@ -44,4 +44,9 @@ export function startlage<D extends { status: Einlesestatus; seitenzahl: number 
     seiten: umfang.seiten,
     zuVieleSeiten: !umfang.passt,
   };
+}
+
+/** Seiten der Dokumente, deren Bild Turned noch liest (Ticket 800). Gescheiterte zählen nicht, auf sie wartet niemand. */
+export function bilderOffen(dokumente: readonly Pick<Dokument, "bilder">[]): number {
+  return dokumente.reduce((n, { bilder }) => n + (bilder && !bilder.fertig ? bilder.seiten - bilder.gelesen : 0), 0);
 }
